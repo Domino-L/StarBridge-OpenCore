@@ -44,6 +44,7 @@ final class MenuDirectoryFailurePolicy {
     'account.reauthorization_required',
     credentialTemporarilyUnavailableCode,
     'communities.upgradeRequired',
+    'communities.hangarSharingUnavailable',
     _refreshCode,
     'communities.identityUnavailable',
     'communities.dataInvalid',

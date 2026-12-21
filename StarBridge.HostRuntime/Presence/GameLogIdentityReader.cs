@@ -86,6 +86,9 @@ public sealed partial class GameLogIdentityReader
         _idleStamp = null; _idlePath = null; _idleObservation = null;
         _contractPath = null; _contractFileIdentity = null;
         _contractFirstTimestamp = null; _contractCoverageFromStart = false;
+        LastContractTimestamp = ReplayThrough = null;
+        _contractProcessStart = null;
+        ReplacingGameSession = false;
         _source = null; _position = 0; _identities.Clear(); _quit = false;
         _liveFrom = null; _lineStart = 0; _following = false;
         _identityLineStartThisRead = null;
@@ -213,12 +216,22 @@ public sealed partial class GameLogIdentityReader
                 // Reuse paired metadata only for the same physical file. A distinct
                 // old path must still prove its old identity as well as its length.
                 if (_source is not null) PresenceInvalidated?.Invoke(_source == source ? "truncated" : "file");
+                // A crash can replace Game.log between two polls without a notRunning
+                // sample. Only carry a boundary from a fully consumed old session.
+                ReplacingGameSession = samePath && _source != source && _following && !_invalidIdentityEvidence &&
+                    _identities.Count == 1 && _line.Count == 0 && !_longLine && _contractNotification is null &&
+                    process?.StartedAt > _contractProcessStart && process.StartedAt > LastContractTimestamp;
+                var previousEnd = ReplacingGameSession ? LastContractTimestamp : null;
                 EndContractSource(_source != source && (sameFile || !samePath),
                     sameFile ? (fileIdentity, length) : null);
                 if (_source == source) InterruptContracts(); // Truncation/changed consumed bytes, not normal rotation.
                 Reset(); _source = source;
                 if (!recent && _session?.TracksContracts == true)
-                { _contractPath = path; _contractFileIdentity = fileIdentity; }
+                {
+                    _contractPath = path; _contractFileIdentity = fileIdentity;
+                    _contractProcessStart = process!.StartedAt;
+                    if (previousEnd is { } end) ContractSessionEnded?.Invoke(end, true);
+                }
             }
             // Stay historical until catch-up reaches EOF; an old partial line remains historical.
             if (!_following) _liveFrom = length;

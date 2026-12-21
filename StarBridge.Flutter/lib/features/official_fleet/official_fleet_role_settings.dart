@@ -1,5 +1,7 @@
 import '../../design_system/interaction/starbridge_action_button.dart';
 
+import '../../design_system/components/starbridge_avatar.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -266,6 +268,7 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
   }
 
   Future<void> _memberEditor(GovernanceRow member) async {
+    if (member['officialFleetRoleEditable'] == false) return;
     final key = ('member', member['memberRef']);
     await showDialog<void>(
       context: context,
@@ -427,9 +430,11 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
         : null;
     final summary = [
       ?_current(member),
+      if (member['officialFleetRoleEditable'] == false)
+        _t('roleEdit.${member['officialFleetRoleEditReason']}'),
       if (member['officialRankValue'] case final int rank
           when rank >= 1 && rank <= 5)
-        '$rank★',
+        '${6 - rank}★',
       if (presence case 'online' || 'away' || 'inGame') _t('roleOnline'),
       if (presence case 'offline' || 'invisible') _t('roleOffline'),
     ];
@@ -462,30 +467,41 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
       contentPadding: EdgeInsets.zero,
       leading: avatar == null
           ? null
-          : SizedBox.square(dimension: 32, child: ClipOval(child: avatar)),
+          // D791: the app's rounded-square avatar frame.
+          : StarBridgeAvatar(
+              size: 32,
+              image: SizedBox.square(dimension: 32, child: avatar),
+            ),
       title: Text(_memberName(member)),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (summary.isNotEmpty)
             Wrap(spacing: 8, children: summary.map(Text.new).toList()),
-          if (!_fixed(member))
+          if (!_fixed(member) || member['officialFleetRoleEditable'] == false)
             Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
-                StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
-                  onActivate:
-                      _loading ||
-                          _reading.length >= 3 ||
-                          _reading.contains(member['memberRef'])
-                      ? null
-                      : (_) => _observe(member),
-                  child: Text(_t('read')),
-                ),
+                if (!_fixed(member))
+                  StarBridgeActionButton(
+                    kind: StarBridgeActionKind.secondary,
+                    onActivate:
+                        _loading ||
+                            _reading.length >= 3 ||
+                            _reading.contains(member['memberRef'])
+                        ? null
+                        : (_) => _observe(member),
+                    child: Text(_t('read')),
+                  ),
                 if (mayManage)
                   StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
-                    onActivate: _loading || _editing || _reading.isNotEmpty
+                    kind: StarBridgeActionKind.secondary,
+                    onActivate:
+                        _loading ||
+                            _editing ||
+                            _reading.isNotEmpty ||
+                            member['officialFleetRoleEditable'] == false
                         ? null
                         : (_) => _memberEditor(member),
                     child: Text(_t('assign')),
@@ -500,8 +516,12 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
                       ),
                     ))
                   StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
-                    onActivate: _loading || _editing || _reading.isNotEmpty
+                    kind: StarBridgeActionKind.secondary,
+                    onActivate:
+                        _loading ||
+                            _editing ||
+                            _reading.isNotEmpty ||
+                            member['officialFleetRoleEditable'] == false
                         ? null
                         : (_) => _memberEditor(member),
                     child: Text(_t('revoke')),
@@ -526,12 +546,15 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
             _observed[member['memberRef']]?['policyRevision'] !=
                 _templates?['revision'],
       ))
-        StarBridgeActionButton(
-          kind: StarBridgeActionKind.quiet,
-          onActivate: _loading || _editing || _reading.isNotEmpty
-              ? null
-              : (_) => _readLoadedMembers(),
-          child: Text(_t('roleReadMembers')),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: StarBridgeActionButton(
+            kind: StarBridgeActionKind.secondary,
+            onActivate: _loading || _editing || _reading.isNotEmpty
+                ? null
+                : (_) => _readLoadedMembers(),
+            child: Text(_t('roleReadMembers')),
+          ),
         ),
       for (final member in assigned) _memberRow(member),
       if (role != null && _members.length > assigned.length)
@@ -620,7 +643,7 @@ class _RolesState extends State<OfficialFleetRoleSettings> {
                   if (widget.port.supports('updateRolePermissions') ||
                       widget.port.supports('manageRoleTemplates'))
                     StarBridgeActionButton(
-                      kind: StarBridgeActionKind.quiet,
+                      kind: StarBridgeActionKind.secondary,
                       onActivate: _loading || _editing || _reading.isNotEmpty
                           ? null
                           : (_) => _edit(role),

@@ -168,7 +168,7 @@ void main() {
     );
   }
 
-  testWidgets('review kinds delete entry stays disabled quiet while locked', (
+  testWidgets('dialog delete entry stays outlined and disabled while locked', (
     tester,
   ) async {
     final port = ManagementFake();
@@ -178,16 +178,16 @@ void main() {
       if (!pending.isCompleted) pending.complete('accepted');
     });
     await _activeEditor(tester, port, role: _role());
-    expect(_action(tester, 'role-delete').kind, StarBridgeActionKind.quiet);
+    expect(_action(tester, 'role-delete').kind, StarBridgeActionKind.secondary);
     await tester.enterText(find.byKey(_name), '改名');
     await tester.tap(find.byKey(_save));
     await tester.pump();
     final action = _action(tester, 'role-delete');
-    expect(action.kind, StarBridgeActionKind.quiet);
+    expect(action.kind, StarBridgeActionKind.secondary);
     expect(action.onActivate, isNull);
     final entry = find.byKey(const Key('role-delete'));
-    expect(tester.widget(entry), isA<TextButton>());
-    expect(tester.widget<TextButton>(entry).onPressed, isNull);
+    expect(tester.widget(entry), isA<OutlinedButton>());
+    expect(tester.widget<OutlinedButton>(entry).onPressed, isNull);
     pending.complete('accepted');
     await tester.pumpAndSettle();
   });

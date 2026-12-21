@@ -146,7 +146,7 @@ class _AccountMigrationConfirmState extends State<AccountMigrationConfirm> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     StarBridgeActionButton(
-                      kind: StarBridgeActionKind.quiet,
+                      kind: StarBridgeActionKind.secondary,
                       controlKey: const Key('account-migrate-confirm-cancel'),
                       onActivate: widget.onCancel,
                       child: Text(strings.text('account.migrate.cancel')),

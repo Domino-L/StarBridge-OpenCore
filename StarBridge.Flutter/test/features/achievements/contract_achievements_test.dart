@@ -13,7 +13,9 @@ import 'package:starbridge_flutter/features/achievements/achievement_hall_view.d
 import 'package:starbridge_flutter/features/achievements/achievement_detail.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_entry.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_extras.dart';
+import 'package:starbridge_flutter/features/achievements/achievement_points.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_presentation.dart';
+import 'package:starbridge_flutter/features/achievements/achievement_sources.dart';
 import 'package:starbridge_flutter/features/achievements/bridge_achievement_collection.dart';
 
 import 'achievement_hall_test_helpers.dart';
@@ -21,7 +23,17 @@ import 'achievement_hall_test_helpers.dart';
 final _contracts = achievementCatalog
     .where((d) => d.groupId == 'contract')
     .toList();
-const _veterans = {'contract-tsg-veteran', 'contract-hyperion-veteran'};
+const _veterans = {
+  'contract-tsg-veteran',
+  'contract-hyperion-veteran',
+  'contract-orison-veteran',
+};
+const _totals = {
+  'contract-total-10': 10,
+  'contract-total-50': 50,
+  'contract-total-100': 100,
+  'contract-total-500': 500,
+};
 final _at = DateTime.utc(2026, 11, 3);
 
 AchievementCollection _collection(bool earned) => AchievementCollection(
@@ -84,6 +96,7 @@ void main() {
     ]);
     expect(_contracts.map((d) => d.id), [
       'contract-first',
+      ..._totals.keys,
       'contract-tsg-lead',
       'contract-tsg-complete',
       'contract-tsg-swift',
@@ -94,10 +107,24 @@ void main() {
       'contract-hyperion-deathless',
       'contract-hyperion-swift',
       'contract-hyperion-veteran',
+      'contract-orison-complete',
+      'contract-orison-deathless',
+      'contract-orison-swift',
+      'contract-orison-veteran',
     ]);
     final strings = AppStrings.resolve(const Locale('zh', 'CN'));
+    expect(
+      _contracts
+          .where((d) => _totals.containsKey(d.id))
+          .map(achievementTotalPoints),
+      [250, 600, 1500, 1500],
+    );
     expect(_contracts.map((d) => strings.text(d.nameKey)), [
       '开张大吉',
+      '熟门熟路',
+      '接单能手',
+      '靠谱承包人',
+      '金牌承包人',
       '打击群·领队',
       '打击群·凯旋',
       '打击群·闪击',
@@ -108,12 +135,22 @@ void main() {
       '海伯利安·无损',
       '海伯利安·疾行',
       '海伯利安·老手',
+      '奥里森之围·解围',
+      '奥里森之围·屹立',
+      '奥里森之围·驰援',
+      '奥里森之围·守望者',
     ]);
+    final orison = _contracts.where((d) => d.id.startsWith('contract-orison-'));
+    expect(orison.map(achievementTotalPoints), [600, 1500, 1500, 1500]);
+    for (final d in orison) {
+      expect(d.earnedDetailAsset, 'assets/achievements/${d.id}-earned-512.webp');
+      expect(d.lockedDetailAsset, 'assets/achievements/${d.id}-locked-512.webp');
+    }
     for (final d in _contracts) {
       expect(d.groupNameKey, 'achievements.group.contract');
       expect(d.source, AchievementSource.bridge);
       expect(d.seriesId, isNull);
-      expect(d.target, _veterans.contains(d.id) ? 5 : null);
+      expect(d.target, _veterans.contains(d.id) ? 5 : _totals[d.id]);
       expect(d.metricKey, isNull);
       expect(d.unitKey, isNull);
       // 11-05: TSG four have their own art pair; 11-07: contract-first too.
@@ -122,10 +159,10 @@ void main() {
     }
   });
 
-  test('awards need confirmed receipts and never use contract progress', () {
+  test('non-counting awards need confirmed receipts and have no progress', () {
     final strings = AppStrings.resolve(const Locale('zh', 'CN'));
     for (final d in _contracts) {
-      if (_veterans.contains(d.id)) continue;
+      if (d.target != null) continue;
       for (final earned in [false, true]) {
         final p = AchievementPresentation(d, _collection(earned), strings);
         expect(p.earned, earned);
@@ -149,7 +186,99 @@ void main() {
     }
   });
 
-  test('bridge reads contract awards and both veteran counts with existing progress', () {
+  test('total progress is optional, capped, and independent of grants', () {
+    final strings = AppStrings.resolve(const Locale('zh', 'CN'));
+    final old = BridgeAchievementCollection.parseCollection({
+      'earnedAt': {'contract-first': _at.toIso8601String()},
+    }, 1);
+    expect(old.isEarned('contract-first'), isTrue);
+    for (final d in _contracts.where((d) => _totals.containsKey(d.id))) {
+      final target = _totals[d.id]!;
+      final pending = AchievementPresentation(d, old, strings);
+      expect(pending.fraction, isNull);
+      expect(
+        pending.progressText,
+        strings.text('achievements.progressPending'),
+      );
+      for (final n in [0, 7, target, 20000]) {
+        final bridge = BridgeAchievementCollection.parseCollection({
+          'earnedAt': {if (n > target) d.id: _at.toIso8601String()},
+          'completedContracts': n,
+          'rarity': {
+            'schemaVersion': 1,
+            'windowDays': 30,
+            'activeAccounts': 100,
+            'computedAt': _at.toIso8601String(),
+            'percentages': {d.id: 150},
+            'tiers': {d.id: 'rare'},
+          },
+        }, 1);
+        final combined = combineAchievementSources(
+          bridge,
+          _collection(false),
+          achievementCatalog,
+        );
+        final item = AchievementPresentation(d, combined, strings);
+        expect(item.earned, n > target);
+        expect(item.percentageFor(), 150);
+        expect(item.rarityLabelFor(), isNotNull);
+        expect(item.progressText, '${n.clamp(0, target)} / $target');
+        expect(item.fraction, n.clamp(0, target) / target);
+        expect(
+          d.earnedDetailAsset,
+          'assets/achievements/${d.id}-earned-512.webp',
+        );
+        expect(
+          d.lockedDetailAsset,
+          'assets/achievements/${d.id}-locked-512.webp',
+        );
+      }
+    }
+    for (final invalid in [-1, 1.5, '10']) {
+      expect(
+        BridgeAchievementCollection.parseCollection({
+          'earnedAt': {},
+          'completedContracts': invalid,
+        }, 1).isReady,
+        isFalse,
+      );
+    }
+  });
+
+  testWidgets('total detail distinguishes missing, zero and earned counts', (
+    tester,
+  ) async {
+    const locale = Locale('zh', 'CN');
+    final strings = AppStrings.resolve(locale);
+    final d = _contracts.firstWhere((d) => d.id == 'contract-total-50');
+    for (final n in [null, 0, 20, 55]) {
+      final collection = BridgeAchievementCollection.parseCollection({
+        'earnedAt': {if (n == 55) d.id: _at.toIso8601String()},
+        'completedContracts': ?n,
+      }, 1);
+      await tester.pumpWidget(
+        _app(locale, AchievementDetail(definition: d, collection: collection)),
+      );
+      await tester.pumpAndSettle();
+      final bar = find.byType(LinearProgressIndicator);
+      if (n == null) {
+        expect(
+          find.text(strings.text('achievements.progressPending')),
+          findsOneWidget,
+        );
+        expect(find.text('0 / 50'), findsNothing);
+        expect(bar, findsNothing);
+      } else {
+        expect(find.text('${n.clamp(0, 50)} / 50'), findsOneWidget);
+        expect(
+          tester.widget<LinearProgressIndicator>(bar).value,
+          n.clamp(0, 50) / 50,
+        );
+      }
+    }
+  });
+
+  test('bridge reads contract awards and all veteran counts with existing progress', () {
     final payload = <String, Object?>{
       'earnedAt': {for (final d in _contracts) d.id: _at.toIso8601String()},
       'progress': {
@@ -215,7 +344,20 @@ void main() {
           }
           final p = AchievementPresentation(d, _collection(false), strings);
           expect(p.condition, isNot(contains('{')));
+          if (d.id.startsWith('contract-orison-')) {
+            if (locale.languageCode == 'en') {
+              expect(p.name, startsWith('Siege of Orison: '));
+            } else {
+              expect(p.name, contains('·'));
+              expect(p.name + p.condition, isNot(matches(RegExp('[a-zA-Z]'))));
+            }
+            if (d.id == 'contract-orison-swift') {
+              expect(p.condition, contains('90'));
+            }
+            continue;
+          }
           if (d.id != 'contract-first' &&
+              !_totals.containsKey(d.id) &&
               (!_veterans.contains(d.id) &&
                       !d.id.startsWith('contract-hyperion-') ||
                   locale.languageCode != 'en')) {

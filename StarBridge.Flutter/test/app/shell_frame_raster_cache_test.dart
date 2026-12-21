@@ -94,12 +94,23 @@ void main() {
 
       final cache = cacheOf();
       expect(cache.builds, 1);
-      for (final w in [200.0, 120.0, 72.0, 224.0]) {
+      // 烟花有收起版式：跨过那条线换一次画法，同一版式内变宽度不重算。
+      final twoLayouts = theme.id == newyearHolidayTheme.id;
+      for (final (w, builds) in [
+        (200.0, 1),
+        (120.0, 2),
+        (72.0, 2),
+        (224.0, 3),
+      ]) {
         width.value = w;
         await tester.pump();
+        expect(
+          cache.builds,
+          twoLayouts ? builds : 1,
+          reason: '${theme.id} $w: 宽度变化只重画遮罩',
+        );
       }
       expect(cacheOf(), same(cache));
-      expect(cache.builds, 1, reason: '${theme.id}: 宽度变化只重画遮罩，不重算背景');
       await tester.pumpWidget(const SizedBox());
       expect(cache.image, isNull, reason: 'State 销毁时释放图片');
     }

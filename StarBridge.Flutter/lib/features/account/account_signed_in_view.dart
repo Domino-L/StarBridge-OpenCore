@@ -2,30 +2,29 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../design_system/interaction/starbridge_icon_action.dart';
-import '../common/user_avatar_menu.dart';
-
 import '../../app/localization/app_strings.dart';
 import '../../design_system/brand/scm_success_motion.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
-import '../../design_system/surfaces/starbridge_surface.dart';
-import '../../design_system/tokens/color_tokens.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../shared/embedded_avatar.dart';
-import 'account_balanced_columns.dart';
-import 'account_header_strip.dart';
-import 'account_models.dart';
+import '../common/user_avatar_menu.dart';
+import '../settings/settings_capability_row.dart';
+import '../settings/settings_entry_dialog.dart';
+import '../settings/v2/settings_layout.dart';
 import 'account_compatibility_card.dart';
-import 'account_module.dart';
+import 'account_header_strip.dart';
 import 'account_login_dialog.dart';
-import 'account_view_components.dart';
-import '../../design_system/interaction/starbridge_action_button.dart';
-import '../../design_system/controls/semantic_action_style.dart';
-import 'account_operation_motion.dart';
-import 'account_profile_preferences_card.dart';
 import 'account_migration_controller.dart';
 import 'account_migration_entry.dart';
+import 'account_models.dart';
+import 'account_module.dart';
+import 'account_operation_motion.dart';
+import 'account_profile_preferences_card.dart';
+import 'account_view_components.dart';
 import 'game_identity_verification.dart';
 import 'game_identity_verification_dialog.dart';
 
@@ -33,6 +32,8 @@ class AccountSignedInView extends StatelessWidget {
   const AccountSignedInView({
     required this.projection,
     required this.module,
+    this.preferenceMessage,
+    this.footer,
     this.localStatus,
     this.localRecognition,
     this.gameIdentity,
@@ -43,6 +44,8 @@ class AccountSignedInView extends StatelessWidget {
 
   final AccountProjection projection;
   final AccountModule module;
+  final Widget? preferenceMessage;
+  final Widget? footer;
   final Widget? localStatus;
   final Widget? localRecognition;
   final GameIdentityVerificationPort? gameIdentity;
@@ -55,102 +58,81 @@ class AccountSignedInView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Column(
+    final gap = context.tokens.space.xl;
+    final legacy = AccountCompatibilityCard(
+      projection: projection,
+      module: module,
+      existingAccountOnly: true,
+      compact: true,
+    );
+    Widget stack(List<Widget> groups) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _AccountHeader(
-          projection: projection,
-          module: module,
-          cells: headerCells,
-        ),
-        SizedBox(height: tokens.space.md),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final wide =
-                constraints.maxWidth >=
-                820 * MediaQuery.textScalerOf(context).scale(1);
-            final preferences = AccountProfilePreferencesCard(
-              key: ValueKey((module, projection.generation)),
-              projection: projection,
-              module: module,
-            );
-            final identityCard = _IdentityCard(
-              identity: projection.identity,
-              module: module,
-              generation: projection.generation,
-              verification: gameIdentity,
-            );
-            final gap = SizedBox(height: tokens.space.md);
-            final compatibility = _compatibility(
-              AccountCompatibilityCard(
-                projection: projection,
-                module: module,
-                existingAccountOnly: true,
-                compact: true,
-              ),
-            );
-            final session = _SessionCard(
-              projection: projection,
-              module: module,
-            );
-            // Account cards on the left, game cards on the right; the card
-            // order keeps both columns close in height, and only the last
-            // card of the shorter one grows to end on one line (D523).
-            if (!wide) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  identityCard,
-                  if (localStatus case final status?) ...[gap, status],
-                  if (localRecognition case final log?) ...[gap, log],
-                  gap,
-                  preferences,
-                  gap,
-                  session,
-                  gap,
-                  compatibility,
-                ],
-              );
-            }
-            // The old-account row, rarely needed, runs full width under
-            // both columns as one slim line (D524).
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AccountBalancedColumns(
-                  gap: tokens.space.md,
-                  startFlex: 5,
-                  endFlex: 7,
-                  start: [identityCard, preferences, session],
-                  end: [?localStatus, ?localRecognition],
-                ),
-                gap,
-                compatibility,
-              ],
-            );
-          },
-        ),
+        for (final (index, group) in groups.indexed) ...[
+          if (index > 0) SizedBox(height: gap),
+          group,
+        ],
       ],
     );
+    final preferences = AccountProfilePreferencesCard(
+      key: ValueKey((module, projection.generation)),
+      message: preferenceMessage,
+      projection: projection,
+      module: module,
+    );
+    final identity = _IdentityCard(
+      identity: projection.identity,
+      module: module,
+      generation: projection.generation,
+      verification: gameIdentity,
+    );
+    // D839-10 note: 关联旧账号 sits at the very bottom of the page.
+    final oldAccount = migration == null
+        ? legacy
+        : AccountMigrationEntry(
+            controller: migration!,
+            module: module,
+            fallback: legacy,
+          );
+    final overrides = SettingsEntryOverrides.of(context);
+    final serviceRows = [
+      if (overrides.containsKey('entitlement-redemption'))
+        const SettingsCapabilityRow(id: 'entitlement-redemption'),
+      if (overrides.containsKey('account-safety'))
+        const SettingsCapabilityRow(id: 'account-safety'),
+    ];
+    // D954 (user picked 甲, SCM 资料偏好 moved below the game groups): one
+    // column, every group the same width as the other settings pages.
+    return stack([
+      AccountHeader(
+        key: const Key('account-header'),
+        projection: projection,
+        module: module,
+        cells: headerCells,
+      ),
+      identity,
+      ?localStatus,
+      ?localRecognition,
+      preferences,
+      if (serviceRows.isNotEmpty)
+        SettingsGroup(
+          key: const Key('account-services'),
+          title: AppStrings.of(context)
+              .text('settings.v2.group.accountServices'),
+          rows: serviceRows,
+        ),
+      _SessionCard(projection: projection, module: module),
+      oldAccount,
+    ]);
   }
 }
 
-extension on AccountSignedInView {
-  Widget _compatibility(Widget card) => migration == null
-      ? card
-      : AccountMigrationEntry(
-          controller: migration!,
-          module: module,
-          fallback: card,
-        );
-}
-
-class _AccountHeader extends StatelessWidget {
-  const _AccountHeader({
+class AccountHeader extends StatelessWidget {
+  const AccountHeader({
     required this.projection,
     required this.module,
     this.cells = const [],
+    super.key,
   });
 
   final AccountProjection projection;
@@ -167,7 +149,8 @@ class _AccountHeader extends StatelessWidget {
         ? profile!.displayName!.trim()
         : strings.text('account.value.notSet');
     final live = projection.profileFreshness == AccountProfileFreshness.live;
-    final avatarSize = tokens.density.controlHeight * 1.6;
+    // D839 banner (user 12-12 "加高一些"): a larger avatar.
+    final avatarSize = tokens.density.controlHeight * 2;
     final avatar = SizedBox.square(
       dimension: avatarSize + 6,
       child: Stack(
@@ -458,73 +441,54 @@ class _IdentityCard extends StatelessWidget {
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
     final presentation = accountIdentityPresentation(identity.state, tokens);
-    return StarBridgeSurface(
-      role: SurfaceRole.panel,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AccountCardHeading(
-            semantic: presentation.icon,
-            titleKey: 'account.identity.title',
-            bodyKey: presentation.bodyKey,
-            color: presentation.color,
-          ),
-          if (identity.authoritativeHandle case final handle?) ...[
-            SizedBox(height: tokens.space.md),
-            AccountLabelValue(
-              label: strings.text('account.identity.handle'),
-              value: handle,
-            ),
-          ],
-          SizedBox(height: tokens.space.md),
-          AccountInlineNotice(
-            icon: identity.sensitiveWritesAllowed
-                ? StarBridgeIconSemantic.connected
-                : StarBridgeIconSemantic.warning,
-            textKey: identity.sensitiveWritesAllowed
+    final allowed = identity.sensitiveWritesAllowed;
+    return SettingsGroup(
+      key: const Key('account-identity-group'),
+      title: strings.text('account.identity.title'),
+      rows: [
+        SettingsRow(
+          title: strings.text(presentation.bodyKey),
+          hint: strings.text(
+            allowed
                 ? 'account.identity.writesAllowed'
                 : 'account.identity.writesBlocked',
-            color: identity.sensitiveWritesAllowed
-                ? tokens.colors.success
-                : presentation.color,
-            background: identity.sensitiveWritesAllowed
-                ? tokens.colors.successSoft
-                : presentation.background,
           ),
-          if (verification case final port?)
-            StreamBuilder<void>(
-              stream: port.supportChanges,
-              builder: (context, _) => !_canVerify
-                  ? const SizedBox.shrink()
-                  : Padding(
-                      padding: EdgeInsets.only(top: tokens.space.md),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: StarBridgeActionButton(
-                          kind: StarBridgeActionKind.primary,
-                          controlKey: const Key('account-verify-game-identity'),
-                          onActivate: (source) => unawaited(
-                            showGameIdentityVerificationDialog(
-                              context,
-                              port,
-                              initialHandle: identity.detectedHandle,
-                              source: source,
-                              isCurrent: () =>
-                                  module.projection.value.generation ==
-                                  generation,
-                              ownerChanges: module.projection,
-                              onVerified: () => unawaited(module.refresh()),
-                            ),
-                          ),
-                          child: Text(
-                            strings.text('account.gameIdentity.action'),
-                          ),
+          hintColor: allowed ? tokens.colors.success : presentation.color,
+          trailing: verification == null
+              ? null
+              : StreamBuilder<void>(
+                  stream: verification!.supportChanges,
+                  builder: (context, _) {
+                    final port = verification!;
+                    if (!_canVerify) return const SizedBox.shrink();
+                    return StarBridgeActionButton(
+                      controlKey: const Key('account-verify-game-identity'),
+                      onActivate: (source) => unawaited(
+                        showGameIdentityVerificationDialog(
+                          context,
+                          port,
+                          initialHandle: identity.detectedHandle,
+                          source: source,
+                          isCurrent: () =>
+                              module.projection.value.generation == generation,
+                          ownerChanges: module.projection,
+                          onVerified: () => unawaited(module.refresh()),
                         ),
                       ),
-                    ),
+                      child: Text(strings.text('account.gameIdentity.action')),
+                    );
+                  },
+                ),
+        ),
+        if (identity.authoritativeHandle case final handle?)
+          SettingsRow(
+            title: strings.text('account.identity.handle'),
+            trailing: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 310),
+              child: SettingsValue(handle),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }
@@ -538,98 +502,66 @@ class _SessionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
-    final tokens = context.tokens;
     final clearing = projection.operation == AccountOperation.clearingCache;
     final signingOut = projection.operation == AccountOperation.signingOut;
-    return StarBridgeSurface(
-      role: SurfaceRole.panel,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const AccountCardHeading(
-            semantic: StarBridgeIconSemantic.cache,
-            titleKey: 'account.session.title',
-            bodyKey: 'account.session.body',
-          ),
-          SizedBox(height: tokens.space.md),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: tokens.space.sm,
-            runSpacing: tokens.space.sm,
-            children: [
-              StarBridgeActionButton(
-                controlKey: const Key('account-clear-cache'),
-                onActivate: projection.canClearProfileCache
-                    ? (source) => unawaited(
-                        runAccountMotionCommand(
-                          module,
-                          AccountOperation.clearingCache,
-                          source,
-                          module.clearLocalCache,
-                        ),
-                      )
-                    : null,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (clearing)
-                      SizedBox(
-                        width: 40,
-                        child: AccountOperationWaiting(module: module),
-                      )
-                    else
-                      StarBridgeIcon(StarBridgeIconSemantic.cache),
-                    SizedBox(width: tokens.space.xs),
-                    Flexible(
-                      child: Text(
-                        strings.text(
-                          clearing
-                              ? 'account.cache.clearing'
-                              : 'account.cache.clear',
-                        ),
-                      ),
+    return SettingsGroup(
+      key: const Key('account-device-group'),
+      title: strings.text('account.session.title'),
+      rows: [
+        SettingsRow(
+          id: 'account-clear-cache',
+          title: strings.text('account.cache.clear'),
+          hint: strings.text('account.session.body'),
+          below: !projection.supportsCacheClear
+              ? Text(strings.text('account.action.unavailable'))
+              : clearing
+              ? AccountOperationWaiting(module: module)
+              : null,
+          trailing: StarBridgeActionButton(
+            controlKey: const Key('account-clear-cache'),
+            onActivate: projection.canClearProfileCache
+                ? (source) => unawaited(
+                    runAccountMotionCommand(
+                      module,
+                      AccountOperation.clearingCache,
+                      source,
+                      module.clearLocalCache,
                     ),
-                  ],
-                ),
+                  )
+                : null,
+            child: Text(
+              strings.text(
+                clearing ? 'account.cache.clearing' : 'account.cache.short',
               ),
-              StarBridgeActionButton(
-                controlKey: const Key('account-logout'),
-                tone: ActionTone.danger,
-                onActivate: projection.canLogout
-                    ? (source) => unawaited(
-                        runAccountMotionCommand(
-                          module,
-                          AccountOperation.signingOut,
-                          source,
-                          module.logout,
-                        ),
-                      )
-                    : null,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    StarBridgeIcon(StarBridgeIconSemantic.logout),
-                    SizedBox(width: tokens.space.xs),
-                    Flexible(
-                      child: Text(
-                        strings.text(
-                          signingOut
-                              ? 'account.logout.signingOut'
-                              : 'account.logout.action',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
-          if (!projection.supportsCacheClear) ...[
-            SizedBox(height: tokens.space.sm),
-            Text(strings.text('account.action.unavailable')),
-          ],
-        ],
-      ),
+        ),
+        SettingsRow(
+          id: 'account-logout',
+          title: strings.text('account.logout.action'),
+          trailing: StarBridgeActionButton(
+            controlKey: const Key('account-logout'),
+            tone: ActionTone.danger,
+            onActivate: projection.canLogout
+                ? (source) => unawaited(
+                    runAccountMotionCommand(
+                      module,
+                      AccountOperation.signingOut,
+                      source,
+                      module.logout,
+                    ),
+                  )
+                : null,
+            child: Text(
+              strings.text(
+                signingOut
+                    ? 'account.logout.signingOut'
+                    : 'account.logout.short',
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

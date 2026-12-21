@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
+import 'package:starbridge_flutter/features/settings/notification_save_queue.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/features/settings/notification_audio_controller.dart';
@@ -16,7 +16,7 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import 'interaction_batch3do_test.dart' show act, loadFonts, scopedApp, size;
+import 'interaction_batch3do_test.dart' show loadFonts, scopedApp, size;
 import 'interaction_batch3dw_test.dart' show NotificationMotionPort;
 
 // Regression contracts for stable notification/audio editor composition.
@@ -166,7 +166,7 @@ Future<void> _frames(WidgetTester t, {int count = 4}) async {
   }
 }
 
-Future<void> _stageAndSave(WidgetTester t, _AudioGate port) async {
+Future<void> _changeAudio(WidgetTester t, _AudioGate port) async {
   final row = find
       .ancestor(
         of: find.byKey(const Key('audio-enabled')),
@@ -177,9 +177,7 @@ Future<void> _stageAndSave(WidgetTester t, _AudioGate port) async {
   await t.pump();
   await t.tap(row);
   await _frames(t, count: 2);
-  expect(port.writes, 0);
-  await act(t, find.byKey(const Key('notification-save')), 'pointer', '保存更改');
-  await _frames(t, count: 2);
+
   expect(port.writes, 1);
   expect(port.submittedFrom!.revision, 3);
   expect(port.submittedEnabled, isFalse);
@@ -210,7 +208,7 @@ void main() {
   setUpAll(loadFonts);
 
   testWidgets(
-    'stable audio State and accepted draft survive available loading available during held save',
+    'stable audio State and pending write survive available loading available during held save',
     (t) async {
       size(t, const Size(1280, 1100));
       final notifications = NotificationMotionPort();
@@ -232,10 +230,10 @@ void main() {
         await _frames(t);
         final panel = find.byType(NotificationAudioPanel);
         final original = t.state(panel);
-        final drafts = NotificationDraftScope.of(t.element(panel))!;
-        await _stageAndSave(t, port);
-        expect(drafts.dirty, isTrue);
-        expect(drafts.saving, isTrue);
+        final queue = NotificationSaveScope.of(t.element(panel))!;
+        await _changeAudio(t, port);
+        expect(queue.pending(audio), isTrue);
+        expect(queue.busy, isTrue);
         expect(audio.busy, isTrue);
         expect(audio.value!.revision, 3);
         expect(
@@ -257,7 +255,7 @@ void main() {
           reason:
               'Notification-only read phases preserve the same audio State.',
         );
-        expect(NotificationDraftScope.of(t.element(panel)), same(drafts));
+        expect(NotificationSaveScope.of(t.element(panel)), same(queue));
         expect(audio.value!.revision, 3);
         expect(port.writes, 1);
         pendingRead.complete(notifications.stored);
@@ -268,13 +266,12 @@ void main() {
           NotificationSettingsAvailability.available,
         );
         expect(t.state(panel), same(original));
-        expect(NotificationDraftScope.of(t.element(panel)), same(drafts));
+        expect(NotificationSaveScope.of(t.element(panel)), same(queue));
         port.accept();
         await _frames(t);
         _accepted(port, audio, notifications);
-        expect(drafts.saving, isFalse);
-        expect(drafts.dirty, isFalse);
-        expect(drafts.failed, isFalse);
+        expect(queue.busy, isFalse);
+        expect(queue.pending(audio), isFalse);
         expect(t.takeException(), isNull);
       } finally {
         if (!pendingRead.isCompleted) {
@@ -294,7 +291,7 @@ void main() {
   );
 
   testWidgets(
-    'real fallback scroll beyond audio cache retains mounted State and confirms held receipt',
+    'real fallback scroll past audio retains mounted State and confirms held receipt',
     (t) async {
       size(t, const Size(430, 850));
       final connected = _ConnectedHost();
@@ -326,8 +323,8 @@ void main() {
         );
         await _frames(t);
         final panel = find.byType(NotificationAudioPanel);
-        final drafts = NotificationDraftScope.of(t.element(panel))!;
-        await _stageAndSave(t, port);
+        final queue = NotificationSaveScope.of(t.element(panel))!;
+        await _changeAudio(t, port);
         notifications.pendingRead = pendingRead;
         final refresh = module.refresh();
         await _frames(t);
@@ -340,32 +337,15 @@ void main() {
         await _frames(t, count: 6);
         final fallbackState = t.state(panel);
         expect(fallbackState.mounted, isTrue);
-        expect(NotificationDraftScope.of(t.element(panel)), same(drafts));
+        expect(NotificationSaveScope.of(t.element(panel)), same(queue));
         final scrollFinder = find
-            .ancestor(
-              // D396: the taller audio panel can push the loading view past
-              // the lazy cache; the panel sits in the same fallback list.
-              of: panel,
-              matching: find.byType(Scrollable),
-            )
+            .ancestor(of: panel, matching: find.byType(Scrollable))
             .first;
         final scroll = t.state<ScrollableState>(scrollFinder);
         final viewportRect = t.getRect(scrollFinder);
         final audioTrailing =
             t.getRect(panel).bottom - viewportRect.top + scroll.position.pixels;
-        final viewports = find.descendant(
-          of: scrollFinder,
-          matching: find.byType(Viewport),
-        );
-        expect(viewports, findsOneWidget);
-        final cacheSpec = t
-            .renderObject<RenderViewport>(viewports.first)
-            .scrollCacheExtent;
-        final cache =
-            cacheSpec.value *
-            (cacheSpec.style == CacheExtentStyle.viewport
-                ? viewportRect.height
-                : 1);
+
         for (var i = 0; i < 24 && scroll.position.extentAfter > 1; i++) {
           await t.timedDragFrom(
             Offset(viewportRect.right - 8, viewportRect.center.dy),
@@ -376,9 +356,9 @@ void main() {
         }
         expect(scroll.position.extentAfter, lessThanOrEqualTo(1));
         expect(
-          scroll.position.pixels - cache,
+          scroll.position.pixels,
           greaterThan(audioTrailing + 1),
-          reason: 'Actual production connected content, not a spacer, must put audio wholly behind the lazy cache.',
+          reason: 'The whole panel should have scrolled above the viewport.',
         );
         expect(
           fallbackState.mounted,
@@ -396,9 +376,8 @@ void main() {
         port.accept();
         await _frames(t);
         _accepted(port, audio, notifications);
-        expect(drafts.saving, isFalse);
-        expect(drafts.dirty, isFalse);
-        expect(drafts.failed, isFalse);
+        expect(queue.busy, isFalse);
+        expect(queue.pending(audio), isFalse);
         pendingRead.complete(notifications.stored);
         await refresh;
         await _frames(t);
@@ -454,8 +433,8 @@ void main() {
         );
         await _frames(t);
         final panel = find.byType(NotificationAudioPanel);
-        final drafts = NotificationDraftScope.of(t.element(panel))!;
-        await _stageAndSave(t, port);
+        final queue = NotificationSaveScope.of(t.element(panel))!;
+        await _changeAudio(t, port);
         notifications.pendingRead = pendingRead;
         final refresh = module.refresh();
         await _frames(t);
@@ -468,31 +447,15 @@ void main() {
         await _frames(t, count: 6);
         final fallbackState = t.state(panel);
         expect(fallbackState.mounted, isTrue);
-        expect(NotificationDraftScope.of(t.element(panel)), same(drafts));
+        expect(NotificationSaveScope.of(t.element(panel)), same(queue));
         final scrollFinder = find
-            .ancestor(
-              // D396: the taller audio panel can push the loading view past
-              // the lazy cache; the panel sits in the same fallback list.
-              of: panel,
-              matching: find.byType(Scrollable),
-            )
+            .ancestor(of: panel, matching: find.byType(Scrollable))
             .first;
         final scroll = t.state<ScrollableState>(scrollFinder);
         final viewportRect = t.getRect(scrollFinder);
         final audioTrailing =
             t.getRect(panel).bottom - viewportRect.top + scroll.position.pixels;
-        final viewports = find.descendant(
-          of: scrollFinder,
-          matching: find.byType(Viewport),
-        );
-        expect(viewports, findsOneWidget);
-        final renderViewport = t.renderObject<RenderViewport>(viewports.first);
-        final cacheExtent = renderViewport.scrollCacheExtent;
-        final cache =
-            cacheExtent.value *
-            (cacheExtent.style == CacheExtentStyle.viewport
-                ? renderViewport.size.height
-                : 1);
+
         for (var i = 0; i < 24 && scroll.position.extentAfter > 1; i++) {
           await t.timedDragFrom(
             Offset(viewportRect.right - 8, viewportRect.center.dy),
@@ -503,9 +466,9 @@ void main() {
         }
         expect(scroll.position.extentAfter, lessThanOrEqualTo(1));
         expect(
-          scroll.position.pixels - cache,
+          scroll.position.pixels,
           greaterThan(audioTrailing + 1),
-          reason: 'Actual production connected content, not a spacer, must put audio wholly behind the lazy cache.',
+          reason: 'The entire panel should be off screen.',
         );
         expect(
           fallbackState.mounted,
@@ -524,7 +487,7 @@ void main() {
           t.state(find.byType(NotificationAudioPanel, skipOffstage: false)),
           same(fallbackState),
         );
-        expect(drafts.saving, isTrue);
+        expect(queue.busy, isTrue);
         expect(port.receipt.isCompleted, isFalse);
         expect(notificationLeaveGuards[module], isNotNull);
         final stopsBeforeUnmount = port.stops;

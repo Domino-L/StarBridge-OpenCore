@@ -71,10 +71,16 @@ internal static class InstalledUpdateRegistrySnapshot
         return entries;
     }
 
-    internal static void Restore(Entry[] entries, string expectedDirectory)
+    internal static void Validate(Entry[] entries)
     {
         if (entries.Length > 128 || entries.Select(e => e.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != entries.Length)
             throw new InvalidDataException();
+        foreach (var entry in entries) _ = Decode(entry);
+    }
+
+    internal static void Restore(Entry[] entries, string expectedDirectory)
+    {
+        Validate(entries);
         // Validate all values before the first registry mutation.
         var values = entries.Select(entry => (entry.Name, Kind: (RegistryValueKind)entry.Kind, Value: Decode(entry))).ToArray();
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);

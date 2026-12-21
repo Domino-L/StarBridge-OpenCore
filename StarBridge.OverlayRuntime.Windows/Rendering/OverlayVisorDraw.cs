@@ -527,9 +527,17 @@ internal sealed partial class OverlayVisorDraw
     private const float EventLine = 70, ChatLine = 28, EventTimeGap = 10, ChatWhoGap = 10;
 
     /// <summary>How wide the events group would need to be for its widest line (before the width setting).</summary>
-    public float EventsNaturalWidth(OverlayVisorScene s) => s.Events.Select(e => MathF.Max(
-        p.Width(EventTitle(e)) + EventTimeGap + p.Width(EventTime(e)), p.Width(EventDetail(e))))
-        .Append(p.Width(new OverlayVisorRun(s.EventsTitle, false, FontWeight.Medium, 13, st.Dim))).Max();
+    public float EventsNaturalWidth(OverlayVisorScene s)
+    {
+        var w = s.Events.Select(e => MathF.Max(
+            p.Width(EventTitle(e)) + EventTimeGap + p.Width(EventTime(e)), p.Width(EventDetail(e))))
+            .Append(p.Width(new OverlayVisorRun(s.EventsTitle, false, FontWeight.Medium, 13, st.Dim))).Max();
+        // an appearance that draws its events in other fonts or with more padding (夜幕之声) measures them itself
+        DescribeAppearanceEventsWidth(s, ref w);
+        return w;
+    }
+
+    partial void DescribeAppearanceEventsWidth(OverlayVisorScene scene, ref float width);
 
     /// <summary>How wide the chat group would need to be for its widest line (before the width setting).</summary>
     public float ChatNaturalWidth(OverlayVisorScene s) => s.Chat.Select(c => (c.Who.Length > 0 ? p.Width(ChatWho(c)) + ChatWhoGap : 0) + p.Width(ChatText(c)))

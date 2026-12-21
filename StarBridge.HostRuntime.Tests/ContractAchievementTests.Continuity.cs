@@ -182,7 +182,9 @@ internal static partial class ContractAchievementTests
             "<2026-10-18T05:08:00Z> <Channel Disconnection> gamerules=\"SC_Default\" reason=\"Player requested disconnect\"\n" +
             DeathSequence(false), new UTF8Encoding(false));
         reader.ReadCurrent(h.Log, process, Ended);
-        Require(seen.Count == 0, "disconnected death is rejected by the normal session tracker");
+        Require(seen.Select(e => e.Type).SequenceEqual([FleetEventType.PlayerDied, FleetEventType.PlayerRespawned]),
+            "disconnect must not hide local death or respawn evidence");
+        seen.Clear();
         File.AppendAllText(h.Log, ReaderHarness.Header("2026-10-18T05:08:00Z") + DeathSequence(true), new UTF8Encoding(false));
         reader.ReadCurrent(h.Log, process, Ended);
         Require(seen.Count(e => e.Type == FleetEventType.PlayerDied) == 1 &&

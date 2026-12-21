@@ -100,7 +100,7 @@ final class LocalRecordsNoticeFlow {
           actions: [
             StarBridgeActionButton(
               controlKey: const Key('local-records-notice-dismiss'),
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: (source) =>
                   dismissStarBridgeDialog<bool>(context, source: source),
               child: Text(text('noticeDismiss')),

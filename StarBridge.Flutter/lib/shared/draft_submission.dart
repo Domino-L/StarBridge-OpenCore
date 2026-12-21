@@ -9,6 +9,10 @@ final class DraftSubmission {
   final String id, key;
   final ConversationDraft value;
   final ConversationDraft binding;
+  bool takesEdit(ConversationDraft editing) =>
+      binding['takeEdit'] == true &&
+      value['revision'] != null &&
+      editing['revision'] == value['revision'];
   Map<String, Object?> get json => {
     'id': id,
     'key': key,
@@ -46,6 +50,10 @@ extension DraftSubmissions on ConversationDrafts {
     }
     final pending = await read('pending:${token.key}');
     write('pending:${token.key}', {...pending, token.id: token.json});
+    if (token.binding['takeEdit'] == true &&
+        token.takesEdit(await read(token.key))) {
+      write(token.key, {});
+    }
     await flush();
   }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_select_field.dart';
+import 'package:starbridge_flutter/design_system/scrolling/starbridge_scroll_behavior.dart';
 
 Finder hallCard(String id) => find.byWidgetPredicate(
   (widget) =>
@@ -51,7 +52,16 @@ Future<void> chooseHallOption(
     await tester.ensureVisible(control);
     await tester.tap(control);
     await tester.pumpAndSettle();
-    await tester.tap(find.text(label).last);
+    // The open menu's item. The hall's own heading can show the same word
+    // (全部) beside the menu, so look only inside the menu.
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byType(StarBridgeMenuScrollView),
+            matching: find.text(label),
+          )
+          .last,
+    );
   } else {
     await tester.tap(find.descendant(of: control, matching: find.text(label)));
   }

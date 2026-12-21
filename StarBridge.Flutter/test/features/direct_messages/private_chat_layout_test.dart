@@ -33,7 +33,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('示例好友  @Example'));
+        await tester.tap(find.text('示例好友'));
         await tester.pumpAndSettle();
         final expected = presenceColor(
           FutureRestraintStyle.resolve(mode).colors,
@@ -83,7 +83,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('示例好友  @Example'));
+        await tester.tap(find.text('示例好友'));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const ValueKey('chat-search')),

@@ -12,6 +12,7 @@ internal sealed class LocalAccountTestHost : IAccountBridgeHost
     public long Generation { get; private set; } = 1;
     public BridgeAccountContext? CurrentContext => new("test", "starbridge-relay-fixture", "owner-" + Generation);
     public BridgeAccountContext? GameplayTimeContext => CurrentContext;
+    public StarBridge.HostRuntime.Hangar.HangarAccountIdentity? HangarIdentity { get; set; }
     internal Func<IReadOnlyList<string>>? OverlayEntitlements { get; set; }
     public IReadOnlyList<string> CurrentOverlayEntitlements => OverlayEntitlements?.Invoke() ?? [];
     public Task<StarBridge.Core.Presence.PlayerPresenceVisibilityMode> SetPresenceVisibilityAuthorityAsync(

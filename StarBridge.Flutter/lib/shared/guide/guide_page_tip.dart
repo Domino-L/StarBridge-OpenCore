@@ -15,6 +15,8 @@ const guideTipRoutes = {
   '/overlay': 'overlay',
   '/tools': 'tools',
   '/settings': 'settings',
+  '/settings/personalization': 'settings',
+  '/settings/data': 'settings',
   '/profile': 'profile',
   '/achievements': 'achievements',
 };

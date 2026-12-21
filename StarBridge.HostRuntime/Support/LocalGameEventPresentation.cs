@@ -1,4 +1,5 @@
 using StarBridge.Core.Events;
+using System.Text.RegularExpressions;
 
 namespace StarBridge.HostRuntime.Support;
 
@@ -9,7 +10,7 @@ public static class LocalGameEventPresentation
     public static LocalGameEventRecord Process(bool running) => new(
         LocalGameEventCategories.Session,
         running ? "GameStarted" : "GameStopped",
-        running ? "检测到 Star Citizen 启动" : "检测到 Star Citizen 退出",
+        running ? "检测到星际公民启动" : "检测到星际公民退出",
         "来源：本机进程监控");
 
     public static string Title(FleetEvent e, Func<string?, string> ship,
@@ -26,8 +27,8 @@ public static class LocalGameEventPresentation
             FleetEventType.PlayerExitedShip => $"{player} 离开飞船：{ship(e.Ship)}",
             FleetEventType.PlayerControllingShip => $"{player} 进入驾驶位：{ship(e.Ship)}",
             FleetEventType.PlayerStoppedDrivingShip => $"{player} 离开驾驶位：{ship(e.Ship)}",
-            FleetEventType.PlayerLocationChanged => Location(player, e, location, arrivalTarget),
-            FleetEventType.PlayerNavigationTargetChanged => Navigation(player, e, location),
+            FleetEventType.PlayerLocationChanged => Location(player, e, raw => LocationName(raw, location), arrivalTarget),
+            FleetEventType.PlayerNavigationTargetChanged => Navigation(player, e, raw => LocationName(raw, location)),
             FleetEventType.PlayerDowned => e.LifeContext == LifeEventContext.SafeZoneMedicalResponse
                 ? $"{player} 在安全区倒地，本地救援已响应" : $"{player} 已失去行动能力，等待救援",
             FleetEventType.PlayerDied => $"{player} 已死亡，等待重生",
@@ -44,10 +45,25 @@ public static class LocalGameEventPresentation
         FleetEventType.PlayerEnteredShip or FleetEventType.PlayerExitedShip or
             FleetEventType.PlayerControllingShip or FleetEventType.PlayerStoppedDrivingShip =>
             string.IsNullOrWhiteSpace(e.Ship) ? "" : $"原始舰船标识：{e.Ship}",
-        FleetEventType.PlayerLocationChanged or FleetEventType.PlayerNavigationTargetChanged =>
+        FleetEventType.PlayerNavigationTargetChanged => string.Join(" · ", new[]
+        {
+            string.IsNullOrWhiteSpace(e.Location) ? "" : $"原始地点标识：{e.Location}",
+            string.IsNullOrWhiteSpace(e.NavigationTarget) ? "" : $"原始导航目标：{e.NavigationTarget}"
+        }.Where(value => value.Length > 0)),
+        FleetEventType.PlayerLocationChanged =>
             string.IsNullOrWhiteSpace(e.Location) ? "" : $"原始地点标识：{e.Location}",
         _ => string.IsNullOrWhiteSpace(e.Player) ? "" : $"玩家：{e.Player}"
     };
+
+    // Game.log mission instances append _<digits> to a catalog code. Ask the
+    // caller's existing catalog again with that base code before humanizing it.
+    private static string LocationName(string? raw, Func<string?, string> name)
+    {
+        var resolved = name(raw);
+        if (raw is null || resolved != raw) return resolved;
+        var code = Regex.Replace(raw, @"_\d+$", "");
+        return code == raw ? resolved : name(code);
+    }
 
     private static string Location(string player, FleetEvent e, Func<string?, string> name, string? arrival)
     {

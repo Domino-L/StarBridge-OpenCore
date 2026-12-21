@@ -107,6 +107,7 @@ final class FirstUseDeviceEditors {
           child: switch (section) {
             DeviceReviewSection.application => GeneralSettingsPage(
               preferences: preferences,
+              firstUse: true,
             ),
             DeviceReviewSection.overlay => OverlaySettingsPage(module: overlay),
             DeviceReviewSection.notifications => NotificationSettingsPage(
@@ -191,7 +192,7 @@ Iterable<FeatureDescriptor> createFirstUseSetupFeatures(
     labelKey: 'settings.firstUse',
     descriptionKey: 'settings.firstUse.description',
     icon: StarBridgeIconSemantic.settings,
-    // The conditional entry now lives in Settings > Account and identity.
+    // The conditional entry now lives in Settings > Help and support.
     // Keep the route for unfinished setup and startup/recovery navigation.
     navigationRegion: NavigationRegion.shortcut,
     navigationParentId: 'settings',

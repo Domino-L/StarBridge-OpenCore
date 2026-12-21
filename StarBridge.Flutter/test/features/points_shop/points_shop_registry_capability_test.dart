@@ -107,8 +107,10 @@ void main() {
         expect(find.byType(PointsShopPage), findsOneWidget);
         expect(find.byKey(const Key('points-shop-shelves')), findsOneWidget);
 
+        await tester.tap(find.byKey(const Key('points-card-visor.verdict-v2')));
+        await tester.pumpAndSettle();
         final redeem = find.ancestor(
-          of: find.byKey(const Key('points-redeem-visor.verdict-v2')),
+          of: find.byKey(const Key('points-redeem-confirm-action')),
           matching: find.byType(StarBridgeActionButton),
         );
         StarBridgeActionButton button() => tester.widget(redeem);

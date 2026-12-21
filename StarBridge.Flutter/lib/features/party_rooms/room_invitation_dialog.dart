@@ -141,7 +141,7 @@ class _InvitationDialogState extends State<_InvitationDialog> {
         content: Text(roomActionText(context, 'acceptInvitation')),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (source) =>
                 dismissStarBridgeDialog(context, source: source, result: false),
             child: Text(roomActionText(context, 'cancel')),
@@ -205,7 +205,7 @@ class _InvitationDialogState extends State<_InvitationDialog> {
                         contentPadding: EdgeInsets.zero,
                         title: Text(target.name),
                         trailing: StarBridgeActionButton(
-                          kind: StarBridgeActionKind.quiet,
+                          kind: StarBridgeActionKind.secondary,
                           onActivate: module.canInvite && !target.alreadyInvited
                               ? (source) => _action(RoomOperation.invite, {
                                   'roomId': _roomId,
@@ -256,7 +256,7 @@ class _InvitationDialogState extends State<_InvitationDialog> {
                           if (!item.expiresAt.isAfter(DateTime.now()))
                             Text(roomInvitationText(context, 'expired')),
                           StarBridgeActionButton(
-                            kind: StarBridgeActionKind.quiet,
+                            kind: StarBridgeActionKind.secondary,
                             tone: widget.host ? ActionTone.warning : null,
                             onActivate: module.canCommand
                                 ? (source) => _action(
@@ -294,12 +294,12 @@ class _InvitationDialogState extends State<_InvitationDialog> {
           actions: [
             if (widget.host)
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 onActivate: module.busy || !_valid ? null : (_) => _load(),
                 child: Text(t('refreshList')),
               ),
             StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: module.busy || _loading
                   ? null
                   : (source) =>

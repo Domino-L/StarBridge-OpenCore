@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
+import 'package:starbridge_flutter/features/personal_profile/profile_picker_widgets.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
@@ -132,15 +132,15 @@ void main() {
             expect(find.byType(ProfileFavoriteDialog), findsOneWidget);
             expect(
               tester
-                  .widget<StarBridgeCheckboxTile>(
+                  .widget<ProfilePickerCard>(
                     find.byWidgetPredicate(
                       (w) =>
-                          w is StarBridgeCheckboxTile &&
+                          w is ProfilePickerCard &&
                           w.controlKey == const Key('profile-favorite-$shipA'),
                     ),
                   )
-                  .onChanged,
-              isNull,
+                  .enabled,
+              isFalse,
             );
             expect(tester.takeException(), isNull);
             // A refreshed/invalidated projection must close the old selection route.

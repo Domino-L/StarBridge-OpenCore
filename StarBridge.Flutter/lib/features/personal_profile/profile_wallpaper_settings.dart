@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_switch.dart';
+import '../settings/v2/settings_layout.dart';
+
 import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_segmented_control.dart';
 import 'profile_wallpaper_packs.dart';
@@ -9,7 +12,8 @@ class ProfileWallpaperSettings extends StatefulWidget {
   final ProfileWallpaperPacks port;
 
   @override
-  State<ProfileWallpaperSettings> createState() => _ProfileWallpaperSettingsState();
+  State<ProfileWallpaperSettings> createState() =>
+      _ProfileWallpaperSettingsState();
 }
 
 class _ProfileWallpaperSettingsState extends State<ProfileWallpaperSettings> {
@@ -40,8 +44,10 @@ class _ProfileWallpaperSettingsState extends State<ProfileWallpaperSettings> {
     }
   }
 
-  /// A line this build has no sites for is greyed out with a reason, not
-  /// hidden (11-28). Unknown lines (older Host) are all offered.
+  /// Only lines this build has sites for are shown (user D793, 12-11,
+  /// replacing the 11-28 "grey with a reason" rule: a line that can never be
+  /// used here is not shown at all). Unknown lines (older Host) are all
+  /// offered.
   bool _offered(String line) =>
       line == 'auto' || (_settings?.lines?.contains(line) ?? true);
 
@@ -56,58 +62,61 @@ class _ProfileWallpaperSettingsState extends State<ProfileWallpaperSettings> {
         : _offered(settings.line)
         ? settings.line
         : 'auto';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 16,
-          children: [
-            Text(strings.text('profile.wallpaper.route')),
-            StarBridgeSegmentedControl<String>(
-              controlKey: const Key('settings-wallpaper-line'),
-              segments: [
-                for (final line in const ['auto', 'hk', 'jp'])
+    // A build without any download site has nothing to choose or download:
+    // the whole wallpaper download group is not shown (D793).
+    if (_settings?.lines?.isEmpty ?? false) return const SizedBox.shrink();
+    final autoPack = strings.text('profile.wallpaper.autoPack');
+    return SettingsGroup(
+      title: strings.text('settings.v2.group.wallpaper'),
+      rows: [
+        SettingsRow(
+          id: 'settings-wallpaper-line',
+          title: strings.text('profile.wallpaper.route'),
+          trailing: StarBridgeSegmentedControl<String>(
+            controlKey: const Key('settings-wallpaper-line'),
+            segments: [
+              for (final line in const ['auto', 'hk', 'jp'])
+                if (_offered(line))
                   StarBridgeSegment(
                     value: line,
                     label: strings.text('profile.wallpaper.$line'),
-                    enabled: _offered(line),
                   ),
-              ],
-              value: shown,
-              onChanged: _busy || settings == null
-                  ? null
-                  : (line) => _load((line: line, autoDownloadUnlocked: settings.autoDownloadUnlocked)),
-            ),
-          ],
-        ),
-        // A build without any download site says so, not "Japan retired" (review P3).
-        if (_settings?.lines?.isEmpty ?? false)
-          Text(
-            strings.text('profile.wallpaper.noSites'),
-            key: const Key('settings-wallpaper-no-sites'),
-            style: Theme.of(context).textTheme.bodySmall,
-          )
-        else if (!_offered('jp'))
-          Text(
-            strings.text('profile.wallpaper.jpRetired'),
-            key: const Key('settings-wallpaper-jp-retired'),
-            style: Theme.of(context).textTheme.bodySmall,
+            ],
+            value: shown,
+            onChanged: _busy || settings == null
+                ? null
+                : (line) => _load((
+                    line: line,
+                    autoDownloadUnlocked: settings.autoDownloadUnlocked,
+                  )),
           ),
-        SwitchListTile(
-          key: const Key('settings-wallpaper-auto-pack'),
-          contentPadding: EdgeInsets.zero,
-          title: Text(strings.text('profile.wallpaper.autoPack')),
-          value: settings?.autoDownloadUnlocked ?? true,
-          onChanged: _busy || settings == null
-              ? null
-              : (enabled) => _load((line: settings.line, autoDownloadUnlocked: enabled)),
         ),
-        if (_failed)
-          TextButton(
-            onPressed: () => _load(),
-            child: Text(strings.text('profile.wallpaper.operationFailed')),
+        SettingsRow(
+          id: 'settings-wallpaper-auto-pack',
+          title: autoPack,
+          trailing: StarBridgeSwitch(
+            key: const Key('settings-wallpaper-auto-pack'),
+            label: autoPack,
+            value: settings?.autoDownloadUnlocked ?? true,
+            onChanged: _busy || settings == null
+                ? null
+                : (enabled) => _load((
+                    line: settings.line,
+                    autoDownloadUnlocked: enabled,
+                  )),
           ),
+          below: _failed
+              ? Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    onPressed: () => _load(),
+                    child: Text(
+                      strings.text('profile.wallpaper.operationFailed'),
+                    ),
+                  ),
+                )
+              : null,
+        ),
       ],
     );
   }

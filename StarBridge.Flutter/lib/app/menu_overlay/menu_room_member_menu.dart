@@ -39,7 +39,7 @@ class _MenuMemberState extends State<MenuRoomMemberMenu> {
         content: Text(action.confirm!),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (source) =>
                 dismissStarBridgeDialog(context, source: source, result: false),
             child: Text(roomActionText(context, 'cancel')),

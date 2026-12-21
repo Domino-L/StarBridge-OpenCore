@@ -339,6 +339,7 @@ final class OfficialFleetMemberDirectorySnapshot {
     required this.onlineCount,
     required this.inGameCount,
     required this.totalPages,
+    this.connectedMembers,
     this.coverage = OfficialFleetRosterCoverage.unknown,
     this.supportedFilters = const {OfficialFleetMemberFilter.all},
     this.runtimeCapabilities =
@@ -353,6 +354,7 @@ final class OfficialFleetMemberDirectorySnapshot {
     this.transientFailure = false,
   }) : availability = OfficialFleetMemberDirectoryAvailability.unavailable,
        members = const [],
+       connectedMembers = null,
        totalCount = null,
        onlineCount = null,
        inGameCount = null,
@@ -366,6 +368,7 @@ final class OfficialFleetMemberDirectorySnapshot {
   final bool transientFailure;
   final OfficialFleetMemberDirectoryQuery query;
   final List<OfficialFleetMember> members;
+  final List<OfficialFleetMember>? connectedMembers;
   final int? totalCount;
   final int? onlineCount;
   final int? inGameCount;
@@ -384,6 +387,7 @@ final class OfficialFleetMemberDirectoryProjection {
       isRefreshing = false,
       query = null,
       members = const [],
+      connectedMembers = null,
       totalCount = null,
       onlineCount = null,
       inGameCount = null,
@@ -401,6 +405,7 @@ final class OfficialFleetMemberDirectoryProjection {
        lastReadAtUtc = null,
        isRefreshing = false,
        members = const [],
+       connectedMembers = null,
        totalCount = null,
        onlineCount = null,
        inGameCount = null,
@@ -420,6 +425,7 @@ final class OfficialFleetMemberDirectoryProjection {
        isRefreshing = false,
        query = snapshot.query,
        members = List.unmodifiable(projectedMembers ?? snapshot.members),
+       connectedMembers = snapshot.connectedMembers,
        totalCount = snapshot.totalCount,
        onlineCount = snapshot.runtimeCapabilities.onlineCount
            ? snapshot.onlineCount
@@ -453,9 +459,10 @@ final class OfficialFleetMemberDirectoryProjection {
        lastReadAtUtc = value.lastReadAtUtc,
        query = value.query,
        members = members == null ? value.members : List.unmodifiable(members),
+       connectedMembers = failureKey == null ? value.connectedMembers : null,
        totalCount = value.totalCount,
-       onlineCount = clearRuntimeCounts ? null : value.onlineCount,
-       inGameCount = clearRuntimeCounts ? null : value.inGameCount,
+       onlineCount = clearRuntimeCounts || failureKey != null ? null : value.onlineCount,
+       inGameCount = clearRuntimeCounts || failureKey != null ? null : value.inGameCount,
        totalPages = value.totalPages,
        coverage = value.coverage,
        runtimeCapabilities = value.runtimeCapabilities,
@@ -480,6 +487,7 @@ final class OfficialFleetMemberDirectoryProjection {
       failureKey != null;
   final OfficialFleetMemberDirectoryQuery? query;
   final List<OfficialFleetMember> members;
+  final List<OfficialFleetMember>? connectedMembers;
   final int? totalCount;
   final int? onlineCount;
   final int? inGameCount;
@@ -489,8 +497,8 @@ final class OfficialFleetMemberDirectoryProjection {
   final Set<OfficialFleetMemberFilter> supportedFilters;
   final String? failureKey;
 
-  /// Counts are exact only for the complete, unfiltered directory on this page.
-  /// Runtime schema 2 deliberately supplies no server-side aggregate counts.
+  /// The legacy directory can derive counts only from its complete page.
+  /// A complete r54 projection carries independent fleet counts.
   bool get hasCompletePage =>
       availability == OfficialFleetMemberDirectoryAvailability.available &&
       runtimeCapabilities.presence &&
@@ -511,7 +519,7 @@ final class OfficialFleetMemberDirectoryProjection {
   bool get hasExpiredPresence =>
       uniqueRuntimeMembers.any((member) => member.presenceExpired);
 
-  int? get visibleOnlineCount => hasCompletePage && !hasExpiredPresence
+  int? get visibleOnlineCount => connectedMembers != null ? onlineCount : hasCompletePage && !hasExpiredPresence
       ? uniqueRuntimeMembers
             .where(
               (m) =>
@@ -521,7 +529,7 @@ final class OfficialFleetMemberDirectoryProjection {
             )
             .length
       : null;
-  int? get visibleInGameCount => hasCompletePage && !hasExpiredPresence
+  int? get visibleInGameCount => connectedMembers != null ? inGameCount : hasCompletePage && !hasExpiredPresence
       ? uniqueRuntimeMembers
             .where(
               (m) => m.publicPresence == OfficialFleetMemberPresence.inGame,

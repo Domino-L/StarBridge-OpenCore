@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'personal_profile_collaboration.dart';
 import 'personal_profile_favorite_modules.dart';
+import 'profile_showcase_extensions.dart';
 import 'personal_profile_layout.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_showcases.dart';
@@ -85,6 +86,7 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
       for (final module in layout)
         PersonalProfileModuleLayoutItem(
           moduleId: module.moduleId,
+          achievementIds: module.achievementIds,
           size: module.size,
           isVisible: module.isVisible,
           position: module.position,
@@ -166,6 +168,12 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
         strings(displayed.showcaseData.achievementShowcase),
       )) {
     layoutGroup['achievementShowcase'] = picks;
+  }
+  final extraGroups = ProfileAchievementSlots.groups(comparedLayout);
+  final beforeGroups = ProfileAchievementSlots.groups(baseline);
+  if (jsonEncode(extraGroups) != jsonEncode(beforeGroups) ||
+      extraGroups.isNotEmpty && layoutGroup.isNotEmpty && toggled == null) {
+    layoutGroup['achievementShowcaseExtras'] = extraGroups;
   }
   // The 4th showcase ship: only when it changed (2026-11-05). A server with
   // the per-module map (user 11-06) gets the whole map, `{}` to clear; the
@@ -352,6 +360,29 @@ PersonalProfilePlayStyle? changedPersonalProfilePlayStyle(
     support: support,
     mainRole: mainChanged ? draft.mainRole : null,
   );
+}
+
+/// Keep even hidden windows, unrecognized rhythms and legacy summary times
+/// exactly as read. Projecting these through the editor can lose data.
+Map<String, Map<String, Object?>> personalProfileZoneGroup(
+  PersonalProfileSnapshot current,
+  String zone,
+) {
+  final content = current.presentation!.content;
+  final fields = _scheduleFields(
+    PersonalProfileSchedule(
+      windows: current.availabilityWindows,
+      rhythm: current.activityRhythm,
+      timeZoneId: zone,
+    ),
+  );
+  return {
+    'schedule': {
+      for (final key in fields.keys)
+        if (content.containsKey(key)) key: content[key],
+      'availabilityTimeZoneId': fields['availabilityTimeZoneId'],
+    },
+  };
 }
 
 Map<String, Object?> _scheduleFields(PersonalProfileSchedule schedule) {

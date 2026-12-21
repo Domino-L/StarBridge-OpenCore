@@ -406,7 +406,9 @@ void main() {
           'contextRef': _query.sourceRef,
           'query': '',
         });
-        expect(menu.includeSocialActions, isFalse);
+        // 0.7.4.2 E: main fleet rows open the shared social menu; the host
+        // capability (officialFleet.social) decides whether actions appear.
+        expect(menu.includeSocialActions, isTrue);
         expect(menu.avatarImageData, _image);
         expect(find.byType(EmbeddedAvatar), findsOneWidget);
         expect(find.byType(RemoteImage), findsNothing);

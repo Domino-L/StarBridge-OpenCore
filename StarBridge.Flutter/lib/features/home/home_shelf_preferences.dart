@@ -11,6 +11,7 @@ class HomeShelfLayout {
   const HomeShelfLayout({
     this.order = HomeShelfId.values,
     this.hidden = const {},
+    this.cardOrder = const {},
   });
 
   factory HomeShelfLayout.decode(String json) {
@@ -25,30 +26,89 @@ class HomeShelfLayout {
     return HomeShelfLayout(
       order: {...ids(data['order']), ...HomeShelfId.values}.toList(),
       hidden: ids(data['hidden']),
+      cardOrder: _readCardOrder(data['cardOrder']),
     );
   }
 
   final List<HomeShelfId> order;
   final Set<HomeShelfId> hidden;
+  final Map<String, List<String>> cardOrder;
+
+  static const _maxCards = 32;
+
+  static Map<String, List<String>> _readCardOrder(Object? value) {
+    if (value is! Map) return const {};
+    final result = <String, List<String>>{};
+    for (final shelf in HomeShelfId.values) {
+      final raw = value[shelf.name];
+      if (raw is! List) continue;
+      final ids = raw
+          .whereType<String>()
+          .where((id) => id.length <= 64 && id.trim().isNotEmpty)
+          .toSet()
+          .take(_maxCards)
+          .toList();
+      if (ids.isNotEmpty) result[shelf.name] = ids;
+    }
+    return result;
+  }
 
   String encode() => jsonEncode({
     'order': order.map((id) => id.name).toList(),
     'hidden': hidden.map((id) => id.name).toList(),
+    'cardOrder': _readCardOrder(cardOrder),
   });
+
+  List<HomeShelfCard> cardsFor(HomeShelfData shelf) {
+    final cards = shelf.previewCards;
+    final saved = cardOrder[shelf.id.name];
+    if (shelf.id != HomeShelfId.today || saved == null) return cards;
+    final remaining = {for (final card in cards) card.id: card};
+    return [for (final id in saved) ?remaining.remove(id), ...remaining.values];
+  }
+
+  HomeShelfLayout swapCards(HomeShelfData shelf, String first, String second) {
+    final key = shelf.id.name;
+    final visible = cardsFor(shelf).map((card) => card.id).toList();
+    final from = visible.indexOf(first);
+    final to = visible.indexOf(second);
+    if (from < 0 || to < 0 || (from - to).abs() != 1) return this;
+    // Reserve slots for visible cards even if an old file filled the limit.
+    // Keep absent cards (including an inactive rally) in their saved slots.
+    final ids = <String>{...?cardOrder[key], ...visible}.toList();
+    while (ids.length > _maxCards) {
+      ids.removeAt(ids.lastIndexWhere((id) => !visible.contains(id)));
+    }
+    final a = ids.indexOf(first);
+    final b = ids.indexOf(second);
+    ids[a] = second;
+    ids[b] = first;
+    return HomeShelfLayout(
+      order: order,
+      hidden: hidden,
+      cardOrder: {...cardOrder, key: ids},
+    );
+  }
 
   HomeShelfLayout swap(HomeShelfId first, HomeShelfId second) {
     final next = order.toList();
     next[order.indexOf(first)] = second;
     next[order.indexOf(second)] = first;
-    return HomeShelfLayout(order: next, hidden: hidden);
+    return HomeShelfLayout(order: next, hidden: hidden, cardOrder: cardOrder);
   }
 
-  HomeShelfLayout hide(HomeShelfId id) =>
-      HomeShelfLayout(order: order, hidden: {...hidden, id});
+  HomeShelfLayout hide(HomeShelfId id) => HomeShelfLayout(
+    order: order,
+    hidden: {...hidden, id},
+    cardOrder: cardOrder,
+  );
 
   /// Shows only the listed rows; rows a provider left out keep their setting.
-  HomeShelfLayout show(Iterable<HomeShelfId> ids) =>
-      HomeShelfLayout(order: order, hidden: hidden.difference(ids.toSet()));
+  HomeShelfLayout show(Iterable<HomeShelfId> ids) => HomeShelfLayout(
+    order: order,
+    hidden: hidden.difference(ids.toSet()),
+    cardOrder: cardOrder,
+  );
 }
 
 abstract interface class HomeShelfStore {
@@ -65,7 +125,7 @@ class HomeShelfFileChanged implements Exception {
   const HomeShelfFileChanged();
 }
 
-/// A device-only preference. Each file contains only shelf IDs.
+/// A device-only preference. Each file contains only shelf and card IDs.
 class FileHomeShelfStore implements HomeShelfStore {
   FileHomeShelfStore(Directory directory, {StarBridgeDataRoot? dataRoot})
     : _source = directory,
@@ -135,6 +195,9 @@ class FileHomeShelfStore implements HomeShelfStore {
         throw const HomeShelfFileChanged();
       }
       final bytes = utf8.encode(layout.encode());
+      if (bytes.length > _limit) {
+        throw const FileSystemException('Home shelf layout exceeds 4096 bytes');
+      }
       final pending = File(
         '${target.path}.$pid-${identityHashCode(this)}-${_temporary++}.tmp',
       );

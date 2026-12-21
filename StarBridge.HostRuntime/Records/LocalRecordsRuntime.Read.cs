@@ -98,9 +98,11 @@ internal sealed partial class LocalRecordsRuntime
     }
 
     internal object Import(BridgeAccountContext owner, string action, Func<bool> consent, Func<bool> current,
-        string? path, string? handle, Func<Action, bool> commitWithConsent, CancellationToken requestToken = default, Func<Hangar.LocalHangarSnapshot?>? inventory = null)
+        string? path, string? handle, Func<Action, bool> commitWithConsent, CancellationToken requestToken = default, Func<Hangar.LocalHangarSnapshot?>? inventory = null,
+        Func<bool>? gameRunning = null)
     {
         var mayStart = action == "start" && consent();
+        var waiting = mayStart && gameRunning?.Invoke() == true;
         lock (_gate)
         {
             requestToken.ThrowIfCancellationRequested();
@@ -114,10 +116,18 @@ internal sealed partial class LocalRecordsRuntime
                 if (!entry.Data.Enabled) return new { running = false, refused = "off" };
                 if (!mayStart) return new { running = false, refused = "consentMissing" };
                 if (path is null || handle is null || !current()) return new { running = false, refused = "unavailable" };
+                // A deliberately requested import can take over from a parked automatic job.
+                if (gameRunning is null && entry.Import is { Running: true, WaitingForGame: true } parked)
+                {
+                    parked.Stop.Cancel();
+                    entry.Import = null;
+                }
                 if (entry.Import?.Running != true)
                 {
-                    if (!Begin(entry)) return new { running = false, refused = "off" };
-                    var job = new ImportJob();
+                    var seen = gameRunning is null ? null : PendingLogs(entry, path);
+                    if (gameRunning is not null && seen is null) return new { running = false };
+                    if (!waiting && !Begin(entry)) return new { running = false, refused = "off" };
+                    var job = new ImportJob { WaitingForGame = waiting };
                     entry.Import = job;
                     var zone = _time.LocalTimeZone;
                     var now = _time.GetUtcNow();
@@ -127,7 +137,14 @@ internal sealed partial class LocalRecordsRuntime
                     // admitted during scanning cannot overlap the imported archive.
                     if (entry.Data.FirstLiveDay is null && entry.FirstLive is null)
                         cutoff = now - GameplayTimeAccumulator.MaximumSampleGap;
-                    _ = Task.Run(() => RunImport(owner, entry, job, path, handle, cutoff, zone, consent, current, commitWithConsent, inventory));
+                    // Events are read from every finished log (receipts keep them
+                    // single); only play time is split at the boundary.
+                    var through = now - GameplayTimeAccumulator.MaximumSampleGap;
+                    if (through < cutoff) through = cutoff;
+                    void Run() => RunImport(owner, entry, job, path, handle, cutoff, through, zone, consent, current,
+                        commitWithConsent, inventory, seen, gameRunning);
+                    if (seen is null) _ = Task.Run(Run);
+                    else StartCatchUpThread(job, Run);
                 }
             }
             var status = entry.Import;
@@ -137,26 +154,92 @@ internal sealed partial class LocalRecordsRuntime
         }
     }
 
+    // Finished logs already read, with the played interval each one gave. A log
+    // never changes once archived, so only new ones are read again.
+    internal sealed class CatchUpLogs(string file)
+    {
+        internal sealed record Row(DateTimeOffset? Start, DateTimeOffset? End);
+        private readonly string _file = file;
+        internal Dictionary<string, Row> Read { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
+        internal HashSet<string> Pending { get; } = new(StringComparer.OrdinalIgnoreCase);
+        internal static string Key(string path, long length) => Path.GetFileName(path) + "|" + length;
+
+        internal static CatchUpLogs Load(string file)
+        {
+            var logs = new CatchUpLogs(file);
+            try
+            {
+                if (File.Exists(file) &&
+                    System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Row>>(File.ReadAllText(file)) is { } rows)
+                    logs.Read = new(rows, StringComparer.OrdinalIgnoreCase);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+            return logs;
+        }
+
+        internal void Save()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+            File.WriteAllText(_file + ".tmp", System.Text.Json.JsonSerializer.Serialize(Read));
+            File.Move(_file + ".tmp", _file, overwrite: true);
+        }
+    }
+
+    private CatchUpLogs? PendingLogs(Entry entry, string path)
+    {
+        var backups = new DirectoryInfo(Path.Combine(Path.GetDirectoryName(path)!, "logbackups"));
+        if (!backups.Exists) return null;
+        var logs = CatchUpLogs.Load(Path.Combine(Path.GetFullPath(_root), "gameplay-records-v1",
+            entry.Store.OwnerHash, "catchup.json"));
+        // Keep the archive set paired with this job's frozen cutoff. A log rotated while
+        // waiting belongs to the next request, which can see its full interval.
+        foreach (var file in backups.EnumerateFiles("*.log"))
+        {
+            var key = CatchUpLogs.Key(file.Name, file.Length);
+            if (!logs.Read.ContainsKey(key)) logs.Pending.Add(key);
+        }
+        return logs.Pending.Count == 0 ? null : logs;
+    }
+
+    internal void CatchUp(BridgeAccountContext owner, Func<bool> consent, Func<bool> current, string? path,
+        string? handle, Func<Action, bool> commitWithConsent, Func<Hangar.LocalHangarSnapshot?>? inventory = null,
+        Func<bool>? gameRunning = null) => Ignore(() =>
+    {
+        if (path is null || handle is null) return;
+        Import(owner, "start", consent, current, path, handle, commitWithConsent, inventory: inventory,
+            gameRunning: gameRunning ?? (() => false));
+    });
+
     private void RunImport(BridgeAccountContext owner, Entry entry, ImportJob job, string path, string handle, DateTimeOffset cutoff,
-        TimeZoneInfo zone, Func<bool> consent, Func<bool> current, Func<Action, bool> commitWithConsent, Func<Hangar.LocalHangarSnapshot?>? inventory)
+        DateTimeOffset through, TimeZoneInfo zone, Func<bool> consent, Func<bool> current, Func<Action, bool> commitWithConsent, Func<Hangar.LocalHangarSnapshot?>? inventory,
+        CatchUpLogs? seen, Func<bool>? gameRunning)
     {
         var intervals = new List<(DateTimeOffset Start, DateTimeOffset End)>();
+        // Play time of logs read before still counts towards their days.
+        foreach (var row in seen?.Read.Values ?? Enumerable.Empty<CatchUpLogs.Row>())
+            if (row is { Start: { } from, End: { } to }) intervals.Add((from, to));
         var foundDetailed = false;
         void Check()
         {
             job.Stop.Token.ThrowIfCancellationRequested();
             if (!current() || !consent()) throw new OperationCanceledException();
         }
-        void Commit(Action body) => commitWithConsent(() =>
+        void Commit(Action body)
         {
-            lock (_gate)
+            var applied = false;
+            var allowed = commitWithConsent(() =>
             {
-                job.Stop.Token.ThrowIfCancellationRequested();
-                if (!CanUse(owner, current) || !_entries.TryGetValue(owner, out var active) ||
-                    !ReferenceEquals(active, entry) || !entry.Data.Enabled || entry.Data.ReadOnly || entry.Data.DetailsUnavailable) return;
-                body();
-            }
-        });
+                lock (_gate)
+                {
+                    job.Stop.Token.ThrowIfCancellationRequested();
+                    if (!CanUse(owner, current) || !_entries.TryGetValue(owner, out var active) ||
+                        !ReferenceEquals(active, entry) || !entry.Data.Enabled || entry.Data.ReadOnly || entry.Data.DetailsUnavailable) return;
+                    body();
+                    applied = true;
+                }
+            });
+            if (seen is not null && (!allowed || !applied)) throw new OperationCanceledException();
+        }
 
         void Batch(IReadOnlyList<GameplayRecordChange> changes)
         {
@@ -164,30 +247,66 @@ internal sealed partial class LocalRecordsRuntime
             {
                 Check();
                 foundDetailed = true;
-                Commit(() => Ignore(() =>
+                void Apply()
                 {
                     if (_withInventory is null) entry.LastInventory = inventory?.Invoke();
                     WithInventory(entry, snapshot => AddGameplay(entry, batch, snapshot, zone, "import", token: job.Stop.Token));
                     SaveGameplay(entry);
-                }));
+                }
+                if (seen is null) Commit(() => Ignore(Apply));
+                else Commit(Apply);
             }
+        }
+        void ApplyTime()
+        {
+            AddUncoveredHistory(entry, intervals.Where(row => row.Start < cutoff)
+                .Select(row => (row.Start, End: row.End < cutoff ? row.End : cutoff)), zone, cumulative: seen is not null);
+            AddMissedPlayTime(entry, intervals, zone, Date(cutoff, zone));
+        }
+        void Completed(string file, long length, DateTimeOffset? start, DateTimeOffset? end)
+        {
+            Check();
+            Commit(() =>
+            {
+                if (start is { } from && end is { } to)
+                {
+                    intervals.Add((from, to));
+                    ApplyTime();
+                    Changed(entry);
+                    Save(entry);
+                }
+                // Every detail batch and the cumulative time must be durable before the cursor.
+                var key = CatchUpLogs.Key(file, length);
+                seen!.Read[key] = new(start, end);
+                seen.Save();
+                seen.Pending.Remove(key);
+            });
+        }
+        void Progress(GameplayHistoryProgress progress)
+        {
+            Check();
+            lock (_gate) (job.Done, job.Total, job.DetailedFilesSkipped) =
+                (progress.ProcessedFiles, progress.TotalFiles, progress.DetailedFilesSkipped);
         }
         try
         {
             try
             {
-                GameplayHistoryScanner.ScanIntervals(path, handle, cutoff, job.Stop.Token, progress =>
-                {
-                    Check();
-                    lock (_gate) (job.Done, job.Total, job.DetailedFilesSkipped) =
-                        (progress.ProcessedFiles, progress.TotalFiles, progress.DetailedFilesSkipped);
-                }, (_, start, end) => intervals.Add((start, end)), zone, Batch);
+                if (seen is null)
+                    GameplayHistoryScanner.ScanIntervals(path, handle, through, job.Stop.Token, Progress,
+                        (_, start, end) => intervals.Add((start, end)), zone, Batch);
+                else
+                    ScanCatchUp(entry, job, gameRunning!, Check, seen, checkpoints =>
+                        GameplayHistoryScanner.ScanIntervals(path, handle, through, job.Stop.Token, Progress,
+                            (_, _, _) => { }, zone, Batch, checkpoints), Completed);
             }
-            catch (GameplayTimeException error) when (error.Code == "gameplay.history_empty" && foundDetailed) { }
+            // Nothing playable in the new logs still leaves them read.
+            catch (GameplayTimeException error) when (error.Code == "gameplay.history_empty" &&
+                (foundDetailed || seen is not null)) { }
             Check();
             Commit(() =>
             {
-                AddUncoveredHistory(entry, intervals, zone);
+                if (seen is null) ApplyTime();
                 if (job.DetailedFilesSkipped == 0)
                 {
                     entry.Data.BackfilledBefore = Date(cutoff, zone);
@@ -213,8 +332,26 @@ internal sealed partial class LocalRecordsRuntime
         }
     }
 
+    // From the first live day on, a day's finished logs may hold more time than
+    // was sampled while the app ran. Raise history to cover it; never add twice.
+    private static void AddMissedPlayTime(Entry entry,
+        IEnumerable<(DateTimeOffset Start, DateTimeOffset End)> intervals, TimeZoneInfo zone, DateOnly from)
+    {
+        var logged = new Dictionary<DateOnly, long>();
+        foreach (var (start, end) in MergeIntervals(intervals))
+            foreach (var part in Split(start, end, (long)Math.Round((end - start).TotalSeconds), zone))
+                if (part.Date >= from) logged[part.Date] = logged.GetValueOrDefault(part.Date) + part.Seconds;
+        foreach (var (date, seconds) in logged)
+        {
+            var row = entry.Data.Days.Find(day => day.Date == date);
+            var missed = seconds - (row?.Counts.GetValueOrDefault("playtime") ?? 0) -
+                (row?.Counts.GetValueOrDefault("history") ?? 0);
+            if (missed > 0) Add(entry.Data, date, "history", missed);
+        }
+    }
+
     private static void AddUncoveredHistory(Entry entry,
-        IEnumerable<(DateTimeOffset Start, DateTimeOffset End)> intervals, TimeZoneInfo zone)
+        IEnumerable<(DateTimeOffset Start, DateTimeOffset End)> intervals, TimeZoneInfo zone, bool cumulative)
     {
         const string coverageVersion = "utc-day-v1";
         var data = entry.Data;
@@ -239,19 +376,33 @@ internal sealed partial class LocalRecordsRuntime
                 start = end;
             }
         }
+        // A UTC receipt can already exist for the first file of a partly scanned day.
+        // Retain that receipt and raise the local history floor from the whole known
+        // union, using exactly the same UTC splits and rounding as a single pass.
+        var totals = cumulative ? new Dictionary<DateOnly, long>() : null;
         foreach (var (day, parts) in scanDays)
         {
+            if (uncertain.Contains(day)) continue;
             var digest = entry.Store.Digest(coverageVersion, day.DayNumber.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            if (uncertain.Contains(day) || !covered.Add(digest)) continue;
-            foreach (var (start, end) in parts) AddHistory(data, start, end, zone);
-            data.Receipts.Add(new(day, digest, CoverageDigest: coverageVersion));
+            var fresh = covered.Add(digest);
+            if (!fresh && totals is null) continue;
+            foreach (var (start, end) in parts)
+            {
+                var seconds = (long)Math.Round((end - start).TotalSeconds, MidpointRounding.AwayFromZero);
+                foreach (var part in Split(start, end, seconds, zone))
+                {
+                    if (fresh) Add(data, part.Date, "history", part.Seconds);
+                    if (totals is not null) totals[part.Date] = totals.GetValueOrDefault(part.Date) + part.Seconds;
+                }
+            }
+            if (fresh) data.Receipts.Add(new(day, digest, CoverageDigest: coverageVersion));
         }
-    }
-
-    private static void AddHistory(RecordsSnapshot data, DateTimeOffset start, DateTimeOffset end, TimeZoneInfo zone)
-    {
-        var seconds = (long)Math.Round((end - start).TotalSeconds, MidpointRounding.AwayFromZero);
-        foreach (var part in Split(start, end, seconds, zone)) Add(data, part.Date, "history", part.Seconds);
+        if (totals is null) return;
+        foreach (var (date, seconds) in totals)
+        {
+            var recorded = data.Days.Find(row => row.Date == date)?.Counts.GetValueOrDefault("history") ?? 0;
+            if (seconds > recorded) Add(data, date, "history", seconds - recorded);
+        }
     }
 
     private static IEnumerable<(DateTimeOffset Start, DateTimeOffset End)> MergeIntervals(

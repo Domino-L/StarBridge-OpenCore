@@ -31,7 +31,6 @@ import 'community_activity_port.dart';
 import 'community_chat_recovery.dart';
 import 'communities_module.dart';
 import 'community_directory_details.dart';
-import 'community_public_directory_actions.dart';
 import 'example_communities.dart';
 import 'community_filter_panel.dart';
 import 'community_visible_refresh.dart';
@@ -496,6 +495,7 @@ class _CommunitiesPageState extends State<CommunitiesPage>
           width: 400,
           height: 620,
           child: CommunityFilterPanel(
+            inDialog: true,
             value: model.filters,
             invalidations: model.port.invalidations,
             onApply: (value) => dismissStarBridgeDialog(
@@ -597,7 +597,6 @@ class _CommunitiesPageState extends State<CommunitiesPage>
               showFilterButton: showFilterButton,
               onFilters: _showFilters,
             ),
-            CommunityPublicDirectoryActions(model.port),
             if (model.message != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),

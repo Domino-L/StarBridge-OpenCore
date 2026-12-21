@@ -159,6 +159,17 @@ class StartupSession extends ValueNotifier<StartupPhase> {
       scm: account.sessionState == AccountSessionState.signedIn,
       legacy: account.sessionState == AccountSessionState.legacySignedIn,
     );
+    // Do not reopen the content gate while the ready animation finishes.
+    if (value == StartupPhase.ready &&
+        _accountStatus == StartupAccountStatus.loading) {
+      return;
+    }
+    if (account.restoring && account.sessionState == AccountSessionState.loading) {
+      _accountStatus = StartupAccountStatus.loading;
+      _readyGeneration = account.generation;
+      _set(_presented ? StartupPhase.ready : StartupPhase.complete);
+      return;
+    }
     if (account.isBusy) {
       // A refresh queued behind the read that already confirmed this sign-in
       // (same generation) is background work; it must not hide the shell

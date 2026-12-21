@@ -381,7 +381,7 @@ class _DockState extends State<OrganizationHoloChatDock> {
         actions: [
           StarBridgeActionButton(
             key: widget.closeKey,
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (source) =>
                 dismissStarBridgeDialog<void>(dialogContext, source: source),
             child: Text(MaterialLocalizations.of(context).closeButtonLabel),

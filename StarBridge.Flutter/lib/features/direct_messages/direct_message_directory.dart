@@ -167,7 +167,9 @@ class DirectMessageDirectory extends StatelessWidget {
                     Expanded(
                       child: SocialIdentityText(
                         callsign: row.name,
-                        gameId: row.gameId,
+                        // The narrow list cut the game ID to "@E…"; the
+                        // open conversation's header still shows it (WG1-6).
+                        gameId: '',
                         // The chat window bolds only conversations with new
                         // messages (ChatFlash074); the main window, all.
                         callsignStyle: Theme.of(context).textTheme.bodyMedium

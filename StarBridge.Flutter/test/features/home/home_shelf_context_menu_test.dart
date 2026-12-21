@@ -79,7 +79,7 @@ void main() {
     await t.tap(item('social', 'hide'));
     await t.pumpAndSettle();
     expect(homeKey('home-shelf-social'), findsNothing);
-    expect(find.text('已隐藏「好友和房间」'), findsOneWidget);
+    expect(find.text('已隐藏「社交」'), findsOneWidget);
     await t.tap(find.text('撤销'));
     await t.pumpAndSettle();
     expect(homeKey('home-shelf-social'), findsOneWidget);

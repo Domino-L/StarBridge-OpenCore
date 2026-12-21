@@ -1,7 +1,6 @@
 import 'dart:async';
-
+import '../../app/runtime/automatic_update_guard.dart';
 import 'package:flutter/widgets.dart';
-
 import 'marketplace_category_roots.dart';
 import 'marketplace_listing_claims.dart';
 import 'marketplace_listing_reads.dart';
@@ -17,14 +16,16 @@ import 'marketplace_quality.dart';
 import 'marketplace_order_full.dart';
 import 'marketplace_row_changes.dart';
 import 'marketplace_trades_controller.dart' show marketplaceAppBinding;
-
 export 'marketplace_listing_draft.dart';
 export 'marketplace_listing_reads.dart' show MarketplaceListingsPort,
     MarketplaceListingLookup, MarketplaceListingResults, ListingReadSection;
-
 class MarketplaceListingsController extends ChangeNotifier
     with MarketplaceListingSectionReads {
-  MarketplaceListingsController(this.port);
+  MarketplaceListingsController(this.port) {
+    _releaseUpdateGuard = AutomaticUpdateGuard.instance.register(
+      () => pending || writeUncertain || inspectingWrite, changes: this);
+  }
+  late final void Function() _releaseUpdateGuard;
   final MarketplaceListingsPort port;
   MarketOrderFull? fullOrders;
   Future<void> Function(BuildContext, MarketRow)? openOrder;
@@ -41,10 +42,8 @@ class MarketplaceListingsController extends ChangeNotifier
   final _uncertainWrites = <MarketPendingWrite>[];
   Iterable<MarketPendingWrite> get uncertainWrites => _uncertainWrites;
   bool get writeUncertain => _uncertainWrites.isNotEmpty;
-
   MarketPendingWrite? pendingWrite(String operation, MarketRow input) =>
       _uncertainWrites.where((write) => write.matches(operation, input)).firstOrNull;
-
   void abandonUncertainWrite(MarketPendingWrite write) {
     if (_disposed || !_uncertainWrites.remove(write)) return;
     error = marketAbandonedWriteWarning;
@@ -60,7 +59,6 @@ class MarketplaceListingsController extends ChangeNotifier
   bool get hasSyncingListing => rows.any((row) => row['syncing'] == true);
   bool _prepared = false;
   bool get prepared => _prepared;
-
   Future<void> prepare() async {
     if (!_prepared) await refresh(drain: false);
   }
@@ -68,7 +66,6 @@ class MarketplaceListingsController extends ChangeNotifier
   Future<void> Function(Iterable<(int, int)>)? ensureBestPrices;
   int? get activeSingleListingCount => marketListingCount(rows, total);
   bool get capacityFull => marketListingFull(rows, total, limit);
-
   num? listingBestPrice(MarketRow row) {
     if (!marketSingleListing(row)) return null;
     // The hall's live best price; a row that carries its own `best` (the
@@ -78,18 +75,15 @@ class MarketplaceListingsController extends ChangeNotifier
     final id = marketNumber(row['itemId'])?.toInt();
     return id == null ? null : read(id, row['side'] == 'buy' ? 0 : 1);
   }
-
   Future<void> ensureListingPrices(List<MarketRow> listings) async {
     final read = ensureBestPrices;
     if (read == null) return;
     await marketReadListingPrices(listings, read, () => _disposed);
     if (!_disposed) notifyListeners();
   }
-
   /// The hall's live tier reads, so a quality listing is priced against its
   /// own tier (set by the publish entry; absent elsewhere).
   MarketQualityTiersStore? qualityTiers;
-
   void ensureTiers(int itemId) {
     final store = qualityTiers;
     if (store == null || !store.stale(itemId)) {
@@ -634,6 +628,11 @@ class MarketplaceListingsController extends ChangeNotifier
   }
 
   Future<bool> _writeRow(String operation, MarketRow input, MarketRow? seed,
+      {bool showPending = true, bool reconcile = true}) =>
+      AutomaticUpdateGuard.instance.write(false, () => _writeRowCore(operation, input, seed,
+          showPending: showPending, reconcile: reconcile));
+
+  Future<bool> _writeRowCore(String operation, MarketRow input, MarketRow? seed,
       {bool showPending = true, bool reconcile = true}) async {
     final source = port;
     final create = operation == 'create';
@@ -779,6 +778,7 @@ class MarketplaceListingsController extends ChangeNotifier
 
   @override
   void dispose() {
+    _releaseUpdateGuard();
     _disposed = true;
     _claims.dispose();
     super.dispose();

@@ -6,12 +6,16 @@ namespace StarBridge.HostRuntime.Updates;
 /// <summary>Retains a non-writable, non-deletable file lease until the next owner
 /// acquires it. A verified download is not an installation/exit authorization.</summary>
 internal sealed class VerifiedInstallerDownload(string path, FlutterInstallerUpdateSource.Manifest manifest, FileStream lease,
-    FlutterInstallerManifestV2? manifestV2 = null) : IDisposable
+    FlutterInstallerManifestV2? manifestV2 = null, object? signedManifest = null) : IDisposable
 {
     internal string Path { get; } = path;
     internal string Version => Manifest.Version;
     internal FlutterInstallerUpdateSource.Manifest Manifest { get; } = manifest;
-    internal object SignedManifest => (object?)manifestV2 ?? Manifest;
+    internal DeltaReady? Patch { get; init; }
+    // Actual signed package channel; preference may differ when test falls back to stable.
+    internal bool TestChannel { get; init; }
+    internal bool? ChannelPreference { get; init; }
+    internal object SignedManifest => signedManifest ?? (object?)manifestV2 ?? Manifest;
     public void Dispose() => lease.Dispose();
 }
 
@@ -34,6 +38,7 @@ public sealed partial class FlutterInstallerUpdateSource
         if (!await _operation.WaitAsync(0, cancellation)) throw new InvalidOperationException("Update operation is in progress.");
         try
         {
+            if (_v3Release is not null) return await DownloadV3Async(ownedRoot, expectedVersion, verifyPublisher, progress, cancellation);
             var manifest = _available ?? throw new InvalidOperationException("Check for updates first.");
             if (diagnostics is not null) diagnostics.Step = "integrity";
             var version = _availableV2?.Verify(_platform, _keys) ?? Verify(manifest);
@@ -46,7 +51,7 @@ public sealed partial class FlutterInstallerUpdateSource
             {
                 try
                 {
-                    var result = await DownloadOneAsync(ownedRoot, manifest, mirrors[i].Url, verifyPublisher, progress, cancellation, diagnostics);
+                    var result = await DownloadOneAsync(ownedRoot, manifest, mirrors[i].Url, verifyPublisher, progress, cancellation, diagnostics, UpdateTimeBudget.DownloadAttempt);
                     if (_availableV2 is not null) Observe("download", i + 1, "verified");
                     return result;
                 }
@@ -71,7 +76,7 @@ public sealed partial class FlutterInstallerUpdateSource
 
     private async Task<VerifiedInstallerDownload> DownloadOneAsync(string ownedRoot, Manifest manifest, string url,
         Func<string, string, CancellationToken, Task> verifyPublisher, Action<FlutterUpdateProgress>? progress,
-        CancellationToken cancellation, FlutterUpdatePreparationDiagnostics? diagnostics)
+        CancellationToken cancellation, FlutterUpdatePreparationDiagnostics? diagnostics, TimeSpan attemptBudget)
     {
         string? file = null;
         var created = false;
@@ -81,7 +86,7 @@ public sealed partial class FlutterInstallerUpdateSource
             if (diagnostics is not null) diagnostics.Step = "download";
             RequirePlainDirectory(ownedRoot);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            timeout.CancelAfter(TimeSpan.FromMinutes(10));
+            timeout.CancelAfter(attemptBudget);
             var token = timeout.Token;
             using var response = await _http.GetAsync(new Uri(url), HttpCompletionOption.ResponseHeadersRead, token);
             if (response.StatusCode != HttpStatusCode.OK)

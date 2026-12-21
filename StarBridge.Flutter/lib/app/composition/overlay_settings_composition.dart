@@ -38,6 +38,7 @@ import '../menu_overlay/menu_comms_session.dart';
 import '../menu_overlay/menu_chat_archive.dart';
 import '../menu_overlay/menu_comms_invitations.dart';
 import '../../features/settings/bridge_local_privacy.dart';
+import '../../features/settings/scm_route_port.dart';
 import '../../features/direct_messages/bridge_direct_messages.dart';
 import '../../features/common/bridge_user_interaction.dart';
 import '../menu_overlay/menu_profiles_session.dart';
@@ -131,6 +132,7 @@ OverlaySettingsModule composeOverlaySettings(
         ? null
         : MethodChannelMenuPreviewWindow(
             lifetime: menuLifetime,
+            startupRoot: session == null ? null : BridgeScmRoute(session).startupRoot,
             pageRelay: session == null
                 ? null
                 : MenuBridgeRelay(

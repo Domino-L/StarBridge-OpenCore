@@ -46,6 +46,9 @@ final class AchievementPresentation {
   num? get peak => _confirmedPeak ?? (_startsAtZero ? 0 : null);
 
   num? get _confirmedPeak {
+    if (definition.usesCompletedContracts) {
+      return collection.completedContracts?.clamp(0, definition.target!);
+    }
     final markers = journeyCollectionMarkers[definition.id];
     if (markers == null) {
       return collection.progressFor(definition.seriesId ?? definition.id);
@@ -63,6 +66,7 @@ final class AchievementPresentation {
       collection.isConfirmed(definition.id) &&
       !earned &&
       !definition.ended &&
+      !definition.usesCompletedContracts &&
       definition.seriesId == null &&
       definition.target != null;
 
@@ -228,7 +232,7 @@ final class AchievementPresentation {
       !collection.isConfirmed(definition.id) ||
           concealed ||
           _laterSeriesLevel ||
-          (earned && !journeyCollectionMarkers.containsKey(definition.id)) ||
+          (earned && !_showEarnedProgress) ||
           definition.ended ||
           peak == null ||
           definition.target == null ||
@@ -248,10 +252,14 @@ final class AchievementPresentation {
   bool get inProgress => fraction != null && peak! > 0 && !earned;
   bool get nearTarget => inProgress;
 
+  bool get _showEarnedProgress =>
+      definition.usesCompletedContracts ||
+      journeyCollectionMarkers.containsKey(definition.id);
+
   String? get progressText {
     if (!collection.isConfirmed(definition.id)) return null;
     if (concealed) return strings.text('achievements.revealedLater');
-    if (earned && !journeyCollectionMarkers.containsKey(definition.id)) {
+    if (earned && !_showEarnedProgress) {
       return null;
     }
     if (definition.ended) return strings.text('achievements.eventEnded');

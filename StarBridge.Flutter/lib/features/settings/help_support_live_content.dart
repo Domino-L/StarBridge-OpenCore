@@ -1,18 +1,20 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../design_system/surfaces/starbridge_surface.dart';
-import '../../design_system/tokens/starbridge_tokens.dart';
-import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
-import '../../design_system/interaction/starbridge_passive_count.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
+import '../../design_system/interaction/starbridge_passive_count.dart';
+import '../../design_system/surfaces/starbridge_surface.dart';
+import '../../design_system/tokens/color_tokens.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 import 'application_update_announcement.dart';
 import 'help_support_action.dart';
-import 'help_support_waiting.dart';
 import 'help_support_expansion_tile.dart';
 import 'help_support_port.dart';
+import 'help_support_waiting.dart';
+import 'settings_entry_dialog.dart';
+import 'v2/settings_layout.dart';
 
 String helpLiveText(BuildContext context, String key) {
   final locale = AppStrings.of(context).locale;
@@ -28,7 +30,6 @@ String helpLiveText(BuildContext context, String key) {
       '查看各版本新增的功能、體驗改善與問題修復。',
       'Explore new features, improvements and fixes in each release.',
     ],
-    'stats': ['星桥使用概况', '星橋使用概況', 'StarBridge usage'],
     'statsInfo': [
       '服务端汇总数据，不包含个人记录；查看此页不会上报使用时长。',
       '伺服器彙總資料，不包含個人記錄；查看此頁不會上報使用時長。',
@@ -83,7 +84,25 @@ String helpLiveText(BuildContext context, String key) {
 }
 
 class HelpSupportReadCard extends StatefulWidget {
-  const HelpSupportReadCard({required this.name, this.port, super.key});
+  const HelpSupportReadCard({
+    required this.name,
+    this.port,
+    this.showTitle = true,
+    super.key,
+  }) : _versionRow = false,
+       check = null;
+
+  const HelpSupportReadCard.currentVersion({
+    required this.port,
+    required this.check,
+    super.key,
+  }) : name = 'applicationUpdates.check',
+       showTitle = false,
+       _versionRow = true;
+
+  final bool showTitle;
+  final bool _versionRow;
+  final SettingsEntryOpener? check;
   final String name;
   final HelpSupportPort? port;
   @override
@@ -170,6 +189,52 @@ class _HelpSupportReadCardState extends State<HelpSupportReadCard> {
     String t(String key) => helpLiveText(context, key);
     final tokens = context.tokens;
     final data = _value;
+    final strings = AppStrings.of(context);
+    final name = widget.name;
+    final reload = HelpSupportAction(
+      kind: StarBridgeActionKind.secondary,
+      controlKey: Key('help-read-reload-$name'),
+      onActivate: _busy ? null : (source) => _load(source: source),
+      child: Text(t('retry')),
+    );
+    if (widget._versionRow) {
+      final check = widget.check;
+      final version = data?['currentVersion'] as String?;
+      return SettingsRow(
+        id: 'help-updates',
+        title: strings.text('help.version.current'),
+        hint: check == null
+            ? strings.text('help.version.checkUnavailable')
+            : null,
+        trailing: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: tokens.space.md,
+          runSpacing: tokens.space.sm,
+          children: [
+            SettingsValue(version ?? '—'),
+            HelpSupportAction(
+              kind: StarBridgeActionKind.secondary,
+              controlKey: const Key('help-check-updates'),
+              onActivate: check == null ? null : (_) => check(context),
+              child: Text(strings.text('help.version.check')),
+            ),
+          ],
+        ),
+        below: _busy
+            ? HelpSupportWaiting(
+                key: ValueKey(_waitRevision),
+                label: t('loading'),
+                source: _readSource,
+              )
+            : _failed && widget.port != null
+            ? Wrap(
+                spacing: tokens.space.sm,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [Text(t('failed')), reload],
+              )
+            : null,
+      );
+    }
     final history = widget.name == 'helpSupport.history';
     final stats = widget.name == 'helpSupport.stats';
     // The new label only with a real count: an older service keeps the old
@@ -183,17 +248,15 @@ class _HelpSupportReadCardState extends State<HelpSupportReadCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            t(
-              history
-                  ? 'history'
-                  : stats
-                  ? 'stats'
-                  : 'version',
+          if (widget.showTitle) ...[
+            Text(
+              stats
+                  ? strings.text('help.version.stats')
+                  : t(history ? 'history' : 'version'),
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          SizedBox(height: tokens.space.sm),
+            SizedBox(height: tokens.space.sm),
+          ],
           if (history || stats) Text(t(history ? 'historyInfo' : 'statsInfo')),
           if (_busy)
             HelpSupportWaiting(
@@ -285,14 +348,7 @@ class _HelpSupportReadCardState extends State<HelpSupportReadCard> {
             if (data['availableVersion'] is String)
               Text(data['availableVersion'] as String),
           ],
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: HelpSupportAction(
-              controlKey: Key('help-read-reload-${widget.name}'),
-              onActivate: _busy ? null : (source) => _load(source: source),
-              child: Text(t('retry')),
-            ),
-          ),
+          Align(alignment: AlignmentDirectional.centerEnd, child: reload),
         ],
       ),
     );
@@ -376,6 +432,10 @@ class _HelpSupportFeedbackFormState extends State<HelpSupportFeedbackForm> {
               contextMenuBuilder: starBridgeTextContextMenu,
             ),
           ),
+          if (widget.port == null)
+            Text(
+              AppStrings.of(context).text('help.feedback.inApp.unavailable'),
+            ),
           if (_busy)
             HelpSupportWaiting(label: t('sending'), source: _sendSource),
           if (_status != null)

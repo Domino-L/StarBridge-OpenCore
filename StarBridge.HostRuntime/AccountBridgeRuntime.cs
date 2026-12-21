@@ -132,6 +132,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         _playerActivity = runtime;
         _ownsPlayerActivity = ownsRuntime;
         runtime.ConfigurePolicyOwner(() => _disposed ? null : GameplayOwner().Context);
+        runtime.ReadDirectory = ReadActivityDirectory;
         source.PlayerActivityObserved = runtime.Observe;
         source.ShouldObservePlayerActivity = runtime.ShouldObserve;
         runtime.ObservationPreferencesChanged += RecheckConnectedActivityPreferences;
@@ -140,6 +141,15 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         return true;
     }
     private void ResetPlayerActivity(long _) => _playerActivity?.Reset();
+    internal Notifications.PlayerActivityDirectory ReadActivityDirectory() =>
+        !_disposed && !_localBusinessRetired && !FirstUseBusinessUnavailable && _playerActivity != null &&
+        _host is ScmAccountBridgeHost source ? source.ActivityDirectory() : new();
+    internal bool RefreshActivityObservation()
+    {
+        if (_disposed || _localBusinessRetired || FirstUseBusinessUnavailable || _playerActivity == null) return false;
+        RecheckConnectedActivityPreferences();
+        return true;
+    }
     private Support.GameplayDataExportDispatcher? _gameplayExport;
     public void ConfigureGameplayExportPicker(Support.IGameplayExportPicker picker, string dataRoot)
     {
@@ -255,6 +265,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         ProfileUnlocksCapability,
         "personalProfile.readVisibility",
         "personalProfile.readAccountFacts",
+        AccountBridgeRequestNames.Salute,
         "personalProfile.saveVisibility",
         "personalProfile.readBackground",
         "personalProfile.saveBackground",
@@ -418,11 +429,13 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             "personalProfile.read",
             "personalProfile.accountFacts.read.v1",
             "personalProfile.visitorAccountFacts.v1",
+            AccountBridgeRequestNames.Salute,
             "personalProfile.write",
             "personalProfile.presentation.write.v1",
             "officialFleet.read",
             "officialFleet.deferredProfile",
             "officialFleet.ships",
+            "officialFleet.social",
             "officialFleet.shipImage",
             "officialFleet.reportShipImage",
             "officialFleet.shipImageReportStatus",
@@ -567,6 +580,8 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             "localRecords.setEnabled",
             "localRecords.noticeShown",
             "localRecords.summary",
+            "localRecords.journal.month",
+            "localRecords.journal.history",
             "localRecords.import",
             "gameLog.local",
             "achievements.read",
@@ -1103,10 +1118,11 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
                 contractHistory: contractHistory, suppressAutomaticRestore: true));
     }
 
-    private static async Task<AccountBridgeRuntime> CreateOnlineDefaultAsync(string dataRoot, bool requireFreshSignIn,
+    internal static Task<AccountBridgeRuntime> CreateOnlineDefaultAsync(string dataRoot, bool requireFreshSignIn,
         Func<string?>? detectedGameIdentity, CancellationToken cancellationToken,
         Support.LocalGameEventJournal? eventJournal, Onboarding.FirstUseOnlineCandidateIntent? candidateIntent = null,
-        Support.LocalContractHistory? contractHistory = null, bool suppressAutomaticRestore = false)
+        Support.LocalContractHistory? contractHistory = null, bool suppressAutomaticRestore = false,
+        ScmRuntimeConfiguration? startup = null)
     {
         var firstUseCandidate = candidateIntent is not null;
         Support.IdentityGateJournal.Configure(dataRoot);
@@ -1114,15 +1130,22 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         if ((requireFreshSignIn || firstUseCandidate) && candidateIntent?.IsCurrent != true ||
             firstUseCandidate && requireFreshSignIn == candidateIntent!.RetainSession)
             throw new Onboarding.LocalFirstUseException("firstUse.context_changed");
-        var configuration = await ScmRuntimeConfiguration.ResolveDefaultAsync(
-                dataRoot,
-                cancellationToken)
-            .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var configuration = startup ?? ScmRuntimeConfiguration.StartDefault(dataRoot);
+        try { return BuildOnlineRuntime(configuration, dataRoot, firstUseCandidate, requireFreshSignIn, detectedGameIdentity,
+            eventJournal, candidateIntent, contractHistory, suppressAutomaticRestore); }
+        catch { configuration.RouteState.Stop(); throw; }
+    }
+
+    private static Task<AccountBridgeRuntime> BuildOnlineRuntime(ScmRuntimeConfiguration configuration, string dataRoot,
+        bool firstUseCandidate, bool requireFreshSignIn, Func<string?>? detectedGameIdentity, Support.LocalGameEventJournal? eventJournal,
+        Onboarding.FirstUseOnlineCandidateIntent? candidateIntent, Support.LocalContractHistory? contractHistory, bool suppressAutomaticRestore)
+    {
         if (!configuration.AccountAccessEnabled)
         {
             if (firstUseCandidate) throw new Onboarding.LocalFirstUseException("firstUse.online_unavailable");
-            return new AccountBridgeRuntime(
-                new EnvironmentLockedAccountBridgeHost(configuration.EnvironmentId), contractHistory: contractHistory) { RouteState = configuration.RouteState };
+            return Task.FromResult(new AccountBridgeRuntime(
+                new EnvironmentLockedAccountBridgeHost(configuration.EnvironmentId), contractHistory: contractHistory) { RouteState = configuration.RouteState });
         }
 
         var http = new ScmHttpClient();
@@ -1130,7 +1153,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         var oauth = new OAuthPkceClient(
             http,
             new WindowsTokenVault(configuration.TokenVaultPath),
-            configuration.OAuthOptions,
+            configuration.LocalOptions,
             () => deviceId) { RouteState = configuration.RouteState };
         AccountBridgeRuntime? runtime = null;
         ScmAccountBridgeHost? createdHost = null;
@@ -1153,12 +1176,12 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
                 },
                 accountSafety: new AccountSafetyClient(configuration.LegacyRelayBaseUri)
                 {
-                    ActivityResourceBaseUri = configuration.OAuthOptions.ResourceServerBaseUri
+                    ActivityRoute = configuration.RouteState
                 },
                 dailySupport: new DailySupportClient(configuration.LegacyRelayBaseUri),
                 achievementIdeas: new AchievementIdeaClient(configuration.LegacyRelayBaseUri),
                 communities: new Communities.CommunityClient(configuration.LegacyRelayBaseUri) {
-                    ActivityResourceBaseUri = configuration.OAuthOptions.ResourceServerBaseUri,
+                    ActivityRoute = configuration.RouteState,
                     ReadDiagnostic = new Privacy.CommunityReadJournal(dataRoot).Record,
                     ChatAuthorDiagnostic = new Privacy.OfficialChatAuthorReadJournal(dataRoot).Record
                 },
@@ -1184,7 +1207,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         {
             runtime = ConstructRuntime();
             runtime.RouteState = configuration.RouteState;
-            runtime._marketplace = new(configuration.OAuthOptions.AuthorizationServerBaseUri);
+            runtime._marketplace = new(null, route: configuration.RouteState);
             runtime._marketplacePreferences = new(dataRoot);
         }
         catch { createdHost?.Dispose(); throw; }
@@ -1220,7 +1243,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             runtime.Dispose();
             throw new Onboarding.LocalFirstUseException("firstUse.context_changed");
         }
-        return runtime;
+        return Task.FromResult(runtime);
     }
 
     public async ValueTask<BridgeDispatchBatch> DispatchAsync(
@@ -1235,6 +1258,8 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             return await DispatchMissionRecordsAsync(request, cancellationToken).ConfigureAwait(false);
         if (DailySignBridgeRequestNames.Methods.Contains(request.Name) && DailySignOffline)
             return DailySignSignedOut(request);
+        if (request.Name is "account.scmRouteRead" or "account.scmRouteSave" or AccountBridgeRequestNames.ScmRouteRedetect)
+            return await DispatchScmRouteAsync(request, cancellationToken).ConfigureAwait(false);
         if (_firstUseCandidate && _candidateIntent?.IsCurrent != true)
             return new(BridgeEnvelope.ErrorResponse(request,
                 new BridgeError("firstUse.context_changed", "Account setup has changed. Return to setup and try again.")), []);
@@ -1316,12 +1341,12 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         if (HandlesLocalRecords(request.Name)) return DispatchLocalRecords(request, cancellationToken);
         // r54: requests that can close the reporting conditions notify the reporter directly.
         using var connectedChange = BeginOfficialFleetConnectedChange(request);
+        if (request.Name is "officialFleet.getConnectedMembers" or "officialFleet.waitConnectedActivity")
+            return await DispatchConnectedClientAsync(request, cancellationToken).ConfigureAwait(false);
         if (MissionRecordsRuntime.Handles(request.Name))
             return await DispatchMissionRecordsAsync(request, cancellationToken).ConfigureAwait(false);
         if (DailySignBridgeRequestNames.Methods.Contains(request.Name))
             return await DispatchDailySignAsync(request, cancellationToken).ConfigureAwait(false);
-        if (request.Name is "account.scmRouteRead" or "account.scmRouteSave" or AccountBridgeRequestNames.ScmRouteRedetect)
-            return await DispatchScmRouteAsync(request, cancellationToken).ConfigureAwait(false);
         if (Images.RemoteImageCacheBridge.Requests.Contains(request.Name))
             return await DispatchImageCacheAsync(request, cancellationToken).ConfigureAwait(false);
         if (request.Name == "scmAchievements.read") return await ReadScmAchievementsAsync(request, cancellationToken);
@@ -1551,6 +1576,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             return;
         }
 
+        RouteState?.Stop();
         _localRecords?.Stop();
         _disposed = true;
         _host.AccountChanged -= ObservePointsReadiness;
@@ -1603,7 +1629,10 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         _hangarCloud?.Dispose();
         _host.AccountChanged -= ResetPlayerActivity;
         if (_playerActivity is not null)
+        {
+            _playerActivity.ReadDirectory = null;
             _playerActivity.ObservationPreferencesChanged -= RecheckConnectedActivityPreferences;
+        }
         if (_host is ScmAccountBridgeHost activitySource) {
             activitySource.PlayerActivityObserved = null;
             activitySource.ShouldObservePlayerActivity = null;

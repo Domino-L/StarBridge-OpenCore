@@ -82,7 +82,8 @@ internal static partial class ContractAchievementTests
                 observation.Deaths == 0 && live.Queued == 1, "real reader: physical multiline, four sources, preserved earliest arrival, game reentry is not death");
         }
         var full = string.Join("\n", Lines().Select(l => l.Line)) + "\n";
-        using (var history = new ReaderHarness(full))
+        foreach (var connected in new[] { true, false })
+        using (var history = new ReaderHarness(full, connected))
         {
             history.Select(); history.Append(full);
             Require(history.Queued == 0 && Read(history.Store).Runs.All(r => r.Pending is null), "offline historical replay cannot report");
@@ -90,7 +91,8 @@ internal static partial class ContractAchievementTests
         using (var disconnected = new ReaderHarness(connected: false))
         {
             disconnected.Select(); disconnected.Append(full);
-            Require(disconnected.Queued == 0 && Read(disconnected.Store).Runs.Length == 0, "not connected cannot track or report");
+            Require(disconnected.Queued == 1 && Pending(disconnected.Store).CompleteRun,
+                "live local run without shard evidence reaches the pending queue");
         }
         using (var wrong = new ReaderHarness())
         {

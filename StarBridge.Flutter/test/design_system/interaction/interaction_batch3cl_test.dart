@@ -127,7 +127,7 @@ void main() {
             );
             // A command handoff is not a transport confirmation.
             expect(find.text('已发送'), findsNothing);
-            expect(controller(t).text, '你好\n舰桥');
+            expect(controller(t).text, isEmpty);
             h.change(
               () => h.view = projection(
                 draft: '你好\n舰桥',
@@ -139,12 +139,14 @@ void main() {
             );
             await t.pump();
             await t.pump();
-            expect(find.byType(SuiteBusyFrame), findsOneWidget);
-            final wait = t.element(find.byType(SuiteBusyLabel));
-            expect(Theme.of(wait).textTheme.bodySmall?.fontSize, 13);
-            expect(Theme.of(wait).textTheme.bodySmall?.height, 1.5);
-            expect(InteractionScope.of(wait).reduceMotion, source != 'pointer');
-            expect(t.widget<TextField>(draftField).readOnly, isTrue);
+            expect(
+              find.byKey(const ValueKey('chat-send-pending-menu-2')),
+              findsOneWidget,
+            );
+            expect(find.text('你好\n舰桥'), findsOneWidget);
+            expect(controller(t).text, isEmpty);
+            // Only dispatch is locked. Typing the next draft stays local.
+            expect(t.widget<TextField>(draftField).readOnly, isFalse);
             h.change(
               () => h.view = projection(
                 draft: '你好\n舰桥',
@@ -156,7 +158,15 @@ void main() {
             );
             await t.pump();
             await t.pump();
-            expect(find.byType(SuiteBusyFrame), findsNothing);
+            expect(
+              find.byKey(const ValueKey('chat-send-alert-menu-3')),
+              findsOneWidget,
+            );
+            expect(
+              find.byKey(const ValueKey('chat-send-retry-menu-3')),
+              findsNothing,
+            );
+            expect(controller(t).text, isEmpty);
             await fire(
               t,
               source,
@@ -240,7 +250,7 @@ void main() {
       },
     );
     testWidgets(
-      '$suite only this actual send can animate, live reduce stops wait',
+      '$suite restored and retried sends keep a static clock across owner changes',
       (t) async {
         final h = await mount(t, suite);
         h.change(
@@ -255,10 +265,10 @@ void main() {
         await t.pump();
         await t.pump();
         expect(
-          InteractionScope.of(t.element(find.byType(SuiteBusyLabel)))
-              .reduceMotion,
-          isTrue,
+          find.byKey(const ValueKey('chat-send-pending-menu-10')),
+          findsOneWidget,
         );
+        expect(controller(t).text, isEmpty);
         h.change(
           () => h.view = projection(
             draft: 'restored',
@@ -270,7 +280,7 @@ void main() {
         await fire(
           t,
           'pointer',
-          find.byKey(const ValueKey('menu-message-send')),
+          find.byKey(const ValueKey('chat-send-retry-menu-11')),
         );
         h.change(
           () => h.view = projection(
@@ -284,17 +294,15 @@ void main() {
         await t.pump();
         await t.pump();
         expect(
-          InteractionScope.of(t.element(find.byType(SuiteBusyLabel)))
-              .reduceMotion,
-          isFalse,
+          find.byKey(const ValueKey('chat-send-pending-menu-12')),
+          findsOneWidget,
         );
         h.change(() => h.reduce = true);
         await t.pump();
         await t.pump();
         expect(
-          InteractionScope.of(t.element(find.byType(SuiteBusyLabel)))
-              .reduceMotion,
-          isTrue,
+          find.byKey(const ValueKey('chat-send-pending-menu-12')),
+          findsOneWidget,
         );
         h.change(() {
           h.reduce = false;
@@ -309,12 +317,9 @@ void main() {
         });
         await t.pump();
         await t.pump();
-        expect(controller(t).text, 'new owner');
-        expect(
-          InteractionScope.of(t.element(find.byType(SuiteBusyLabel)))
-              .reduceMotion,
-          isTrue,
-        );
+        expect(controller(t).text, isEmpty);
+        expect(find.text('new owner'), findsOneWidget);
+        expect(find.text('restored'), findsNothing);
         expect(h.calls.where((a) => a.$1 == 'send'), hasLength(1));
         await t.pumpWidget(const SizedBox());
       },

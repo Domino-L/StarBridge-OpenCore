@@ -37,6 +37,211 @@ final class PointsItemPresentation {
 
 /// Client-side presentation for known catalog items.
 const pointsItemPresentations = {
+  achievementShowcaseSlotItemId: PointsItemPresentation(
+    'achievementShowcase',
+    'achievementShowcaseBlurb',
+    'arrange',
+  ),
+  'wallpapers.new-babbage': PointsItemPresentation(
+    'wallpapers.new-babbage',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.orison': PointsItemPresentation(
+    'wallpapers.orison',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.area18': PointsItemPresentation(
+    'wallpapers.area18',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.lorville': PointsItemPresentation(
+    'wallpapers.lorville',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.stanton': PointsItemPresentation(
+    'wallpapers.stanton',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.nyx-levski': PointsItemPresentation(
+    'wallpapers.nyx-levski',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.nyx-space': PointsItemPresentation(
+    'wallpapers.nyx-space',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.far-stars': PointsItemPresentation(
+    'wallpapers.far-stars',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p09': PointsItemPresentation(
+    'wallpapers.ship.p09',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p10': PointsItemPresentation(
+    'wallpapers.ship.p10',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p11': PointsItemPresentation(
+    'wallpapers.ship.p11',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p12': PointsItemPresentation(
+    'wallpapers.ship.p12',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p13': PointsItemPresentation(
+    'wallpapers.ship.p13',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p14': PointsItemPresentation(
+    'wallpapers.ship.p14',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p15': PointsItemPresentation(
+    'wallpapers.ship.p15',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p16': PointsItemPresentation(
+    'wallpapers.ship.p16',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p17': PointsItemPresentation(
+    'wallpapers.ship.p17',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p18': PointsItemPresentation(
+    'wallpapers.ship.p18',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p19': PointsItemPresentation(
+    'wallpapers.ship.p19',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p20': PointsItemPresentation(
+    'wallpapers.ship.p20',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p21': PointsItemPresentation(
+    'wallpapers.ship.p21',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p22': PointsItemPresentation(
+    'wallpapers.ship.p22',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p23': PointsItemPresentation(
+    'wallpapers.ship.p23',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p24': PointsItemPresentation(
+    'wallpapers.ship.p24',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.p25': PointsItemPresentation(
+    'wallpapers.ship.p25',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v3-liberator': PointsItemPresentation(
+    'wallpapers.ship.v3-liberator',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v3-hornet': PointsItemPresentation(
+    'wallpapers.ship.v3-hornet',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v3-hammerhead': PointsItemPresentation(
+    'wallpapers.ship.v3-hammerhead',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v3-scorpius': PointsItemPresentation(
+    'wallpapers.ship.v3-scorpius',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v3-corsair': PointsItemPresentation(
+    'wallpapers.ship.v3-corsair',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v3-santokyai': PointsItemPresentation(
+    'wallpapers.ship.v3-santokyai',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v3-tumbril': PointsItemPresentation(
+    'wallpapers.ship.v3-tumbril',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v3-cutlass': PointsItemPresentation(
+    'wallpapers.ship.v3-cutlass',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v3-eclipse': PointsItemPresentation(
+    'wallpapers.ship.v3-eclipse',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v3-razor': PointsItemPresentation(
+    'wallpapers.ship.v3-razor',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v3-ares': PointsItemPresentation(
+    'wallpapers.ship.v3-ares',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v4-gladiator': PointsItemPresentation(
+    'wallpapers.ship.v4-gladiator',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v4-hurricane': PointsItemPresentation(
+    'wallpapers.ship.v4-hurricane',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v4-f8c': PointsItemPresentation(
+    'wallpapers.ship.v4-f8c',
+    'backgroundBlurb',
+    'setBackground',
+  ),
+  'wallpapers.ship.v4-arrow': PointsItemPresentation(
+    'wallpapers.ship.v4-arrow',
+    'backgroundBlurb',
+    'setBackground',
+  ),
   'bubble.nightshade': PointsItemPresentation(
     'nightshade',
     'chatBubble',
@@ -83,6 +288,7 @@ const pointsItemPresentations = {
     'chatBubble',
     'equipBubble',
   ),
+  'bubble.sky': PointsItemPresentation('sky', 'skyBlurb', 'equipBubble'),
   'visor.nightfall-signal': PointsItemPresentation(
     'nightfallSignal',
     'nightfallSignalBlurb',
@@ -117,6 +323,7 @@ const pointsRetiredItems = {'bubble.cockpit', 'bubble.starchart'};
 const pointsShelfOrder = [
   PointsItemKind.visor,
   PointsItemKind.chatBubble,
+  PointsItemKind.background,
   PointsItemKind.slot,
   PointsItemKind.celebration,
   PointsItemKind.small,
@@ -141,6 +348,44 @@ String shopText(
   Map<String, Object?> values = const {},
 ]) => pointsText(AppStrings.of(context), key, values);
 
+String? pointsBackgroundHint(BuildContext context, PointsCatalogItem item) {
+  final offer = item.discountCondition;
+  if (offer == null) return null;
+  if (offer.met) return shopText(context, 'metOffer');
+  const places = {
+    'journey-new-babbage',
+    'journey-area18',
+    'journey-orison',
+    'journey-lorville',
+    'journey-grimhex',
+    'journey-levski',
+    'journey-stanton',
+  };
+  final condition = switch (offer.kind) {
+    'ship' => shopText(context, 'shipOffer'),
+    'milestone' when offer.ids.contains('journey') => shopText(
+      context,
+      'journeyOffer',
+    ),
+    'achievement'
+        when offer.ids.isNotEmpty && offer.ids.every(places.contains) =>
+      shopText(context, 'visitOffer', {
+        'place': offer.ids
+            .map((id) => shopText(context, id))
+            .join(shopText(context, 'either')),
+      }),
+    _ => null,
+  };
+  if (condition == null) return null;
+  final chinese = AppStrings.of(context).locale.languageCode == 'zh';
+  return shopText(context, 'offer', {
+    'condition': condition,
+    'rate': chinese
+        ? (offer.rate / 10).toStringAsFixed(offer.rate % 10 == 0 ? 0 : 1)
+        : offer.rate,
+  });
+}
+
 String pointsDiscountPeriod(BuildContext context, PointsCatalogItem item) {
   final key = switch (item.discountLabelKey) {
     'discount' => 'discount',
@@ -161,6 +406,10 @@ String pointsDiscountBadge(
   PointsCatalogItem item, {
   int? bundleDiscount,
 }) {
+  if (item.kind == PointsItemKind.background &&
+      item.discountCondition?.met == true) {
+    return shopText(context, 'metOffer');
+  }
   if (item.price == 0) return shopText(context, 'discountFree');
   if (item.isBundleOffer) {
     return bundleDiscount == null

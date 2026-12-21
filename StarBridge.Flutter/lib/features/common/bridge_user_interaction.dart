@@ -8,12 +8,15 @@ import '../friends/friends_module.dart';
 import '../personal_profile/bridge_personal_profile_adapter.dart';
 import '../personal_profile/bridge_personal_profile_account_facts.dart';
 import '../personal_profile/personal_profile_models.dart';
-import 'bridge_public_visitor_profile.dart';
 import 'user_interaction.dart';
 
 final class BridgeUserInteraction
-    implements UserInteractionPort, RsiCitizenLinkPort, PublicRsiProfileEntry {
-  BridgeUserInteraction(this.session, {this.allowPublicLookup})
+    implements
+        UserInteractionPort,
+        ProfileSalutePort,
+        RsiCitizenLinkPort,
+        OfficialFleetSocialEntry {
+  BridgeUserInteraction(this.session)
     : friends = BridgeFriendsAdapter(session) {
     subscription = session.events.listen(
       (event) {
@@ -32,7 +35,6 @@ final class BridgeUserInteraction
     );
   }
   final BridgeClientSession session;
-  final bool Function()? allowPublicLookup;
   final BridgeFriendsAdapter friends;
   final changes = StreamController<void>.broadcast();
   late final StreamSubscription<BridgeEnvelope> subscription;
@@ -51,10 +53,8 @@ final class BridgeUserInteraction
   @override
   Stream<void> get invalidations => changes.stream;
   @override
-  bool get publicRsiProfilesAvailable =>
-      !closed &&
-      (allowPublicLookup?.call() ?? true) &&
-      session.hostCapabilities.contains('users.publicRsiProfile');
+  bool get officialFleetSocialAvailable =>
+      !closed && session.hostCapabilities.contains('officialFleet.social');
   Future<Map<String, Object?>> request(String name, UserTarget target) async {
     final current = epoch;
     if (closed || !session.hostCapabilities.contains('users.interaction')) {
@@ -85,22 +85,6 @@ final class BridgeUserInteraction
 
   @override
   Future<PersonalProfileSnapshot> profile(UserTarget target) async {
-    if (target.isPublicRsi) {
-      final current = epoch;
-      final generation = session.activeGeneration;
-      return readPublicVisitorProfile(
-        session,
-        target.reference,
-        send: (name, payload) =>
-            _await(session.beginRequest(name, payload: payload)),
-        current: () =>
-            publicRsiProfilesAvailable &&
-            current == epoch &&
-            generation == session.activeGeneration &&
-            !session.connectionModeChanging,
-        operations: _pending,
-      );
-    }
     try {
       final data = await request('users.profile', target);
       if (data['editable'] != false) throw const FormatException();
@@ -141,8 +125,64 @@ final class BridgeUserInteraction
   }
 
   @override
+  Future<ProfileSaluteResult> salute(String businessSubjectId) async {
+    final current = epoch;
+    final generation = session.activeGeneration;
+    bool valid() =>
+        !closed &&
+        current == epoch &&
+        generation == session.activeGeneration &&
+        !session.connectionModeChanging;
+    if (!valid() || businessSubjectId.trim().isEmpty) {
+      return ProfileSaluteResult.unavailable;
+    }
+    try {
+      final account = await _await(
+        session.beginRequest(
+          'account.getCurrent',
+          payload: const {'schemaVersion': 1},
+        ),
+      );
+      if (!valid()) return ProfileSaluteResult.unavailable;
+      if (!hasRelayAccount(account) || account.accountContext == null) {
+        return ProfileSaluteResult.login;
+      }
+      final response = await _await(
+        session.beginRequest(
+          'personalProfile.salute',
+          accountContext: account.accountContext,
+          payload: {'businessSubjectId': businessSubjectId},
+        ),
+      );
+      if (!valid()) return ProfileSaluteResult.unavailable;
+      return switch (response.payload['alreadyToday']) {
+        true => ProfileSaluteResult.alreadyToday,
+        false => ProfileSaluteResult.created,
+        _ => saluteFailure(response.payload['status']),
+      };
+    } on BridgeClientException catch (error) {
+      return saluteFailure(error.code);
+    } on Object {
+      return ProfileSaluteResult.unavailable;
+    }
+  }
+
+  static ProfileSaluteResult saluteFailure(Object? code) => switch (code) {
+    400 || '400' || 'profile.salute_self' || 'self' => ProfileSaluteResult.self,
+    401 ||
+    '401' ||
+    'account.reauthorization_required' => ProfileSaluteResult.login,
+    403 ||
+    '403' ||
+    'profile.salute_denied' ||
+    'profile.visitor_not_visible' ||
+    'forbidden' ||
+    'denied' => ProfileSaluteResult.denied,
+    _ => ProfileSaluteResult.unavailable,
+  };
+
+  @override
   Future<FriendRow?> social(UserTarget target) async {
-    if (target.isPublicRsi) return null;
     final snapshot = parseFriendsSnapshot(
       await request('users.social', target),
       avatarContext: true,

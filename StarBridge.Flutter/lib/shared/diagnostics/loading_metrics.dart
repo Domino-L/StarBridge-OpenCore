@@ -618,6 +618,7 @@ final class LoadingMetrics {
     'diagnostics.getOverlayRuntimeStatus':
         'diagnostics.getOverlayRuntimeStatus',
     'diagnostics.getSafeSummary': 'diagnostics.getSafeSummary',
+    'diagnostics.getLoginReport': 'diagnostics.getLoginReport',
     'eventSharing.settings': 'eventSharing.settings',
     'execHangar.gameOverlay.read': 'execHangar.gameOverlay.read',
     'execHangar.preview': 'execHangar.preview',

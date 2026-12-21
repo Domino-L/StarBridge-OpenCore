@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import 'organization_activity_strings.dart';
 import 'organization_activity_read_notice.dart';
 import 'organization_activity_reader.dart';
@@ -101,6 +102,7 @@ class _HistoryState extends State<OrganizationPollHistory> {
                   child: SingleChildScrollView(
                     child: OrganizationPollView(
                       key: ValueKey(selected.id),
+                      inDialog: true,
                       poll: selected,
                       now: page.now,
                       actions: widget.actions,
@@ -160,8 +162,9 @@ class _HistoryState extends State<OrganizationPollHistory> {
                         Key('activity-poll-history-retry'),
                       )
                     else if (cursor != null)
-                      TextButton(
-                        onPressed: _busy ? null : () => _more(cursor),
+                      StarBridgeActionButton(
+                        kind: StarBridgeActionKind.secondary,
+                        onActivate: _busy ? null : (_) => _more(cursor),
                         child: Text(
                           _busy
                               ? activityStringOf(
@@ -179,14 +182,16 @@ class _HistoryState extends State<OrganizationPollHistory> {
         ),
         actions: [
           if (same && selected != null)
-            TextButton(
-              onPressed: () => setState(() => _selected = null),
+            StarBridgeActionButton(
+              kind: StarBridgeActionKind.secondary,
+              onActivate: (_) => setState(() => _selected = null),
               child: Text(
                 activityStringOf(context, 'activity.poll.backToList'),
               ),
             ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
+          StarBridgeActionButton(
+            kind: StarBridgeActionKind.secondary,
+            onActivate: (_) => Navigator.pop(context),
             child: Text(activityStringOf(context, 'activity.common.dismiss')),
           ),
         ],

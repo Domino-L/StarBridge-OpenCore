@@ -115,6 +115,14 @@ internal sealed class ScmAccountCompatibilityCoordinator(
             throw new AccountBridgeHostException(
                 AccountBridgeStableErrors.LegacyProofUnavailable, retryable: true);
         }
+        catch (OAuthAuthorizationExpiredException)
+        {
+            throw new AccountBridgeHostException(AccountBridgeStableErrors.AuthorizationExpired, true);
+        }
+        catch (OAuthAuthorizationDeniedException)
+        {
+            throw new AccountBridgeHostException(AccountBridgeStableErrors.LoginCancelled);
+        }
         catch (HttpRequestException exception)
             when (exception.StatusCode == HttpStatusCode.Unauthorized)
         {
@@ -128,21 +136,32 @@ internal sealed class ScmAccountCompatibilityCoordinator(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var result = await linkCoordinator
-            .ProvisionCompatibilityAccountAsync(session, cancellationToken)
-            .ConfigureAwait(false);
-        switch (result.Outcome)
+        try
         {
-            case IdentityLinkOutcome.AlreadyLinked:
-            case IdentityLinkOutcome.Linked:
-                return await ReadAsync(session, cancellationToken).ConfigureAwait(false);
-            case IdentityLinkOutcome.Conflict:
-                throw new AccountBridgeHostException(
-                    AccountBridgeStableErrors.CompatibilityConflict);
-            default:
-                throw new AccountBridgeHostException(
-                    AccountBridgeStableErrors.CompatibilityWriteUnavailable,
-                    retryable: true);
+            var result = await linkCoordinator
+                .ProvisionCompatibilityAccountAsync(session, cancellationToken)
+                .ConfigureAwait(false);
+            switch (result.Outcome)
+            {
+                case IdentityLinkOutcome.AlreadyLinked:
+                case IdentityLinkOutcome.Linked:
+                    return await ReadAsync(session, cancellationToken).ConfigureAwait(false);
+                case IdentityLinkOutcome.Conflict:
+                    throw new AccountBridgeHostException(
+                        AccountBridgeStableErrors.CompatibilityConflict);
+                default:
+                    throw new AccountBridgeHostException(
+                        AccountBridgeStableErrors.CompatibilityWriteUnavailable,
+                        retryable: true);
+            }
+        }
+        catch (OAuthAuthorizationExpiredException)
+        {
+            throw new AccountBridgeHostException(AccountBridgeStableErrors.AuthorizationExpired, true);
+        }
+        catch (OAuthAuthorizationDeniedException)
+        {
+            throw new AccountBridgeHostException(AccountBridgeStableErrors.LoginCancelled);
         }
     }
 }

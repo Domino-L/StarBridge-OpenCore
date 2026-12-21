@@ -100,20 +100,21 @@ void main() {
     expect(memory.tab, 'visor');
   });
 
-  testWithShowcaseArt('a saved bubble tab with no bubbles on sale opens on 全部', (
-    tester,
-  ) async {
-    final controller = PointsShopController(
-      FakePointsShopPort(),
-      tabStore: InMemoryPointsShopTabStore('chatBubble'),
-    );
-    addTearDown(controller.dispose);
-    await _mount(tester, controller);
-    expect(
-      find.byKey(const Key('points-hero-visor.verdict-v2')),
-      findsOneWidget,
-    );
-  });
+  testWithShowcaseArt(
+    'a saved bubble tab with no bubbles on sale opens on 全部',
+    (tester) async {
+      final controller = PointsShopController(
+        FakePointsShopPort(),
+        tabStore: InMemoryPointsShopTabStore('chatBubble'),
+      );
+      addTearDown(controller.dispose);
+      await _mount(tester, controller);
+      expect(
+        find.byKey(const Key('points-card-visor.verdict-v2')),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('a saved 限时折扣 tab read before the catalog is kept', (
     tester,
@@ -133,8 +134,8 @@ void main() {
     addTearDown(controller.dispose);
     await _mount(tester, controller);
     expect(controller.lastTab, 'discount');
-    // 限时折扣 shows offers only, without the featured hero.
-    expect(find.byKey(const Key('points-hero-visor.verdict-v2')), findsNothing);
+    // 限时折扣 shows offers only, without regular items.
+    expect(find.byKey(const Key('points-card-visor.verdict-v2')), findsNothing);
     expect(
       find.byKey(const ValueKey('points-card-visor.nightshade-v2')),
       findsOneWidget,

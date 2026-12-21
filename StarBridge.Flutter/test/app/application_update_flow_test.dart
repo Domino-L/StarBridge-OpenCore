@@ -10,6 +10,7 @@ import 'package:starbridge_flutter/app/routing/exit_application_intent.dart';
 import 'package:starbridge_flutter/app/runtime/application_update_flow.dart';
 import 'package:starbridge_flutter/app/runtime/startup_prompt_queue.dart';
 import 'package:starbridge_flutter/features/settings/application_update_dialog.dart';
+import 'package:starbridge_flutter/features/settings/application_update_status.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
@@ -42,6 +43,7 @@ void main() {
         ..heroEnabled = true;
       await h.mount(tester, automatic: false);
       expect(h.automaticFlags, [null]);
+      expect(ApplicationUpdateAvailability.forSession(h.session).value, h.version);
       expect(h.pendingHero!.payload['automatic'], isFalse);
       h.reply(h.pendingHero!, heroChunk(0, 32));
       await tester.pump();
@@ -122,6 +124,7 @@ void main() {
       expect(find.text('稍后'), findsOneWidget);
       await tester.tap(find.text('稍后'));
       await tester.pumpAndSettle();
+      expect(ApplicationUpdateAvailability.forSession(h.session).value, h.version);
       h.flow.wake();
       h.reconnectFlow();
       await tester.pumpAndSettle();
@@ -140,6 +143,7 @@ void main() {
     testWidgets('$state stays silent and never installs', (tester) async {
       final h = Harness()..state = state;
       await h.mount(tester);
+      expect(ApplicationUpdateAvailability.forSession(h.session).value, isNull);
       expect(find.byKey(const Key('application-update-dialog')), findsNothing);
       expect(h.requests, ['applicationUpdates.check']);
       await h.close(tester);

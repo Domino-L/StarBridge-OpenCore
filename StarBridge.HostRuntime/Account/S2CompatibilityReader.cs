@@ -7,28 +7,33 @@ using System.Net.Http;
 // Reuses the S2 identity-link projection and SCM-bearer Relay lease. Reading
 // compatibility never provisions an account or consumes migration credentials.
 internal sealed class S2CompatibilityReader(
-    IAccountCompatibilityCoordinator coordinator,
+    Lazy<IAccountCompatibilityCoordinator> coordinator,
     ILegacyRelayAccountPort relay,
-    IDisposable? transport = null) : IDisposable
+    IDisposable? transport, ScmRouteState? route) : IDisposable
 {
+    internal S2CompatibilityReader(IAccountCompatibilityCoordinator coordinator, ILegacyRelayAccountPort relay,
+        IDisposable? transport = null) : this(new(() => coordinator), relay, transport, null) { }
+
     internal static S2CompatibilityReader Create(
         ScmHttpClient http, OAuthPkceClient oauth, ScmRuntimeConfiguration configuration)
     {
         var legacyHttp = Support.RelayClientVersion.NewClient(TimeSpan.FromSeconds(8));
-        var links = new IdentityLinkClient(http, legacyHttp, configuration.OAuthOptions,
-            () => configuration.LegacyRelayBaseUri);
-        var credentials = new WindowsLegacyMigrationCredentialStore(configuration.LegacyMigrationCredentialPath);
-        return new(new ScmAccountCompatibilityCoordinator(
-            new IdentityLinkCoordinator(oauth, links, credentials), links, credentials),
-            new LegacyRelayAccountClient(legacyHttp, configuration.LegacyRelayBaseUri), legacyHttp);
+        return new(new(() =>
+        {
+            var links = new IdentityLinkClient(http, legacyHttp, configuration.OAuthOptions,
+                () => configuration.LegacyRelayBaseUri);
+            var credentials = new WindowsLegacyMigrationCredentialStore(configuration.LegacyMigrationCredentialPath);
+            return new ScmAccountCompatibilityCoordinator(new IdentityLinkCoordinator(oauth, links, credentials), links, credentials);
+        }), new LegacyRelayAccountClient(legacyHttp, configuration.LegacyRelayBaseUri), legacyHttp, configuration.RouteState);
     }
 
     internal async Task<AccountBridgeCompatibilityProjection> ReadAsync(
         ScmOAuthSession session, CancellationToken token)
     {
+        if (route is not null) await route.WaitAsync(token).ConfigureAwait(false);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
-        var projection = await coordinator.ReadAsync(session, deadline.Token).ConfigureAwait(false);
+        var projection = await coordinator.Value.ReadAsync(session, deadline.Token).ConfigureAwait(false);
         // Only the existing-account proof flow is exposed. Provisioning stays retired.
         projection = projection with
         {
@@ -62,7 +67,19 @@ internal sealed class S2CompatibilityReader(
     internal async Task<AccountBridgeCompatibilityProjection> LinkAsync(
         ScmOAuthSession session, LegacyIdentityLinkPasswordCredential credential, CancellationToken token)
     {
-        await coordinator.LinkExistingAsync(session, credential, token).ConfigureAwait(false);
+        try
+        {
+            if (route is not null) await route.WaitAsync(token).ConfigureAwait(false);
+            await coordinator.Value.LinkExistingAsync(session, credential, token).ConfigureAwait(false);
+        }
+        catch (OAuthAuthorizationExpiredException)
+        {
+            throw new AccountBridgeHostException(AccountBridgeStableErrors.AuthorizationExpired, true);
+        }
+        catch (OAuthAuthorizationDeniedException)
+        {
+            throw new AccountBridgeHostException(AccountBridgeStableErrors.LoginCancelled);
+        }
         token.ThrowIfCancellationRequested();
         var confirmed = await ReadAsync(session, token).ConfigureAwait(false);
         if (confirmed.IdentityState != "linked")

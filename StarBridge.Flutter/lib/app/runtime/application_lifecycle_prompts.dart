@@ -21,7 +21,7 @@ Future<bool?> showFirstCloseBehaviorPrompt(BuildContext context) {
         actions: [
           StarBridgeActionButton(
             controlKey: const Key('first-close-exit'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (source) => dismissStarBridgeDialog(
               dialogContext,
               source: source,

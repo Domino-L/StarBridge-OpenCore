@@ -1,3 +1,4 @@
+import 'package:starbridge_flutter/features/settings/notification_save_queue.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/settings/notification_editor_frame.dart';
@@ -15,53 +16,51 @@ import 'player_activity_test.dart' show data;
 import 'local_privacy_page_test.dart' show app, viewport;
 
 void main() {
-  testWidgets('partial save retains audio only; discard and leave guard work', (
-    tester,
-  ) async {
-    viewport(tester, const Size(1280, 1000));
-    final adapter = InMemoryNotificationSettingsAdapter.forReview();
-    final module = createNotificationSettingsModule(adapter);
-    final port = AudioFake()..fail = true;
-    final audio = NotificationAudioController(port);
-    await module.initialize();
-    await audio.refresh();
-    await tester.pumpWidget(
-      app(NotificationSettingsPage(module: module, audio: audio)),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('audio-enabled')));
-    final windows = find.byKey(const Key('notification-channel-windows'));
-    await tester.ensureVisible(windows);
-    await tester.tap(windows);
-    await tester.pumpAndSettle();
-    expect(adapter.current.revision, 11);
-    expect(port.writes, 0);
-    await tester.tap(find.byKey(const Key('notification-save')));
-    await tester.pumpAndSettle();
-    expect(adapter.current.revision, 12);
-    expect(port.writes, 1);
-    port.fail = false;
-    await tester.tap(find.byKey(const Key('notification-save')));
-    await tester.pumpAndSettle();
-    expect(adapter.current.revision, 12);
-    expect(port.writes, 2);
-    expect(port.value.enabled, isTrue);
-    await tester.ensureVisible(windows);
-    await tester.tap(windows);
-    await tester.pumpAndSettle();
-    final leaving = confirmNotificationLeave(module);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('notification-leave-dialog')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('notification-leave-discard')));
-    await tester.pumpAndSettle();
-    expect(await leaving, isTrue);
-    expect(adapter.current.revision, 12);
-    await tester.pumpWidget(const SizedBox());
-    audio.dispose();
-    module.dispose();
-  });
+  testWidgets(
+    'independent audio failure reverts and leaving never replays successful edits',
+    (tester) async {
+      viewport(tester, const Size(1280, 1000));
+      final adapter = InMemoryNotificationSettingsAdapter.forReview();
+      final module = createNotificationSettingsModule(adapter);
+      final port = AudioFake()..fail = true;
+      final audio = NotificationAudioController(port);
+      await module.initialize();
+      await audio.refresh();
+      await tester.pumpWidget(
+        app(NotificationSettingsPage(module: module, audio: audio)),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('audio-enabled')));
+      await tester.tap(find.byKey(const Key('audio-enabled')));
+      final windows = find.byKey(const Key('notification-channel-windows'));
+      await tester.ensureVisible(windows);
+      await tester.tap(windows);
+      await tester.pumpAndSettle();
 
-  testWidgets('activity and play edits are staged and committed together', (
+      expect(adapter.current.revision, 12);
+      expect(port.writes, 1);
+      port.fail = false;
+      await tester.ensureVisible(find.byKey(const Key('audio-enabled')));
+      await tester.tap(find.byKey(const Key('audio-enabled')));
+      await tester.pumpAndSettle();
+      expect(adapter.current.revision, 12);
+      expect(port.writes, 2);
+      expect(port.value.enabled, isTrue);
+      await tester.ensureVisible(windows);
+      await tester.tap(windows);
+      await tester.pumpAndSettle();
+      final leaving = confirmNotificationLeave(module);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('notification-leave-dialog')), findsNothing);
+      expect(await leaving, isTrue);
+      expect(adapter.current.revision, 13);
+      await tester.pumpWidget(const SizedBox());
+      audio.dispose();
+      module.dispose();
+    },
+  );
+
+  testWidgets('activity and play edits are committed separately', (
     tester,
   ) async {
     viewport(tester, const Size(1280, 1300));
@@ -81,7 +80,7 @@ void main() {
     final owner = Object();
     await tester.pumpWidget(
       app(
-        NotificationEditorFrame(
+        NotificationSaveFrame(
           owner: owner,
           child: SingleChildScrollView(
             child: Column(
@@ -98,6 +97,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    for (final key in [
+      'activity-position-control',
+      'player-activity-test',
+      'notification-play-first',
+      'notification-play-repeat',
+    ]) {
+      expect(find.byKey(Key(key)), findsOneWidget);
+    }
     final active = find.byKey(
       const Key('notification-player-activity-enabled'),
     );
@@ -107,10 +114,7 @@ void main() {
     await tester.ensureVisible(remind);
     await tester.tap(remind);
     await tester.pumpAndSettle();
-    expect(calls.where((name) => name.endsWith('save')), isEmpty);
-    expect(port.writes, 0);
-    await tester.tap(find.byKey(const Key('notification-save')));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('notification-save')), findsNothing);
     expect(calls.where((name) => name.endsWith('save')).length, 1);
     expect(port.writes, 1);
     expect(port.value.enabled, false);

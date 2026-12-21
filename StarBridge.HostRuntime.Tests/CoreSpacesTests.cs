@@ -37,7 +37,7 @@ internal static partial class CoreSpacesTests
         using var relay = new RelayTrap();
         using var a = new NativeClient(new ScmHttpClient(core), options, "owner", "fixture-a", relay, keepalive: true);
         using var b = new NativeClient(new ScmHttpClient(core), options, "peer", "fixture-b", relay);
-        await Exercise(a, b);
+        await Exercise(a, b, offsets: core.Offsets);
         await LatePartyViewCannotRenew(a, core);
         await PassiveHistoryNeverOpensParty(a, core);
         await a.Expect("partyRooms.getDirectory", null, "party_rooms.read_unavailable");
@@ -478,7 +478,8 @@ internal static partial class CoreSpacesTests
     }
 
     private static async Task Exercise(NativeClient a, NativeClient b, string prefix = "Native Host transport TEST",
-        WebSessions? web = null, NativeClient? readOnly = null, Func<string, string, Task<string>>? inviteTarget = null)
+        WebSessions? web = null, NativeClient? readOnly = null, Func<string, string, Task<string>>? inviteTarget = null,
+        MessageOffsetFixture? offsets = null)
     {
         foreach (var kind in new[] { "GROUP", "PARTY" })
         {
@@ -541,6 +542,8 @@ internal static partial class CoreSpacesTests
                     first.GetProperty("id").GetInt64() == message.GetProperty("id").GetInt64() &&
                     ownerMessage.GetProperty("id").GetInt64() == message.GetProperty("id").GetInt64() && first.GetProperty("body").GetString() == send.body,
                     "Other authorized account sees Core-authored sender and history; polling never marks read");
+                if (offsets is not null)
+                    await offsets.Verify(() => b.Read(new { operation = "history", kind, spaceKey = key }), "body", send.body);
                 Check((await b.Write(new { operation = "markRead", kind, spaceKey = key, through = sequence })).GetInt64() == sequence,
                     "Explicit read receipt advances the Core sequence");
                 Check((await b.Write(new { operation = "markRead", kind, spaceKey = key, through = 0 })).GetInt64() == sequence,
@@ -681,6 +684,7 @@ internal static partial class CoreSpacesTests
 
     private sealed class CoreFixture : HttpMessageHandler
     {
+        internal readonly MessageOffsetFixture Offsets = new();
         private sealed class Space(string kind, long owner)
         {
             internal string Key { get; } = kind == "GROUP" ? new('a', 32) : new('b', 32);
@@ -699,6 +703,10 @@ internal static partial class CoreSpacesTests
         internal Uri CoreOrigin { get; init; } = FixtureOrigin;
         internal bool MarketProfiles { get; init; }
         internal bool CorePairBlocked;
+        internal readonly List<long[]> AvatarBatches = [];
+        internal Func<long[], HttpResponseMessage>? AvatarReply;
+        internal Func<long, string?>? TargetAvatar;
+        internal HistoryPause? AvatarPause;
         internal int ProfileCalls;
         internal HistoryPause? ProfilePause;
         internal sealed class HistoryPause
@@ -712,6 +720,24 @@ internal static partial class CoreSpacesTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (path == "/app-api/starbridge/v1/personal-profile/scm-member-avatars")
+            {
+                Check(request.Method == HttpMethod.Post && request.RequestUri.GetLeftPart(UriPartial.Authority) ==
+                    ProfileResourceOrigin.GetLeftPart(UriPartial.Authority), "Avatar queries use the resource origin");
+                using var inputAvatars = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                var root = inputAvatars.RootElement;
+                var ids = root.GetProperty("scmUserIds").EnumerateArray().Select(id => id.GetInt64()).ToArray();
+                Check(root.EnumerateObject().Count() == 2 && root.GetProperty("schemaVersion").GetInt32() == 1 &&
+                    ids.Length is > 0 and <= 100 && ids.All(id => id > 0) && ids.Distinct().Count() == ids.Length,
+                    "Avatar batches have unique positive IDs and schemaVersion 1");
+                AvatarBatches.Add(ids);
+                if (Interlocked.Exchange(ref AvatarPause, null) is { } pauseAvatars)
+                {
+                    pauseAvatars.Entered.TrySetResult();
+                    await pauseAvatars.Released.Task; // Deliberately ignore cancellation to exercise the Host deadline.
+                }
+                return AvatarReply?.Invoke(ids) ?? new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
             if (path == BubblesPath)
             {
                 Check(request.Method == HttpMethod.Post && request.RequestUri.GetLeftPart(UriPartial.Authority) ==
@@ -813,7 +839,8 @@ internal static partial class CoreSpacesTests
                         return Result(space.Messages.Last());
                     case "chat/history":
                         return Result(new { conversationId = 17, actorId = actor,
-                            messages = space.Messages.Skip(request.RequestUri.Query.Contains("after=1&") ? 1 : 0).ToArray(),
+                            messages = space.Messages.Skip(request.RequestUri.Query.Contains("after=1&") ? 1 : 0)
+                                .Select(Offsets.Project).ToArray(),
                             latestSequence = space.Messages.Count, lastReadSequence = space.Reads.GetValueOrDefault(actor) });
                     case "chat/read":
                         return Result(space.Reads[actor] = Math.Max(space.Reads.GetValueOrDefault(actor), body.GetProperty("through").GetInt64()));
@@ -821,7 +848,8 @@ internal static partial class CoreSpacesTests
                         return Result(space.Members.Select(user => new { userId = user, owner = user == space.Owner, joinedAt = Stamp,
                             membershipVersion = Version(user), onlineInRoom = kind == "GROUP" ? (bool?)null : space.Online && user == Owner,
                             targetName = user == Peer ? "Core friend" : "Fixture owner",
-                            targetAvatar = user == Peer ? $"https://avatar.example.test/users/{user}/image.png" :
+                            targetAvatar = TargetAvatar is not null ? TargetAvatar(user) :
+                                user == Peer ? $"https://avatar.example.test/users/{user}/image.png" :
                                 "https://avatar.example.test/pilot.png" }).ToArray());
                     case "transfer":
                     case "members/remove":
@@ -870,11 +898,11 @@ internal static partial class CoreSpacesTests
         internal Task<JsonElement> Read(object payload) => Data(AccountBridgeRequestNames.ReadCoreSpaces, payload);
         internal Task<JsonElement> Write(object payload) => Data(AccountBridgeRequestNames.WriteCoreSpaces, payload);
         internal void Block(long member) => _oauth.BlockReference(OAuthPkceClient.ChatOwner(_session), member);
-        internal void PublishFixtureSession(bool changeAccount)
+        internal void PublishFixtureSession(bool changeAccount, bool signOut = false)
         {
             // The fixture has no realtime device provider. Keep its business reads
             // available while PublishSession replaces the account generation.
-            var session = changeAccount
+            var session = signOut ? null : changeAccount
                 ? new ScmOAuthSession("scm-local", "peer", "Fixture", "fixture-b", DateTimeOffset.UtcNow.AddHours(1), Scopes)
                 : _session;
             typeof(ScmAccountBridgeHost).GetMethod("PublishSession", BindingFlags.Instance | BindingFlags.NonPublic)!

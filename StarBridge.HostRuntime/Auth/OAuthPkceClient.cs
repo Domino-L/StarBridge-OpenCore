@@ -233,7 +233,7 @@ public interface IProfileWriteAuthorizationClient
 public sealed partial class OAuthPkceClient(
     ScmHttpClient scmHttpClient,
     ITokenVault tokenVault,
-    ScmOAuthOptions options,
+    ScmOAuthOptions localOptions,
     Func<string>? deviceIdProvider = null,
     Action<Uri>? authorizationBrowser = null) : IIdentityLinkAuthorizationClient, IProfileWriteAuthorizationClient
 {
@@ -245,6 +245,9 @@ public sealed partial class OAuthPkceClient(
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private ScmOAuthSession? _currentSession;
     internal ScmRouteState? RouteState { get; init; }
+    // Only route-independent metadata is available before startup completes.
+    private ScmOAuthOptions options => RouteState is { HasStartup: true } route ? route.Resolved.Options : localOptions;
+    internal Task WaitForRouteAsync(CancellationToken token) => RouteState?.WaitAsync(token) ?? Task.CompletedTask;
 
     private void OpenAuthorizationBrowser(Uri uri)
     {
@@ -276,24 +279,28 @@ public sealed partial class OAuthPkceClient(
 
     internal static bool IsPostAuthorizationRouteFailure(Exception exception, bool awaitingResponse,
         CancellationToken callerToken) =>
-        awaitingResponse && !callerToken.IsCancellationRequested && exception switch
+        !callerToken.IsCancellationRequested && exception switch
         {
+            LoginRouteResponseException => true,
+            _ when !awaitingResponse => false,
             ScmApiRateLimitException => false,
-            HttpRequestException http => http.StatusCode is null,
-            HttpIOException or OperationCanceledException or TimeoutException or System.Net.Sockets.SocketException or
+            _ when IsLoginTransportTimeout(exception) => false,
+            HttpRequestException http => http.StatusCode is null || IsLoginGateway(http.StatusCode),
+            HttpIOException or System.Net.Sockets.SocketException or
                 System.Security.Authentication.AuthenticationException => true,
             _ => false
         };
 
-    // Normal sign-in retires the original previous account at commit. Only a Native
-    // retained-session owner supplies the narrower same-owner commit callbacks.
     internal TimeSpan SignInTimeout { get; init; } = TimeSpan.FromMinutes(3);
 
+    // Normal sign-in retires the original previous account at commit. Only a Native
+    // retained-session owner supplies the narrower same-owner commit callbacks.
     private async Task<ScmOAuthSession> SignInCoreAsync(CancellationToken cancellationToken,
         Action<string>? reportProgress, Func<ScmOAuthSession, bool>? acceptable = null,
         Func<ScmOAuthSession, string, bool>? commit = null, Func<bool>? active = null,
         Action? onRouteFailure = null, Action<Uri?>? browserFallback = null, Action? credentialStored = null)
     {
+        await WaitForRouteAsync(cancellationToken).ConfigureAwait(false);
         var correlationId = ScmAuthDiagnostics.NewCorrelationId();
         var signInStopwatch = ScmAuthDiagnostics.Start(
             correlationId,
@@ -364,7 +371,8 @@ public sealed partial class OAuthPkceClient(
                 throw new ScmApiAuthenticationException("Authorization lifetime cannot be verified.");
             reportProgress?.Invoke("令牌交换完成，正在验证账号身份...");
             awaitingResponse = true;
-            var identity = await LoadIdentityCoreAsync(correlationId, tokenResponse.AccessToken, timeout.Token, responseReceived);
+            var identity = await LoadIdentityCoreAsync(correlationId, tokenResponse.AccessToken, timeout.Token,
+                responseReceived, interactiveLogin: true);
             awaitingResponse = false;
             if (string.IsNullOrWhiteSpace(identity.Subject))
             {
@@ -386,7 +394,8 @@ public sealed partial class OAuthPkceClient(
                     session,
                     deviceId,
                     timeout.Token,
-                    responseReceived);
+                    responseReceived,
+                    interactiveLogin: true);
                 awaitingResponse = false;
                 if (!deviceStatus.Trusted)
                 {
@@ -455,6 +464,7 @@ public sealed partial class OAuthPkceClient(
         Action<string>? reportProgress = null)
     {
         ArgumentNullException.ThrowIfNull(currentSession);
+        await WaitForRouteAsync(cancellationToken).ConfigureAwait(false);
         var correlationId = ScmAuthDiagnostics.NewCorrelationId();
         var authorizeStopwatch = ScmAuthDiagnostics.Start(
             correlationId,
@@ -887,6 +897,7 @@ public sealed partial class OAuthPkceClient(
 
     public async Task RevokeAsync(ScmOAuthSession session, CancellationToken cancellationToken)
     {
+        await WaitForRouteAsync(cancellationToken).ConfigureAwait(false);
         var correlationId = ScmAuthDiagnostics.NewCorrelationId();
         var revokeStopwatch = ScmAuthDiagnostics.Start(
             correlationId,
@@ -1103,18 +1114,20 @@ public sealed partial class OAuthPkceClient(
         ScmOAuthSession session,
         string deviceId,
         CancellationToken cancellationToken) =>
-        RegisterDesktopDeviceCoreAsync(session, deviceId, cancellationToken, responseReceived: null);
+        RegisterDesktopDeviceCoreAsync(session, deviceId, cancellationToken, responseReceived: null, interactiveLogin: false);
 
     private Task<ScmDesktopDeviceStatus> RegisterDesktopDeviceCoreAsync(
         ScmOAuthSession session,
         string deviceId,
         CancellationToken cancellationToken,
-        Action? responseReceived) => SendDesktopDeviceRequestAsync(
+        Action? responseReceived,
+        bool interactiveLogin) => SendDesktopDeviceRequestAsync(
             options.DeviceRegisterEndpoint,
             session,
             new { deviceId },
             cancellationToken,
-            responseReceived);
+            responseReceived,
+            interactiveLogin);
 
     public Task<ScmDesktopDeviceStatus> GetDesktopDeviceStatusAsync(
         ScmOAuthSession session,
@@ -1123,7 +1136,9 @@ public sealed partial class OAuthPkceClient(
             options.DeviceStatusEndpoint,
             session,
             new { deviceId },
-            cancellationToken);
+            cancellationToken,
+            responseReceived: null,
+            interactiveLogin: false);
 
     public async Task<ScmBootstrapResult> LoadBootstrapAsync(
         ScmOAuthSession session,
@@ -1414,6 +1429,7 @@ public sealed partial class OAuthPkceClient(
     public async Task<IReadOnlyList<ScmTimeZoneDirectoryEntry>> LoadTimeZoneDirectoryAsync(
         CancellationToken cancellationToken)
     {
+        await WaitForRouteAsync(cancellationToken).ConfigureAwait(false);
         using var request = new HttpRequestMessage(HttpMethod.Get, options.TimeZoneDirectoryEndpoint);
         using var response = await scmHttpClient.SendAsync(request, cancellationToken: cancellationToken);
         var envelope = await scmHttpClient.ReadJsonAsync<ScmTimeZoneDirectoryEnvelope>(
@@ -1630,6 +1646,7 @@ public sealed partial class OAuthPkceClient(
         bool requireRefreshToken,
         Action? responseReceived)
     {
+        await WaitForRouteAsync(cancellationToken).ConfigureAwait(false);
         var callerToken = cancellationToken;
         using var tokenDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         tokenDeadline.CancelAfter(TokenRequestTimeout);
@@ -1638,30 +1655,34 @@ public sealed partial class OAuthPkceClient(
             correlationId,
             "token-exchange",
             $"endpoint={ScmAuthDiagnostics.Endpoint(options.TokenEndpoint)}");
-        using var request = new HttpRequestMessage(HttpMethod.Post, options.TokenEndpoint)
+        var form = new Dictionary<string, string>
         {
-            Content = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["grant_type"] = "authorization_code",
-                ["client_id"] = options.ClientId,
-                ["code"] = code,
-                ["redirect_uri"] = redirectUri.AbsoluteUri,
-                ["code_verifier"] = codeVerifier
-            })
+            ["grant_type"] = "authorization_code",
+            ["client_id"] = options.ClientId,
+            ["code"] = code,
+            ["redirect_uri"] = redirectUri.AbsoluteUri,
+            ["code_verifier"] = codeVerifier
         };
-        request.Headers.TryAddWithoutValidation(ScmAuthDiagnostics.CorrelationHeader, correlationId);
-        if (responseReceived is not null)
-            request.Options.Set(ScmHttpHandler.ResponseReceivedOption, responseReceived);
-        using var response = await SendRouteTokenRequestAsync(request, cancellationToken, callerToken);
+        using var response = await SendRouteTokenRequestAsync(
+            () => SendExchangeHeadersAsync(correlationId, form, responseReceived, cancellationToken),
+            cancellationToken, callerToken, interactiveLogin: responseReceived is not null);
         if (!response.IsSuccessStatusCode)
         {
             var businessCode = await ReadTokenFailureCodeAsync(response, cancellationToken);
+            var oauthError = await ReadRefreshErrorAsync(response, cancellationToken) switch
+            {
+                "invalid_grant" => "invalid_grant",
+                "invalid_request" => "invalid_request",
+                "invalid_scope" => "invalid_scope",
+                "invalid_client" => "invalid_client",
+                _ => "other"
+            };
             ScmAuthDiagnostics.Write(
                 correlationId,
                 "token-exchange",
                 "http-error",
-                $"status={(int)response.StatusCode} code={businessCode} error=http-error");
-            if (response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+                $"status={(int)response.StatusCode} code={businessCode} error=http-error oauthError={oauthError}");
+            if (response.StatusCode == System.Net.HttpStatusCode.BadRequest && oauthError == "invalid_grant")
                 throw new OAuthAuthorizationExpiredException();
             throw new HttpRequestException(
                 "SCM 无法完成令牌交换，请重新授权。",
@@ -1696,6 +1717,7 @@ public sealed partial class OAuthPkceClient(
         CancellationToken cancellationToken,
         CancellationToken? restoreLifetime = null)
     {
+        await WaitForRouteAsync(cancellationToken).ConfigureAwait(false);
         var callerToken = restoreLifetime ?? cancellationToken;
         using var tokenDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         tokenDeadline.CancelAfter(TokenRequestTimeout);
@@ -1715,7 +1737,8 @@ public sealed partial class OAuthPkceClient(
         };
         request.Headers.TryAddWithoutValidation(ScmAuthDiagnostics.CorrelationHeader, correlationId);
         callerToken.ThrowIfCancellationRequested();
-        using var response = await SendRouteTokenRequestAsync(request, cancellationToken, callerToken);
+        using var response = await SendRouteTokenRequestAsync(
+            () => SendTokenHeadersAsync(request, cancellationToken), cancellationToken, callerToken);
         if (!response.IsSuccessStatusCode)
         {
             // Only an explicit OAuth invalid_grant rejects this user's credential.
@@ -1791,24 +1814,22 @@ public sealed partial class OAuthPkceClient(
         string correlationId,
         string accessToken,
         CancellationToken cancellationToken) =>
-        LoadIdentityCoreAsync(correlationId, accessToken, cancellationToken, responseReceived: null);
+        LoadIdentityCoreAsync(correlationId, accessToken, cancellationToken, responseReceived: null, interactiveLogin: false);
 
     private async Task<ScmIdentityResponse> LoadIdentityCoreAsync(
         string correlationId,
         string accessToken,
         CancellationToken cancellationToken,
-        Action? responseReceived)
+        Action? responseReceived,
+        bool interactiveLogin)
     {
         var stopwatch = ScmAuthDiagnostics.Start(
             correlationId,
             "me-request",
             $"endpoint={ScmAuthDiagnostics.Endpoint(options.MeEndpoint)}");
-        using var request = new HttpRequestMessage(HttpMethod.Get, options.MeEndpoint);
-        request.Headers.TryAddWithoutValidation(ScmAuthDiagnostics.CorrelationHeader, correlationId);
-        if (responseReceived is not null)
-            request.Options.Set(ScmHttpHandler.ResponseReceivedOption, responseReceived);
-        using var response = await scmHttpClient.SendAsync(request, accessToken, cancellationToken,
-            requestTimeout: ResourceRequestTimeout);
+        using var response = await SendAuthorizationResourceAsync(correlationId, "me-request",
+            () => new HttpRequestMessage(HttpMethod.Get, options.MeEndpoint),
+            accessToken, responseReceived, interactiveLogin, cancellationToken);
         try
         {
             await ScmHttpClient.EnsureSuccessAsync(response, "身份资料", cancellationToken);
@@ -1888,22 +1909,17 @@ public sealed partial class OAuthPkceClient(
         ScmOAuthSession session,
         object body,
         CancellationToken cancellationToken,
-        Action? responseReceived = null)
+        Action? responseReceived,
+        bool interactiveLogin)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
-        {
-            Content = JsonContent.Create(body)
-        };
         var correlationId = ScmAuthDiagnostics.NewCorrelationId();
         var step = endpoint == options.DeviceRegisterEndpoint ? "device-register" : "device-status";
-        request.Headers.TryAddWithoutValidation(ScmAuthDiagnostics.CorrelationHeader, correlationId);
-        if (responseReceived is not null)
-            request.Options.Set(ScmHttpHandler.ResponseReceivedOption, responseReceived);
         var stopwatch = ScmAuthDiagnostics.Start(correlationId, step);
         try
         {
-            using var response = await scmHttpClient.SendAsync(request, session.AccessToken, cancellationToken,
-                requestTimeout: ResourceRequestTimeout);
+            using var response = await SendAuthorizationResourceAsync(correlationId, step,
+                () => new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = JsonContent.Create(body) },
+                session.AccessToken, responseReceived, interactiveLogin, cancellationToken);
             var status = await scmHttpClient.ReadJsonAsync<ScmDesktopDeviceStatus>(
                 response, "设备安全验证", cancellationToken, checkBusinessCode: true);
             ScmAuthDiagnostics.Completed(correlationId, step, stopwatch,

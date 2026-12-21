@@ -11,6 +11,9 @@ public sealed class FlutterUpdateInstallation
     private readonly Func<string, CancellationToken, Task> _handoff;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private (string Ticket, string Version, string Path, Func<bool> Current)? _prepared;
+    internal Func<CancellationToken, Task<ApplicationUpdateCheck?>>? CheckRecoveryAsync { get; init; }
+    public Func<CancellationToken, Task>? SilentHandoffAsync { get; set; }
+    public Action? RevokeSilentHandoff { get; set; }
 
     public FlutterUpdateInstallation(FlutterUpdateRuntime runtime, string ownedRoot,
         Func<string, CancellationToken, Task> trustedHandoff)

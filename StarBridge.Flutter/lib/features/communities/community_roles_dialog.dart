@@ -57,6 +57,10 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
     with
         VisibleSurface<CommunityRolesDialog>,
         CommunityVisibleRefresh<CommunityRolesDialog> {
+  StarBridgeActionKind get _secondaryKind => widget.embedded
+      ? StarBridgeActionKind.quiet
+      : StarBridgeActionKind.secondary;
+
   @override
   Future<void> refreshVisibleCommunity() => model.refreshLease();
   @override
@@ -141,7 +145,7 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
                     StarBridgeDialogAction.close(
                       label: rolesText(context, 'cancel'),
                       controlKey: const Key('roles-confirm-cancel'),
-                      kind: StarBridgeActionKind.quiet,
+                      kind: StarBridgeActionKind.secondary,
                       result: false,
                     ),
                     StarBridgeDialogAction(
@@ -569,7 +573,7 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
                   ),
                   StarBridgeActionButton(
                     controlKey: const Key('roles-reload'),
-                    kind: StarBridgeActionKind.quiet,
+                    kind: _secondaryKind,
                     onActivate:
                         model.loading ||
                             model.submitting ||
@@ -581,7 +585,7 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
                   ),
                   StarBridgeActionButton(
                     controlKey: const Key('roles-discard'),
-                    kind: StarBridgeActionKind.quiet,
+                    kind: _secondaryKind,
                     onActivate: busy || !model.dirty
                         ? null
                         : (_) {

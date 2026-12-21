@@ -1,8 +1,12 @@
 const simplifiedProfileCollaborationStrings = <String, String>{
-  'profile.collab.schedule': '游玩时段与活动节奏',
+  'profile.collab.schedule': '游玩时段',
   'profile.collab.invalid': '请检查岗位选择、日期、时间和时区后重试。',
   'profile.collab.selectionInvalid': '请移除不支持的项目，并保持在选择数量内。',
   'profile.collab.zoneHint': '时段使用所选时区；更换时区不会换算填写的时间。',
+  'profile.collab.autoZone': '自动设置时区',
+  'profile.collab.autoZoneInherited': '游玩时段正在沿用星际市场资料，改成自己填写后才能自动设置。',
+  'profile.collab.autoZoneHint': '跟随这台电脑的时区；别人能在聊天和个人页上看到你的当地时间。',
+  'profile.collab.autoZoneLocked': '已开启自动设置时区，关掉后才能手动选择。',
   'profile.collab.chooseZone': '请选择时区。',
   'profile.collab.chooseDays': '请至少选择一天。',
   'profile.collab.addWindow': '添加时段',
@@ -48,10 +52,14 @@ const simplifiedProfileCollaborationStrings = <String, String>{
   'profile.collab.support.ship-sharing': '舰船共享',
 };
 const traditionalProfileCollaborationStrings = <String, String>{
-  'profile.collab.schedule': '遊玩時段與活動節奏',
+  'profile.collab.schedule': '遊玩時段',
   'profile.collab.invalid': '請檢查崗位選擇、日期、時間和時區後重試。',
   'profile.collab.selectionInvalid': '請移除不支援的項目，並保持在選擇數量內。',
   'profile.collab.zoneHint': '時段使用所選時區；更換時區不會換算填寫的時間。',
+  'profile.collab.autoZone': '自動設定時區',
+  'profile.collab.autoZoneInherited': '遊玩時段正在沿用星際市場資料，改成自己填寫後才能自動設定。',
+  'profile.collab.autoZoneHint': '跟隨這台電腦的時區；別人能在聊天和個人頁上看到你的當地時間。',
+  'profile.collab.autoZoneLocked': '已開啟自動設定時區，關閉後才能手動選擇。',
   'profile.collab.chooseZone': '請選擇時區。',
   'profile.collab.chooseDays': '請至少選擇一天。',
   'profile.collab.addWindow': '新增時段',
@@ -97,12 +105,17 @@ const traditionalProfileCollaborationStrings = <String, String>{
   'profile.collab.support.ship-sharing': '艦船共享',
 };
 const englishProfileCollaborationStrings = <String, String>{
-  'profile.collab.schedule': 'Availability and activity',
+  'profile.collab.schedule': 'Play times',
   'profile.collab.invalid':
       'Check your selections, days, times and time zone, then retry.',
   'profile.collab.selectionInvalid':
       'Remove unsupported selections and stay within the selection limit.',
   'profile.collab.zoneHint': 'Times use this time zone. Changing it does not convert the times you entered.',
+  'profile.collab.autoZone': 'Set time zone automatically',
+  'profile.collab.autoZoneInherited': 'Your play times follow your Star Citizen market profile. Fill them in yourself to set the time zone automatically.',
+  'profile.collab.autoZoneHint': "Follows this computer's time zone. Others can see your local time in chats and on your profile.",
+  'profile.collab.autoZoneLocked':
+      'Turn off automatic time zone to choose one yourself.',
   'profile.collab.chooseZone': 'Choose a time zone.',
   'profile.collab.chooseDays': 'Select at least one day.',
   'profile.collab.addWindow': 'Add time window',

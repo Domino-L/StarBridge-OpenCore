@@ -6,6 +6,7 @@ import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
 import 'package:starbridge_flutter/app/preferences/in_memory_app_preferences.dart';
 import 'package:starbridge_flutter/design_system/appearance/appearance_layers.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_calendar.dart';
+import 'package:starbridge_flutter/design_system/appearance/holiday_halloween_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_newyear_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/user_background.dart';
@@ -49,6 +50,20 @@ final class _Rig {
   void dispose() {
     controller.dispose();
     preferences.dispose();
+    // Light/dark resource selection belongs to native code. Check the full
+    // command log, so an unexpected theme command cannot hide in the filter.
+    expect(
+      chrome.commands,
+      everyElement(
+        isIn(const [
+          'setIconVariant:default',
+          'setIconVariant:xmas',
+          'setIconVariant:halloween',
+          'setIconVariant:newyear',
+        ]),
+      ),
+      reason: '控制器只发送通用 variant 名称，浅色/深色资源由原生选择',
+    );
   }
 }
 
@@ -85,7 +100,7 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(rig.layers.holidayActive, isFalse);
     expect(rig.layers.holiday, isNull);
-    expect(rig.controller.nextCheck, DateTime(2027, 10, 24));
+    expect(rig.controller.nextCheck, DateTime(2027, 2, 5));
     expect(rig.icons, [
       'setIconVariant:xmas',
       'setIconVariant:newyear',
@@ -108,7 +123,63 @@ void main() {
     await rig.preferences.setHolidayAppearance(true);
     await Future<void>.delayed(Duration.zero);
     expect(rig.layers.holidayActive, isTrue);
-    expect(rig.icons.last, 'setIconVariant:xmas');
+    expect(rig.icons, [
+      'setIconVariant:xmas',
+      'setIconVariant:default',
+      'setIconVariant:xmas',
+    ]);
+  });
+
+  test('跨年边界：12-31 最后一秒仍是圣诞，01-01 换元旦，01-04 恢复默认', () async {
+    final rig = _Rig(DateTime(2026, 12, 31, 23, 59, 59));
+    addTearDown(rig.dispose);
+    expect(rig.layers.holiday, xmasHolidayTheme);
+    expect(rig.icons, ['setIconVariant:xmas']);
+    expect(rig.controller.nextCheck, DateTime(2027, 1, 1));
+
+    rig.advanceTo(DateTime(2027, 1, 1));
+    await Future<void>.delayed(Duration.zero);
+    expect(rig.layers.holiday, newyearHolidayTheme);
+    expect(rig.icons, ['setIconVariant:xmas', 'setIconVariant:newyear']);
+    expect(rig.controller.nextCheck, DateTime(2027, 1, 4));
+
+    rig.advanceTo(DateTime(2027, 1, 3, 23, 59, 59));
+    await Future<void>.delayed(Duration.zero);
+    expect(rig.layers.holiday, newyearHolidayTheme);
+    expect(rig.icons, hasLength(2), reason: '同一节日不重复发送');
+
+    rig.advanceTo(DateTime(2027, 1, 4));
+    await Future<void>.delayed(Duration.zero);
+    expect(rig.layers.holidayActive, isFalse);
+    expect(rig.icons, [
+      'setIconVariant:xmas',
+      'setIconVariant:newyear',
+      'setIconVariant:default',
+    ]);
+  });
+
+  test('万圣节边界：10-24 零点开始，11-01 最后一秒仍生效，11-02 零点结束', () async {
+    final rig = _Rig(DateTime(2026, 10, 23, 23, 59, 59));
+    addTearDown(rig.dispose);
+    expect(rig.layers.holidayActive, isFalse);
+    expect(rig.icons, isEmpty);
+    expect(rig.controller.nextCheck, DateTime(2026, 10, 24));
+
+    rig.advanceTo(DateTime(2026, 10, 24));
+    await Future<void>.delayed(Duration.zero);
+    expect(rig.layers.holiday, halloweenHolidayTheme);
+    expect(rig.icons, ['setIconVariant:halloween']);
+    expect(rig.controller.nextCheck, DateTime(2026, 11, 2));
+
+    rig.advanceTo(DateTime(2026, 11, 1, 23, 59, 59));
+    await Future<void>.delayed(Duration.zero);
+    expect(rig.layers.holidayActive, isTrue);
+    expect(rig.icons, ['setIconVariant:halloween']);
+
+    rig.advanceTo(DateTime(2026, 11, 2));
+    await Future<void>.delayed(Duration.zero);
+    expect(rig.layers.holidayActive, isFalse);
+    expect(rig.icons, ['setIconVariant:halloween', 'setIconVariant:default']);
   });
 
   test('一开始就关着：节日期间也是平时，图标是默认', () {

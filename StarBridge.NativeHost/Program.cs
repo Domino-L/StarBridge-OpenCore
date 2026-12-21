@@ -12,6 +12,14 @@ using StarBridge.OverlayRuntime.Windows;
 using System.Diagnostics;
 
 // Packaging probe: exit before parent validation, storage, account or UI startup.
+if (args is ["--launch-health", var healthRoot, var healthParent] && int.TryParse(healthParent, out var healthPid))
+    return await InstalledLaunchHealthBootstrap.RunAsync(healthRoot, healthPid);
+
+if (args is ["--update-probe"])
+{
+    return UpdateRuntimeProbe.Run();
+}
+
 if (args is ["--overlay-source-build-info"])
 {
     var flag = System.Reflection.CustomAttributeExtensions.GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>(
@@ -86,10 +94,13 @@ using (var lifetime = new CancellationTokenSource())
     if (firstUseEnabled && !isolatedHangar)
         StarBridge.HostRuntime.Onboarding.FirstUseModeStore.MigrateRetainedOfflineAtStartup(HostDataRoot.CurrentRoot);
     var updateVersion = new ApplicationRuntimeFactsReader(HostDataRoot.CurrentRoot, flutterExecutablePath).Read().ApplicationVersion;
+    using var launchHealth = isolatedHangar ? null : InstalledLaunchHealthMonitor.TryCreate(parent, flutterExecutablePath, HostDataRoot.CurrentRoot);
     var updatePlatform = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64
         ? "windows-x64" : "unsupported";
+    NativeAccountRuntimeBinding? updateBinding = null;
+    bool? ReadRegion() => updateBinding?.Read(owner => owner.RouteState?.Classification, (bool?)null);
     var updateSource = FlutterReleaseUpdateSource.FromRelease(releaseAssembly,
-        updateVersion, updatePlatform, HostDataRoot.CurrentRoot);
+        updateVersion, updatePlatform, ReadRegion, HostDataRoot.CurrentRoot);
     using var installedUpdates = !isolatedHangar && FlutterReleaseUpdateSource.InstallationEnabled(releaseAssembly)
         ? FlutterInstalledUpdateInstallation.TryCreate(updateSource, parent, HostDataRoot.CurrentRoot) : null;
     using var legacyCleanup = isolatedHangar ? null :
@@ -108,10 +119,11 @@ using (var lifetime = new CancellationTokenSource())
             eventJournal: eventJournal?.IsWritable == true ? eventJournal : null, enableFirstUseModes: firstUseEnabled,
             contractHistory: contractHistory);
     await using var accountBinding = new NativeAccountRuntimeBinding(account);
+    updateBinding = accountBinding;
     using var globalQuiet = new GlobalQuietRuntime(new GlobalQuietStore(HostDataRoot.CurrentRoot),
         time: null, timeZone: null, generation: () => accountBinding.Generation);
     await using var autoUpdates = installedUpdates is null ? null : AutoUpdateScheduler.Create(releaseAssembly,
-        HostDataRoot.CurrentRoot, updateVersion!, updatePlatform, account.PublicNetwork);
+        HostDataRoot.CurrentRoot, updateVersion!, updatePlatform, account.PublicNetwork, ReadRegion);
     await using var wallpaperHost = isolatedHangar ? null :
         new WallpaperHost(releaseAssembly, HostDataRoot.CurrentRoot, flutterExecutablePath, accountBinding, account.PublicNetwork);
 
@@ -206,10 +218,9 @@ using (var lifetime = new CancellationTokenSource())
             "account.avatarImages",
             "achievementIdeas.images",
             .. AccountBridgeRuntime.AdvertisedCapabilities,
-            .. publicEndpoints is null ? Array.Empty<string>() : new[] { StarBridge.HostRuntime.OfficialFleet.PublicOrganizationBridgeDispatcher.Capability },
-            StarBridge.HostRuntime.OfficialFleet.PublicCitizenBridgeDispatcher.Capability,
             StarBridge.HostRuntime.Images.PublicImageBridgeDispatcher.Open,
             StarBridge.HostRuntime.Images.PublicImageBridgeDispatcher.Read,
+            OfficialStatusBridgeDispatcher.Read,
             .. publicEndpoints is null ? Array.Empty<string>() : new[] { StarBridge.HostRuntime.Ships.ShipSpecificationsBridgeDispatcher.Capability },
             .. publicEndpoints is null ? Array.Empty<string>() : StarBridge.HostRuntime.Catalog.CatalogBridgeDispatcher.Capabilities,
             .. ApplicationPreferencesBridgeDispatcher.AdvertisedCapabilities,
@@ -229,11 +240,12 @@ using (var lifetime = new CancellationTokenSource())
             .. ClientLicenseBridgeDispatcher.AdvertisedCapabilities,
             "legal.testBuildNotice",
             .. FlutterUpdateBridgeDispatcher.AdvertisedCapabilities,
+            .. SilentUpdateNotices.Capabilities,
             .. FlutterUpdateBridgeDispatcher.SourceCapabilities(updateSource),
             .. installedUpdates is null ? Array.Empty<string>() : new[] { FlutterUpdateBridgeDispatcher.PrepareRequestName, FlutterUpdateBridgeDispatcher.HandoffRequestName },
             .. autoUpdates is null ? Array.Empty<string>() : FlutterUpdateBridgeDispatcher.AutoCapabilities,
             .. HelpSupportBridgeDispatcher.Capabilities,
-            .. updateReporter is null && legacyCleanup is null ? Array.Empty<string>() : new[] { FlutterUpdateBridgeDispatcher.ReadyRequestName },
+            .. updateReporter is null && legacyCleanup is null && launchHealth is null ? Array.Empty<string>() : new[] { FlutterUpdateBridgeDispatcher.ReadyRequestName },
             .. overlayRuntime is IRuntimeOverlayStatusReader
                 ? OverlayRuntimeStatusBridgeDispatcher.AdvertisedCapabilities
                 : Array.Empty<string>(),
@@ -273,6 +285,12 @@ using (var lifetime = new CancellationTokenSource())
         hasLegacyAppearance: skin => StarBridge.Core.Overlay.OverlayVisorAppearanceTable.HasLegacyEntitlement(
             skin, ReadOverlayEntitlements()));
     await overlay.InitializeRuntimeAsync(lifetime.Token);
+    if (installedUpdates is not null)
+    {
+        installedUpdates.Installation.RevokeSilentHandoff = installedUpdates.RevokeSilentHandoff;
+        installedUpdates.Installation.SilentHandoffAsync = token => installedUpdates.TrySilentHandoffAsync(
+            ct => SilentUpdateEnvironment.AllowsAsync(overlayRuntime as IRuntimeOverlayStatusReader, ct), token);
+    }
     var audio = NotificationAudioBridgeDispatcher.CreateDefault(HostDataRoot.CurrentRoot,
         Path.Combine(AppContext.BaseDirectory, "Assets", "Audio"), () => accountBinding.Generation,
         activityEnvironment.CanNotify,
@@ -326,7 +344,8 @@ using (var lifetime = new CancellationTokenSource())
         ? account.CreateFirstUseDispatcher(accountBinding, firstUseStartupReader, new WindowsFirstUseLogPicker(parent.Id),
             accountComposition, () => applicationPreferences.CurrentLocaleOverride ?? "zh-CN") : null;
     using var execConfigClient = new ExecHangarConfigClient(
-        StarBridge.HostRuntime.Auth.ScmOAuthOptions.CreateDefault().AuthorizationServerBaseUri);
+        StarBridge.HostRuntime.Auth.ScmOAuthOptions.CreateDefault().AuthorizationServerBaseUri,
+        domesticBase: accountBinding.PublicDomesticApiBase);
     var execHangar = new ExecHangarRuntime(HostDataRoot.CurrentRoot, execConfigClient, async (delivery, token) => {
         var state = await notifications.PresentExecHangarAsync(delivery, activityEnvironment.CanNotifyExecHangar, token);
         var played = audio.TryPlayExecHangar(delivery.IsCurrent, activityEnvironment.CanNotifyExecHangar);
@@ -348,18 +367,17 @@ using (var lifetime = new CancellationTokenSource())
         notifications,
         catalog: publicEndpoints is null ? null : new StarBridge.HostRuntime.Catalog.CatalogBridgeDispatcher(
             publicEndpoints.ApiBaseUri, account.PublicNetwork, () => accountBinding.Generation,
-            offline: () => account.FirstUseMode?.Current.State == "offline"),
+            offline: () => account.FirstUseMode?.Current.State == "offline", domesticBase: accountBinding.PublicDomesticApiBase),
         shipSpecifications: publicEndpoints is null ? null : new StarBridge.HostRuntime.Ships.ShipSpecificationsBridgeDispatcher(
             publicEndpoints.ApiBaseUri, account.PublicNetwork, () => accountBinding.Generation),
         marketplacePublic: publicEndpoints is null ? null : new StarBridge.HostRuntime.Marketplace.MarketplacePublicBridgeDispatcher(
             publicEndpoints.ApiBaseUri, account.PublicNetwork, () => accountBinding.Generation, accountBinding,
             () => accountBinding.Read(owner => owner.HasSignedInAccount, false)),
-        publicOrganization: publicEndpoints is null ? null : new StarBridge.HostRuntime.OfficialFleet.PublicOrganizationBridgeDispatcher(
-            publicEndpoints.ApiBaseUri, account.PublicNetwork, () => accountBinding.Generation),
-        publicCitizen: new StarBridge.HostRuntime.OfficialFleet.PublicCitizenBridgeDispatcher(
-            account.PublicNetwork, () => accountBinding.Generation),
         publicImages: new StarBridge.HostRuntime.Images.PublicImageBridgeDispatcher(
             account.PublicNetwork, () => accountBinding.Generation, account.CanReadPublicImagesOffline),
+        officialStatus: new OfficialStatusBridgeDispatcher(account.PublicNetwork, () => accountBinding.Generation,
+            connected: () => account.FirstUseMode?.Current.State != "offline" &&
+                System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()),
         notificationDnd: new NotificationDndBridgeDispatcher(globalQuiet, () => accountBinding.Generation),
         menuHotkeys: menuHotkeys,
         menuBrowserResume: menuBrowserResume,
@@ -387,8 +405,11 @@ using (var lifetime = new CancellationTokenSource())
             () => new ApplicationRuntimeFactsReader(HostDataRoot.CurrentRoot, flutterExecutablePath).Read().ApplicationVersion,
             () => accountBinding.Generation, updateReporter, installedUpdates?.Installation,
             autoUpdate: autoUpdates, autoEvent: accountBinding.DeviceAutoUpdateChanged, progressEvent: accountBinding.DeviceUpdateProgress,
-            firstFrameReady: legacyCleanup is null ? null : legacyCleanup.FirstFrameReady, network: account.PublicNetwork,
-            terms: new TestBuildNoticeStore(HostDataRoot.CurrentRoot)),
+            firstFrameReady: () => { legacyCleanup?.FirstFrameReady(); launchHealth?.FirstFrameReady(); }, network: account.PublicNetwork,
+            terms: new TestBuildNoticeStore(HostDataRoot.CurrentRoot)) {
+                SilentNotices = new(HostDataRoot.CurrentRoot,
+                    () => new ApplicationRuntimeFactsReader(HostDataRoot.CurrentRoot, flutterExecutablePath).Read().ApplicationVersion)
+            },
         runtimeFacts: new RuntimeFactsBridgeDispatcher(
             new ApplicationRuntimeFactsReader(HostDataRoot.CurrentRoot, flutterExecutablePath, () => relayUri?.AbsoluteUri),
             () => accountBinding.Generation),

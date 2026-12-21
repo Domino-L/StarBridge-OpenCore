@@ -46,6 +46,10 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
     with
         VisibleSurface<CommunityLogsDialog>,
         CommunityVisibleRefresh<CommunityLogsDialog> {
+  StarBridgeActionKind get _secondaryKind => widget.embedded
+      ? StarBridgeActionKind.quiet
+      : StarBridgeActionKind.secondary;
+
   @override
   Future<void> refreshVisibleCommunity() => model.snapshot == null
       ? Future<void>.value()
@@ -151,7 +155,7 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
                 alignment: Alignment.centerRight,
                 child: StarBridgeActionButton(
                   controlKey: ValueKey('log-delete-${row.logRef}'),
-                  kind: StarBridgeActionKind.quiet,
+                  kind: _secondaryKind,
                   tone: ActionTone.danger,
                   onActivate: (_) => model.selectForDeletion(row),
                   child: Row(
@@ -329,7 +333,7 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
                       ),
                       StarBridgeActionButton(
                         controlKey: const Key('log-previous'),
-                        kind: StarBridgeActionKind.quiet,
+                        kind: _secondaryKind,
                         onActivate: page.offset == 0 || model.loading
                             ? null
                             : (_) => model.load(
@@ -342,7 +346,7 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
                       ),
                       StarBridgeActionButton(
                         controlKey: const Key('log-next'),
-                        kind: StarBridgeActionKind.quiet,
+                        kind: _secondaryKind,
                         onActivate: page.next == null || model.loading
                             ? null
                             : (_) => model.load(offset: page.next!),
@@ -358,7 +362,7 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
           if (selected != null) ...[
             StarBridgeActionButton(
               controlKey: const Key('log-keep'),
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: model.submitting
                   ? null
                   : (_) => model.cancelDeletion(),
@@ -377,14 +381,14 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
             if (!model.invalidated)
               StarBridgeActionButton(
                 controlKey: const Key('log-reload'),
-                kind: StarBridgeActionKind.quiet,
+                kind: _secondaryKind,
                 onActivate: model.loading ? null : (_) => model.load(),
                 child: Text(t('reload')),
               ),
             if (!widget.embedded)
               StarBridgeActionButton(
                 controlKey: const Key('log-close'),
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 onActivate: (source) =>
                     dismissStarBridgeDialog(context, source: source),
                 child: Text(t('close')),

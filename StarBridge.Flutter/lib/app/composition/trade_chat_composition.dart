@@ -64,10 +64,11 @@ Widget withTradeChat(MarketplaceChatController? chat, Widget child) =>
     : TradeChatSlot(
         unread: chat.unreadValue,
         requests: chat.requests,
-        build: (context, header) => HolidayColorExempt(
+        build: (context, header, avatar) => HolidayColorExempt(
           child: MarketplaceTradeChatView(
             chat,
             header: header,
+            avatar: avatar,
             recentOrders: chat.recentOrders,
           ),
         ),

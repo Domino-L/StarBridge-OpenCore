@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
@@ -22,6 +23,7 @@ internal static class FirstUseLogSearchTests
     internal static async Task Run()
     {
         using var data = new LocalDeviceSetupReaderTests.Fixture();
+        LongRunningLog(data.Root);
         var root = Path.Combine(data.Root, "search"); Directory.CreateDirectory(root);
         var search = new LocalGameLogSearch(new(() => [root]), () => new("notRunning"));
         IReadOnlyList<LocalGameLogCandidate> Find() => search.Find([], () => { }, default).Candidates;
@@ -90,6 +92,58 @@ internal static class FirstUseLogSearchTests
         await Protocol(data, root);
     }
 
+    private static void LongRunningLog(string root)
+    {
+        var path = Log(Path.Combine(root, "long-running"), "LIVE");
+        var now = new DateTimeOffset(2026, 1, 1, 12, 0, 5, TimeSpan.Zero);
+        var process = new GameProcessSession("running", path, now.AddSeconds(-5), "synthetic-long-session");
+        static string Login(string handle, int id) =>
+            $"<2026-01-01T12:00:01Z> User Login Success - Handle[{handle}] nickname=\"{handle}\" playerGEID={id}\n";
+        var filler = "ordinary game update".PadRight(255, '.') + "\n";
+        var block = string.Concat(Enumerable.Repeat(filler, 64));
+        using (var writer = File.CreateText(path))
+        {
+            // ASCII without a BOM: 10 + 179 * 256 = byte offset 45,834.
+            writer.Write("synthetic\n");
+            for (var i = 0; i < 179; i++) writer.Write(filler);
+            writer.Write(Login("Pilot-Example", 100));
+            while (writer.BaseStream.Position < 28L * 1024 * 1024) writer.Write(block);
+        }
+        var length = new FileInfo(path).Length;
+
+        void Scan(string expected, Action write, bool periodic = false)
+        {
+            using (var file = File.OpenWrite(path)) file.SetLength(length);
+            var writes = 0;
+            // Each full parse checks over 110,000 lines. A pair of 16 KiB
+            // verification passes takes fewer checks than one write interval.
+            const int interval = 8192;
+            var clock = new ReadClock(now, interval, () =>
+            {
+                write();
+                writes++;
+            }, periodic ? interval : 0);
+            var reader = new FreshGameEvidenceReader(() => process, clock);
+            var timer = Stopwatch.StartNew();
+            var result = reader.ReadCurrent(path, "LIVE");
+            timer.Stop();
+            Console.WriteLine($"Long log: bytes={length} writes={writes} state={result.State} elapsed={timer.ElapsedMilliseconds}ms");
+            Check(writes >= (periodic ? 4 : 1) && result.State == expected &&
+                (expected == "candidate" ? result.Handle == "Pilot-Example" : result.Handle is null),
+                $"Long running log expected {expected}, got {result.State}");
+            Console.WriteLine("PASS fresh evidence: long running log returns " + expected);
+        }
+
+        Scan("candidate", () => File.AppendAllText(path, filler), periodic: true);
+        Scan("conflict", () => File.AppendAllText(path, Login("Other-Pilot", 101)));
+        Scan("waiting", () => File.AppendAllText(path, "<2026-01-01T12:00:02Z> <SystemQuit> CSystem::Quit\n"));
+        Scan("changed", () =>
+        {
+            using var file = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+            file.SetLength(0);
+        });
+    }
+
     private static void FreshEvidenceWhileWriting(string root)
     {
         var path = Log(Path.Combine(root, "fresh-evidence"), "LIVE");
@@ -139,9 +193,38 @@ internal static class FirstUseLogSearchTests
             Console.WriteLine("PASS fresh evidence: append during verification returns " + expected);
         }
 
+        var split = identity.IndexOf("Example", StringComparison.Ordinal);
+        File.WriteAllText(path, prefix + "ordinary\n" + identity[..split]);
+        var completed = Reader(now, 3, () => File.AppendAllText(path, identity[split..])).Read(path, "LIVE", baseline);
+        Check(completed is { State: "candidate", Handle: "Pilot-Example" }, "Keep a partial identity across appends");
+        Console.WriteLine("PASS fresh evidence: a split identity is parsed once complete");
+
         File.WriteAllText(path, prefix + identity);
-        var growing = new FreshGameEvidenceReader(() => process, new ReadClock(now, 4 + directoryChecks,
-            () => File.AppendAllText(path, "unrelated complete line\n"), repeat: true));
+        var probes = 0;
+        var rewriting = new FreshGameEvidenceReader(() =>
+        {
+            if (++probes == 2)
+                File.WriteAllText(path, prefix + identity.Replace("100", "101") + "ordinary\n");
+            return process;
+        }, new ReadClock(now, 0, null));
+        Check(rewriting.Read(path, "LIVE", baseline).State == "changed",
+            "Growth cannot hide a rewrite of already parsed bytes after verification");
+        Console.WriteLine("PASS fresh evidence: an append cannot mask an earlier identity rewrite");
+
+        // Space writes across checks so parsing a new line does not itself
+        // generate an entire new line on every check.
+        FreshGameEvidenceReader GrowingReader(int writes) => new(() => process,
+            new ReadClock(now, 4 + directoryChecks, () =>
+            {
+                if (writes-- > 0) File.AppendAllText(path, "unrelated complete line\n");
+            }, repeatEvery: 4));
+        File.WriteAllText(path, prefix + identity);
+        Check(GrowingReader(16).Read(path, "LIVE", baseline) is { State: "candidate", Handle: "Pilot-Example" },
+            "A burst beyond three rereads may settle within the original budget");
+        Console.WriteLine("PASS fresh evidence: a bounded burst settles");
+
+        File.WriteAllText(path, prefix + identity);
+        var growing = GrowingReader(int.MaxValue);
         Check(growing.Read(path, "LIVE", baseline).State == "changed", "Read rejects ongoing growth");
         Console.WriteLine("PASS fresh evidence: ongoing growth exhausts rereads");
 
@@ -152,14 +235,15 @@ internal static class FirstUseLogSearchTests
         Console.WriteLine("PASS fresh evidence: prefix rewrite during read rejects the candidate");
     }
 
-    private sealed class ReadClock(DateTimeOffset now, int mutateAt, Action? mutate, bool repeat = false) : TimeProvider
+    private sealed class ReadClock(DateTimeOffset now, int mutateAt, Action? mutate, int repeatEvery = 0) : TimeProvider
     {
         private int _calls;
         public override DateTimeOffset GetUtcNow() => now;
         public override long GetTimestamp()
         {
-            if (++_calls == mutateAt || repeat && _calls > mutateAt) mutate?.Invoke();
-            return 0;
+            var since = ++_calls - mutateAt;
+            if (since == 0 || since > 0 && repeatEvery > 0 && since % repeatEvery == 0) mutate?.Invoke();
+            return base.GetTimestamp();
         }
     }
 

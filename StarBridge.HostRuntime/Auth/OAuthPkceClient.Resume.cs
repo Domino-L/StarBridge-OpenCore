@@ -44,6 +44,7 @@ public sealed partial class OAuthPkceClient
     private async Task<FirstUseSessionResume> ResumeFirstUseSessionCoreAsync(Func<bool> current,
         CancellationToken token)
     {
+        await WaitForRouteAsync(token).ConfigureAwait(false);
         await _refreshGate.WaitAsync(token).ConfigureAwait(false);
         (Task Save, Task Deadline)? cancelledRotation = null;
         try

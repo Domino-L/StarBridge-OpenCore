@@ -178,7 +178,7 @@ class OverlayChatSourcesField extends StatelessWidget {
               ),
               actions: [
                 StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   onActivate: (source) =>
                       dismissStarBridgeDialog<List<OverlaySourceBinding>>(
                         context,

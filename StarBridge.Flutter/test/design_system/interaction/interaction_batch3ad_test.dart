@@ -4,42 +4,45 @@ import 'dart:ui' show ImageByteFormat, SemanticsAction;
 
 import 'package:flutter/material.dart' hide LocalHistoryEntry;
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/design_system/brand/scm_success_motion.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_select_form_field.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
-import 'package:starbridge_flutter/features/account/account_page.dart';
-import 'package:starbridge_flutter/features/account/account_module.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_compact_select.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_segmented_control.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_select_form_field.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
+import 'package:starbridge_flutter/features/account/account_module.dart';
+import 'package:starbridge_flutter/features/account/account_page.dart';
 import 'package:starbridge_flutter/features/account/account_port.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
-import 'package:starbridge_flutter/features/settings/notification_settings_page.dart';
-import 'package:starbridge_flutter/features/settings/notification_settings_module.dart';
-import 'package:starbridge_flutter/features/settings/notification_settings_models.dart';
-import 'package:starbridge_flutter/features/settings/notification_settings_port.dart';
-import 'package:starbridge_flutter/features/settings/in_memory_notification_settings_adapter.dart';
-import 'package:starbridge_flutter/features/settings/notification_editor_frame.dart';
-import 'package:starbridge_flutter/features/settings/notification_sources_connected_panel.dart';
 import 'package:starbridge_flutter/features/settings/bridge_notification_sources.dart';
 import 'package:starbridge_flutter/features/settings/continuous_play_connected_panel.dart';
 import 'package:starbridge_flutter/features/settings/continuous_play_controller.dart';
-import 'package:starbridge_flutter/features/settings/player_activity_controller.dart';
-import 'package:starbridge_flutter/features/settings/player_activity_dialog.dart';
+import 'package:starbridge_flutter/features/settings/in_memory_notification_settings_adapter.dart';
 import 'package:starbridge_flutter/features/settings/local_event_history.dart';
 import 'package:starbridge_flutter/features/settings/local_event_history_dialog.dart';
-import 'package:starbridge_flutter/features/settings/settings_page.dart';
+import 'package:starbridge_flutter/features/settings/notification_editor_frame.dart';
+import 'package:starbridge_flutter/features/settings/notification_settings_models.dart';
+import 'package:starbridge_flutter/features/settings/notification_settings_module.dart';
+import 'package:starbridge_flutter/features/settings/notification_settings_page.dart';
+import 'package:starbridge_flutter/features/settings/notification_settings_port.dart';
+import 'package:starbridge_flutter/features/settings/notification_sources_connected_panel.dart';
+import 'package:starbridge_flutter/features/settings/player_activity_controller.dart';
+import 'package:starbridge_flutter/features/settings/player_activity_dialog.dart';
 import 'package:starbridge_flutter/features/settings/settings_models.dart';
+import 'package:starbridge_flutter/features/settings/settings_page.dart';
 import 'package:starbridge_flutter/features/tools/exec_hangar_page.dart';
+import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import 'interaction_batch3ac_test.dart' show Live, LiveState;
-import 'interaction_batch3aa_test.dart' show open, select;
-import '../../features/friends/social_layout_test.dart' show size, loadFonts;
 import '../../features/communities/community_image_test_support.dart'
     show settleCommunityImages;
-import '../../features/settings/player_activity_test.dart' show data;
+import '../../features/friends/social_layout_test.dart' show size, loadFonts;
 import '../../features/settings/notification_sources_test.dart' as sources;
+import '../../features/settings/player_activity_test.dart' show data;
 import '../../features/tools/exec_hangar_test.dart' show Port;
+import 'interaction_batch3aa_test.dart' show open, select;
+import 'interaction_batch3ac_test.dart' show Live, LiveState;
 
 Future<LiveState> mount(
   WidgetTester t,
@@ -68,7 +71,9 @@ Future<LiveState> mount(
 }
 
 Finder byControl<T>(Key key) => find.byWidgetPredicate(
-  (w) => w is StarBridgeSelectFormField<T> && w.controlKey == key,
+  (w) =>
+      w is StarBridgeSelectFormField<T> && w.controlKey == key ||
+      w is StarBridgeCompactSelect<T> && w.controlKey == key,
 );
 
 Future<void> pick<T>(
@@ -78,9 +83,14 @@ Future<void> pick<T>(
   String source, {
   bool settle = true,
 }) async {
-  final config = t.widget<StarBridgeSelectFormField<T>>(finder);
+  final config = t.widget(finder);
+  final (controlKey, identity) = switch (config) {
+    StarBridgeCompactSelect<T> c => (c.controlKey!, c.identity),
+    StarBridgeSelectFormField<T> c => (c.controlKey!, c.identity),
+    _ => throw StateError('Expected a select'),
+  };
   if (source == 'reader') {
-    final target = find.byKey(config.controlKey!);
+    final target = find.byKey(controlKey);
     await t.ensureVisible(target);
     await t.pumpAndSettle();
     final node = t.getSemantics(target);
@@ -92,10 +102,10 @@ Future<void> pick<T>(
     await t.pump();
     await t.pump();
   } else {
-    await open(t, config.controlKey!, source);
+    await open(t, controlKey, source);
   }
   await t.pumpAndSettle();
-  final row = find.byKey(ValueKey<Object>((config.identity, value)));
+  final row = find.byKey(ValueKey<Object>((identity, value)));
   await t.ensureVisible(row);
   await t.pumpAndSettle();
   if (source == 'reader') {
@@ -108,7 +118,7 @@ Future<void> pick<T>(
     await t.pump();
     await t.pump();
   } else {
-    await select(t, config.identity, value as Object, source);
+    await select(t, identity, value as Object, source);
   }
   if (settle) await settleCommunityImages(t);
 }
@@ -254,7 +264,7 @@ void main() {
   for (final suite in InteractionSuite.values) {
     for (final source in ['pointer', 'keyboard', 'reader']) {
       testWidgets(
-        'account preference choices retain draft until explicit save $suite $source',
+        'account preference choices each save only their own field $suite $source',
         (t) async {
           final semantics = t.ensureSemantics();
           try {
@@ -269,34 +279,29 @@ void main() {
             final zone = byControl<String>(
               const Key('account-time-zone-control'),
             );
-            final state = t.state<FormFieldState<String>>(locale);
+            final before = t.element(locale);
             await pick(t, locale, 'en-US', source);
-            final zoneValue = t
-                .widget<StarBridgeSelectFormField<String>>(zone)
-                .items!
-                .firstWhere(
-                  (e) =>
-                      e.value!.isNotEmpty &&
-                      e.value != module.preferencesDraft.timeZone,
-                )
-                .value!;
+            expect(port.saves, hasLength(1));
+            expect(port.saves.single.patch.locale, 'en-US');
+            expect(port.saves.single.patch.timeZoneSpecified, isFalse);
+            const zoneValue = 'America/Regina';
             await pick(t, zone, zoneValue, source);
-            expect(port.saves, isEmpty);
-            expect(module.preferencesDraft.hasChanges, isTrue);
+            expect(port.saves, hasLength(2));
+            expect(port.saves.last.patch.timeZone, zoneValue);
+            expect(port.saves.last.patch.localeSpecified, isFalse);
             live.change(() {
               live.reduce = true;
               live.light = true;
               live.suite = InteractionSuite.glow;
             });
             await settleCommunityImages(t);
-            expect(t.state<FormFieldState<String>>(locale), same(state));
+            expect(t.element(locale), same(before));
             expect(module.preferencesDraft.locale, 'en-US');
             expect(module.preferencesDraft.timeZone, zoneValue);
-            await press(t, const Key('account-save-preferences'));
-            await settleCommunityImages(t);
-            expect(port.saves, hasLength(1));
-            expect(port.saves.single.patch.locale, 'en-US');
-            expect(port.saves.single.patch.timeZone, zoneValue);
+            expect(
+              find.byKey(const Key('account-save-preferences')),
+              findsNothing,
+            );
             expect(module.preferencesDraft.hasChanges, isFalse);
             expect(t.takeException(), isNull);
             await t.pumpWidget(const SizedBox());
@@ -307,7 +312,7 @@ void main() {
       );
 
       testWidgets(
-        'notification positions source and intervals stage then save $suite $source',
+        'notification positions source and intervals save individually $suite $source',
         (t) async {
           final semantics = t.ensureSemantics();
           try {
@@ -332,21 +337,43 @@ void main() {
             await pick(t, byControl<int>(first), 90, source);
             await pick(t, byControl<int>(repeat), 60, source);
             const sourceRef = 'official-fleet:aster';
-            await pick(
-              t,
-              byControl<NotificationSourceMode>(
-                const ValueKey('notification-source-mode-$sourceRef-control'),
-              ),
-              NotificationSourceMode.doNotDisturb,
-              source,
+            expect(port.writes, hasLength(3));
+            final segment = find.descendant(
+              of: find.byKey(const Key('notification-source-mode-$sourceRef')),
+              matching: find.text('免打扰'),
             );
-            expect(port.writes, isEmpty);
-            expect(port.delegate.current.revision, 11);
-            await press(t, const Key('notification-save'));
+            await t.ensureVisible(segment);
             await t.pumpAndSettle();
-            expect(port.writes, hasLength(1));
-            expect(port.writes.single.$2, 11);
-            final payload = port.writes.single.$1;
+            if (source == 'reader') {
+              final row = find.ancestor(
+                of: segment,
+                matching: find.byType(
+                  StarBridgeSegmentedControl<NotificationSourceMode>,
+                ),
+              );
+              final node = t.getSemantics(
+                find
+                    .descendant(of: row, matching: find.bySemanticsLabel('免打扰'))
+                    .first,
+              );
+              expect(
+                node.getSemanticsData().hasAction(SemanticsAction.tap),
+                isTrue,
+              );
+              t.binding.renderViews.single.owner!.semanticsOwner!.performAction(
+                node.id,
+                SemanticsAction.tap,
+              );
+            } else if (source == 'keyboard') {
+              Focus.of(t.element(segment)).requestFocus();
+              await t.pump();
+              await t.sendKeyEvent(LogicalKeyboardKey.enter);
+            } else {
+              await t.tap(segment);
+            }
+            await t.pumpAndSettle();
+            expect(port.writes.map((write) => write.$2), [11, 12, 13, 14]);
+            final payload = port.writes.last.$1;
             expect(
               payload.channels.desktopPosition,
               DesktopNotificationPosition.topLeft,
@@ -359,7 +386,7 @@ void main() {
                   .mode,
               NotificationSourceMode.doNotDisturb,
             );
-            expect(port.delegate.current.revision, 12);
+            expect(port.delegate.current.revision, 15);
             expect(t.takeException(), isNull);
             await t.pumpWidget(const SizedBox());
           } finally {
@@ -511,7 +538,12 @@ void main() {
               0,
               source,
             );
-            await pick(t, byControl<int>(const Key('exec-watch-hours')), 0, source);
+            await pick(
+              t,
+              byControl<int>(const Key('exec-watch-hours')),
+              0,
+              source,
+            );
             await pick(
               t,
               byControl<int>(const Key('exec-watch-minutes')),
@@ -585,10 +617,8 @@ void main() {
           expect(byControl<String>(key), findsOneWidget);
           expect(
             t
-                .widget<StarBridgeSelectFormField<String>>(
-                  byControl<String>(key),
-                )
-                .onChanged,
+                .widget<StarBridgeCompactSelect<String>>(byControl<String>(key))
+                .onSelected,
             isNull,
           );
         }
@@ -629,50 +659,47 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
 
-    testWidgets(
-      'notification refused save keeps staged choice distinct from saved value $suite',
-      (t) async {
-        final port = NotificationPort();
-        final module = createNotificationSettingsModule(port);
-        addTearDown(module.dispose);
-        await module.initialize();
-        final original =
-            port.delegate.current.settings!.channels.desktopPosition;
-        await mount(
-          t,
-          NotificationSettingsPage(module: module),
-          suite,
-          width: 390,
-        );
-        final finder = byControl<DesktopNotificationPosition>(
-          const Key('notification-desktop-position-control'),
-        );
-        final next = original == DesktopNotificationPosition.topLeft
-            ? DesktopNotificationPosition.bottomRight
-            : DesktopNotificationPosition.topLeft;
-        await pick(t, finder, next, 'keyboard');
-        port.delegate.failNextUpdate = true;
-        await press(t, const Key('notification-save'));
-        await t.pumpAndSettle();
-        expect(port.writes, hasLength(1));
-        expect(
-          port.delegate.current.settings!.channels.desktopPosition,
-          original,
-        );
-        expect(
-          t.state<FormFieldState<DesktopNotificationPosition>>(finder).value,
-          next,
-        );
-        await t.pump(const Duration(seconds: 1));
-        expect(port.writes, hasLength(1));
-        await press(t, const Key('notification-save'));
-        await t.pumpAndSettle();
-        expect(port.writes, hasLength(2));
-        expect(port.writes.last.$2, 11);
-        expect(port.delegate.current.settings!.channels.desktopPosition, next);
-        await t.pumpWidget(const SizedBox());
-      },
-    );
+    testWidgets('notification refused save restores saved position $suite', (
+      t,
+    ) async {
+      final port = NotificationPort();
+      final module = createNotificationSettingsModule(port);
+      addTearDown(module.dispose);
+      await module.initialize();
+      final original = port.delegate.current.settings!.channels.desktopPosition;
+      await mount(
+        t,
+        NotificationSettingsPage(module: module),
+        suite,
+        width: 390,
+      );
+      final finder = byControl<DesktopNotificationPosition>(
+        const Key('notification-desktop-position-control'),
+      );
+      final next = original == DesktopNotificationPosition.topLeft
+          ? DesktopNotificationPosition.bottomRight
+          : DesktopNotificationPosition.topLeft;
+      port.delegate.failNextUpdate = true;
+      await pick(t, finder, next, 'keyboard');
+      await t.pumpAndSettle();
+      expect(port.writes, hasLength(1));
+      expect(
+        port.delegate.current.settings!.channels.desktopPosition,
+        original,
+      );
+      expect(
+        t.state<FormFieldState<DesktopNotificationPosition>>(finder).value,
+        original,
+      );
+      await t.pump(const Duration(seconds: 1));
+      expect(port.writes, hasLength(1));
+      await pick(t, finder, next, 'keyboard');
+      await t.pumpAndSettle();
+      expect(port.writes, hasLength(2));
+      expect(port.writes.last.$2, 11);
+      expect(port.delegate.current.settings!.channels.desktopPosition, next);
+      await t.pumpWidget(const SizedBox());
+    });
 
     for (final answer in [true, false]) {
       testWidgets(
@@ -716,7 +743,7 @@ void main() {
     }
 
     testWidgets(
-      'account pending preference refusal retains editable draft $suite',
+      'account pending preference refusal restores editable baseline $suite',
       (t) async {
         final port = AccountHeld()..hold = Completer<AccountPortResult>();
         final module = createAccountModule(port);
@@ -724,11 +751,10 @@ void main() {
         await module.initialize();
         await mount(t, AccountPage(module: module), suite);
         final finder = byControl<String>(const Key('account-locale-control'));
-        await pick(t, finder, 'en-US', 'keyboard');
-        await press(t, const Key('account-save-preferences'));
+        await pick(t, finder, 'en-US', 'keyboard', settle: false);
         expect(port.saves, hasLength(1));
         expect(
-          t.widget<StarBridgeSelectFormField<String>>(finder).onChanged,
+          t.widget<StarBridgeCompactSelect<String>>(finder).onSelected,
           isNull,
         );
         port.hold!.complete(
@@ -741,9 +767,16 @@ void main() {
           ),
         );
         await settleCommunityImages(t);
-        expect(module.preferencesDraft.locale, 'en-US');
-        expect(module.preferencesDraft.hasChanges, isTrue);
-        expect(t.state<FormFieldState<String>>(finder).value, 'en-US');
+        expect(module.preferencesDraft.locale, 'zh-CN');
+        expect(module.preferencesDraft.hasChanges, isFalse);
+        expect(
+          t.widget<StarBridgeCompactSelect<String>>(finder).value,
+          'zh-CN',
+        );
+        expect(
+          t.widget<StarBridgeCompactSelect<String>>(finder).onSelected,
+          isNotNull,
+        );
         expect(port.saves, hasLength(1));
         await t.pumpWidget(const SizedBox());
       },

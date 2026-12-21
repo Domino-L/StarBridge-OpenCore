@@ -26,6 +26,11 @@ const _copy = <String, (String, String, String)>{
     '部分記錄暫時讀不出來，合約記錄照常顯示。',
     "Some records can't be read right now. Contract records are shown as usual.",
   ),
+  'pendingContract': (
+    '已接受「{title}」，尚无结束记录',
+    '已接受「{title}」，尚無結束記錄',
+    'Accepted “{title}” · No end recorded',
+  ),
   'newEvents': ('有新记录，点击刷新', '有新記錄，點擊重新整理', 'New records — refresh to view'),
   'stale': (
     '刷新未完成，保留上次读取的记录。请重试。',
@@ -76,7 +81,7 @@ const _copy = <String, (String, String, String)>{
     '記錄已變更，已返回第一頁。',
     'History changed. Returned to the first page.',
   ),
-  'export': ('导出', '匯出', 'Export'),
-  'clear': ('清空', '清空', 'Clear'),
+  'export': ('导出全部记录', '匯出全部記錄', 'Export all records'),
+  'clear': ('清空全部记录', '清空全部記錄', 'Clear all records'),
   'notAvailable': ('暂不可用', '暫不可用', 'Not available yet'),
 };

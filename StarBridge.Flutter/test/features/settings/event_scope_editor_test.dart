@@ -3,6 +3,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/design_system/style_registry.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
@@ -31,70 +33,77 @@ void main() {
   );
 
   for (final locale in AppStrings.supportedLocales) {
-    testWidgets(
-      'independent compact event choices fit narrow large text $locale',
-      (tester) async {
-        tester.view.physicalSize = const Size(420, 900);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        var choice = EventSharingChoice.unconfirmed;
-        await tester.pumpWidget(
-          _app(
-            locale,
-            StatefulBuilder(
-              builder: (context, setState) => EventScopeEditor(
-                scopeKey: 'event-room',
-                title: 'Room',
-                description: 'Current room only',
-                choice: choice,
-                canEdit: true,
-                onChanged: (apply) => setState(() => choice = apply(choice)),
-              ),
+    testWidgets('independent event rows fit narrow large text $locale', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(420, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var choice = EventSharingChoice.unconfirmed;
+      await tester.pumpWidget(
+        _app(
+          locale,
+          StatefulBuilder(
+            builder: (context, setState) => EventScopeEditor(
+              scopeKey: 'event-room',
+              title: 'Room',
+              description: 'Current room only',
+              choice: choice,
+              canEdit: true,
+              onChanged: (apply) => setState(() => choice = apply(choice)),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.byType(Switch), findsNWidgets(5));
-        expect(
-          tester
-              .widgetList<Switch>(find.byType(Switch))
-              .every((s) => s.onChanged == null),
-          true,
-        );
-        expect(
-          tester.widgetList<Switch>(find.byType(Switch)).every((s) => !s.value),
-          isTrue,
-        );
-        expect(
-          find.text(
-            AppStrings.of(tester.element(find.byType(EventScopeEditor)))
-                .text('settings.privacy.events.disabledHint'),
-          ),
-          findsOneWidget,
-        );
-        final master = find.byType(Checkbox);
-        await tester.ensureVisible(master);
-        await tester.tap(master);
-        await tester.pumpAndSettle();
-        expect(choice.effectiveTypes, 47);
-        final life = find.byKey(
-          const Key('privacy-scope-event-room-field-life'),
-        );
-        await tester.ensureVisible(life);
-        await tester.pumpAndSettle();
-        await tester.tap(life);
-        await tester.pumpAndSettle();
-        expect(choice.selectedTypes, 15);
-        await tester.ensureVisible(master);
-        await tester.pumpAndSettle();
-        await tester.tap(master);
-        await tester.pumpAndSettle();
-        expect(choice.enabled, false);
-        expect(choice.selectedTypes, 15);
-        expect(tester.takeException(), isNull);
-      },
-    );
+        ),
+      );
+      await tester.pumpAndSettle();
+      final fields = tester.widgetList<StarBridgeCheckboxTile>(
+        find.byType(StarBridgeCheckboxTile),
+      );
+      expect(fields, hasLength(5));
+      expect(fields.every((s) => s.onChanged == null), isTrue);
+      expect(fields.every((s) => !s.value), isTrue);
+      final strings = AppStrings.of(
+        tester.element(find.byType(EventScopeEditor)),
+      );
+      expect(
+        find.text(strings.text('settings.privacy.events.disabledHint')),
+        findsOneWidget,
+      );
+      final master = find.byType(StarBridgeSwitch);
+      expect(
+        tester.widget<StarBridgeSwitch>(master).controlKey,
+        const Key('privacy-scope-event-room-checkbox-events-enabled'),
+      );
+      expect(
+        find.text(strings.text('settings.privacy.events.enabled')),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(master);
+      await tester.tap(master);
+      await tester.pumpAndSettle();
+      expect(choice.effectiveTypes, 47);
+      expect(
+        find.text(strings.text('settings.privacy.events.fields')),
+        findsOneWidget,
+      );
+      final life = find.descendant(
+        of: find.byKey(const Key('privacy-scope-event-room-field-life')),
+        matching: find.byType(StarBridgeCheckboxTile),
+      );
+      await tester.ensureVisible(life);
+      await tester.pumpAndSettle();
+      await tester.tap(life);
+      await tester.pumpAndSettle();
+      expect(choice.selectedTypes, 15);
+      await tester.ensureVisible(master);
+      await tester.pumpAndSettle();
+      await tester.tap(master);
+      await tester.pumpAndSettle();
+      expect(choice.enabled, false);
+      expect(choice.selectedTypes, 15);
+      expect(tester.takeException(), isNull);
+    });
   }
 }
 

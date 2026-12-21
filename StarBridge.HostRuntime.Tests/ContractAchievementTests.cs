@@ -187,7 +187,13 @@ internal static partial class ContractAchievementTests
                 Require(!tracker.Observe(Owner, HandleHash, events, () => true),
                     "repeated Gauntlet completion for the same mission does not queue again");
                 Require(hints.SequenceEqual(["contract-gauntlet-6"]), "a blocked live completion sends one hint");
+                if (seconds == 59) cloud.ContractGrants = _ => ["contract-first", "contract-total-10"];
                 await runtime.TickAsync(true);
+                if (seconds == 59)
+                {
+                    Require(celebrated.SequenceEqual(["contract-total-10"]), "independent total survives a blocked stage");
+                    celebrated.Clear();
+                }
                 Require(cloud.Reports == 1 && cloud.Earned.ContainsKey("contract-first") &&
                     celebrated.Count == 0 && Read(store).Runs.Single().Confirmed,
                     "receipt still acknowledges a blocked completion without a celebration");
@@ -258,6 +264,28 @@ internal static partial class ContractAchievementTests
             Pending(shortStore).CompletedAt - Pending(shortStore).AcceptedAt == TimeSpan.FromSeconds(40),
             "Hyperion completion under five minutes queues for upload");
 
+        // Start = the thermal exhaust diagnostic done, by its text or as the second objective
+        // created on arrival; otherwise the arrival itself.
+        const string wing = "b1907c8f-f55b-a942-8123-abf36f3af484", exhaust = "c2907c8f-f55b-a942-8123-abf36f3af484";
+        (FleetEvent Event, bool Live) Goal(int minute, string id, string state, int created) => Line(minute,
+            $"<ObjectiveUpserted> mission_id {Mission} - objective_id {id} - state MISSION_OBJECTIVE_STATE_{state} - created {created}");
+        ContractObservation Timed(params (FleetEvent Event, bool Live)[] inside)
+        {
+            var own = new ContractAchievementStore(Root());
+            new ContractRunTracker(own).Observe(Owner, HandleHash,
+                events[..4].Concat(inside).Concat(events[4..]).OrderBy(e => e.Event.Timestamp).ToArray(),
+                () => true, ownershipCovered: true);
+            return Pending(own);
+        }
+        Require(Timed(Goal(10, wing, "INPROGRESS", 1), Goal(13, exhaust, "INPROGRESS", 1),
+            Goal(16, exhaust, "COMPLETED", 0)).ArrivedAt == start.AddMinutes(16),
+            "Hyperion clock starts when the second objective of the facility is done");
+        Require(Timed(Goal(10, wing, "INPROGRESS", 1), Goal(13, exhaust, "INPROGRESS", 1)).ArrivedAt == start.AddMinutes(10),
+            "an unfinished diagnostic keeps the arrival start");
+        Require(Timed(Goal(15, wing, "INPROGRESS", 1), Goal(16, exhaust, "INPROGRESS", 1),
+            Goal(17, exhaust, "COMPLETED", 0)).ArrivedAt == start.AddMinutes(10),
+            "objectives that did not start with the arrival are not guessed");
+
         var ids = new[] { "contract-first", "contract-hyperion-open", "contract-hyperion-lead",
             "contract-hyperion-deathless", "contract-hyperion-swift", "contract-hyperion-veteran" };
         new ContractAchievementReceipt(1, ids.ToDictionary(id => id, _ => Ended), ids,
@@ -288,6 +316,7 @@ internal static partial class ContractAchievementTests
     internal sealed class Cloud : IAchievementRemote
     {
         internal bool Offline, Invalid, Reject; internal int Reports;
+        internal int? CompletedContracts;
         internal readonly Dictionary<string, DateTimeOffset> Earned = [];
         internal Func<ContractObservation, IEnumerable<string>>? ContractGrants;
         internal static HashSet<string> Awards(ContractObservation o)
@@ -303,7 +332,7 @@ internal static partial class ContractAchievementTests
             return result;
         }
         public Task<AchievementSnapshot> ReadAchievementsAsync(BridgeAccountContext owner, long generation, CancellationToken token) =>
-            Task.FromResult(new AchievementSnapshot(1, new(Earned)));
+            Task.FromResult(new AchievementSnapshot(1, new(Earned)) { CompletedContracts = CompletedContracts });
         public Task<AchievementReceipt> ObserveFirstEntryAsync(BridgeAccountContext owner, long generation, FirstEntryObservation observation, CancellationToken token) => throw new Exception("unexpected entry");
         public Task<ContractAchievementReceipt> ObserveContractAsync(BridgeAccountContext owner, long generation, ContractObservation observation, CancellationToken token)
         {
@@ -370,9 +399,10 @@ internal static partial class ContractAchievementTests
         Require(cloud.Reports == 0 && confirmed?.EarnedAt.ContainsKey("journey-orison") == true && File.ReadAllText(path) == "{}",
             "contract corruption neither uploads nor overwrites evidence nor suppresses confirmed city snapshot");
     }
-    internal static async Task Run()
+    internal static async Task Run((string Name, Func<Task> Run)[] evidenceTests)
     {
-        var tests = new (string Name, Func<Task> Run)[] {
+        (string Name, Func<Task> Run)[] tests = [
+            .. evidenceTests,
             ("timestamped physical notification lines", TimestampedPhysicalLines),
             ("unread medical death then exit", () => UnreadDeathExit(false)),
             ("unread corpse death then exit", () => UnreadDeathExit(true)),
@@ -396,7 +426,10 @@ internal static partial class ContractAchievementTests
             ("integrity and account isolation", CorruptionAndIsolation), ("durable upload and retry", DurableUpload),
             ("receipt admission and retry", RejectedReceipt), ("lasting upload refusal", RejectedUpload), ("contract storage fault isolation", StorageFaultIsolation),
             ("runtime reader eligibility and rotation", RuntimeReading),
-            ("in-memory HTTP wire contract", WireContract) };
+            ("in-memory HTTP wire contract", WireContract),
+            ("contract total request header isolation", TotalHeaders),
+            ("contract total snapshots and receipts", TotalResponses),
+            ("contract total bridge and offline compatibility", TotalBridge) ];
         var failed = 0;
         var skipped = 0;
         foreach (var (name, run) in tests)

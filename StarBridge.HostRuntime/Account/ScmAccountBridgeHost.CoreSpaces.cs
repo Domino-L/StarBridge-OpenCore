@@ -36,8 +36,11 @@ internal sealed partial class ScmAccountBridgeHost
         }
         if (view is not null && result is OAuthPkceClient.CoreSpaceHistory history)
             SelectCoreParty(view, history.ActorId);
+        var avatars = result is OAuthPkceClient.CoreSpaceRoster roster
+            ? await ReadCoreSpaceAvatarsAsync(context, generation, roster, visibility, token).ConfigureAwait(false)
+            : null;
         return new { schemaVersion = AccountBridgeSchema.Version,
-            data = ProjectCoreSpaceResponse(result, payload, context, generation, readOrder, token, visibility) };
+            data = ProjectCoreSpaceResponse(result, payload, context, generation, readOrder, token, visibility, avatars) };
     }
 
     public async Task<object> WriteCoreSpacesAsync(BridgeAccountContext context, JsonElement payload, CancellationToken token)

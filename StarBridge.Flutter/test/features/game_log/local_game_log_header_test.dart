@@ -17,7 +17,7 @@ void main() {
       confirmed: false,
       enabled: true,
       path: null,
-      label: '已选择，开游戏后确认呼号',
+      label: '已选择，开游戏后自动识别呼号',
       known: false,
     ),
     (
@@ -99,7 +99,11 @@ void main() {
         );
         expect(
           cell.color,
-          tester.element(find.byType(GameLogHeaderCell)).tokens.colors.warning,
+          tester
+              .element(find.byType(GameLogHeaderCell))
+              .tokens
+              .colors
+              .textSecondary,
         );
       }
       expect(
@@ -168,57 +172,129 @@ void main() {
     });
   }
 
-  testWidgets('pending header scrolls to the local confirmation panel', (
-    tester,
-  ) async {
-    final h = Harness()
-      ..includeLocalIdentityConfirmed = true
-      ..localIdentityConfirmed = false
-      ..enabled = true
-      ..state = 'waiting';
-    h.account.value = h.account.value.copyWith(
-      sessionState: AccountSessionState.signedOut,
-    );
-    await tester.pump();
-    final target = GlobalKey();
-    final scroll = ScrollController();
-    await tester.pumpWidget(
-      support.app(
-        SizedBox(
-          height: 500,
-          child: SingleChildScrollView(
-            controller: scroll,
-            child: Column(
-              children: [
-                GameLogHeaderCell.log(
-                  controller: h.controller,
-                  onPendingIdentity: () => Scrollable.ensureVisible(
-                    target.currentContext!,
-                    duration: const Duration(milliseconds: 250),
-                  ),
+  for (final blocked in [null, 'handleChanged', 'confirmRequired']) {
+    testWidgets(
+      'pending header scrolls to the local confirmation panel: $blocked',
+      (tester) async {
+        final h = Harness()
+          ..includeLocalIdentityConfirmed = true
+          ..localIdentityConfirmed = false
+          ..localIdentityBlocked = blocked
+          ..enabled = true
+          ..state = 'waiting';
+        h.account.value = h.account.value.copyWith(
+          sessionState: AccountSessionState.signedOut,
+        );
+        await tester.pump();
+        final target = GlobalKey();
+        final scroll = ScrollController();
+        await tester.pumpWidget(
+          support.app(
+            SizedBox(
+              height: 500,
+              child: SingleChildScrollView(
+                controller: scroll,
+                child: Column(
+                  children: [
+                    GameLogHeaderCell.log(
+                      controller: h.controller,
+                      onPendingIdentity: () => Scrollable.ensureVisible(
+                        target.currentContext!,
+                        duration: const Duration(milliseconds: 250),
+                      ),
+                    ),
+                    const SizedBox(height: 1200),
+                    LocalGameLogSetupPanel(key: target, session: h.session),
+                    const SizedBox(height: 600),
+                  ],
                 ),
-                const SizedBox(height: 1200),
-                LocalGameLogSetupPanel(key: target, session: h.session),
-                const SizedBox(height: 600),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+        await tester.pumpAndSettle();
+        expect(h.controller.value.localIdentityBlocked, blocked);
+        expect(scroll.offset, 0);
+        final label = blocked == 'handleChanged'
+            ? '呼号有变化，点击确认'
+            : blocked == 'confirmRequired'
+            ? '请确认呼号'
+            : '已选择，开游戏后自动识别呼号';
+        final cell = tester.widget<AccountHeaderCell>(
+          find.byKey(const Key('account-header-log')),
+        );
+        final colors = tester
+            .element(find.byType(GameLogHeaderCell))
+            .tokens
+            .colors;
+        expect(
+          cell.color,
+          blocked != null ? colors.warning : colors.textSecondary,
+        );
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+        expect(scroll.offset, greaterThan(0));
+        final top = tester.getTopLeft(find.byKey(target)).dy;
+        expect(top, greaterThanOrEqualTo(0));
+        expect(
+          top,
+          lessThan(
+            tester.view.physicalSize.height / tester.view.devicePixelRatio,
+          ),
+        );
+        await tester.pumpWidget(const SizedBox());
+        scroll.dispose();
+        await h.close(tester);
+      },
+    );
+  }
+
+  for (final invalid in <Object?>[
+    null,
+    'other',
+    true,
+    1,
+    ['handleChanged'],
+    {'reason': 'handleChanged'},
+  ]) {
+    testWidgets('unknown blocked reason becomes null: $invalid', (
+      tester,
+    ) async {
+      final h = Harness()
+        ..includeLocalIdentityConfirmed = true
+        ..localIdentityConfirmed = false
+        ..localIdentityBlocked = invalid
+        ..enabled = true
+        ..state = 'waiting';
+      await tester.pump();
+      expect(h.controller.value.error, isNull);
+      expect(h.controller.value.localIdentityBlocked, isNull);
+      await tester.pumpWidget(
+        support.app(GameLogHeaderCell.log(controller: h.controller)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('已选择，开游戏后自动识别呼号'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await h.close(tester);
+    });
+  }
+
+  testWidgets('confirmed header hides a stale blocked reason', (tester) async {
+    final h = Harness()
+      ..includeLocalIdentityConfirmed = true
+      ..localIdentityConfirmed = true
+      ..localIdentityBlocked = 'handleChanged'
+      ..enabled = true
+      ..state = 'waiting';
+    await tester.pump();
+    await tester.pumpWidget(
+      support.app(GameLogHeaderCell.log(controller: h.controller)),
     );
     await tester.pumpAndSettle();
-    expect(scroll.offset, 0);
-    await tester.tap(find.text('已选择，开游戏后确认呼号'));
-    await tester.pumpAndSettle();
-    expect(scroll.offset, greaterThan(0));
-    final top = tester.getTopLeft(find.byKey(target)).dy;
-    expect(top, greaterThanOrEqualTo(0));
-    expect(
-      top,
-      lessThan(tester.view.physicalSize.height / tester.view.devicePixelRatio),
-    );
+    expect(find.text('LIVE 已连接'), findsOneWidget);
+    expect(find.text('呼号有变化，点击确认'), findsNothing);
+    expect(find.text('已选择，开游戏后自动识别呼号'), findsNothing);
     await tester.pumpWidget(const SizedBox());
-    scroll.dispose();
     await h.close(tester);
   });
 }

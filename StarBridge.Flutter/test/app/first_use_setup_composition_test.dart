@@ -391,6 +391,18 @@ void main() {
       );
       expect(identical(page.preferences, f.preferences), true);
       expect(page.gameplayTime, null);
+      expect(page.firstUse, isTrue);
+      expect(find.byKey(const Key('general-appearance-light')), findsOneWidget);
+      expect(find.byKey(const Key('general-holiday-appearance')), findsNothing);
+      final appearance = find.byKey(const Key('general-appearance-light'));
+      await tester.ensureVisible(appearance);
+      await tester.pumpAndSettle();
+      await tester.tap(appearance);
+      await tester.pumpAndSettle();
+      expect(
+        f.preferences.projection.value.effective.appearanceMode.name,
+        'light',
+      );
       await tester.scrollUntilVisible(
         find.byKey(const Key('general-launch-at-startup')),
         200,
@@ -489,7 +501,7 @@ void main() {
     },
   );
   testWidgets(
-    'failed notification draft save retains editor until explicit discard',
+    'failed notification change reverts before leaving without a prompt',
     (tester) async {
       final f = EditorsFixture();
       addTearDown(f.close);
@@ -512,23 +524,21 @@ void main() {
         150,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.byKey(const Key('notification-channel-windows')));
-      await tester.pumpAndSettle();
       f.notices.failNextUpdate = true;
-      await tester.tap(find.byType(BackButton));
+      final windows = find.byKey(const Key('notification-channel-windows'));
+      final before = tester.widget<Switch>(windows).value;
+      await tester.tap(windows);
       await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(windows).value, before);
       expect(
-        find.byKey(const Key('notification-leave-dialog')),
+        find.byKey(const Key('notification-failure-retry')),
         findsOneWidget,
       );
-      await tester.tap(find.text('Save changes').last);
-      await tester.pumpAndSettle();
       expect(returned, false);
       expect(find.byType(NotificationSettingsPage), findsOneWidget);
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('notification-leave-discard')));
-      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('notification-leave-dialog')), findsNothing);
       expect(returned, true);
     },
   );

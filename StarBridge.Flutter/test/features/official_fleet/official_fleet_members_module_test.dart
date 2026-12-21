@@ -300,20 +300,36 @@ void main() {
       module.dispose();
     });
 
-    testWidgets('retries are bounded', (tester) async {
+    testWidgets('retries continue each minute and pause while hidden', (tester) async {
       final port = _PendingMembersPort();
       final module = createOfficialFleetMembersModule(port);
       unawaited(module.open('officialFleet:7'));
       await tester.pump();
-      for (var i = 0; i < 12; i++) {
-        if (port.reads.last.isCompleted) break;
+      for (final seconds in [5, 15, 30, 60, 60]) {
         port.reads.last.complete(
           failed('officialFleet.members.error.transient'),
         );
         await tester.pump();
-        await tester.pump(const Duration(minutes: 1));
+        final count = port.reads.length;
+        await tester.pump(Duration(seconds: seconds - 1));
+        expect(port.reads, hasLength(count));
+        await tester.pump(const Duration(seconds: 1));
+        expect(port.reads, hasLength(count + 1));
       }
-      expect(port.reads, hasLength(4), reason: 'The read and three retries.');
+      port.reads.last.complete(failed('officialFleet.members.error.transient'));
+      await tester.pump();
+      setOfficialFleetMembersRetryVisible(module, false);
+      await tester.pump(const Duration(minutes: 3));
+      expect(port.reads, hasLength(6));
+      setOfficialFleetMembersRetryVisible(module, true);
+      await tester.pump();
+      expect(port.reads, hasLength(7), reason: 'Visible again: immediate retry.');
+      port.reads.last.complete(failed('officialFleet.members.error.unavailable'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      expect(port.reads, hasLength(7));
+      await tester.pump(const Duration(seconds: 1));
+      expect(port.reads, hasLength(8), reason: 'Visibility resets the backoff.');
       module.dispose();
     });
 

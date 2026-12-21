@@ -49,7 +49,14 @@ final class WindowDrafts
       if (ack is! Map || ack['persisted'] != true) {
         throw StateError('draft.pending_unavailable');
       }
-      _failed.remove(token.key);
+      if (token.takesEdit(_values[token.key] ?? {})) {
+        _versions[token.key] = (_versions[token.key] ?? 0) + 1;
+        _values[token.key] = {};
+      }
+      if (token.binding['takeEdit'] != true ||
+          _values[token.key]?.isNotEmpty != true) {
+        _failed.remove(token.key);
+      }
       _reportFailure();
     } catch (_) {
       _failed.add(token.key);

@@ -53,6 +53,10 @@ class CommunityManagementDialogState extends State<CommunityManagementDialog>
     with
         VisibleSurface<CommunityManagementDialog>,
         CommunityVisibleRefresh<CommunityManagementDialog> {
+  StarBridgeActionKind get _secondaryKind => widget.embedded
+      ? StarBridgeActionKind.quiet
+      : StarBridgeActionKind.secondary;
+
   @override
   Future<void> refreshVisibleCommunity() => confirming || model.page == null
       ? Future<void>.value()
@@ -169,7 +173,7 @@ class CommunityManagementDialogState extends State<CommunityManagementDialog>
         actions: [
           StarBridgeDialogAction.close(
             controlKey: const Key('management-confirm-cancel'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             label: managementText(dialogContext, 'cancel'),
             result: false,
           ),
@@ -457,7 +461,7 @@ class CommunityManagementDialogState extends State<CommunityManagementDialog>
                       ),
                     StarBridgeActionButton(
                       controlKey: const Key('management-refresh'),
-                      kind: StarBridgeActionKind.quiet,
+                      kind: _secondaryKind,
                       onActivate: locked
                           ? null
                           : (_) {
@@ -688,7 +692,7 @@ class CommunityManagementDialogState extends State<CommunityManagementDialog>
                       ),
                       StarBridgeActionButton(
                         controlKey: const Key('management-previous'),
-                        kind: StarBridgeActionKind.quiet,
+                        kind: _secondaryKind,
                         onActivate: locked || page.offset == 0
                             ? null
                             : (_) => model.load(
@@ -698,7 +702,7 @@ class CommunityManagementDialogState extends State<CommunityManagementDialog>
                       ),
                       StarBridgeActionButton(
                         controlKey: const Key('management-next'),
-                        kind: StarBridgeActionKind.quiet,
+                        kind: _secondaryKind,
                         onActivate: locked || page.next == null
                             ? null
                             : (_) => model.load(offset: page.next!),
@@ -728,7 +732,7 @@ class CommunityManagementDialogState extends State<CommunityManagementDialog>
                     if (!widget.embedded)
                       StarBridgeActionButton(
                         controlKey: const Key('management-close'),
-                        kind: StarBridgeActionKind.quiet,
+                        kind: StarBridgeActionKind.secondary,
                         onActivate: model.submitting || confirming
                             ? null
                             : (source) => dismissStarBridgeDialog(

@@ -4,25 +4,26 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/scrolling/starbridge_edge_scroll.dart';
-import '../../design_system/icons/icon_semantic.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../shared/diagnostics/loading_content_probe.dart';
 import '../../shared/diagnostics/loading_metrics.dart';
-
-import '../../design_system/tokens/starbridge_tokens.dart';
-import 'account_authorization_upgrade.dart';
-import 'account_models.dart';
-import 'account_module.dart';
-import 'account_session_views.dart';
-import 'account_signed_in_view.dart';
-import 'account_migration_controller.dart';
-import 'game_identity_verification.dart';
-import 'account_view_components.dart';
-import 'account_operation_motion.dart';
-import 'account_visible_reads.dart';
-import '../../design_system/interaction/starbridge_action_button.dart';
 import '../onboarding/connection_mode_port.dart';
 import '../onboarding/onboarding_copy.dart';
+import '../settings/settings_capability_row.dart';
+import '../settings/settings_entry_dialog.dart';
+import '../settings/v2/settings_layout.dart';
+import 'account_authorization_upgrade.dart';
+import 'account_migration_controller.dart';
+import 'account_models.dart';
+import 'account_module.dart';
+import 'account_operation_motion.dart';
+import 'account_session_views.dart';
+import 'account_signed_in_view.dart';
+import 'account_view_components.dart';
+import 'account_visible_reads.dart';
+import 'game_identity_verification.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage({
@@ -62,23 +63,50 @@ class _AccountPageState extends State<AccountPage> {
   // shows is read now and is not cancelled by clicks while it is open.
   late void Function() _releaseVisibleReads;
 
+  // A failed patch uses the same message and retry action as other errors.
+  // Keep it beside the selects even when the banner has scrolled offscreen.
+  int? _savingGeneration;
+  AccountFailure? _preferenceFailure;
+
+  void _trackPreferenceSave() {
+    final current = widget.module.projection.value;
+    if (_savingGeneration == current.generation && current.isSignedIn) {
+      _preferenceFailure = current.failure;
+    } else if (!identical(current.failure, _preferenceFailure)) {
+      _preferenceFailure = null;
+    }
+    _savingGeneration = current.operation == AccountOperation.savingPreferences
+        ? current.generation
+        : null;
+  }
+
+  void _attach() {
+    _releaseVisibleReads = widget.module.holdVisibleReads();
+    _trackPreferenceSave();
+    widget.module.projection.addListener(_trackPreferenceSave);
+  }
+
   @override
   void initState() {
     super.initState();
-    _releaseVisibleReads = widget.module.holdVisibleReads();
+    _attach();
   }
 
   @override
   void didUpdateWidget(AccountPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.module, widget.module)) {
+      oldWidget.module.projection.removeListener(_trackPreferenceSave);
       _releaseVisibleReads();
-      _releaseVisibleReads = widget.module.holdVisibleReads();
+      _preferenceFailure = null;
+      _savingGeneration = null;
+      _attach();
     }
   }
 
   @override
   void dispose() {
+    widget.module.projection.removeListener(_trackPreferenceSave);
     _releaseVisibleReads();
     _scrollController.dispose();
     super.dispose();
@@ -90,201 +118,39 @@ class _AccountPageState extends State<AccountPage> {
     return ValueListenableBuilder<AccountProjection>(
       valueListenable: widget.module.projection,
       builder: (context, projection, _) {
-        final owner = widget.module;
-        final content = SingleChildScrollView(
-          controller: _scrollController,
-          // The scrollbar lane takes part of the end padding, so the
-          // scrollbar sits on the page edge and the content stays put.
-          padding: EdgeInsetsDirectional.fromSTEB(
-            tokens.space.xl,
-            tokens.space.lg,
-            math.max(0, tokens.space.xl - StarBridgeEdgeScroll.laneOf(context)),
-            tokens.space.xxl,
-          ),
-          child: Align(
-            alignment: AlignmentDirectional.topCenter,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                // Wider than other settings pages: three status areas sit
-                // side by side here (D511 "content squeezed in the middle").
-                maxWidth: tokens.density.contentMaxWidth * 1.25,
+        final signedIn =
+            projection.sessionState == AccountSessionState.signedIn;
+        final content = LayoutBuilder(
+          builder: (context, constraints) {
+            final padding = signedIn
+                ? settingsPagePadding
+                : EdgeInsetsDirectional.fromSTEB(
+                    tokens.space.xl,
+                    tokens.space.lg,
+                    tokens.space.xl,
+                    tokens.space.xxl,
+                  );
+            return SingleChildScrollView(
+              controller: _scrollController,
+              padding: EdgeInsetsDirectional.fromSTEB(
+                padding.start,
+                padding.top,
+                math.max(0, padding.end - StarBridgeEdgeScroll.laneOf(context)),
+                padding.bottom,
               ),
-              child: AccountChangedRestartGate(
-                mode: widget.connectionMode,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // On the First Use lane the authorization card says it.
-                    if (projection.failure case final failure?
-                        when !isAuthorizationUpgradeRefusal(
-                          owner,
-                          failure,
-                        )) ...[
-                      AccountMessagePanel(
-                        kind: AccountNoticeKind.failure,
-                        messageKey: failure.messageKey,
-                        message: failure.code.startsWith('firstUse.')
-                            ? OnboardingCopy(Localizations.localeOf(context))
-                                  .failure(failure.code)
-                            : null,
-                        actionKey: failure.retryable
-                            ? 'account.action.retry'
-                            : null,
-                        onActionSource: failure.retryable
-                            ? (source) {
-                                if (!mounted ||
-                                    !identical(widget.module, owner) ||
-                                    owner.projection.value.generation !=
-                                        projection.generation ||
-                                    !identical(
-                                      owner.projection.value.failure,
-                                      failure,
-                                    )) {
-                                  return;
-                                }
-                                unawaited(
-                                  runAccountMotionCommand(
-                                    owner,
-                                    failure.code.startsWith('firstUse.')
-                                        ? AccountOperation.signingIn
-                                        : AccountOperation.refreshing,
-                                    source,
-                                    failure.code.startsWith('firstUse.')
-                                        ? owner.beginLogin
-                                        : owner.refresh,
-                                  ),
-                                );
-                              }
-                            : null,
-                      ),
-                      SizedBox(height: tokens.space.md),
-                    ] else if (projection.notice case final notice?) ...[
-                      AccountMessagePanel(
-                        kind: notice.kind,
-                        messageKey: notice.messageKey,
-                      ),
-                      SizedBox(height: tokens.space.md),
-                    ],
-                    if (projection.needsAuthorizationUpgrade) ...[
-                      Card(
-                        key: const Key('account-authorization-upgrade-card'),
-                        child: Padding(
-                          padding: EdgeInsets.all(tokens.space.md),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              AccountCardHeading(
-                                semantic: StarBridgeIconSemantic.warning,
-                                titleKey: 'account.authorizationUpgrade.title',
-                                bodyKey: authorizationUpgradeNeedsRestart(owner)
-                                    ? 'account.authorizationUpgrade.restartRequired'
-                                    : 'account.authorizationUpgrade.body',
-                                color: tokens.colors.warning,
-                              ),
-                              // No restart entry exists yet: the text is enough.
-                              if (!authorizationUpgradeNeedsRestart(owner)) ...[
-                                SizedBox(height: tokens.space.sm),
-                                StarBridgeActionButton(
-                                  controlKey: const Key(
-                                    'account-authorization-upgrade-sign-in',
-                                  ),
-                                  onActivate: projection.isBusy
-                                      ? null
-                                      : (source) {
-                                          if (!owner
-                                              .projection
-                                              .value
-                                              .needsAuthorizationUpgrade) {
-                                            return;
-                                          }
-                                          unawaited(
-                                            runAuthorizationUpgrade(
-                                              owner,
-                                              source,
-                                            ),
-                                          );
-                                        },
-                                  child: Text(
-                                    AppStrings.of(context).text(
-                                      'account.authorizationUpgrade.action',
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                      SizedBox(height: tokens.space.md),
-                    ],
-                    switch (projection.sessionState) {
-                      AccountSessionState.loading => AccountLoadingView(
-                        projection: projection,
-                        module: widget.module,
-                      ),
-                      AccountSessionState.signedOut => AccountSignedOutView(
-                        projection: projection,
-                        module: widget.module,
-                        reason: AccountSignedOutReason.noSession,
-                        headerCells: widget.headerCells,
-                      ),
-                      AccountSessionState.credentialTemporarilyUnavailable =>
-                        AccountSignedOutView(
-                          projection: projection,
-                          module: widget.module,
-                          reason: AccountSignedOutReason
-                              .credentialTemporarilyUnavailable,
-                        ),
-                      AccountSessionState.reauthorizationRequired =>
-                        AccountSignedOutView(
-                          projection: projection,
-                          module: widget.module,
-                          reason:
-                              AccountSignedOutReason.reauthorizationRequired,
-                        ),
-                      AccountSessionState.signedIn => AccountSignedInView(
-                        projection: projection,
-                        module: widget.module,
-                        localStatus: widget.localStatus,
-                        localRecognition: widget.localRecognition,
-                        gameIdentity: widget.gameIdentity,
-                        migration: widget.migration,
-                        headerCells: widget.headerCells,
-                      ),
-                      AccountSessionState.legacySignedIn ||
-                      AccountSessionState.legacyUnavailable =>
-                        AccountLegacySessionView(
-                          projection: projection,
-                          module: widget.module,
-                        ),
-                    },
-                    if (projection.sessionState !=
-                            AccountSessionState.signedIn &&
-                        (widget.localStatus != null ||
-                            widget.localRecognition != null)) ...[
-                      SizedBox(height: tokens.space.md),
-                      // Stacked, never side by side: two cards of different
-                      // heights left a hole beside the shorter one (D523).
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          ?widget.localStatus,
-                          if (widget.localStatus != null &&
-                              widget.localRecognition != null)
-                            SizedBox(height: tokens.space.md),
-                          ?widget.localRecognition,
-                        ],
-                      ),
-                    ],
-                    if (widget.footer case final footer?) ...[
-                      SizedBox(height: tokens.space.md),
-                      footer,
-                    ],
-                  ],
+              child: Align(
+                alignment: AlignmentDirectional.topCenter,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: !signedIn
+                        ? tokens.density.contentMaxWidth * 1.25
+                        : settingsContentMaxWidth,
+                  ),
+                  child: _content(context, projection),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         );
         return LoadingContentProbe(
           route: '/settings/account',
@@ -301,6 +167,207 @@ class _AccountPageState extends State<AccountPage> {
           child: content,
         );
       },
+    );
+  }
+
+  Widget? _message(BuildContext context, AccountProjection projection) {
+    final owner = widget.module;
+    // On the First Use lane the authorization card says it.
+    if (projection.failure case final failure?
+        when !isAuthorizationUpgradeRefusal(owner, failure)) {
+      return AccountMessagePanel(
+        kind: AccountNoticeKind.failure,
+        messageKey: failure.messageKey,
+        message: failure.code.startsWith('firstUse.')
+            ? OnboardingCopy(Localizations.localeOf(context))
+                  .failure(failure.code)
+            : null,
+        actionKey: failure.retryable ? 'account.action.retry' : null,
+        onActionSource: failure.retryable
+            ? (source) {
+                if (!mounted ||
+                    !identical(widget.module, owner) ||
+                    owner.projection.value.generation !=
+                        projection.generation ||
+                    !identical(owner.projection.value.failure, failure)) {
+                  return;
+                }
+                unawaited(
+                  runAccountMotionCommand(
+                    owner,
+                    failure.code.startsWith('firstUse.')
+                        ? AccountOperation.signingIn
+                        : AccountOperation.refreshing,
+                    source,
+                    failure.code.startsWith('firstUse.')
+                        ? owner.beginLogin
+                        : owner.refresh,
+                  ),
+                );
+              }
+            : null,
+      );
+    } else if (projection.notice case final notice?) {
+      return AccountMessagePanel(
+        kind: notice.kind,
+        messageKey: notice.messageKey,
+      );
+    }
+    return null;
+  }
+
+  Widget _content(BuildContext context, AccountProjection projection) {
+    final owner = widget.module;
+    final tokens = context.tokens;
+    final strings = AppStrings.of(context);
+    final signedIn = projection.sessionState == AccountSessionState.signedIn;
+    final message = _message(context, projection);
+    final byPreferences =
+        signedIn &&
+        (projection.failure != null
+            ? identical(_preferenceFailure, projection.failure)
+            : projection.notice?.messageKey.startsWith(
+                    'account.preferences.',
+                  ) ==
+                  true);
+    return AccountChangedRestartGate(
+      mode: widget.connectionMode,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (signedIn) ...[
+            Text(
+              strings.text('settings.accountIdentity'),
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            SizedBox(height: tokens.space.xxs),
+            Text(
+              strings.text('account.page.description'),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: tokens.colors.textSecondary),
+            ),
+            SizedBox(height: tokens.space.xl),
+          ],
+          if (!byPreferences && message != null) ...[
+            message,
+            SizedBox(height: tokens.space.md),
+          ],
+          if (projection.needsAuthorizationUpgrade) ...[
+            SettingsGroup(
+              key: const Key('account-authorization-upgrade-card'),
+              rows: [
+                SettingsRow(
+                  title: strings.text('account.authorizationUpgrade.title'),
+                  hint: strings.text(
+                    authorizationUpgradeNeedsRestart(owner)
+                        ? 'account.authorizationUpgrade.restartRequired'
+                        : 'account.authorizationUpgrade.body',
+                  ),
+                  hintColor: tokens.colors.warning,
+                  trailing: authorizationUpgradeNeedsRestart(owner)
+                      ? null
+                      : StarBridgeActionButton(
+                          controlKey: const Key(
+                            'account-authorization-upgrade-sign-in',
+                          ),
+                          onActivate: projection.isBusy
+                              ? null
+                              : (source) {
+                                  if (!owner
+                                      .projection
+                                      .value
+                                      .needsAuthorizationUpgrade) {
+                                    return;
+                                  }
+                                  unawaited(
+                                    runAuthorizationUpgrade(owner, source),
+                                  );
+                                },
+                          child: Text(
+                            AppStrings.of(context)
+                                .text('account.authorizationUpgrade.action'),
+                          ),
+                        ),
+                ),
+              ],
+            ),
+            SizedBox(height: tokens.space.md),
+          ],
+          switch (projection.sessionState) {
+            AccountSessionState.loading => AccountLoadingView(
+              projection: projection,
+              module: widget.module,
+            ),
+            AccountSessionState.signedOut => AccountSignedOutView(
+              projection: projection,
+              module: widget.module,
+              reason: AccountSignedOutReason.noSession,
+              headerCells: widget.headerCells,
+            ),
+            AccountSessionState.credentialTemporarilyUnavailable =>
+              AccountSignedOutView(
+                projection: projection,
+                module: widget.module,
+                reason: AccountSignedOutReason.credentialTemporarilyUnavailable,
+              ),
+            AccountSessionState.reauthorizationRequired => AccountSignedOutView(
+              projection: projection,
+              module: widget.module,
+              reason: AccountSignedOutReason.reauthorizationRequired,
+            ),
+            AccountSessionState.signedIn => AccountSignedInView(
+              key: const Key('account-signed-in'),
+              preferenceMessage: byPreferences ? message : null,
+              footer: widget.footer,
+              projection: projection,
+              module: widget.module,
+              localStatus: widget.localStatus,
+              localRecognition: widget.localRecognition,
+              gameIdentity: widget.gameIdentity,
+              migration: widget.migration,
+              headerCells: widget.headerCells,
+            ),
+            AccountSessionState.legacySignedIn ||
+            AccountSessionState.legacyUnavailable => AccountLegacySessionView(
+              projection: projection,
+              module: widget.module,
+            ),
+          },
+          if (!signedIn &&
+              (widget.localStatus != null ||
+                  widget.localRecognition != null)) ...[
+            SizedBox(height: tokens.space.md),
+            // Stacked, never side by side: two cards of different
+            // heights left a hole beside the shorter one (D523).
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ?widget.localStatus,
+                if (widget.localStatus != null &&
+                    widget.localRecognition != null)
+                  SizedBox(height: tokens.space.md),
+                ?widget.localRecognition,
+              ],
+            ),
+          ],
+          // 兑换码 shows only once redemption is connected; no
+          // 暂未开放 placeholder (D793).
+          if (!signedIn &&
+              SettingsEntryOverrides.of(context)
+                  .containsKey('entitlement-redemption')) ...[
+            SizedBox(height: tokens.space.md),
+            SettingsGroup(
+              title: AppStrings.of(context)
+                  .text('settings.v2.group.entitlements'),
+              rows: const [SettingsCapabilityRow(id: 'entitlement-redemption')],
+            ),
+          ],
+          if (widget.footer case final footer? when !signedIn) ...[
+            SizedBox(height: tokens.space.md),
+            footer,
+          ],
+        ],
+      ),
     );
   }
 }

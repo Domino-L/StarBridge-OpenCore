@@ -13,6 +13,7 @@ import 'personal_profile_local_projection.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_presentation.dart';
 import 'personal_profile_showcases.dart';
+import 'profile_showcase_extensions.dart';
 
 /// SCM writers merge into the raw local content. Editor defaults and
 /// projected server values cannot reconstruct an untouched local group.
@@ -134,7 +135,11 @@ _mergeLocalProfileSave(
             layout?.containsKey('modules') == true))
       'showcases': PersonalProfileShowcases.preserveSideRailEntry(
         PersonalProfileShowcases.wire(
-          PersonalProfileLayout.normalize(edit.moduleLayout),
+          PersonalProfileLayout.normalize(
+            edit.moduleLayout.where(
+              (item) => !ProfileAchievementSlots.isExtra(item.moduleId),
+            ),
+          ),
         ),
         previous?['showcases'],
         modules: false,
@@ -259,6 +264,42 @@ const _retryLocalProfileEdit = PersonalProfileActionResult(
   failureKey: 'profile.error.retryLocalDraft',
 );
 
+String _localOperationId() {
+  final random = Random.secure();
+  return List.generate(
+    16,
+    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+}
+
+/// Keep the server default visible even if a concurrent edit wins the local CAS.
+/// A server reset is not a manual clear to import on a future page.
+Future<LocalProfileRevision> resetLocalProfileBackground(
+  LocalProfileRevision local,
+  Future<Map<String, Object?>> Function(Map<String, Object?>) save,
+) async {
+  final previous = local.content;
+  if (previous == null || (previous['wallpaperId'] ?? 'none') == 'none') {
+    return local;
+  }
+  final content = {...previous, 'wallpaperId': 'none'};
+  final operation = _localOperationId();
+  try {
+    final result = await save({
+      'expectedRevision': local.revision,
+      'operationId': operation,
+      'content': content,
+    });
+    if (result['operationId'] == operation &&
+        result['revision'] == local.revision + 1) {
+      return (revision: local.revision + 1, content: content);
+    }
+  } on Object {
+    // Never retry against a newer revision or fail the profile read.
+  }
+  return (revision: local.revision, content: content);
+}
+
 /// A content event may queue a UI refresh until the editor closes. Recover the
 /// local revision here without replacing that editor's displayed baseline.
 final class LocalProfileSaveBaseline {
@@ -326,14 +367,7 @@ final class LocalProfileSaveBaseline {
 
       final encoded = jsonEncode(content);
       if (_pending?.content != encoded) {
-        final random = Random.secure();
-        _pending = (
-          content: encoded,
-          id: List.generate(
-            16,
-            (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-          ).join(),
-        );
+        _pending = (content: encoded, id: _localOperationId());
       }
       final operation = _pending!.id;
       try {
@@ -406,7 +440,11 @@ final class LocalProfileSaveBaseline {
       'showcases': ?(toggle == null
           ? PersonalProfileShowcases.preserveSideRailEntry(
               PersonalProfileShowcases.wire(
-                PersonalProfileLayout.normalize(edit.moduleLayout),
+                PersonalProfileLayout.normalize(
+                  edit.moduleLayout.where(
+                    (item) => !ProfileAchievementSlots.isExtra(item.moduleId),
+                  ),
+                ),
               ),
               previous?['showcases'],
               modules: false,
@@ -437,14 +475,7 @@ final class LocalProfileSaveBaseline {
     };
     final encoded = jsonEncode(content);
     if (_pending?.content != encoded) {
-      final random = Random.secure();
-      _pending = (
-        content: encoded,
-        id: List.generate(
-          16,
-          (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-        ).join(),
-      );
+      _pending = (content: encoded, id: _localOperationId());
     }
     final operation = _pending!.id;
     final response = await request('personalProfile.localSave', {

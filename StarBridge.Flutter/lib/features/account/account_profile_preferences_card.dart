@@ -1,31 +1,30 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-
-import '../../design_system/interaction/starbridge_select_form_field.dart';
+import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../design_system/icons/icon_semantic.dart';
-import '../../design_system/icons/starbridge_icon.dart';
-import '../../design_system/surfaces/starbridge_surface.dart';
-import '../../design_system/tokens/color_tokens.dart';
+import '../../design_system/interaction/starbridge_compact_select.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../shared/time_zone_label.dart';
+import '../settings/v2/settings_layout.dart';
 import 'account_models.dart';
 import 'account_module.dart';
-import 'account_view_components.dart';
-import '../../design_system/interaction/starbridge_action_button.dart';
 import 'account_operation_motion.dart';
 
-/// Account page card for language and time zone preferences.
+/// Display a selection optimistically only while its command is in flight.
+/// The next projection owns the result, including refusals and cancellation.
 class AccountProfilePreferencesCard extends StatefulWidget {
   const AccountProfilePreferencesCard({
     required this.projection,
     required this.module,
+    this.message,
     super.key,
   });
 
   final AccountProjection projection;
   final AccountModule module;
+  final Widget? message;
 
   @override
   State<AccountProfilePreferencesCard> createState() =>
@@ -34,224 +33,166 @@ class AccountProfilePreferencesCard extends StatefulWidget {
 
 class _AccountProfilePreferencesCardState
     extends State<AccountProfilePreferencesCard> {
-  String get _locale => widget.module.preferencesDraft.locale;
-  String get _timeZone => widget.module.preferencesDraft.timeZone;
+  String? _pendingLocale;
+  String? _pendingZone;
 
-  @override
-  void initState() {
-    super.initState();
-    widget.module.preferencesDraft.addListener(_draftChanged);
+  void _select(
+    String value,
+    InteractionSource source, {
+    required bool language,
+  }) {
+    if (!mounted) return;
+    final owner = widget.module;
+    final current = owner.projection.value;
+    if (!current.canEditPreferences ||
+        current.generation != widget.projection.generation) {
+      return;
+    }
+    final profile = current.profile!;
+    final previous = language ? profile.locale : profile.timeZone;
+    if (value == (previous ?? '')) return;
+    final selected = value.isEmpty ? null : value;
+    // Only the changed field may differ from the latest confirmed snapshot.
+    _pendingLocale = language ? value : null;
+    _pendingZone = language ? null : value;
+    unawaited(
+      runAccountMotionCommand(
+        owner,
+        AccountOperation.savingPreferences,
+        source,
+        () => owner.savePreferences(
+          locale: language ? selected : profile.locale,
+          timeZone: language ? profile.timeZone : selected,
+        ),
+      ),
+    );
   }
 
-  void _draftChanged() {
-    if (mounted) setState(() {});
-  }
-
   @override
-  void dispose() {
-    widget.module.preferencesDraft.removeListener(_draftChanged);
-    super.dispose();
+  void didUpdateWidget(AccountProfilePreferencesCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.projection.operation != AccountOperation.savingPreferences) {
+      _pendingLocale = _pendingZone = null;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    final owner = widget.module;
-    final editable = widget.projection.canEditPreferences;
-    final localeValues = <String>{
-      '',
-      ...widget.projection.localeOptions,
-      if (_locale.isNotEmpty) _locale,
+    final projection = widget.projection;
+    final saving = projection.operation == AccountOperation.savingPreferences;
+    final locale =
+        (saving ? _pendingLocale : null) ?? projection.profile?.locale ?? '';
+    final zone =
+        (saving ? _pendingZone : null) ?? projection.profile?.timeZone ?? '';
+    final locales = {'', ...projection.localeOptions, locale};
+    final zones = {
+      for (final entry in projection.timeZoneOptions) entry.value: entry,
     };
-    final zones = <String, AccountTimeZoneOption>{
-      for (final zone in widget.projection.timeZoneOptions) zone.value: zone,
-    };
-    if (_timeZone.isNotEmpty && !zones.containsKey(_timeZone)) {
-      zones[_timeZone] = AccountTimeZoneOption(
-        value: _timeZone,
-        label: _timeZone,
-        offset: '',
-      );
-    }
-    return StarBridgeSurface(
-      role: SurfaceRole.panel,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const AccountCardHeading(
-            semantic: StarBridgeIconSemantic.profile,
-            titleKey: 'account.preferences.title',
-            bodyKey: 'account.preferences.body',
-          ),
-          SizedBox(height: tokens.space.lg),
-          if (!widget.projection.supportsPreferenceWrite) ...[
-            Text(strings.text('account.preferences.readOnly')),
-            SizedBox(height: tokens.space.md),
-          ],
-          if (widget.projection.operation ==
-              AccountOperation.savingPreferences) ...[
-            Text(strings.text('account.preferences.authorizing')),
-            SizedBox(height: tokens.space.md),
-          ],
-          if (widget.projection.profileFreshness ==
-              AccountProfileFreshness.cached) ...[
-            AccountInlineNotice(
-              icon: StarBridgeIconSemantic.cache,
-              textKey: 'account.preferences.cachedReadOnly',
-              color: tokens.colors.warning,
-              background: tokens.colors.warningSoft,
-            ),
-            SizedBox(height: tokens.space.md),
-          ],
-          StarBridgeSelectFormField<String>(
-            identity: 'account-locale',
-            controlKey: const Key('account-locale-control'),
-            key: const Key('account-locale-field'),
-            initialValue: _locale,
-            isExpanded: true,
-            decoration: InputDecoration(
-              labelText: strings.text('account.preferences.locale'),
-            ),
-            items: localeValues
-                .map(
-                  (value) => DropdownMenuItem(
-                    value: value,
-                    child: Text(
-                      _localeLabel(strings, value),
-                      overflow: TextOverflow.ellipsis,
-                    ),
+    final unset = strings.text('account.value.notSet');
+    final language = strings.text('account.preferences.locale');
+    final timeZone = strings.text('account.preferences.timeZone');
+    final editable = projection.canEditPreferences;
+    // Limit the closed menu to its row, including long host-supplied labels.
+    Widget compact(StarBridgeCompactSelect<String> select) => ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 168, maxWidth: 310),
+      child: IntrinsicWidth(stepWidth: 16, child: select),
+    );
+    return SettingsGroup(
+      title: strings.text('account.preferences.title'),
+      footnote: strings.text('account.preferences.body'),
+      rows: [
+        SettingsRow(
+          id: 'account-locale-control',
+          title: language,
+          trailing: compact(
+            StarBridgeCompactSelect<String>(
+              isExpanded: true,
+              selectedMaxLines: 1,
+              selectedOverflow: TextOverflow.ellipsis,
+              identity: 'account-locale',
+              semanticLabel: language,
+              controlKey: const Key('account-locale-control'),
+              key: const Key('account-locale-field'),
+              value: locale,
+              options: [
+                for (final code in locales)
+                  StarBridgeSelectOption(
+                    value: code,
+                    label: switch (code) {
+                      '' => unset,
+                      'zh-CN' => strings.text('account.locale.zhCN'),
+                      'zh-TW' => strings.text('account.locale.zhTW'),
+                      'en-US' => strings.text('account.locale.enUS'),
+                      _ => code,
+                    },
                   ),
-                )
-                .toList(growable: false),
-            onChanged: editable
-                ? (value) =>
-                      widget.module.preferencesDraft.setLocale(value ?? '')
-                : null,
-          ),
-          SizedBox(height: tokens.space.md),
-          StarBridgeSelectFormField<String>(
-            identity: 'account-time-zone',
-            controlKey: const Key('account-time-zone-control'),
-            key: const Key('account-time-zone-field'),
-            initialValue: _timeZone,
-            isExpanded: true,
-            decoration: InputDecoration(
-              labelText: strings.text('account.preferences.timeZone'),
-            ),
-            items: [
-              DropdownMenuItem(
-                value: '',
-                child: Text(strings.text('account.value.notSet')),
-              ),
-              ...zones.values.map(
-                (zone) => DropdownMenuItem(
-                  value: zone.value,
-                  child: Text(
-                    zone.offset.isEmpty
-                        ? zone.label
-                        : '(${zone.offset}) ${zone.label}',
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ],
-            onChanged: editable
-                ? (value) =>
-                      widget.module.preferencesDraft.setTimeZone(value ?? '')
-                : null,
-          ),
-          SizedBox(height: tokens.space.lg),
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: StarBridgeActionButton(
-              // Quiet until there is something to save (D511).
-              kind: widget.module.preferencesDraft.hasChanges
-                  ? StarBridgeActionKind.primary
-                  : StarBridgeActionKind.secondary,
-              controlKey: const Key('account-save-preferences'),
-              onActivate: editable
-                  ? (source) {
-                      if (!mounted ||
-                          !identical(owner, widget.module) ||
-                          !owner.projection.value.canEditPreferences) {
-                        return;
-                      }
-                      unawaited(
-                        runAccountMotionCommand(
-                          owner,
-                          AccountOperation.savingPreferences,
-                          source,
-                          () => owner.savePreferences(
-                            locale: _locale.isEmpty ? null : _locale,
-                            timeZone: _timeZone.isEmpty ? null : _timeZone,
-                          ),
-                        ),
-                      );
-                    }
+              ],
+              onSelected: editable
+                  ? (v, source) => _select(v, source, language: true)
                   : null,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  widget.projection.operation ==
-                          AccountOperation.savingPreferences
-                      ? SizedBox.square(
-                          dimension: 16,
-                          child: AccountOperationWaiting(module: owner),
-                        )
-                      : StarBridgeIcon(StarBridgeIconSemantic.save),
-                  SizedBox(width: tokens.space.xs),
-                  Flexible(
-                    child: Text(
-                      strings.text(
-                        widget.projection.operation ==
-                                AccountOperation.savingPreferences
-                            ? 'account.preferences.saving'
-                            : 'account.preferences.save',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ),
-          if (widget.module.preferencesDraft.hasChanges) ...[
-            SizedBox(height: tokens.space.sm),
-            Text(
-              strings.text('account.preferences.draft'),
-              key: const Key('account-preferences-unsaved'),
-              style: Theme.of(context).textTheme.bodySmall,
+        ),
+        SettingsRow(
+          id: 'account-time-zone-control',
+          title: timeZone,
+          trailing: compact(
+            StarBridgeCompactSelect<String>(
+              isExpanded: true,
+              selectedMaxLines: 1,
+              selectedOverflow: TextOverflow.ellipsis,
+              identity: 'account-time-zone',
+              semanticLabel: timeZone,
+              controlKey: const Key('account-time-zone-control'),
+              key: const Key('account-time-zone-field'),
+              value: zone,
+              options: [
+                for (final id in {'', ...zones.keys, zone})
+                  StarBridgeSelectOption(
+                    value: id,
+                    label: id.isEmpty
+                        ? unset
+                        : _zoneLabel(context, id, zones[id]),
+                  ),
+              ],
+              onSelected: editable
+                  ? (v, source) => _select(v, source, language: false)
+                  : null,
             ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
-                controlKey: const Key('account-preferences-discard'),
-                onActivate: widget.projection.isBusy
-                    ? null
-                    : (_) {
-                        if (!mounted ||
-                            !identical(owner, widget.module) ||
-                            owner.projection.value.isBusy) {
-                          return;
-                        }
-                        owner.preferencesDraft.discard();
-                      },
-                child: Text(strings.text('account.preferences.discard')),
-              ),
+          ),
+        ),
+        if (saving)
+          SettingsRow(
+            key: const Key('account-preferences-pending'),
+            title: strings.text('account.preferences.saving'),
+            hint: strings.text('account.preferences.authorizing'),
+            below: AccountOperationWaiting(module: widget.module),
+          ),
+        if (widget.message case final message?)
+          SettingsGroupNote(child: message),
+        if (!projection.supportsPreferenceWrite)
+          SettingsRow(title: strings.text('account.preferences.readOnly')),
+        if (projection.profileFreshness == AccountProfileFreshness.cached)
+          Padding(
+            padding: EdgeInsets.all(context.tokens.space.md),
+            child: Text(
+              strings.text('account.preferences.cachedReadOnly'),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: context.tokens.colors.warning),
             ),
-          ],
-        ],
-      ),
+          ),
+      ],
     );
   }
 
-  static String _localeLabel(AppStrings strings, String value) {
-    return switch (value) {
-      '' => strings.text('account.value.notSet'),
-      'zh-CN' => strings.text('account.locale.zhCN'),
-      'en-US' => strings.text('account.locale.enUS'),
-      _ => value,
-    };
+  String _zoneLabel(
+    BuildContext context,
+    String id,
+    AccountTimeZoneOption? zone,
+  ) {
+    final name = timeZoneLabel(context, id, fallback: zone?.label);
+    final offset = zone?.offset ?? '';
+    return offset.isEmpty ? name : '($offset) $name';
   }
 }

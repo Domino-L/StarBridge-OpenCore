@@ -364,14 +364,16 @@ final class AccountProjection {
     this.supportsPreferenceWrite = false,
     this.supportsCacheClear = false,
     this.preparingDisplay = false,
+    this.restoring = false,
     this.displayHandoff,
   });
 
-  const AccountProjection.loading()
+  const AccountProjection.loading({int generation = 0, bool restoring = false})
     : this(
         sessionState: AccountSessionState.loading,
         operation: AccountOperation.refreshing,
-        generation: 0,
+        generation: generation,
+        restoring: restoring,
         profileFreshness: AccountProfileFreshness.unavailable,
         identity: const AccountIdentityProjection.unavailable(),
         compatibility: const AccountCompatibilityProjection.unavailable(),
@@ -402,6 +404,7 @@ final class AccountProjection {
 
   /// Cached presentation while the original restore is still pending.
   final bool preparingDisplay;
+  final bool restoring;
 
   /// Identity for already materialized readonly views; never a data read ID.
   final AccountDisplayHandoff? displayHandoff;

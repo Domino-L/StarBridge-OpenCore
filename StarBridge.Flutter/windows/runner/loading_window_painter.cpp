@@ -44,7 +44,7 @@ void Painter::LoadFonts() {
   if (FAILED(write_.As(&factory))) return;
   ComPtr<IDWriteFontSetBuilder1> builder;
   if (FAILED(factory->CreateFontSetBuilder(&builder))) return;
-  for (auto name : {L"SourceHanSansCN-VF.ttf", L"Saira-VF.ttf"}) {
+  for (auto name : {L"SourceHanSansCN-VF.ttf", L"Saira-VF.ttf", L"Saira-Italic-VF.ttf"}) {
     ComPtr<IDWriteFontFile> file;
     if (SUCCEEDED(factory->CreateFontFileReference((Assets() / L"fonts" / name).c_str(),
                                                   nullptr, &file))) {
@@ -230,7 +230,9 @@ ComPtr<ID2D1PathGeometry> Painter::WordOutline(const Place& place, bool english,
   if (!length) return nullptr;
   const wchar_t* family_name = english ? L"Saira" : kHanFamily;
   const auto weight = english ? DWRITE_FONT_WEIGHT_EXTRA_BOLD : DWRITE_FONT_WEIGHT_BLACK;
-  const auto style = english ? DWRITE_FONT_STYLE_NORMAL : DWRITE_FONT_STYLE_ITALIC;
+  // Both words lean: Saira ships a true italic face, Source Han Sans is slanted
+  // by DirectWrite as vector outlines.
+  const auto style = DWRITE_FONT_STYLE_ITALIC;
   UINT index = 0;
   BOOL exists = FALSE;
   ComPtr<IDWriteFontCollection> collection = fonts_;

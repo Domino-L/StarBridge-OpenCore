@@ -3,6 +3,7 @@ import '../routing/chat_window_entry.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../features/common/user_avatar_menu.dart';
 import '../../features/account/account_module.dart';
 import '../../features/common/last_online_days.dart';
 import '../../features/daily_sign/daily_sign_controller.dart';
@@ -14,6 +15,7 @@ import '../../features/gameplay_time/gameplay_account_total.dart';
 import '../../features/gameplay_time/gameplay_time_controller.dart';
 import '../../features/home/home_feature.dart';
 import '../../features/home/home_live_data.dart';
+import '../../features/home/home_official_status.dart';
 import '../../features/marketplace/marketplace_controller.dart';
 import '../../features/marketplace/marketplace_copy.dart' show marketLocale;
 import '../../features/marketplace/marketplace_port.dart' show MarketRow;
@@ -35,6 +37,8 @@ import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/daily_sign_bridge.dart';
 import '../../platform/bridge/daily_sign_bridge_models.dart';
 import '../feature_registry.dart';
+import '../localization/app_strings.dart';
+import '../menu_overlay/menu_friend_details.dart';
 import '../presence/manual_presence.dart';
 import '../routing/open_destination_intent.dart';
 import '../shell/chrome/shell_chrome_port.dart';
@@ -160,6 +164,9 @@ HomeLiveData createAppHomeData({
 }) {
   final workspace = overlay.workspace?.projection;
   final data = HomeLiveData(
+    officialStatus: session == null
+        ? null
+        : BridgeOfficialStatus(session, mode),
     accountChanges: account.projection,
     accountKind: () {
       final value = account.projection.value;
@@ -388,10 +395,54 @@ final class _HomeFriends implements HomeFriends {
   HomeFriend _friend(FriendRow row, HomeFriendPresence presence) {
     final name = row.callsign.isEmpty ? row.gameId : row.callsign;
     final target = row.chatTargetRef;
+    final shared = row.shared['presence'] == 'InGame'
+        ? MenuFriendDetails.fromSharedGame(row.shared, row.sharedLabels)
+        : null;
     return (
       id: row.conversationKey ?? row.targetRef ?? row.gameId,
+      gameId: row.gameId.isEmpty ? null : row.gameId,
+      // Friends' signs arrive with the 0.8.0 Java read (D863); none until then.
+      sign: null,
+      // The same avatar menu as the friends list (D945): the chat target when
+      // there is one, else the friend reference.
+      identity: (context, child, requests) {
+        final useChat = target != null && target.isNotEmpty;
+        final reference = useChat ? target : row.targetRef;
+        if (reference == null || reference.isEmpty) return child;
+        return UserAvatarMenu(
+          name: name,
+          avatarImageData: row.avatar,
+          target: UserTarget(
+            useChat ? 'conversation' : 'friend',
+            reference,
+            query: row.gameId,
+          ),
+          listPresenceKey: switch (presence) {
+            HomeFriendPresence.inGame => 'presence.inGame',
+            HomeFriendPresence.online => 'presence.online',
+            HomeFriendPresence.away => 'presence.away',
+          },
+          openRequests: requests,
+          child: child,
+        );
+      },
       name: name,
       presence: presence,
+      details: shared == null
+          ? null
+          : (context) {
+              final strings = AppStrings.of(context);
+              final server = [
+                ?shared.localizedValue('sameServer', strings),
+                ?shared.localizedValue('serverRegion', strings),
+              ];
+              return (
+                server: server.isEmpty ? null : server.join(' · '),
+                sameServer: shared.sameServer == true,
+                ship: shared.localizedValue('ship', strings),
+                location: shared.localizedValue('location', strings),
+              );
+            },
       avatar: (context, size) => IgnorePointer(
         child: ChatAvatar(
           label: name,

@@ -7,6 +7,7 @@ import '../party_rooms/party_rooms_module.dart';
 import '../tools/mission_records_controller.dart';
 import '../tools/mission_records_port.dart';
 import 'home_live_data.dart';
+import 'home_official_status.dart';
 
 /// Home owns only the foreground refresh lease and the display clock.
 class HomeLiveSession extends StatefulWidget {
@@ -33,6 +34,7 @@ class HomeLiveSession extends StatefulWidget {
     MissionRecordsController records,
     VoidCallback retryHangar,
     ValueListenable<bool> live,
+    HomeStatusController? status,
   )
   builder;
 
@@ -44,6 +46,7 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
     with WidgetsBindingObserver {
   final _ticks = ValueNotifier(0);
   final _live = ValueNotifier(false);
+  HomeStatusController? _status;
   // Created on first use (the first build), never by dispose: a session that
   // closed before this state was built must not be asked for a port then.
   MissionRecordsPort? _recordsPort;
@@ -69,6 +72,9 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.data.officialStatus case final port?) {
+      _status = HomeStatusController(port);
+    }
     widget.scrollMetrics.addListener(_queueUpdate);
     widget.data.accountChanges?.addListener(_queueUpdate);
     widget.data.hangar?.addListener(_syncClock);
@@ -80,6 +86,12 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
   void didUpdateWidget(HomeLiveSession oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.data != widget.data) {
+      if (oldWidget.data.officialStatus != widget.data.officialStatus) {
+        _status?.dispose();
+        final port = widget.data.officialStatus;
+        _status = port == null ? null : HomeStatusController(port);
+        _queueUpdate();
+      }
       oldWidget.data.hangar?.removeListener(_syncClock);
       oldWidget.data.rally?.removeListener(_syncClock);
       widget.data.hangar?.addListener(_syncClock);
@@ -116,6 +128,7 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
   }
 
   void _updateWork() {
+    _status?.setActive(widget.active && widget.shown && _foreground);
     _live.value = widget.shown && _shelvesInView;
     final kind = widget.data.accountKind();
     if (kind != _readKind) {
@@ -259,13 +272,19 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
     _recordsController?.dispose();
     _recordsPort?.dispose();
     _ticks.dispose();
+    _status?.dispose();
     _live.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) =>
-      widget.builder(_ticks, _records, () => unawaited(_readHangar()), _live);
+  Widget build(BuildContext context) => widget.builder(
+    _ticks,
+    _records,
+    () => unawaited(_readHangar()),
+    _live,
+    _status,
+  );
 }
 
 /// Rebuilds on [listenable] only while [live]; changes while hidden collapse

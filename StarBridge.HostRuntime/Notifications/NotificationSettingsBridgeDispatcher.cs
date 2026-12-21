@@ -70,10 +70,12 @@ public sealed partial class NotificationSettingsBridgeDispatcher(string dataRoot
          .. root.TryGetProperty("rallyDeclineBinding", out _) ? new[] { "rallyDeclineBinding" } : [],
          .. root.TryGetProperty("directMessageWindowsEnabled", out _) ? new[] { "directMessageWindowsEnabled" } : [],
          .. root.TryGetProperty("tradeWindowsEnabled", out _) ? new[] { "tradeWindowsEnabled" } : [],
-         // Bridge-only: the schedule reminder switch is stored in its own file, never in this one.
+         // Bridge-only: older hosts reject any additional fields in the main file.
+         .. AchievementFields.Where(field => revision == "expectedRevision" && root.TryGetProperty(field, out _)),
          .. root.TryGetProperty(EventRemindersField, out _) && revision == "expectedRevision" ? new[] { EventRemindersField } : []];
+    private static bool ValidPosition(string? position) => position is "topLeft" or "topRight" or "bottomLeft" or "bottomRight";
     private static bool Valid(LocalNotificationSettings value) => value.SchemaVersion == 1 && value.Revision >= 0 &&
-        value.Position is "topLeft" or "topRight" or "bottomLeft" or "bottomRight" &&
+        ValidPosition(value.Position) &&
         value.Preview is "fullContent" or "sourceOnly" or "hiddenDetails";
     private static void Fields(JsonElement root, params string[] fields) {
         var names = root.EnumerateObject().Select(p => p.Name).ToArray();
@@ -153,6 +155,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher(string dataRoot
                 bool? eventReminders = save && request.Payload.TryGetProperty(EventRemindersField, out var events) ? events.GetBoolean() : null;
                 if (save) {
                     if (request.Payload.GetProperty("expectedRevision").GetInt32() != value.Revision) throw new NotificationSettingsConflictException();
+                    var achievements = ParseAchievementReminders(request.Payload, _achievementReminders);
                     var accept = request.Payload.TryGetProperty("rallyAcceptBinding", out var acceptedKey)
                         ? acceptedKey.GetString() ?? "" : value.RallyAcceptBinding;
                     var decline = request.Payload.TryGetProperty("rallyDeclineBinding", out var declinedKey)
@@ -174,11 +177,11 @@ public sealed partial class NotificationSettingsBridgeDispatcher(string dataRoot
                     if (!Valid(value)) throw new ArgumentException();
                     cancellationToken.ThrowIfCancellationRequested();
                     if (request.SessionGeneration != generation()) throw new BridgeStaleGenerationException(request.SessionGeneration, generation());
+                    WritePreferences(value, eventReminders, achievements);
                     if (eventReminders is { } eventsOn) {
-                        WriteWithEventReminders(value, eventsOn);
                         eventRemindersReenabled = eventsOn && !_eventRemindersEnabled;
                         _eventRemindersEnabled = eventsOn;
-                    } else Write(value);
+                    }
                     if (!value.RallyAlertsEnabled) InvalidateRally();
                     Interlocked.Increment(ref _directEpoch);
                     Interlocked.Increment(ref _tradeEpoch);
@@ -189,6 +192,9 @@ public sealed partial class NotificationSettingsBridgeDispatcher(string dataRoot
                     .Deserialize<Dictionary<string, JsonElement>>()!;
                 if (overlay is null) projection.Remove("overlayEnabled");
                 projection[EventRemindersField] = JsonSerializer.SerializeToElement(EventRemindersEnabled());
+                projection["achievementCard"] = JsonSerializer.SerializeToElement(_achievementReminders.Card);
+                projection["achievementSound"] = JsonSerializer.SerializeToElement(_achievementReminders.Sound);
+                projection["achievementPosition"] = JsonSerializer.SerializeToElement(_achievementReminders.Position);
                 // what a rally uses now: the settings say so when the backup pair stands in, or when no pair can be used
                 var inUse = RallyKeysNow(value);
                 projection["rallyHotkeysInUse"] = JsonSerializer.SerializeToElement(new

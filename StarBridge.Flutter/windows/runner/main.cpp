@@ -12,6 +12,8 @@
 #include "flutter_window.h"
 #include "loading_window.h"
 #include "utils.h"
+#include "launch_health.h"
+#include "installed_update_entry.h"
 
 namespace {
 
@@ -84,6 +86,17 @@ void ActivateExistingInstance(bool startup_launch) {
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   const auto launched = GetTickCount64();
+  // The helper owns this sharing lock throughout replacement and recovery.
+  // A crashed helper releases its handle automatically; an old file is harmless.
+  wchar_t image[32768]{};
+  const auto image_length = GetModuleFileNameW(nullptr, image, 32768);
+  if (!image_length || image_length >= 32768) return EXIT_FAILURE;
+  std::wstring install(image, image_length);
+  install.resize(install.find_last_of(L"\\/"));
+  wchar_t probe[256]{}, nonce[65]{};
+  const bool update_probe = GetEnvironmentVariableW(L"STARBRIDGE_UPDATE_READY_PIPE", probe, 256) > 0 &&
+      GetEnvironmentVariableW(L"STARBRIDGE_UPDATE_READY_NONCE", nonce, 65) == 64;
+  if (!installed_update_entry::AllowsStart(install, update_probe)) return EXIT_SUCCESS;
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
@@ -110,6 +123,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   auto command_line_arguments = GetCommandLineArguments();
+  if (single_instance && launch_health::BeforeEngine()) {
+    if (single_instance) { ReleaseMutex(single_instance); CloseHandle(single_instance); }
+    return EXIT_SUCCESS;
+  }
   for (const char* own : {"--native-loading-window", "--native-loading-available"}) {
     command_line_arguments.erase(std::remove(command_line_arguments.begin(),
         command_line_arguments.end(), own), command_line_arguments.end());

@@ -8,6 +8,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
+import 'package:starbridge_flutter/design_system/icons/standard_icon.dart';
+import 'package:starbridge_flutter/features/direct_messages/direct_message_directory.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_module.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_page.dart';
 import 'package:starbridge_flutter/features/direct_messages/chat_avatar.dart';
@@ -119,7 +121,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text(entry.value), findsOneWidget);
-        await tester.tap(find.text('示例好友  @Example'));
+        await tester.tap(find.text('示例好友'));
         await tester.pumpAndSettle();
         expect(find.text(entry.value), findsNWidgets(2));
         expect(tester.takeException(), isNull);
@@ -139,8 +141,33 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('在线'), findsOneWidget);
-      await tester.tap(find.text('示例好友  @Example'));
+      final searchIcon = find.descendant(
+        of: find.byKey(const Key('chat-search')),
+        matching: find.byWidgetPredicate(
+          (w) => w is StandardIcon && w.semantic == StandardIconSemantic.search,
+        ),
+      );
+      final size = tester.getSize(searchIcon);
+      expect(size.width, inInclusiveRange(1, 20));
+      expect(size.height, inInclusiveRange(1, 20));
+      final directory = find.byType(DirectMessageDirectory);
+      final peer = find.descendant(of: directory, matching: find.text('示例好友'));
+      final gameId = find.descendant(
+        of: directory,
+        matching: find.textContaining('@Example'),
+      );
+      expect(gameId, findsNothing);
+      await tester.tap(peer);
       await tester.pumpAndSettle();
+      expect(peer, findsOneWidget);
+      expect(gameId, findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('direct-header-name-link')),
+          matching: find.text('示例好友  @Example'),
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('chat-search')), findsOneWidget);
       expect(
         find.widgetWithText(SelectableText, '这是会话历史示例 60'),
@@ -317,8 +344,8 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(app(locale, ExampleDirectMessages.new));
       await tester.pumpAndSettle();
-      expect(find.text('示例好友  @Example'), findsOneWidget);
-      await tester.tap(find.text('示例好友  @Example'));
+      expect(find.text('示例好友'), findsOneWidget);
+      await tester.tap(find.text('示例好友'));
       await tester.pumpAndSettle();
       expect(find.text('这是会话历史示例 60'), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
@@ -362,7 +389,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('示例好友  @Example'));
+      await tester.tap(find.text('示例好友'));
       await tester.pumpAndSettle();
       if (Platform.environment['STARBRIDGE_CAPTURE_DIRECT'] == '1') {
         await tester.runAsync(() async {

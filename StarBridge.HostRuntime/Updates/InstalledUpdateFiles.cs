@@ -55,14 +55,14 @@ internal static class InstalledUpdateFiles
     internal static T Read<T>(string path, int maximum = 131072)
     {
         Plain(path);
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         if (file.Length > maximum) throw new InvalidDataException("Oversized update record.");
         using var document = JsonDocument.Parse(file);
         RejectDuplicates(document.RootElement);
         return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException();
     }
 
-    private static void RejectDuplicates(JsonElement value)
+    internal static void RejectDuplicates(JsonElement value)
     {
         if (value.ValueKind == JsonValueKind.Object) {
             var names = new HashSet<string>(StringComparer.Ordinal);
@@ -77,9 +77,44 @@ internal static class InstalledUpdateFiles
     {
         Plain(Path.GetDirectoryName(path)!); Plain(path);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
-            JsonSerializer.Serialize(file, value, Json); file.Flush(true);
+        var created = false;
+        try {
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                created = true;
+                JsonSerializer.Serialize(file, value, Json); file.Flush(true);
+            }
+            // Windows refuses to rename over a file that is open, even when the
+            // reader shares delete. Retry recoverable conflicts for half a second.
+            for (var attempt = 0; ; attempt++) {
+                try { File.Move(temporary, path, overwrite: replace); return; }
+                catch (Exception error) when (replace && attempt < 20 && RecoverableReplacement(error, path)) { Thread.Sleep(25); }
+            }
+        } finally {
+            if (created) {
+                try { File.Delete(temporary); }
+                catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
         }
-        File.Move(temporary, path, overwrite: replace);
     }
+
+    internal static bool RecoverableReplacement(Exception error, string path)
+    {
+        if (error is not (IOException or UnauthorizedAccessException)) return false;
+        var code = error.HResult & 0xffff;
+        if (code is not (5 or 32 or 33)) return false;
+        try {
+            if ((File.GetAttributes(path) & (FileAttributes.ReadOnly | FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return false;
+            if (code is 32 or 33) return true;
+            // Confirm an actual competing handle. An exclusive DELETE probe
+            // also detects readers that share delete; an ACL denial stays 5.
+            // Success means there is no sharing conflict to justify retrying 5.
+            using var handle = OpenForDelete(path, 0x10000, FileShare.None, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+            return handle.IsInvalid && System.Runtime.InteropServices.Marshal.GetLastWin32Error() is 32 or 33;
+        } catch (FileNotFoundException) { return code is 32 or 33; }
+        catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle OpenForDelete(string name, uint access, FileShare share,
+        IntPtr security, uint disposition, uint flags, IntPtr template);
 }

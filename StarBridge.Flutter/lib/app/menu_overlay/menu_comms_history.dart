@@ -87,6 +87,18 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
         : () => widget.onProfile!(widget.view.profileKey!),
     child: MenuInlineAvatar(name: widget.view.name, source: widget.view.avatar),
   );
+  Widget ownPortrait() {
+    final name = menuText(context, 'direct.me');
+    return MenuAvatarActions(
+      identity: ('self', widget.view.pageKey),
+      name: name,
+      onProfile: widget.onProfile == null
+          ? null
+          : () => widget.onProfile!('self'),
+      child: MenuInlineAvatar(name: name, source: widget.view.ownAvatar),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final view = widget.view;
@@ -116,6 +128,33 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
       'none' => menuText(context, 'menu.overlay.comms.temporary'),
       _ => view.request ? menuText(context, 'menu.overlay.comms.request') : '',
     };
+    if (view.compose && view.profileKey != null && widget.onCompose != null) {
+      return MenuCommsComposer(
+        key: ValueKey('composer-${view.profileKey}'),
+        view: view,
+        onCompose: widget.onCompose!,
+        disconnected: widget.disconnected,
+        ownPortrait: ownPortrait(),
+        onSubmitted: () {
+          if (_scroll.hasClients) _scroll.jumpTo(0);
+          if (_newMessages) setState(() => _newMessages = false);
+        },
+        layout: (outgoing, composer) =>
+            _history(view, status, expired, historyBubble, outgoing, composer),
+      );
+    }
+    return _history(view, status, expired, historyBubble, null, null);
+  }
+
+  Widget _history(
+    MenuCommsView view,
+    String status,
+    bool expired,
+    Widget Function(Widget) historyBubble,
+    Widget? outgoing,
+    Widget? composer,
+  ) {
+    final localCount = outgoing == null ? 0 : 1;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -187,7 +226,7 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
             active: widget.active && view.notice.isEmpty && view.reason.isEmpty,
             tokens: view.receipts,
             onRead: (key) => widget.onAction('read', key),
-            builder: (anchors) => view.messages.isEmpty
+            builder: (anchors) => view.messages.isEmpty && outgoing == null
                 ? Center(
                     child: Text(menuText(context, 'menu.overlay.comms.empty')),
                   )
@@ -197,9 +236,16 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
                       key: const ValueKey('menu-message-history'),
                       controller: _scroll,
                       reverse: true,
-                      itemCount: view.messages.length,
+                      itemCount: view.messages.length + localCount,
                       itemBuilder: (context, reverseIndex) {
-                        final index = view.messages.length - 1 - reverseIndex,
+                        // Only server rows participate in visible read receipts.
+                        if (reverseIndex == 0 && outgoing != null) {
+                          return historyBubble(outgoing);
+                        }
+                        final index =
+                                view.messages.length -
+                                1 -
+                                (reverseIndex - localCount),
                             message = view.messages[index];
                         final time = message.time.toLocal();
                         String pad(int n) => n.toString().padLeft(2, '0');
@@ -208,33 +254,18 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
                           child: historyBubble(
                             MenuChatMessage(
                               incoming: message.incoming,
+                              sentAt: message.time,
                               bubbleItem: message.incoming
                                   ? null
                                   : view.bubbleItem,
                               sender: message.incoming
                                   ? view.name!
-                                  : menuText(context, 'menu.overlay.comms.me'),
+                                  : menuText(context, 'direct.me'),
                               time:
                                   '${time.year}/${time.month}/${time.day} ${pad(time.hour)}:${pad(time.minute)}',
                               portrait: message.incoming
                                   ? portrait()
-                                  : MenuAvatarActions(
-                                      identity: ('self', view.pageKey),
-                                      name: menuText(
-                                        context,
-                                        'menu.overlay.comms.me',
-                                      ),
-                                      onProfile: widget.onProfile == null
-                                          ? null
-                                          : () => widget.onProfile!('self'),
-                                      child: MenuInlineAvatar(
-                                        name: menuText(
-                                          context,
-                                          'menu.overlay.comms.me',
-                                        ),
-                                        source: view.ownAvatar,
-                                      ),
-                                    ),
+                                  : ownPortrait(),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -301,18 +332,11 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
               child: Text(menuText(context, 'menu.overlay.comms.newMessages')),
             ),
           ),
-        if (view.compose && view.profileKey != null && widget.onCompose != null)
-          MenuCommsComposer(
-            key: ValueKey('composer-${view.profileKey}'),
-            view: view,
-            onCompose: widget.onCompose!,
-            disconnected: widget.disconnected,
-          )
-        else
-          Padding(
-            padding: EdgeInsets.all(12),
-            child: Text(menuText(context, 'menu.overlay.comms.cannotSend')),
-          ),
+        composer ??
+            Padding(
+              padding: EdgeInsets.all(12),
+              child: Text(menuText(context, 'menu.overlay.comms.cannotSend')),
+            ),
       ],
     );
   }

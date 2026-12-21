@@ -34,7 +34,6 @@ const communityChatCopy = <String, (String, String, String)>{
     '尚未確認，可能已傳送',
     'Unconfirmed; may have been sent',
   ),
-  'localFailed': ('未能发送，内容已保留', '未能傳送，內容已保留', 'Not sent; message kept'),
   'localRateLimited': (
     '发送过于频繁，请稍后重试',
     '傳送過於頻繁，請稍後重試',

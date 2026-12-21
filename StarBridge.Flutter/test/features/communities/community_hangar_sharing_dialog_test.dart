@@ -251,11 +251,71 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
-      expect(find.text('机库共享暂未开放，请稍后再试。现有共享设置未改变。'), findsOneWidget);
-      expect(find.byType(OutlinedButton), findsNothing);
+      expect(find.text('机库共享需要更新星海舰桥后使用。现有共享设置未改变。'), findsOneWidget);
+      // Grey with the reason, never hidden (unusable-control rule).
+      final refresh = find.byKey(const Key('hangar-sharing-refresh'));
+      expect(refresh, findsOneWidget);
+      expect(tester.widget<OutlinedButton>(refresh).onPressed, isNull);
+      expect(find.text('需要更新星海舰桥后使用'), findsOneWidget);
       expect(port.writes, 0);
     },
   );
+  testWidgets(
+    'relay without hangar sharing says hangar sharing is not available yet',
+    (tester) async {
+      final port = _Port()..readError = 'hangarSharingUnavailable';
+      addTearDown(port.changes.close);
+      await tester.pumpWidget(_host(port, const Locale('zh', 'CN')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(find.text('机库共享暂未开放。现有共享设置未改变。'), findsOneWidget);
+      expect(find.text('机库共享需要更新星海舰桥后使用。现有共享设置未改变。'), findsNothing);
+      // Grey with the reason, never hidden (unusable-control rule).
+      final refresh = find.byKey(const Key('hangar-sharing-refresh'));
+      expect(refresh, findsOneWidget);
+      expect(tester.widget<OutlinedButton>(refresh).onPressed, isNull);
+      expect(find.text('机库共享暂未开放'), findsOneWidget);
+      expect(port.writes, 0);
+    },
+  );
+  testWidgets('relay refusing a hangar sharing save says it is not available yet', (
+    tester,
+  ) async {
+    final port = _Port()
+      ..result = 'rejected'
+      ..saveError = 'hangarSharingUnavailable';
+    addTearDown(port.changes.close);
+    await tester.pumpWidget(_host(port, const Locale('zh', 'CN')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Org b'));
+    await tester.pump();
+    await tester.tap(find.byType(FilledButton));
+    await tester.pumpAndSettle();
+    expect(port.writes, 1);
+    expect(find.text('机库共享暂未开放。现有共享设置未改变。'), findsOneWidget);
+  });
+  testWidgets('relay without image sharing says image sharing is not available yet', (
+    tester,
+  ) async {
+    final port = _Port()
+      ..result = 'rejected'
+      ..saveError = 'imageSharingUnavailable';
+    addTearDown(port.changes.close);
+    await tester.pumpWidget(_host(port, const Locale('zh', 'CN')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Org b'));
+    await tester.pump();
+    await tester.tap(find.byType(FilledButton));
+    await tester.pumpAndSettle();
+    expect(port.writes, 1);
+    expect(find.text('图片共享暂未开放。现有共享设置未改变。'), findsOneWidget);
+    expect(find.text('机库共享需要更新星海舰桥后使用。现有共享设置未改变。'), findsNothing);
+  });
   testWidgets('legacy empty audience is not presented as confirmed unshared', (
     tester,
   ) async {
@@ -350,7 +410,7 @@ void main() {
       expect(port.selected, isEmpty);
       expect(find.byType(FilledButton), findsNothing);
       expect(port.writes, 1);
-      await tester.tap(find.byType(OutlinedButton));
+      await tester.tap(find.byKey(const Key('hangar-sharing-refresh')));
       await tester.pumpAndSettle();
       // CONSENT-STATE #12: the unwrapped save rereads the snapshot to merge
       // only the changes, so the refresh is the third read.

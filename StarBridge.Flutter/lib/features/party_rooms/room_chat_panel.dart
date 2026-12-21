@@ -278,8 +278,16 @@ class _RoomChatPanelState extends State<RoomChatPanel> {
                                       previous.sequence < firstUnread &&
                                       message.sequence >= firstUnread),
                             );
+                        final target = message.userRef == null
+                            ? null
+                            : UserTarget(
+                                'room',
+                                message.userRef!,
+                                query: message.gameId,
+                              );
                         return ChatBubbleSkinBinding(
                           key: ValueKey(('room-bubble', message.id)),
+                          profileTarget: message.isSelf ? null : target,
                           senderRef: message.isSelf
                               ? selfRef ?? message.userRef
                               : message.userRef,
@@ -292,13 +300,7 @@ class _RoomChatPanelState extends State<RoomChatPanel> {
                             continued: continued,
                             sender: message.sender,
                             avatar: message.avatar,
-                            userTarget: message.userRef == null
-                                ? null
-                                : UserTarget(
-                                    'room',
-                                    message.userRef!,
-                                    query: message.gameId,
-                                  ),
+                            userTarget: target,
                             time: time,
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -311,17 +313,9 @@ class _RoomChatPanelState extends State<RoomChatPanel> {
                                     copyText: message.text,
                                     senderName: message.sender,
                                     onViewProfile:
-                                        message.isSelf ||
-                                            message.userRef == null
+                                        message.isSelf || target == null
                                         ? null
-                                        : userProfileOpener(
-                                            context,
-                                            UserTarget(
-                                              'room',
-                                              message.userRef!,
-                                              query: message.gameId,
-                                            ),
-                                          ),
+                                        : userProfileOpener(context, target),
                                     child: ChatMentionText(message.text),
                                   ),
                                 if (message.communityInvitation

@@ -421,7 +421,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Total on this PC'), findsOneWidget);
-      expect(find.textContaining('账号累计 2 小时'), findsOneWidget);
+      expect(find.textContaining('Account total 2 hr'), findsOneWidget);
       expect(find.text('1 h 0 min'), findsOneWidget);
       expect(profile.projection.value.gameplayMinutes, minutes);
       expect(find.byType(Switch), findsNothing);

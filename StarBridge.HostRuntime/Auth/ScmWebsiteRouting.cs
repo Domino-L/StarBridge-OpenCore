@@ -1,6 +1,6 @@
 namespace StarBridge.HostRuntime.Auth;
 
-// Published once startup resolves the actual API route, including preflight fallback.
+// Published once startup resolves the actual API route, including login fallback.
 // Website links do not follow an OAuth-only explicit web override.
 internal static class ScmWebsiteRouting
 {

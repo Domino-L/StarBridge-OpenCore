@@ -575,7 +575,7 @@ class _BlockRow extends StatelessWidget {
         actions: [
           marketButtonAction(
             key: const Key('market-unblock-cancel'),
-            TextButton(
+            OutlinedButton(
               autofocus: true,
               onPressed: () => dismissStarBridgeDialog<bool>(
                 dialog,

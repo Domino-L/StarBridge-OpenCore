@@ -15,7 +15,7 @@ internal static class LocalGameStatusProtocolTests
         store.InvalidateSourceIdentity(before.Revision, Id(), source.SourceKey, () => true);
         await using var native = new NativeAccountRuntimeBinding(f.Local.Runtime);
 
-        async Task Check(bool confirmed, bool enabled)
+        async Task Check(bool confirmed, bool enabled, string? expectedBlocked = null)
         {
             var reply = (await native.DispatchAsync(BridgeEnvelope.Request(
                 "gameLog.read", Id(), f.Mode.ControlGeneration, new { schemaVersion = 1 }))).Response;
@@ -27,9 +27,25 @@ internal static class LocalGameStatusProtocolTests
             Require(!reply.Payload.TryGetProperty("path", out _) &&
                 reply.Payload.GetProperty("verifiedChannels").GetArrayLength() == 0,
                 "Local status does not invent an account path or verified channel.");
+            // Null members are omitted on the wire; absence means no blocked reason.
+            var present = reply.Payload.TryGetProperty("localIdentityBlocked", out var blocked);
+            if (!present) { Require(expectedBlocked is null, "A blocked reason is present on the wire."); return; }
+            Require(blocked.ValueKind == System.Text.Json.JsonValueKind.Null ? expectedBlocked is null :
+                blocked.GetString() == expectedBlocked, "The local protocol preserves the sampler's safe blocked reason.");
+            Require(blocked.ValueKind == System.Text.Json.JsonValueKind.Null ||
+                blocked.ValueKind == System.Text.Json.JsonValueKind.String && blocked.GetString() is ("handleChanged" or "confirmRequired"),
+                "The blocked identity protocol contains only a known reason code, never identity or source details.");
         }
 
         await Check(false, true);
+        // Seed only the sampler's reason state; no fabricated file evidence or identity.
+        var game = f.Local.Runtime.FirstUseGame!;
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        typeof(LocalGameLogRuntime).GetField("_autoSourceKey", hidden)!.SetValue(game, source.SourceKey);
+        typeof(LocalGameLogRuntime).GetField("_identityBlocked", hidden)!.SetValue(game, "handleChanged");
+        await Check(false, true, "handleChanged");
+        typeof(LocalGameLogRuntime).GetField("_identityBlocked", hidden)!.SetValue(game, "confirmRequired");
+        await Check(false, true, "confirmRequired");
         before = store.Read();
         store.ConfirmIdentity(before.Revision, Id(), new(source.SourceKey, Id(),
             "Pilot-Example", DateTimeOffset.UtcNow, "history", true, false), () => true);

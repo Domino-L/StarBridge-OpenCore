@@ -47,7 +47,7 @@ Future<({ScrollPosition page, ScrollPosition shelf})> _mount(
   final page = homeScroll(tester, _page, Axis.vertical).position;
   page.jumpTo(1);
   await tester.pump();
-  page.jumpTo(680);
+  await tester.ensureVisible(homeKey(_carousel));
   await tester.pumpAndSettle();
   return (
     page: page,
@@ -266,7 +266,7 @@ void main() {
       final page = homeScroll(tester, _page, Axis.vertical).position;
       page.jumpTo(1);
       await tester.pump();
-      page.jumpTo(680);
+      await tester.ensureVisible(homeKey(_carousel));
       await tester.pumpAndSettle();
       final shelf = homeScroll(tester, _carousel, Axis.horizontal).position;
       void prepend(String id) {

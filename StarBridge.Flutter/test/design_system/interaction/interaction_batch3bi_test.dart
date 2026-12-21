@@ -28,8 +28,24 @@ Future<void> input(WidgetTester t, String source, Key key) async {
       of: switchTarget.first,
       matching: find.byType(SuitePressable),
     );
-    expect(pressable, findsOneWidget);
-    final focus = t.widget<SuitePressable>(pressable).focusNode!;
+    // Settings v2 rows use the plain switch: focus is on the switch itself.
+    final FocusNode focus;
+    if (pressable.evaluate().isEmpty) {
+      final control = find.descendant(
+        of: switchTarget.first,
+        matching: find.byWidgetPredicate(
+          (w) => w is Switch || w is SuiteSwitch,
+        ),
+      );
+      expect(control, findsOneWidget);
+      final widget = t.widget(control);
+      focus = widget is Switch
+          ? widget.focusNode!
+          : (widget as SuiteSwitch).focusNode!;
+    } else {
+      expect(pressable, findsOneWidget);
+      focus = t.widget<SuitePressable>(pressable).focusNode!;
+    }
     expect(focus.canRequestFocus, isTrue);
     focus.requestFocus();
     await t.pump();
@@ -141,7 +157,8 @@ void main() {
         // Only the recording switch: the profile display switch is gone
         // (user 11-08, page visibility is the one privacy setting).
         expect(find.byType(StarBridgeSwitch), findsOneWidget);
-        expect(find.byType(StarBridgeActionButton), findsNWidgets(3));
+        // Import and reset; 记录说明 is a whole row in settings v2.
+        expect(find.byType(StarBridgeActionButton), findsNWidgets(2));
       } finally {
         await t.pumpWidget(const SizedBox());
         await t.pump();

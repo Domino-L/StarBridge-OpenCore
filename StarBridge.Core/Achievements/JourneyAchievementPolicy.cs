@@ -17,7 +17,11 @@ public static class JourneyAchievementPolicy
     ];
     public static IReadOnlyList<string> Tokens { get; } = Array.AsReadOnly(
         Cities.Append("levski").Concat(StationCodes.Select(StationToken)).Append("grimhex").ToArray());
-    public static IReadOnlyList<string> PyroStations { get; } = Array.AsReadOnly(StationCodes.Select(StationToken).ToArray());
+    // D970: only the stations in business count. StationCodes keeps every code, so markers and queued
+    // observations for the closed ones stay valid.
+    public static IReadOnlyList<string> PyroStations { get; } = Array.AsReadOnly(new[] {
+        "RR_P2_L4", "RR_P3_L1", "RR_P3_L3", "RR_P3_LEO", "RR_P5_L2", "RR_P5_L4", "RR_P5_L5",
+        "RR_P6_L3", "RR_P6_L4", "RR_P6_L5", "RR_P6_LEO" }.Select(StationToken).ToArray());
     public static IReadOnlyList<string> PyroMajorStations { get; } = Array.AsReadOnly(
         new[] { "RR_P2_L4", "RR_P3_LEO", "RR_P6_LEO" }.Select(StationToken).ToArray());
     public static IReadOnlyList<string> AwardIds { get; } = Array.AsReadOnly(

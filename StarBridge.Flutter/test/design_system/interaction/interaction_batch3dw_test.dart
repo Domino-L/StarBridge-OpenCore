@@ -1,11 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/features/settings/help_support_waiting.dart';
 import 'package:starbridge_flutter/features/settings/in_memory_notification_settings_adapter.dart';
@@ -15,7 +14,7 @@ import 'package:starbridge_flutter/features/settings/notification_settings_model
 import 'package:starbridge_flutter/features/settings/notification_settings_module.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_page.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_port.dart';
-import 'package:starbridge_flutter/features/settings/privacy_page_drafts.dart';
+import 'package:starbridge_flutter/features/settings/notification_save_queue.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import 'interaction_batch3do_test.dart' show act, loadFonts, scopedApp, size;
@@ -106,33 +105,20 @@ void _readMotion(WidgetTester t, InteractionSource expected) {
   }
 }
 
-PrivacyPageDrafts _drafts(WidgetTester t) => NotificationDraftScope.of(
+NotificationSaveQueue _queue(WidgetTester t) => NotificationSaveScope.of(
   t.element(find.byKey(const Key('notification-settings-content'))),
 )!;
 
-Future<void> _stage(WidgetTester t, {String source = 'pointer'}) async {
+Future<void> _toggle(WidgetTester t, {String source = 'pointer'}) async {
   final inner = find.byKey(const Key('notification-channel-windows'));
   final outer = find
       .ancestor(of: inner, matching: find.byType(StarBridgeSwitch))
       .first;
   await t.ensureVisible(outer);
   await t.pump();
-  if (source == 'pointer') {
-    await t.tap(outer);
-  } else {
-    t
-        .widget<SuitePressable>(
-          find
-              .descendant(of: outer, matching: find.byType(SuitePressable))
-              .first,
-        )
-        .focusNode!
-        .requestFocus();
-    await t.pump();
-    await t.sendKeyEvent(LogicalKeyboardKey.enter);
-  }
+  await act(t, outer, source, t.widget<StarBridgeSwitch>(outer).label);
   await notificationMotionFrames(t, count: 2);
-  expect(_drafts(t).dirty, isTrue);
+  expect(_queue(t).pending('notification-channel-windows'), isTrue);
 }
 
 void _saveWait(
@@ -243,7 +229,7 @@ void main() {
     );
 
     testWidgets(
-      '$suite direct leave guard keyboard confirmation reaches actual module update source',
+      '$suite leave waits while keyboard toggle reaches actual module update source',
       (t) async {
         size(t, const Size(1000, 900));
         final port = NotificationMotionPort();
@@ -253,27 +239,19 @@ void main() {
           await module.initialize();
           await t.pumpWidget(notificationMotionApp(module, suite));
           await notificationMotionFrames(t);
-          final inner = find.byKey(const Key('notification-channel-windows'));
-          final outer = find
-              .ancestor(of: inner, matching: find.byType(StarBridgeSwitch))
-              .first;
-          await t.ensureVisible(outer);
-          await t.pump();
-          await t.tap(outer);
-          await notificationMotionFrames(t, count: 2);
-          expect(port.writes, isEmpty);
           port.pendingWrite = gate;
-          // Deliberately no active command around this public leave guard.
-          // Its keyboard confirmation must establish its own awaited source.
-          final leaving = confirmNotificationLeave(module);
+          await _toggle(t, source: 'keyboard');
+          var done = false;
+          final leaving = confirmNotificationLeave(module)
+            ..then((_) {
+              done = true;
+            });
           await notificationMotionFrames(t);
-          await act(
-            t,
-            find.byKey(const Key('notification-leave-save')),
-            'keyboard',
-            '保存更改',
+          expect(done, isFalse);
+          expect(
+            find.byKey(const Key('notification-leave-dialog')),
+            findsNothing,
           );
-          await notificationMotionFrames(t, count: 2);
           expect(port.writes, hasLength(1));
           expect(port.writes.single.$2, 11);
           expect(port.writes.single.$3, InteractionSource.keyboard);
@@ -307,7 +285,7 @@ void main() {
 
     for (final source in ['pointer', 'keyboard', 'reader']) {
       testWidgets(
-        '$suite $source real staged save keeps confirmed revision until authoritative receipt',
+        '$suite $source immediate save keeps confirmed revision until authoritative receipt',
         (t) async {
           final semantics = t.ensureSemantics();
           final port = NotificationMotionPort();
@@ -319,17 +297,9 @@ void main() {
             await t.pumpWidget(notificationMotionApp(module, suite));
             await notificationMotionFrames(t);
             final confirmed = module.projection.value.settings!;
-            await _stage(t);
-            expect(port.writes, isEmpty);
-            expect(module.projection.value.settings, same(confirmed));
             port.pendingWrite = gate;
-            await act(
-              t,
-              find.byKey(const Key('notification-save')),
-              source,
-              '保存更改',
-            );
-            await notificationMotionFrames(t, count: 2);
+            await _toggle(t, source: source);
+            expect(module.projection.value.settings, same(confirmed));
             final expected = source == 'pointer'
                 ? InteractionSource.pointer
                 : InteractionSource.keyboard;
@@ -349,7 +319,7 @@ void main() {
             expect(module.projection.value.revision, 11);
             expect(module.projection.value.canEdit, isFalse);
             _saveWait(t, expected);
-            expect(_drafts(t).saving, isTrue);
+            expect(_queue(t).busy, isTrue);
             final phase = t.widget(find.byType(HelpSupportWaiting)).key;
             await notificationMotionFrames(t, count: 3);
             expect(t.widget(find.byType(HelpSupportWaiting)).key, phase);
@@ -364,8 +334,8 @@ void main() {
               module.projection.value.settings!.channels.windowsDesktopEnabled,
               isFalse,
             );
-            expect(_drafts(t).dirty, isFalse);
-            expect(_drafts(t).saving, isFalse);
+            expect(_queue(t).pending('notification-channel-windows'), isFalse);
+            expect(_queue(t).busy, isFalse);
             expect(find.byType(HelpSupportWaiting), findsNothing);
             expect(port.reads, hasLength(1));
             expect(t.takeException(), isNull);
@@ -466,32 +436,25 @@ void main() {
           await module.initialize();
           await t.pumpWidget(notificationMotionApp(module, suite));
           await notificationMotionFrames(t);
-          await _stage(t);
           port.pendingWrite = gate;
-          await act(
-            t,
-            find.byKey(const Key('notification-save')),
-            'pointer',
-            '保存更改',
-          );
-          await notificationMotionFrames(t, count: 2);
+          await _toggle(t);
           _saveWait(t, InteractionSource.pointer);
           final waitKey = t.widget(find.byType(HelpSupportWaiting)).key;
-          final group = _drafts(t);
+          final group = _queue(t);
           await t.pumpWidget(
             notificationMotionApp(module, suite, reduce: true),
           );
           await t.pump(const Duration(milliseconds: 16));
           _saveWait(t, InteractionSource.pointer, reduce: true);
           expect(t.widget(find.byType(HelpSupportWaiting)).key, waitKey);
-          expect(_drafts(t), same(group));
-          expect(group.saving, isTrue);
+          expect(_queue(t), same(group));
+          expect(group.busy, isTrue);
           expect(port.writes, hasLength(1));
           gate.complete(
             NotificationSettingsWriteResult.completed(_receipt(port)),
           );
           await notificationMotionFrames(t);
-          expect(group.dirty, isFalse);
+          expect(group.busy, isFalse);
           expect(find.byType(HelpSupportWaiting), findsNothing);
           expect(t.takeException(), isNull);
         } finally {
@@ -510,7 +473,7 @@ void main() {
     );
 
     testWidgets(
-      '$suite failure keeps confirmed values and draft until explicit keyboard resave',
+      '$suite failure keeps confirmed values and allows a new keyboard edit',
       (t) async {
         final port = NotificationMotionPort();
         final module = createNotificationSettingsModule(port);
@@ -522,15 +485,8 @@ void main() {
           await t.pumpWidget(notificationMotionApp(module, suite));
           await notificationMotionFrames(t);
           final before = module.projection.value.settings;
-          await _stage(t);
           port.pendingWrite = first;
-          await act(
-            t,
-            find.byKey(const Key('notification-save')),
-            'pointer',
-            '保存更改',
-          );
-          await notificationMotionFrames(t, count: 2);
+          await _toggle(t);
           first.complete(
             const NotificationSettingsWriteResult.failed(
               NotificationSettingsFailure.writeFailed,
@@ -539,18 +495,15 @@ void main() {
           await notificationMotionFrames(t);
           expect(module.projection.value.settings, same(before));
           expect(module.projection.value.revision, 11);
-          expect(_drafts(t).dirty, isTrue);
-          expect(_drafts(t).failed, isTrue);
+          expect(_queue(t).busy, isFalse);
+          expect(
+            module.projection.value.failure,
+            NotificationSettingsFailure.writeFailed,
+          );
           expect(find.byType(NotificationFailureBanner), findsOneWidget);
           expect(find.byType(HelpSupportWaiting), findsNothing);
           port.pendingWrite = second;
-          await act(
-            t,
-            find.byKey(const Key('notification-save')),
-            'keyboard',
-            '保存更改',
-          );
-          await notificationMotionFrames(t, count: 2);
+          await _toggle(t, source: 'keyboard');
           _saveWait(t, InteractionSource.keyboard);
           expect(port.writes, hasLength(2));
           expect(port.writes.map((w) => w.$2), [11, 11]);
@@ -558,8 +511,8 @@ void main() {
             NotificationSettingsWriteResult.completed(_receipt(port)),
           );
           await notificationMotionFrames(t);
-          expect(_drafts(t).dirty, isFalse);
-          expect(_drafts(t).failed, isFalse);
+          expect(_queue(t).busy, isFalse);
+          expect(module.projection.value.failure, isNull);
           expect(module.projection.value.revision, 12);
           expect(t.takeException(), isNull);
         } finally {
@@ -599,17 +552,19 @@ void main() {
             InteractionSource.keyboard,
             InteractionSource.pointer,
           ]) {
-            await _stage(t);
             final index = port.writes.length;
             final gate = Completer<NotificationSettingsWriteResult>();
             port.pendingWrite = gate;
-            final target = find.byKey(const Key('notification-save'));
+            final target = find.ancestor(
+              of: find.byKey(const Key('notification-channel-windows')),
+              matching: find.byType(StarBridgeSwitch),
+            );
             final action = t
-                .widget<StarBridgeActionButton>(
+                .widget<SuitePressable>(
                   find
-                      .ancestor(
+                      .descendant(
                         of: target,
-                        matching: find.byType(StarBridgeActionButton),
+                        matching: find.byType(SuitePressable),
                       )
                       .first,
                 )
@@ -701,20 +656,13 @@ void main() {
           await next.initialize();
           await t.pumpWidget(notificationMotionApp(module, suite));
           await notificationMotionFrames(t);
-          await _stage(t);
           port.pendingWrite = gate;
-          await act(
-            t,
-            find.byKey(const Key('notification-save')),
-            'pointer',
-            '保存更改',
-          );
-          await notificationMotionFrames(t, count: 2);
+          await _toggle(t);
           _saveWait(t, InteractionSource.pointer);
           await t.pumpWidget(notificationMotionApp(next, suite));
           await notificationMotionFrames(t, count: 2);
           expect(find.byType(HelpSupportWaiting), findsNothing);
-          expect(_drafts(t).dirty, isFalse);
+          expect(_queue(t).busy, isFalse);
           gate.complete(
             NotificationSettingsWriteResult.completed(_receipt(port)),
           );
@@ -722,7 +670,7 @@ void main() {
           expect(module.projection.value.revision, 12);
           expect(next.projection.value.revision, 11);
           expect(nextPort.writes, isEmpty);
-          expect(_drafts(t).dirty, isFalse);
+          expect(_queue(t).busy, isFalse);
           expect(find.byType(HelpSupportWaiting), findsNothing);
           expect(t.takeException(), isNull);
         } finally {

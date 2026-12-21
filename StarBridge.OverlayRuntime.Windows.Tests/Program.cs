@@ -101,12 +101,15 @@ if (args is ["--update-nightfall-goldens"])
     OverlayVisorTests.RunVisorCheck("update nightfall events and chat goldens", () => OverlayVisorTests.RunNightfallEventsChat(updateGoldens: true));
     return;
 }
+if (args is ["--nightfall-events-fit", var fitOut, ..]) { OverlayVisorTests.NightfallEventsFit(fitOut, args.Length > 2 ? args[2] : null); return; }
 if (args is ["--nightfall-events-chat-only"])
 { OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunNightfallEventsChat), () => OverlayVisorTests.RunNightfallEventsChat()); return; }
 if (args is ["--nightfall-members-only"])
 { OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunNightfallMembers), () => OverlayVisorTests.RunNightfallMembers()); return; }
 if (args is ["--nightfall-hooks-only"])
 { OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunNightfallHooks), OverlayVisorTests.RunNightfallHooks); return; }
+if (args is ["--nightfall-vu-probe", var vuWav, var vuOut])
+{ OverlayVisorTests.NightfallVuProbe(vuWav, vuOut); return; }
 if (args.Length is 2 or 3 && args[0] == "--nightfall-motion-frames")
 { OverlayVisorTests.NightfallMotionFrames(args[1], args.Length == 3 ? args[2] : null); return; }
 #if STARBRIDGE_COMMERCIAL_APPEARANCES

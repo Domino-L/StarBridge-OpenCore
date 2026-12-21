@@ -239,7 +239,7 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
                                 Text(marketDisplayText(context, 'quantityMissing')),
                               if (checklist && _incomplete) ...[
                                 Text(orderFullText(context, _fullLoading ? 'loading' : 'blocked')),
-                                if (!_fullLoading) TextButton(
+                                if (!_fullLoading) marketTextAction(
                                   key: const Key('market-confirm-full-retry'),
                                   onPressed: () => _readFull(retry: true),
                                   child: Text(orderFullText(context, 'retry')),
@@ -356,8 +356,10 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
                       _locationsLoading ? const LinearProgressIndicator()
                         : _locations == null ? Row(mainAxisSize: MainAxisSize.min, children: [
                             Text(tradeText(context, '地点读取失败')),
-                            TextButton(onPressed: _readLocations,
-                              child: Text(tradeText(context, '重试'))),
+                            marketTextAction(
+                              onPressed: _readLocations,
+                              child: Text(tradeText(context, '重试')),
+                            ),
                           ])
                         : StarBridgeCompactSelect<int>(
                             identity: 'market-confirm-location',
@@ -503,7 +505,7 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
                     else if (submitted && t.writeError != null)
                       TradeFailure(c, writing: true, retry: () {}, uncertain: false),
                     if (!c.profileEditedInClient && submitted && (t.writeErrorCode == 'marketplace.trade_time_required' || t.writeErrorCode == 'marketplace.contact_required'))
-                      marketButtonAction(TextButton(onPressed: t.pending ? null : () async {
+                      marketButtonAction(OutlinedButton(onPressed: t.pending ? null : () async {
                         final result = await editTradeProfile(context, c, missing: t.writeErrorCode);
                         if (mounted && c.contextRevision == contextRevision && result != null) {
                           setState(() => submitted = false);
@@ -525,7 +527,8 @@ class _ConfirmTradeState extends State<_ConfirmTrade> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
-                        marketButtonAction(TextButton(
+                        marketButtonAction(OutlinedButton(
+                          style: ButtonStyle(padding: TextButtonTheme.of(context).style?.padding),
                           onPressed: t.pending
                               ? null
                               : () {

@@ -8,7 +8,7 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_action_b
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_slider.dart';
-import 'package:starbridge_flutter/features/settings/privacy_page_drafts.dart';
+import 'package:starbridge_flutter/features/settings/notification_save_queue.dart';
 import 'package:starbridge_flutter/features/settings/notification_audio_controller.dart';
 import 'package:starbridge_flutter/features/settings/notification_audio_panel.dart';
 import 'package:starbridge_flutter/features/settings/notification_editor_frame.dart';
@@ -155,10 +155,10 @@ Finder audioMotionSwitch() => find
     )
     .first;
 
-PrivacyPageDrafts audioMotionDrafts(WidgetTester t) =>
-    NotificationDraftScope.of(t.element(find.byType(NotificationAudioPanel)))!;
+NotificationSaveQueue audioMotionQueue(WidgetTester t) =>
+    NotificationSaveScope.of(t.element(find.byType(NotificationAudioPanel)))!;
 
-Future<void> audioMotionStage(WidgetTester t, String source) async {
+Future<void> audioMotionChange(WidgetTester t, String source) async {
   final outer = audioMotionSwitch();
   await t.ensureVisible(outer);
   await t.pump();
@@ -192,7 +192,7 @@ Future<void> audioMotionStage(WidgetTester t, String source) async {
     await t.sendKeyEvent(LogicalKeyboardKey.enter);
   }
   await notificationMotionFrames(t, count: 2);
-  expect(audioMotionDrafts(t).dirty, isTrue);
+  expect(audioMotionQueue(t).busy, isTrue);
 }
 
 void audioMotionWait(WidgetTester t, {required bool isStatic}) {
@@ -268,116 +268,105 @@ Future<void> _audioSliderStep(WidgetTester t, String source) async {
 
 void main() {
   setUpAll(loadFonts);
-  testWidgets(
-    'scan audio pointer draft follows actual keyboard save and local audio wait is static',
-    (t) async {
-      size(t, const Size(1000, 1000));
-      final notifications = NotificationMotionPort();
-      final module = createNotificationSettingsModule(notifications);
-      final port = AudioMotionPort();
-      final audio = NotificationAudioController(port);
-      try {
-        await module.initialize();
-        await audio.refresh();
-        final confirmed = audio.value!;
-        await t.pumpWidget(
-          scopedApp(
-            SizedBox.expand(
-              child: NotificationSettingsPage(module: module, audio: audio),
-            ),
-            InteractionSuite.scan,
+  testWidgets('scan keyboard audio edit owns its static wait', (t) async {
+    size(t, const Size(1000, 1000));
+    final notifications = NotificationMotionPort();
+    final module = createNotificationSettingsModule(notifications);
+    final port = AudioMotionPort();
+    final audio = NotificationAudioController(port);
+    try {
+      await module.initialize();
+      await audio.refresh();
+      final confirmed = audio.value!;
+      await t.pumpWidget(
+        scopedApp(
+          SizedBox.expand(
+            child: NotificationSettingsPage(module: module, audio: audio),
           ),
-        );
-        await notificationMotionFrames(t);
-        final inner = find.byKey(const Key('audio-enabled'));
-        final outer = find
-            .ancestor(of: inner, matching: find.byType(StarBridgeSwitch))
-            .first;
-        await t.ensureVisible(outer);
-        await t.pump();
-        await t.tap(outer);
-        await notificationMotionFrames(t, count: 2);
-        final panel = find.byType(NotificationAudioPanel);
-        final drafts = NotificationDraftScope.of(t.element(panel))!;
-        expect(drafts.dirty, isTrue);
-        expect(port.saves, isEmpty);
-        expect(audio.value, same(confirmed));
-        expect(t.widget<StarBridgeSwitch>(outer).value, isTrue);
+          InteractionSuite.scan,
+        ),
+      );
+      await notificationMotionFrames(t);
+      final inner = find.byKey(const Key('audio-enabled'));
+      final outer = find
+          .ancestor(of: inner, matching: find.byType(StarBridgeSwitch))
+          .first;
+      await t.ensureVisible(outer);
+      await t.pump();
+      await act(t, outer, 'keyboard', '启用提示音');
+      await notificationMotionFrames(t, count: 2);
+      final panel = find.byType(NotificationAudioPanel);
+      final queue = NotificationSaveScope.of(t.element(panel))!;
+      expect(queue.busy, isTrue);
 
-        await act(
-          t,
-          find.byKey(const Key('notification-save')),
-          'keyboard',
-          '保存更改',
-        );
-        await notificationMotionFrames(t, count: 2);
-        expect(port.saves, hasLength(1));
-        expect(port.saves.single.$1, same(confirmed));
-        expect(port.saves.single.$2, isTrue);
-        expect(port.saves.single.$3, .65);
-        expect(port.saves.single.$4, isTrue);
-        expect(port.saves.single.$5, InteractionSource.keyboard);
-        expect(audio.value, same(confirmed));
-        expect(audio.value!.revision, 3);
-        expect(audio.value!.enabled, isFalse);
-        expect(audio.busy, isTrue);
-        expect(drafts.saving, isTrue);
-        expect(notifications.writes, isEmpty);
-        expect(port.reads, 1);
-        expect(port.previews, 0);
+      expect(audio.value, same(confirmed));
+      expect(t.widget<StarBridgeSwitch>(outer).value, isTrue);
 
-        final labels = find.descendant(
-          of: panel,
-          matching: find.byType(SuiteBusyLabel),
-        );
-        final frames = find.descendant(
-          of: panel,
-          matching: find.byType(SuiteBusyFrame),
-        );
-        expect(labels, findsOneWidget);
-        expect(frames, findsOneWidget);
-        for (final element in [...labels.evaluate(), ...frames.evaluate()]) {
-          expect(
-            InteractionScope.of(element).reduceMotion ||
-                !TickerMode.valuesOf(element).enabled,
-            isTrue,
-            reason: 'The real audio owner became busy under keyboard save, not under the earlier pointer edit.',
-          );
-        }
+      expect(port.saves, hasLength(1));
+      expect(port.saves.single.$1, same(confirmed));
+      expect(port.saves.single.$2, isTrue);
+      expect(port.saves.single.$3, .65);
+      expect(port.saves.single.$4, isTrue);
+      expect(port.saves.single.$5, InteractionSource.keyboard);
+      expect(audio.value, same(confirmed));
+      expect(audio.value!.revision, 3);
+      expect(audio.value!.enabled, isFalse);
+      expect(audio.busy, isTrue);
+      expect(queue.busy, isTrue);
+      expect(notifications.writes, isEmpty);
+      expect(port.reads, 1);
+      expect(port.previews, 0);
 
-        port.value = const AudioPreferences(
-          4,
-          true,
-          .65,
-          true,
-          doNotDisturb: true,
+      final labels = find.descendant(
+        of: panel,
+        matching: find.byType(SuiteBusyLabel),
+      );
+      final frames = find.descendant(
+        of: panel,
+        matching: find.byType(SuiteBusyFrame),
+      );
+      expect(labels, findsOneWidget);
+      expect(frames, findsOneWidget);
+      for (final element in [...labels.evaluate(), ...frames.evaluate()]) {
+        expect(
+          InteractionScope.of(element).reduceMotion ||
+              !TickerMode.valuesOf(element).enabled,
+          isTrue,
+          reason: 'Keyboard writes keep the waiting animation static.',
         );
-        port.saving.complete(port.value);
-        await notificationMotionFrames(t);
-        expect(audio.value!.revision, 4);
-        expect(audio.value!.enabled, isTrue);
-        expect(audio.value!.doNotDisturb, isTrue);
-        expect(audio.busy, isFalse);
-        expect(drafts.dirty, isFalse);
-        expect(drafts.failed, isFalse);
-        expect(port.previews, 0);
-        expect(notifications.writes, isEmpty);
-        expect(t.takeException(), isNull);
-      } finally {
-        if (!port.saving.isCompleted) {
-          port.saving.completeError(const AudioFailure('conflict'));
-        }
-        await notificationMotionFrames(t, count: 2);
-        await t.pumpWidget(const SizedBox.shrink());
-        audio.dispose();
-        module.dispose();
-        await t.runAsync(() async {
-          await Future<void>.delayed(Duration.zero);
-        });
       }
-    },
-    timeout: const Timeout(Duration(seconds: 45)),
-  );
+
+      port.value = const AudioPreferences(
+        4,
+        true,
+        .65,
+        true,
+        doNotDisturb: true,
+      );
+      port.saving.complete(port.value);
+      await notificationMotionFrames(t);
+      expect(audio.value!.revision, 4);
+      expect(audio.value!.enabled, isTrue);
+      expect(audio.value!.doNotDisturb, isTrue);
+      expect(audio.busy, isFalse);
+      expect(queue.busy, isFalse);
+      expect(audio.error, isNull);
+      expect(port.previews, 0);
+      expect(notifications.writes, isEmpty);
+      expect(t.takeException(), isNull);
+    } finally {
+      if (!port.saving.isCompleted) {
+        port.saving.completeError(const AudioFailure('conflict'));
+      }
+      await notificationMotionFrames(t, count: 2);
+      await t.pumpWidget(const SizedBox.shrink());
+      audio.dispose();
+      module.dispose();
+      await t.runAsync(() async {
+        await Future<void>.delayed(Duration.zero);
+      });
+    }
+  }, timeout: const Timeout(Duration(seconds: 45)));
 
   testWidgets(
     'scan audio initial keyboard read keeps its phase origin through pointer ancestor rebuild',
@@ -563,14 +552,7 @@ void main() {
             .first;
         await t.ensureVisible(outer);
         await t.pump();
-        await t.tap(outer);
-        await notificationMotionFrames(t, count: 2);
-        await act(
-          t,
-          find.byKey(const Key('notification-save')),
-          'keyboard',
-          '保存更改',
-        );
+        await act(t, outer, 'keyboard', '启用提示音');
         await notificationMotionFrames(t, count: 2);
         expect(audio.busy, isTrue);
         expect(port.saves, hasLength(1));
@@ -589,7 +571,7 @@ void main() {
           true,
           doNotDisturb: true,
         );
-        // Drain the actual receipt and draft-queue Future, without drawing the
+        // Drain the actual receipt and save queue Future, without drawing the
         // completed frame. The next activation is a real pointer event.
         await t.runAsync(() async {
           port.value = receipt;
@@ -599,7 +581,7 @@ void main() {
         });
         expect(audio.busy, isFalse);
         expect(audio.value, same(receipt));
-        expect(NotificationDraftScope.of(t.element(panel))!.saving, isFalse);
+        expect(NotificationSaveScope.of(t.element(panel))!.busy, isFalse);
         port.pendingSave = second;
         await t.tap(find.byKey(const Key('fixture-audio-next-save')));
         expect(port.saves, hasLength(2));
@@ -663,7 +645,7 @@ void main() {
   for (final suite in InteractionSuite.values) {
     for (final source in ['pointer', 'keyboard', 'reader']) {
       testWidgets(
-        '$suite actual $source audio stage and submit preserve receipt facts and own completion source',
+        '$suite actual $source audio changes preserve receipt facts and own completion source',
         (t) async {
           final semantics = t.ensureSemantics();
           final fixture = AudioMotionScenario(suite);
@@ -673,21 +655,14 @@ void main() {
             final stale = t
                 .widget<StarBridgeSwitch>(audioMotionSwitch())
                 .onChanged!;
-            await audioMotionStage(t, source);
-            expect(fixture.port.saves, isEmpty);
+            final gate = fixture.holdSave();
+            await audioMotionChange(t, source);
             expect(fixture.audio.value, same(confirmed));
             expect(
               t.widget<StarBridgeSwitch>(audioMotionSwitch()).value,
               isTrue,
             );
-            final gate = fixture.holdSave();
-            await act(
-              t,
-              find.byKey(const Key('notification-save')),
-              source,
-              '保存更改',
-            );
-            await notificationMotionFrames(t, count: 2);
+
             final expected = source == 'pointer'
                 ? InteractionSource.pointer
                 : InteractionSource.keyboard;
@@ -702,7 +677,7 @@ void main() {
             expect(fixture.audio.value, same(confirmed));
             expect(fixture.audio.value!.revision, 3);
             expect(fixture.audio.busy, isTrue);
-            expect(audioMotionDrafts(t).saving, isTrue);
+            expect(audioMotionQueue(t).busy, isTrue);
             audioMotionWait(t, isStatic: source != 'pointer');
             // A closure retained from the old enabled frame cannot admit a
             // second operation or relabel this held phase.
@@ -721,7 +696,7 @@ void main() {
             await t.pump(const Duration(milliseconds: 16));
             expect(fixture.audio.value, same(receipt));
             expect(fixture.audio.value!.doNotDisturb, isTrue);
-            expect(audioMotionDrafts(t).dirty, isFalse);
+            expect(audioMotionQueue(t).busy, isFalse);
             _audioCompletion(t, suite, source != 'pointer');
             expect(fixture.notifications.writes, isEmpty);
             expect(fixture.port.previews, 0);
@@ -743,30 +718,22 @@ void main() {
       );
 
       testWidgets(
-        '$suite actual $source leave confirmation establishes audio save provenance',
+        '$suite actual $source leave waits without changing audio save provenance',
         (t) async {
           final semantics = t.ensureSemantics();
           final fixture = AudioMotionScenario(suite);
           try {
             await fixture.mount(t);
             final confirmed = fixture.audio.value!;
-            await audioMotionStage(t, 'pointer');
             final gate = fixture.holdSave();
-            final leaving = confirmNotificationLeave(fixture.module);
+            await audioMotionChange(t, source);
+            var returned = false;
+            final leaving = confirmNotificationLeave(fixture.module)
+              ..then((_) {
+                returned = true;
+              });
             await notificationMotionFrames(t);
-            final exitDuration = ModalRoute.of(
-              t.element(find.byKey(const Key('notification-leave-dialog'))),
-            )!.reverseTransitionDuration;
-            await act(
-              t,
-              find.byKey(const Key('notification-leave-save')),
-              source,
-              '保存更改',
-            );
-            await notificationMotionFrames(
-              t,
-              count: (exitDuration.inMilliseconds / 100).ceil() + 2,
-            );
+            expect(returned, isFalse);
             expect(
               find.byKey(const Key('notification-leave-dialog')),
               findsNothing,
@@ -779,14 +746,14 @@ void main() {
                   : InteractionSource.keyboard,
             );
             expect(fixture.audio.value, same(confirmed));
-            expect(audioMotionDrafts(t).dirty, isTrue);
+            expect(audioMotionQueue(t).busy, isTrue);
             audioMotionWait(t, isStatic: source != 'pointer');
             final receipt = fixture.receipt();
             gate.complete(receipt);
             expect(await leaving, isTrue);
             await notificationMotionFrames(t);
             expect(fixture.audio.value, same(receipt));
-            expect(audioMotionDrafts(t).dirty, isFalse);
+            expect(audioMotionQueue(t).busy, isFalse);
             expect(fixture.notifications.writes, isEmpty);
             expect(fixture.port.previews, 0);
             expect(
@@ -804,29 +771,25 @@ void main() {
     }
 
     testWidgets(
-      '$suite keyboard audio edit followed by actual pointer submit animates only the submitted task',
+      '$suite pointer edit after a completed keyboard edit animates the new task',
       (t) async {
         final fixture = AudioMotionScenario(suite);
         try {
           await fixture.mount(t);
-          await audioMotionStage(t, 'keyboard');
-          expect(fixture.port.saves, isEmpty);
+          final first = fixture.holdSave();
+          await audioMotionChange(t, 'keyboard');
+          first.complete(fixture.receipt());
+          await notificationMotionFrames(t);
           final gate = fixture.holdSave();
-          await act(
-            t,
-            find.byKey(const Key('notification-save')),
-            'pointer',
-            '保存更改',
-          );
-          await notificationMotionFrames(t, count: 2);
-          expect(fixture.port.saves.single.$5, InteractionSource.pointer);
-          expect(fixture.audio.value!.enabled, isFalse);
+          await audioMotionChange(t, 'pointer');
+          expect(fixture.port.saves.last.$5, InteractionSource.pointer);
+          expect(fixture.audio.value!.enabled, isTrue);
           audioMotionWait(t, isStatic: false);
           gate.complete(fixture.receipt());
           await t.pump();
           await t.pump(const Duration(milliseconds: 16));
           _audioCompletion(t, suite, false);
-          expect(audioMotionDrafts(t).dirty, isFalse);
+          expect(audioMotionQueue(t).busy, isFalse);
           expect(t.takeException(), isNull);
         } finally {
           await fixture.close(t);
@@ -841,15 +804,8 @@ void main() {
         final fixture = AudioMotionScenario(suite);
         try {
           await fixture.mount(t);
-          await audioMotionStage(t, 'pointer');
           final gate = fixture.holdSave();
-          await act(
-            t,
-            find.byKey(const Key('notification-save')),
-            'pointer',
-            '保存更改',
-          );
-          await notificationMotionFrames(t, count: 2);
+          await audioMotionChange(t, 'pointer');
           final next = InteractionSuite
               .values[(suite.index + 1) % InteractionSuite.values.length];
           await t.pumpWidget(
@@ -891,23 +847,20 @@ void main() {
         try {
           await fixture.mount(t);
           final confirmed = fixture.audio.value!;
-          await audioMotionStage(t, 'pointer');
           final saving = fixture.holdSave();
-          await act(
-            t,
-            find.byKey(const Key('notification-save')),
-            'keyboard',
-            '保存更改',
-          );
-          await notificationMotionFrames(t, count: 2);
+          await audioMotionChange(t, 'keyboard');
           saving.completeError(const AudioFailure('output'));
           await notificationMotionFrames(t);
           expect(fixture.audio.value, same(confirmed));
           expect(fixture.audio.error, 'output');
-          expect(audioMotionDrafts(t).failed, isTrue);
-          expect(audioMotionDrafts(t).dirty, isTrue);
-          expect(t.widget<StarBridgeSwitch>(audioMotionSwitch()).value, isTrue);
+          expect(audioMotionQueue(t).busy, isFalse);
+          expect(
+            t.widget<StarBridgeSwitch>(audioMotionSwitch()).value,
+            isFalse,
+          );
           final reading = fixture.holdRead();
+          await t.ensureVisible(find.byKey(const Key('audio-retry')));
+          await t.pump();
           await act(t, find.byKey(const Key('audio-retry')), 'reader', '重新读取');
           await notificationMotionFrames(t, count: 2);
           expect(fixture.port.reads, 2);
@@ -916,15 +869,9 @@ void main() {
           audioMotionWait(t, isStatic: true);
           reading.complete(confirmed);
           await notificationMotionFrames(t);
-          expect(audioMotionDrafts(t).dirty, isTrue);
+          expect(audioMotionQueue(t).busy, isFalse);
           final retrySave = fixture.holdSave();
-          await act(
-            t,
-            find.byKey(const Key('notification-save')),
-            'pointer',
-            '保存更改',
-          );
-          await notificationMotionFrames(t, count: 2);
+          await audioMotionChange(t, 'pointer');
           expect(fixture.port.saves, hasLength(2));
           expect(fixture.port.saves.last.$1, same(confirmed));
           expect(fixture.port.saves.last.$5, InteractionSource.pointer);
@@ -932,8 +879,8 @@ void main() {
           retrySave.complete(fixture.receipt());
           await notificationMotionFrames(t);
           expect(fixture.audio.error, isNull);
-          expect(audioMotionDrafts(t).dirty, isFalse);
-          expect(audioMotionDrafts(t).failed, isFalse);
+          expect(audioMotionQueue(t).busy, isFalse);
+
           expect(fixture.port.previews, 0);
           expect(fixture.notifications.writes, isEmpty);
           expect(t.takeException(), isNull);
@@ -947,17 +894,17 @@ void main() {
 
     for (final source in ['keyboard', 'reader']) {
       testWidgets(
-        '$suite actual $source volume step only stages then pointer submit controls save motion',
+        '$suite actual $source volume step saves immediately with keyboard motion',
         (t) async {
           final semantics = t.ensureSemantics();
           final fixture = AudioMotionScenario(suite);
           try {
             await fixture.mount(t);
             final confirmed = fixture.audio.value!;
+            final gate = fixture.holdSave();
             await _audioSliderStep(t, source);
-            expect(fixture.port.saves, isEmpty);
             expect(fixture.audio.value, same(confirmed));
-            expect(audioMotionDrafts(t).dirty, isTrue);
+            expect(audioMotionQueue(t).busy, isTrue);
             final slider = find
                 .ancestor(
                   of: find.byKey(const Key('audio-volume')),
@@ -968,18 +915,11 @@ void main() {
               t.widget<StarBridgeSlider>(slider).value,
               closeTo(.66, .00001),
             );
-            final gate = fixture.holdSave();
-            await act(
-              t,
-              find.byKey(const Key('notification-save')),
-              'pointer',
-              '保存更改',
-            );
-            await notificationMotionFrames(t, count: 2);
+
             expect(fixture.port.saves.single.$2, isFalse);
             expect(fixture.port.saves.single.$3, closeTo(.66, .00001));
-            expect(fixture.port.saves.single.$5, InteractionSource.pointer);
-            audioMotionWait(t, isStatic: false);
+            expect(fixture.port.saves.single.$5, InteractionSource.keyboard);
+            audioMotionWait(t, isStatic: true);
             gate.complete(fixture.receipt());
             await notificationMotionFrames(t);
             expect(fixture.audio.value!.volume, closeTo(.66, .00001));
@@ -997,7 +937,7 @@ void main() {
   }
 
   testWidgets(
-    'scan real volume pointer cancellation drops only temporary volume then finish stages for keyboard save',
+    'scan real volume pointer cancellation drops only temporary volume then release saves once',
     (t) async {
       final fixture = AudioMotionScenario(InteractionSuite.scan);
       try {
@@ -1014,31 +954,24 @@ void main() {
         await t.pump();
         expect(find.text('65%'), findsNothing);
         expect(fixture.port.saves, isEmpty);
-        expect(audioMotionDrafts(t).dirty, isFalse);
+        expect(audioMotionQueue(t).busy, isFalse);
         await gesture.cancel();
         await notificationMotionFrames(t);
         expect(find.text('65%'), findsOneWidget);
-        expect(audioMotionDrafts(t).dirty, isFalse);
+        expect(audioMotionQueue(t).busy, isFalse);
         expect(fixture.audio.value, same(confirmed));
+        final gate = fixture.holdSave();
         await t.timedDragFrom(
           Offset(rect.left + rect.width * confirmed.volume, rect.center.dy),
           const Offset(100, 0),
           const Duration(milliseconds: 350),
         );
         await notificationMotionFrames(t);
-        expect(audioMotionDrafts(t).dirty, isTrue);
-        expect(fixture.port.saves, isEmpty);
-        final gate = fixture.holdSave();
-        await act(
-          t,
-          find.byKey(const Key('notification-save')),
-          'keyboard',
-          '保存更改',
-        );
-        await notificationMotionFrames(t, count: 2);
+        expect(audioMotionQueue(t).busy, isTrue);
+
         expect(fixture.port.saves.single.$3, greaterThan(.65));
-        expect(fixture.port.saves.single.$5, InteractionSource.keyboard);
-        audioMotionWait(t, isStatic: true);
+        expect(fixture.port.saves.single.$5, InteractionSource.pointer);
+        audioMotionWait(t, isStatic: false);
         gate.complete(fixture.receipt());
         await notificationMotionFrames(t);
         expect(fixture.port.previews, 0);

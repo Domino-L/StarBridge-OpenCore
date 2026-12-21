@@ -626,6 +626,7 @@ class OrganizationMemberIdentity extends StatelessWidget {
     );
     if (target == null && profileDisabledReason == null) return identity;
     return UserAvatarMenu(
+      hoverName: true,
       name: name,
       target: target == null || target!.query.isNotEmpty || gameId.isEmpty
           ? target

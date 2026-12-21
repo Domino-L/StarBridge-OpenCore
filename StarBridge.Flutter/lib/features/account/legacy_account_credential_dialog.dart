@@ -196,7 +196,7 @@ class _LegacyAccountCredentialDialogState
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
                       StarBridgeActionButton(
-                        kind: StarBridgeActionKind.quiet,
+                        kind: StarBridgeActionKind.secondary,
                         controlKey: const Key('account-legacy-dialog-cancel'),
                         onActivate: _close,
                         child: Text(

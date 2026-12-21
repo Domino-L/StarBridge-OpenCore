@@ -206,7 +206,7 @@ public sealed partial class OAuthPkceClient
                 ["spaceKey"] = LobbyKey(item, "spaceKey"),
                 ["name"] = LobbyString(item, "name", 128, nullable: false),
                 ["ownerDisplayName"] = LobbyString(item, "ownerDisplayName", 128, nullable: false),
-                ["ownerAvatar"] = LobbyString(item, "ownerAvatar", 2048, nullable: true),
+                ["ownerAvatar"] = RsiAvatarImage.Validate(LobbyString(item, "ownerAvatar", 2048, nullable: true))?.AbsoluteUri,
                 ["memberCount"] = LobbyInt(item, "memberCount", 0, capacity),
                 ["capacity"] = capacity,
                 ["admission"] = LobbyChoice(item, "admission", "direct", "approval"),

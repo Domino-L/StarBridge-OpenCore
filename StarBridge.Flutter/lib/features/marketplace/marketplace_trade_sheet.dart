@@ -575,7 +575,8 @@ class TradeSheet extends StatelessWidget {
                 children: [
                   if (tradeCanCancel(r))
                     marketButtonAction(
-                      TextButton(
+                      OutlinedButton(
+                        style: ButtonStyle(padding: TextButtonTheme.of(context).style?.padding),
                         onPressed: t.pending
                             ? null
                             : () => tradeDialog(context, c, 'cancel', r),
@@ -585,7 +586,8 @@ class TradeSheet extends StatelessWidget {
                     ),
                   if (tradeCanReport(r))
                     marketButtonAction(
-                      TextButton(
+                      OutlinedButton(
+                        style: ButtonStyle(padding: TextButtonTheme.of(context).style?.padding),
                         onPressed: t.pending
                             ? null
                             : () => tradeDialog(context, c, 'report', r),
@@ -596,7 +598,8 @@ class TradeSheet extends StatelessWidget {
                   // 0.7.2 G9: the trade's conversation, this order attached.
                   if (c.tradeChat != null && r['counterpartyChat'] is String)
                     marketButtonAction(
-                      TextButton(
+                      OutlinedButton(
+                        style: ButtonStyle(padding: TextButtonTheme.of(context).style?.padding),
                         onPressed:
                             ChatWindowScope.disabledReason(context) != null
                             ? null

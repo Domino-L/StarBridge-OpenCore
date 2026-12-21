@@ -53,6 +53,7 @@ void main() {
       HomeScenes.area18Dusk: '弧光星 · 18区',
       HomeScenes.lorvilleSkyline: '赫斯顿 · 罗威尔',
       HomeScenes.lorvillePort: '赫斯顿 · 罗威尔',
+      HomeScenes.newBabbagePeaks: '微科 · 新巴贝奇',
     }[HomeScenes.forLaunch]!;
     await tester.pumpWidget(page());
     await tester.pumpAndSettle();
@@ -93,6 +94,9 @@ void main() {
       (const Locale('zh', 'CN'), HomeScenes.lorvillePort, '赫斯顿 · 罗威尔'),
       (const Locale('zh', 'TW'), HomeScenes.lorvillePort, '赫斯頓 · 羅威爾'),
       (const Locale('en'), HomeScenes.lorvillePort, 'Hurston · Lorville'),
+      (const Locale('zh', 'CN'), HomeScenes.newBabbagePeaks, '微科 · 新巴贝奇'),
+      (const Locale('zh', 'TW'), HomeScenes.newBabbagePeaks, '微科 · 新巴貝奇'),
+      (const Locale('en'), HomeScenes.newBabbagePeaks, 'microTech · New Babbage'),
     ]) {
       await tester.pumpWidget(
         _app(
@@ -470,6 +474,10 @@ void main() {
         ('newyear', 'zh', 'CN'): '2026 新年快乐！',
         ('newyear', 'zh', 'TW'): '2026 新年快樂！',
         ('newyear', 'en', 'US'): 'Happy New Year 2026!',
+        // 10 月底看到的是下一个春节：2027 羊年。
+        ('spring', 'zh', 'CN'): '春节快乐，羊年大吉！',
+        ('spring', 'zh', 'TW'): '春節快樂，羊年大吉！',
+        ('spring', 'en', 'US'): 'Happy Year of the Goat!',
       };
       for (final theme in BuiltInHolidayCalendar().themes) {
         for (final locale in AppStrings.supportedLocales) {

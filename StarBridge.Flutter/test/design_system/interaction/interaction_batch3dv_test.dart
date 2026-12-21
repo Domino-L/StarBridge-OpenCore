@@ -10,17 +10,18 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/features/settings/event_scope_editor.dart';
 import 'package:starbridge_flutter/features/settings/event_sharing_controller.dart';
-import 'package:starbridge_flutter/features/settings/event_sharing_page.dart';
-import 'package:starbridge_flutter/features/settings/help_support_action.dart';
+
+import '../../features/settings/event_sharing_workspace_fixture.dart';
+
 import 'package:starbridge_flutter/features/settings/help_support_waiting.dart';
-import 'package:starbridge_flutter/features/settings/privacy_page_drafts.dart';
+
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_connection.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import 'interaction_batch3do_test.dart' show act, loadFonts, scopedApp, size;
+import 'interaction_batch3do_test.dart' show loadFonts, scopedApp, size;
 
 const _timeout = Timeout(Duration(seconds: 45));
 
@@ -127,30 +128,18 @@ class EventMotionBridge {
 Widget eventMotionApp(
   EventMotionBridge bridge,
   InteractionSuite suite, {
-  PrivacyPageDrafts? drafts,
+
   bool reduce = false,
   bool light = false,
   bool themeOnly = false,
   double scale = 1,
   Locale locale = const Locale('zh', 'CN'),
 }) {
-  Widget content = Column(
+  final content = Column(
     children: [
-      Expanded(child: EventSharingPage(session: bridge.session)),
-      if (drafts != null)
-        HelpSupportAction(
-          controlKey: const Key('3dv-draft-save'),
-          onActivate: (source) =>
-              runStarBridgeActivation<void>(source, () async {
-                await drafts.save();
-              }),
-          child: const Text('保存草稿'),
-        ),
+      Expanded(child: EventSharingTestWorkspace(session: bridge.session)),
     ],
   );
-  if (drafts != null) {
-    content = PrivacyDraftScope(drafts: drafts, child: content);
-  }
   final body = content;
   final base = scopedApp(
     Builder(
@@ -178,7 +167,7 @@ Widget eventMotionApp(
 }
 
 EventSharingController eventMotionController(WidgetTester t) {
-  final dynamic state = t.state(find.byType(EventSharingPage));
+  final dynamic state = t.state(find.byType(EventSharingTestWorkspace));
   return state.controller as EventSharingController;
 }
 
@@ -198,13 +187,14 @@ Future<EventSharingController> eventMotionReady(
   return controller;
 }
 
-Finder eventMotionControl(String scope, String control) => find.byKey(
-  Key(
-    control == 'master'
-        ? 'privacy-scope-event-$scope-audience-events-enabled'
-        : 'privacy-scope-event-$scope-field-$control',
-  ),
-);
+Finder eventMotionControl(String scope, String control) {
+  final master = control == 'master';
+  final row = master ? 'audience-events-enabled' : 'field-$control';
+  return find.descendant(
+    of: find.byKey(Key('privacy-scope-event-$scope-$row')),
+    matching: find.byType(master ? StarBridgeSwitch : StarBridgeCheckboxTile),
+  );
+}
 
 Future<void> eventMotionActivate(
   WidgetTester t,
@@ -231,7 +221,7 @@ Future<void> eventMotionActivate(
       final focus = switch (control) {
         Checkbox value => value.focusNode!,
         SuiteCheckbox value => value.focusNode!,
-        _ => throw StateError('Missing audience checkbox'),
+        _ => throw StateError('Missing event field checkbox'),
       };
       focus.requestFocus();
     } else {
@@ -272,7 +262,18 @@ Future<void> eventMotionActivate(
   await t.pump();
 }
 
+Key? _waitKey(WidgetTester t) => eventMotionController(t).changes.busy
+    ? t.widget(find.byKey(const Key('event-sharing-status')).first).key
+    : t.widget(find.byType(HelpSupportWaiting)).key;
+
 void _waiting(WidgetTester t, InteractionSource source, {bool reduce = false}) {
+  if (eventMotionController(t).changes.busy) {
+    final status = find.byKey(const Key('event-sharing-status')).first;
+    final strings = AppStrings.of(t.element(status));
+    expect(t.widget<Text>(status).data, strings.text('privacy.local.saving'));
+    expect(find.byType(HelpSupportWaiting), findsNothing);
+    return;
+  }
   final wait = find.byType(HelpSupportWaiting);
   expect(wait, findsOneWidget);
   final widget = t.widget<HelpSupportWaiting>(wait);
@@ -391,12 +392,12 @@ void main() {
                   },
               ]);
               if (control == 'master') {
+                expect(t.widget<StarBridgeSwitch>(target).onChanged, isNotNull);
+              } else {
                 expect(
                   t.widget<StarBridgeCheckboxTile>(target).onChanged,
-                  isNull,
+                  isNotNull,
                 );
-              } else {
-                expect(t.widget<StarBridgeSwitch>(target).onChanged, isNull);
               }
               await bridge.reply(request, bridge.snapshot(save: request));
               await eventMotionFrames(t);
@@ -422,13 +423,13 @@ void main() {
     }
 
     testWidgets(
-      '$suite pointer community draft follows actual keyboard transaction source',
+      '$suite pointer community gesture saves immediately with its own source',
       (t) async {
         final bridge = EventMotionBridge();
-        final drafts = PrivacyPageDrafts();
+
         try {
           size(t, const Size(1000, 900));
-          await t.pumpWidget(eventMotionApp(bridge, suite, drafts: drafts));
+          await t.pumpWidget(eventMotionApp(bridge, suite));
           final controller = await eventMotionReady(t, bridge);
           await eventMotionActivate(
             t,
@@ -436,18 +437,10 @@ void main() {
             'pointer',
           );
           await eventMotionFrames(t, count: 2);
-          expect(drafts.dirty, isTrue);
-          expect(bridge.saves, isEmpty);
+          expect(find.byKey(const Key('3dv-draft-save')), findsNothing);
+          expect(controller.changes.busy, isTrue);
           expect(controller.choice('B').selectedTypes, 47);
-          await act(
-            t,
-            find.byKey(const Key('3dv-draft-save')),
-            'keyboard',
-            '保存草稿',
-          );
-          await eventMotionFrames(t, count: 2);
-          _waiting(t, InteractionSource.keyboard);
-          expect(drafts.saving, isTrue);
+          _waiting(t, InteractionSource.pointer);
           expect(bridge.saves, hasLength(1));
           final request = bridge.saves.single;
           final rows =
@@ -457,15 +450,11 @@ void main() {
           expect(rows[0]['choice'], {'enabled': true, 'selectedTypes': 47});
           await bridge.reply(request, bridge.snapshot(save: request));
           await eventMotionFrames(t);
-          expect(drafts.dirty, isFalse);
-          expect(drafts.saving, isFalse);
-          expect(drafts.failed, isFalse);
           expect(controller.choice('B').selectedTypes, 15);
           expect(find.byType(HelpSupportWaiting), findsNothing);
           expect(t.takeException(), isNull);
         } finally {
           await eventMotionClose(t, bridge);
-          drafts.dispose();
         }
       },
       timeout: _timeout,
@@ -506,7 +495,7 @@ void main() {
             await eventMotionFrames(t, count: 2);
             expect(bridge.saves, hasLength(index + 1));
             _waiting(t, source);
-            final key = t.widget(find.byType(HelpSupportWaiting)).key;
+            final key = _waitKey(t);
             if (previous != null) expect(key, isNot(previous));
             previous = key;
             await bridge.reply(
@@ -542,11 +531,11 @@ void main() {
           );
           await eventMotionFrames(t, count: 2);
           _waiting(t, InteractionSource.pointer);
-          final key = t.widget(find.byType(HelpSupportWaiting)).key;
+          final key = _waitKey(t);
           await t.pumpWidget(eventMotionApp(bridge, suite, reduce: true));
           await t.pump(const Duration(milliseconds: 16));
           _waiting(t, InteractionSource.pointer, reduce: true);
-          expect(t.widget(find.byType(HelpSupportWaiting)).key, key);
+          expect(_waitKey(t), key);
           expect(controller.busy, isTrue);
           expect(controller.choice('B').selectedTypes, 47);
           expect(bridge.saves, hasLength(1));
@@ -583,7 +572,7 @@ void main() {
           _waiting(t, InteractionSource.programmatic);
           expect(
             t
-                .widget<StarBridgeSwitch>(eventMotionControl('B', 'life'))
+                .widget<StarBridgeCheckboxTile>(eventMotionControl('B', 'life'))
                 .onChanged,
             isNull,
           );
@@ -626,11 +615,11 @@ void main() {
           expect(controller.canEdit, isFalse);
           expect(find.byType(HelpSupportWaiting), findsNothing);
           final strings = AppStrings.of(
-            t.element(find.byType(EventSharingPage)),
+            t.element(find.byType(EventSharingTestWorkspace)),
           );
           expect(
             find.text(strings.text('settings.privacy.events.unavailable')),
-            findsOneWidget,
+            findsWidgets,
           );
           final refresh = runStarBridgeActivation<void>(
             InteractionSource.keyboard,

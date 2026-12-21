@@ -49,7 +49,12 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
   late final StreamSubscription<void> _events;
   bool _refreshPending = false;
   bool _logSearchAttempted = false;
-  final _openingReady = Completer<void>();
+  // A non-null result is the receipt of an in-flight progress save. Other
+  // requests only release the Host lane so full exit can save afterwards.
+  final _openingReady = Completer<bool?>();
+  Completer<bool?>? _pendingRequest;
+  // The opening checkpoint writes directly to the port, outside value.busy.
+  bool get opening => _initialized && !_openingReady.isCompleted;
   final Set<String> _freshRequiredSources = {};
   bool _disposed = false, _initialized = false;
   int _operation = 0;
@@ -78,9 +83,9 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
       restore: true,
     );
     await _prepareLogStep();
-    await _saveOpeningCheckpoint();
+    final saved = await _saveOpeningCheckpoint();
     if (!twoStepSetup) await _checkPendingIdentity();
-    if (!_openingReady.isCompleted) _openingReady.complete();
+    if (!_openingReady.isCompleted) _openingReady.complete(saved);
   }
 
   bool _restored = false;
@@ -90,7 +95,7 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
   /// so record the opening checkpoint once, including identity/mode recovered
   /// from domain facts after Host cleared stale UI progress. Failure stays
   /// silent: the regular close-time save still reports problems.
-  Future<void> _saveOpeningCheckpoint() async {
+  Future<bool?> _saveOpeningCheckpoint() async {
     final view = value;
     if (_disposed ||
         _restored ||
@@ -100,13 +105,16 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
         !view.facts.canSave ||
         view.facts.eligibility != OnboardingEligibility.firstUse ||
         view.step.index > OnboardingStep.mode.index) {
-      return;
+      return null;
     }
     try {
-      await _port.save(view.checkpoint);
+      final reply = await _port.save(view.checkpoint);
       _restored = true;
+      return reply.saved == view.checkpoint &&
+          value.checkpoint == view.checkpoint;
     } on Object {
       // Unknown result: the close-time save remains the visible confirmation.
+      return false;
     }
   }
 
@@ -538,12 +546,36 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
     );
   }
 
+  /// Join a pending save, including the silent opening checkpoint. Never
+  /// start a deferred write after the native full-exit window has expired.
+  Future<bool> saveForFullExit() async {
+    const budget = Duration(seconds: 3);
+    final elapsed = Stopwatch()..start();
+    while (!_disposed && (opening || value.busy)) {
+      final pending = opening ? _openingReady : _pendingRequest!;
+      final saved = await pending.future.timeout(
+        budget - elapsed.elapsed,
+        onTimeout: () => false,
+      );
+      if (saved != null) return saved;
+    }
+    // A normal close can pop the route before its exit animation disposes
+    // the page. Its controller is already disposed at that point.
+    if (_disposed || value.completed) return true;
+    final remaining = budget - elapsed.elapsed;
+    if (remaining <= Duration.zero) return false;
+    return save().timeout(remaining, onTimeout: () => false);
+  }
+
   Future<bool> save() async {
     if (_disposed || value.busy || !value.facts.canSave) return false;
     final checkpoint = value.checkpoint;
     await _request(() => _port.save(checkpoint), save: checkpoint);
-    return !_disposed && value.saved && value.checkpoint == checkpoint;
+    return _saveConfirmed(checkpoint);
   }
+
+  bool _saveConfirmed(OnboardingCheckpoint checkpoint) =>
+      !_disposed && value.saved && value.checkpoint == checkpoint;
 
   Future<void> _request(
     Future<OnboardingReply> Function() request, {
@@ -554,6 +586,7 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
   }) async {
     if (_disposed || value.busy || value.completed) return;
     final operation = ++_operation;
+    final pending = _pendingRequest = Completer<bool?>();
     _publish(busy: true, error: false);
     try {
       final reply = await request();
@@ -704,6 +737,8 @@ final class OnboardingController extends ValueNotifier<OnboardingView> {
         );
       }
     } finally {
+      pending.complete(save == null ? null : _saveConfirmed(save));
+      if (identical(_pendingRequest, pending)) _pendingRequest = null;
       if (!_disposed && operation == _operation && _refreshPending) {
         _refreshPending = false;
         // A saved/completed reply already includes its committed observation;

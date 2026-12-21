@@ -9,6 +9,7 @@ import '../chat_bubble_appearance/chat_bubble_equipment.dart';
 import '../common/chat_bubble_skins.dart';
 import '../points_shop/points_chat_bubbles.dart';
 import '../points_shop/points_shop_presentation.dart';
+import 'v2/settings_layout.dart';
 
 class ChatBubbleSetting extends StatelessWidget {
   const ChatBubbleSetting({super.key});
@@ -52,20 +53,19 @@ class _BubbleChoicesState extends State<_BubbleChoices> {
     final tokens = context.tokens;
     return FutureBuilder(
       future: _owned,
-      builder: (context, snapshot) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: tokens.space.xs,
-        children: [
-          Divider(height: tokens.space.lg),
-          Text(
-            shopText(context, 'chatBubble'),
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          _choice(context, null),
-          for (final id in snapshot.data ?? const <String>[])
-            if (resolveChatBubbleSkin(id, context) != null)
-              _choice(context, id),
-        ],
+      builder: (context, snapshot) => SettingsRow(
+        id: 'settings-chat-bubble',
+        title: shopText(context, 'chatBubble'),
+        below: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: tokens.space.xs,
+          children: [
+            _choice(context, null),
+            for (final id in snapshot.data ?? const <String>[])
+              if (resolveChatBubbleSkin(id, context) != null)
+                _choice(context, id),
+          ],
+        ),
       ),
     );
   }

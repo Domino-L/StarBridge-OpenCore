@@ -10,6 +10,7 @@ abstract interface class ApplicationSupportModule {
 
   Future<void> initialize();
   Future<void> refresh();
+  Future<String> readLoginReport();
   Future<ApplicationSupportActionResult> openDataDirectory();
   void dispose();
 }
@@ -30,6 +31,17 @@ final class _DefaultApplicationSupportModule
   bool _reading = false;
   bool _refreshPending = false;
   bool _disposed = false;
+
+  @override
+  Future<String> readLoginReport() async {
+    final port = _port;
+    if (_disposed || port is! LoginDiagnosticsPort) {
+      throw const ApplicationSupportException(
+        ApplicationSupportFailure.hostUnavailable,
+      );
+    }
+    return (port as LoginDiagnosticsPort).readLoginReport();
+  }
 
   @override
   ValueListenable<ApplicationSupportProjection> get projection => _projection;
@@ -54,7 +66,10 @@ final class _DefaultApplicationSupportModule
     try {
       final snapshot = await _port.inspect();
       if (!_disposed) {
-        _projection.value = ApplicationSupportProjection.ready(snapshot);
+        _projection.value = ApplicationSupportProjection.ready(
+          snapshot,
+          checkedAt: DateTime.now(),
+        );
       }
     } on ApplicationSupportException catch (error) {
       if (!_disposed) {

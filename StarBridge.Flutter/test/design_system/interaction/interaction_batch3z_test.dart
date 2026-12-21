@@ -97,6 +97,28 @@ Future<void> keyActivate(
   await t.pump();
 }
 
+Future<void> activateMessageRequests(WidgetTester t, String source) async {
+  const label = '消息请求';
+  final segment = find.descendant(
+    of: find.byKey(const Key('direct-messages-filter')),
+    matching: find.text(label),
+  );
+  await t.ensureVisible(segment);
+  switch (source) {
+    case 'keyboard':
+      Focus.of(t.element(segment)).requestFocus();
+      await t.pump();
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    case 'reader':
+      reader(t, label);
+    case 'pointer':
+      await t.tap(segment);
+    default:
+      throw ArgumentError.value(source);
+  }
+  await t.pumpAndSettle();
+}
+
 void reader(WidgetTester t, String label) {
   final nodes = exposedNodes(t)
       .where(
@@ -434,9 +456,7 @@ void main() {
           ),
         );
         await t.pumpAndSettle();
-        final target = find.byKey(const Key('direct-messages-filter-true'));
-        await keyActivate(t, target, LogicalKeyboardKey.enter);
-        await t.pumpAndSettle();
+        await activateMessageRequests(t, 'keyboard');
         expect(find.byType(AlertDialog), findsOneWidget);
         expect(module.requests, isFalse);
         expect(module.draft, '必须保留的草稿');
@@ -446,8 +466,7 @@ void main() {
         await t.pumpAndSettle();
         expect(module.requests, isFalse);
         expect(module.draft, '必须保留的草稿');
-        await t.tap(target);
-        await t.pumpAndSettle();
+        await activateMessageRequests(t, 'pointer');
         await t.tap(find.byKey(const ValueKey('chat-leave-discard')));
         await t.pumpAndSettle();
         expect(module.requests, isTrue);

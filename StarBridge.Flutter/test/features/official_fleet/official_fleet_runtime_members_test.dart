@@ -65,6 +65,20 @@ Map<String, Object?> runtimePage({String presence = 'inGame'}) {
 Map<String, Object?> member(Map<String, Object?> page) =>
     (page['members'] as List).single as Map<String, Object?>;
 
+// r54 projection added to the shipped Fake; old schema2 fixtures stay intact.
+Map<String, Object?> connectedPage({int count = 61}) => {
+  'schemaVersion': 1, 'sourceRef': query.sourceRef,
+  'availability': 'available', 'version': 1, 'onlineCount': count,
+  'totalCount': count, 'offset': 0, 'nextOffset': null, 'readRef': 'synthetic-read',
+  'inGameCount': count ~/ 2, 'awayCount': 1,
+  'members': [for (var i = 0; i < count; i++) {
+    ...member(runtimePage(presence: i < count ~/ 2 ? 'inGame' : i == count - 1 ? 'away' : 'online')),
+    'memberRef': (i + 1).toRadixString(16).padLeft(64, '0'),
+    'profileTargetRef': (i + 1).toRadixString(16).padLeft(64, '0'),
+    'callsign': 'Pilot ${i.toString().padLeft(3, '0')}',
+  }],
+};
+
 void main() {
   testWidgets('runtime wait and transient read keep the loaded fleet rows', (
     tester,

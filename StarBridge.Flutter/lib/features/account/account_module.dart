@@ -17,6 +17,9 @@ import 'account_restore_display_projection.dart';
 import 'account_visible_reads.dart';
 import 'account_details_readiness.dart';
 import 'account_quiet_signed_out_read.dart';
+import 'account_presentation_readiness.dart';
+
+export 'account_presentation_readiness.dart';
 
 abstract interface class AccountModule {
   AccountPreferencesDraft get preferencesDraft;
@@ -47,20 +50,6 @@ const _slowRead = Duration(seconds: 15);
 AccountModule createAccountModule(AccountPort port) =>
     _DefaultAccountModule(port);
 
-/// Optional: whether the shell's call sign and photo are final for this
-/// session (read, failed, or not applicable). Notified through [projection].
-abstract interface class AccountPresentationReadiness {
-  bool get presentationSettled;
-}
-
-extension AccountPresentationSettled on AccountModule {
-  bool get presentationSettled => switch (this) {
-    final AccountPresentationReadiness readiness =>
-      readiness.presentationSettled,
-    _ => true,
-  };
-}
-
 // Presentation-only, one-shot feedback. Never persisted or used as auth state.
 final _loginSuccessGeneration = Expando<int>();
 
@@ -82,6 +71,7 @@ final class _DefaultAccountModule
         AccountPresentationReadiness,
         AccountDetailsReadiness,
         ScmRouteRedetectionProvider,
+        ScmRouteCheckingProvider,
         AccountVisibleReads {
   _DefaultAccountModule(this._port) {
     _invalidationSubscription = _port.invalidations.listen(_onInvalidated);
@@ -102,6 +92,11 @@ final class _DefaultAccountModule
   }
 
   final AccountPort _port;
+  @override
+  ValueListenable<bool>? get routeChecking => switch (_port) {
+    final ScmRouteCheckingProvider provider => provider.routeChecking,
+    _ => null,
+  };
   @override
   ValueListenable<String?> get loginBrowserLink => switch (_port) {
     final AccountLoginBrowserLinkProvider provider => provider.loginBrowserLink,

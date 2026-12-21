@@ -18,7 +18,9 @@ public sealed record CityAchievementReceipt(int SchemaVersion, Dictionary<string
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, int>? ContractProgress { get; init; }
-    public AchievementSnapshot Snapshot => new(SchemaVersion, EarnedAt, AchievementSnapshot.MergeProgress(Progress, ContractProgress));
+    public int? CompletedContracts { get; init; }
+    public AchievementSnapshot Snapshot => new(SchemaVersion, EarnedAt, AchievementSnapshot.MergeProgress(Progress, ContractProgress))
+        { CompletedContracts = CompletedContracts };
     public void Validate()
     {
         Snapshot.Validate();

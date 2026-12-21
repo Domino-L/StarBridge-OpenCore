@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../app/routing/local_records_entry.dart';
 import '../../app/routing/open_destination_intent.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
@@ -36,36 +37,41 @@ HomeShelfData homeToolsShelf(
 }) {
   void open(String route) =>
       Actions.maybeInvoke(context, OpenDestinationIntent(route));
+  // Game records live in 航行手记 when this computer has one (D994).
+  final journal = LocalRecordsEntryScope.availableOf(context);
 
   return HomeShelfData(
     id: HomeShelfId.tools,
     cardHeight: 150,
     onOpenAll: () => open('/tools'),
     cards: [
-      for (final (id, icon, route) in _tools)
-        HomeShelfCard(
-          id: id,
-          onOpen: route != null
-              ? () => open(route)
-              : coreSpaces
-              ? () => open('/rooms')
-              : () => _openRoom(context, rooms),
-          builder: (context) => _ToolCard(
+      for (final (id, icon, tool) in _tools)
+        if ((journal && id == 'records' ? localRecordsRoute : tool)
+            case final route)
+          HomeShelfCard(
             id: id,
-            icon: icon,
-            compact: compact,
-            detail: liveData == null
-                ? null
-                : homeToolStatus(
-                    AppStrings.of(context),
-                    id,
-                    liveData,
-                    rooms,
-                    hangar,
-                    records,
-                  ),
+            onOpen: route != null
+                ? () => open(route)
+                : coreSpaces
+                ? () => open('/rooms')
+                : () => _openRoom(context, rooms),
+            builder: (context) => _ToolCard(
+              id: id,
+              icon: icon,
+              compact: compact,
+              label: journal && id == 'records' ? 'journal.title' : null,
+              detail: liveData == null
+                  ? null
+                  : homeToolStatus(
+                      AppStrings.of(context),
+                      id,
+                      liveData,
+                      rooms,
+                      hangar,
+                      records,
+                    ),
+            ),
           ),
-        ),
     ],
   );
 }
@@ -206,10 +212,12 @@ class _ToolCard extends StatelessWidget {
     required this.id,
     required this.icon,
     required this.compact,
+    this.label,
     this.detail,
   });
 
   final String id;
+  final String? label;
   final StarBridgeIconSemantic icon;
   final bool compact;
   final HomeToolStatus? detail;
@@ -232,7 +240,7 @@ class _ToolCard extends StatelessWidget {
           ),
           SizedBox(height: compact ? 13 : 17),
           Text(
-            strings.text('home.shelf.$id'),
+            strings.text(label ?? 'home.shelf.$id'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(

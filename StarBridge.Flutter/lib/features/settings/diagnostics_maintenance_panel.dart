@@ -1,19 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
-import '../../design_system/surfaces/starbridge_surface.dart';
-import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/bridge/bridge_client_session.dart';
-import 'application_support_module.dart';
+
 import 'application_support_models.dart';
+import 'application_support_module.dart';
 import 'diagnostics_maintenance_text.dart';
+import 'flutter_installation_panel.dart';
 import 'help_support_waiting.dart';
 import 'image_cache_maintenance_controller.dart';
+import 'v2/settings_layout.dart';
 
 class DiagnosticsMaintenancePanel extends StatefulWidget {
   const DiagnosticsMaintenancePanel({
@@ -34,19 +36,25 @@ class _DiagnosticsMaintenancePanelState
     extends State<DiagnosticsMaintenancePanel> {
   bool _busy = false;
   String? _result;
-  bool _failed = false;
+  bool _resultForFolder = false;
   bool _confirming = false;
   InteractionSource _waitSource = InteractionSource.programmatic;
   int _waitPhase = 0;
-  String _waitLabel = 'opening';
+  String _waitLabel = 'clearing';
   bool get _operationBusy => _busy || widget.imageMaintenance?.busy == true;
+
+  void _readCacheResult() {
+    _resultForFolder = false;
+    _result = widget.imageMaintenance?.result;
+  }
 
   void _maintenanceChanged() {
     if (!mounted) return;
     setState(() {
-      _result = widget.imageMaintenance?.result;
-      _failed = _result == 'failed';
-      if (widget.imageMaintenance?.busy == true) _waitLabel = 'clearing';
+      _waitLabel = 'clearing';
+      // A pending controller clears its current receipt. Keep the previous
+      // display result on its original row until a new receipt arrives.
+      if (widget.imageMaintenance?.busy != true) _readCacheResult();
     });
   }
 
@@ -54,9 +62,7 @@ class _DiagnosticsMaintenancePanelState
   void initState() {
     super.initState();
     widget.imageMaintenance?.addListener(_maintenanceChanged);
-    _result = widget.imageMaintenance?.result;
-    _failed = _result == 'failed';
-    if (widget.imageMaintenance?.busy == true) _waitLabel = 'clearing';
+    _readCacheResult();
   }
 
   @override
@@ -65,9 +71,8 @@ class _DiagnosticsMaintenancePanelState
     if (oldWidget.imageMaintenance != widget.imageMaintenance) {
       oldWidget.imageMaintenance?.removeListener(_maintenanceChanged);
       widget.imageMaintenance?.addListener(_maintenanceChanged);
-      _result = widget.imageMaintenance?.result;
-      _failed = _result == 'failed';
-      if (widget.imageMaintenance?.busy == true) _waitLabel = 'clearing';
+      _waitLabel = 'clearing';
+      _readCacheResult();
     }
   }
 
@@ -86,7 +91,7 @@ class _DiagnosticsMaintenancePanelState
         _confirming = action == 'clearImageCache';
         _waitSource = captureStarBridgeActivationSource()();
         _waitPhase++;
-        _waitLabel = 'opening';
+        if (!_confirming) _waitLabel = 'opening';
       });
       try {
         if (action == 'clearImageCache') {
@@ -147,14 +152,14 @@ class _DiagnosticsMaintenancePanelState
         if (mounted) {
           setState(() {
             _result = action == 'clearImageCache' ? 'cleared' : 'opened';
-            _failed = false;
+            _resultForFolder = action == 'openDataDirectory';
           });
         }
       } on Object {
         if (mounted) {
           setState(() {
             _result = 'failed';
-            _failed = true;
+            _resultForFolder = action == 'openDataDirectory';
           });
         }
       } finally {
@@ -171,68 +176,76 @@ class _DiagnosticsMaintenancePanelState
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    bool available(String name) =>
-        !_operationBusy &&
-        (widget.session?.hostCapabilities.contains('diagnostics.$name') ??
-            false);
-    return StarBridgeSurface(
-      role: SurfaceRole.panel,
-      child: Column(
+    final strings = AppStrings.of(context);
+    String t(String key) => strings.text('settings.v2.diagnostics.$key');
+    String copy(String key) => maintenanceText(context, key);
+    final capabilities = widget.session?.hostCapabilities;
+    final folder =
+        capabilities?.contains('diagnostics.openDataDirectory') ?? false;
+    final cache =
+        capabilities?.contains('diagnostics.clearImageCache') ?? false;
+    Widget row({required bool isFolder}) {
+      final available = isFolder ? folder : cache;
+      final id = isFolder
+          ? 'maintenance-open-folder'
+          : 'maintenance-clear-cache';
+      final current = isFolder == (_waitLabel == 'opening');
+      final result = isFolder == _resultForFolder ? _result : null;
+      final waiting = current && _operationBusy && !_confirming;
+      final enabled = available && !_operationBusy;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            maintenanceText(context, 'title'),
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(color: tokens.colors.warning),
-          ),
-          SizedBox(height: tokens.space.sm),
-          if (_result != null)
-            Padding(
-              padding: EdgeInsets.only(top: tokens.space.sm),
-              child: Semantics(
-                liveRegion: true,
-                child: Text(
-                  maintenanceText(context, _result!),
-                  style: TextStyle(
-                    color: _failed
-                        ? tokens.colors.warning
-                        : tokens.colors.success,
-                  ),
-                ),
+          if (waiting)
+            SettingsGroupNote(
+              child: HelpSupportWaiting(
+                key: ValueKey(('maintenance', _waitPhase)),
+                label: copy(_waitLabel),
+                source: _waitSource,
               ),
             ),
-          Text(maintenanceText(context, 'scope')),
-          SizedBox(height: tokens.space.md),
-          if (_operationBusy && !_confirming)
-            HelpSupportWaiting(
-              key: ValueKey(('maintenance', _waitPhase)),
-              label: maintenanceText(context, _waitLabel),
-              source: _waitSource,
+          SettingsRow(
+            id: id,
+            title: t(isFolder ? 'folder' : 'cache'),
+            enabled: enabled,
+            hint: !available
+                ? copy('unavailable')
+                : result == null
+                ? t(isFolder ? 'folderHint' : 'cacheHint')
+                : waiting
+                ? '${copy('previous')} · ${copy(result)}'
+                : copy(result),
+            hintKey: !available && (isFolder || folder)
+                ? const Key('maintenance-unavailable-reason')
+                : null,
+            hintColor: !available || result == null || waiting
+                ? null
+                : result == 'failed'
+                ? tokens.colors.warning
+                : tokens.colors.success,
+            trailing: StarBridgeActionButton(
+              controlKey: Key(id),
+              semanticLabel: copy(isFolder ? 'folder' : 'clear'),
+              onActivate: enabled
+                  ? (_) =>
+                        _run(isFolder ? 'openDataDirectory' : 'clearImageCache')
+                  : null,
+              child: Text(t(isFolder ? 'open' : 'clear')),
             ),
-          Wrap(
-            spacing: tokens.space.sm,
-            runSpacing: tokens.space.sm,
-            children: [
-              StarBridgeActionButton(
-                kind: StarBridgeActionKind.secondary,
-                controlKey: const Key('maintenance-open-folder'),
-                onActivate: available('openDataDirectory')
-                    ? (_) => _run('openDataDirectory')
-                    : null,
-                child: Text(maintenanceText(context, 'folder')),
-              ),
-              StarBridgeActionButton(
-                kind: StarBridgeActionKind.secondary,
-                controlKey: const Key('maintenance-clear-cache'),
-                onActivate: available('clearImageCache')
-                    ? (_) => _run('clearImageCache')
-                    : null,
-                child: Text(maintenanceText(context, 'clear')),
-              ),
-            ],
           ),
         ],
-      ),
+      );
+    }
+
+    return SettingsGroup(
+      title: t('maintenance'),
+      footnote: '${copy('title')} · ${copy('scope')}',
+      rows: [
+        row(isFolder: true),
+        row(isFolder: false),
+        FlutterInstallationPanel(session: widget.session),
+      ],
     );
   }
 }

@@ -1,3 +1,6 @@
+import 'package:starbridge_flutter/features/settings/privacy_settings_page.dart';
+import 'package:starbridge_flutter/features/settings/v2/settings_visibility_matrix.dart';
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -17,7 +20,8 @@ import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart'
 import 'package:starbridge_flutter/app/localization/local_privacy_strings.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
 import 'package:starbridge_flutter/design_system/style_registry.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
+import 'package:starbridge_flutter/features/settings/privacy_scope_editor.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
@@ -129,7 +133,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('settings-section-syncPrivacy')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('local-privacy-page')), findsOneWidget);
+      expect(find.byKey(const Key('privacy-settings-page')), findsOneWidget);
       expect(
         host.requests
             .where((r) => r.name == 'privacy.localRead')
@@ -138,7 +142,7 @@ void main() {
             ?.subject,
         'privacy-fixture',
       );
-      await tester.tap(find.byKey(const Key('privacy-save')));
+
       await tester.pumpAndSettle();
       expect(
         host.requests.where((r) => r.name == 'privacy.localSave'),
@@ -146,17 +150,21 @@ void main() {
         reason: 'Unchanged local suggestions are not a saved privacy choice',
       );
       final controller = tester
-          .widget<LocalPrivacyPage>(find.byType(LocalPrivacyPage))
-          .controller;
+          .widget<PrivacySettingsPage>(find.byType(PrivacySettingsPage))
+          .localPrivacy;
       expect(controller.hasSaved, isFalse);
       expect(controller.dirty, isFalse);
-      final roomShip = find.byKey(const Key('privacy-scope-room-field-ship'));
+      final matrix = tester.widget<SettingsVisibilityMatrix>(
+        find.byType(SettingsVisibilityMatrix),
+      );
+      matrix.onChanged!('ship', 1, false);
+      final roomShip = find.byKey(const Key('visibility-ship-1'));
       await tester.ensureVisible(roomShip);
-      await tester.tap(roomShip);
+
       await tester.pumpAndSettle();
-      expect(controller.dirty, isTrue);
+      expect(controller.dirty, isFalse);
       final edited = controller.draft!.toJson();
-      await tester.tap(find.byKey(const Key('privacy-save')));
+
       await tester.pumpAndSettle();
       expect(
         host.requests.where((r) => r.name == 'privacy.localSave').length,
@@ -169,7 +177,7 @@ void main() {
       expect(saved.payload['settings'], edited);
       expect(controller.hasSaved, isTrue);
       expect(controller.dirty, isFalse);
-      expect(find.text('没有未保存的更改'), findsOneWidget);
+      expect(find.text('没有未保存的更改'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       disposeComposition();
@@ -284,25 +292,42 @@ void main() {
       addTearDown(c.dispose);
       await tester.pumpWidget(app(LocalPrivacyPage(controller: c)));
       await tester.pumpAndSettle();
-      expect(find.text('主舰队'), findsOneWidget);
-      expect(find.text('房间'), findsOneWidget);
+      final fleet = find.byWidgetPredicate(
+        (w) => w is PrivacyScopeEditor && w.scopeKey == 'official-fleet',
+      );
+      expect(tester.widget<PrivacyScopeEditor>(fleet).title, '主舰队');
+      // Without an audience switch the fields group carries the scope title
+      // and the unavailable reason, so neither disappears.
+      expect(
+        find.descendant(of: fleet, matching: find.text('主舰队')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: fleet, matching: find.text('共享哪些信息')),
+        findsNothing,
+      );
+      expect(find.text('同房间的人'), findsOneWidget);
       expect(find.text('当前连接尚未启用对外共享'), findsOneWidget);
       expect(p.writes, 0);
-      final roomShip = find.byKey(const Key('privacy-scope-room-field-ship'));
+      final roomShip = scopeCheckbox('room', 'ship');
       await tester.ensureVisible(roomShip);
       await tester.tap(roomShip);
       await tester.pumpAndSettle();
       expect(c.draft!.fleetFields & 2, 0);
       expect(c.draft!.roomFields & 2, 0);
-      final fleetShip = find.byKey(
-        const Key('privacy-scope-official-fleet-field-ship'),
+      final fleetShip = scopeCheckbox('official-fleet', 'ship');
+      expect(
+        tester.widget<StarBridgeCheckboxTile>(fleetShip).onChanged,
+        isNull,
       );
-      expect(tester.widget<StarBridgeSwitch>(fleetShip).onChanged, isNull);
       final publication = find.byKey(const Key('privacy-publication'));
       await tester.ensureVisible(publication);
       await tester.tap(publication);
       await tester.pumpAndSettle();
-      expect(tester.widget<StarBridgeSwitch>(fleetShip).onChanged, isNull);
+      expect(
+        tester.widget<StarBridgeCheckboxTile>(fleetShip).onChanged,
+        isNull,
+      );
       await tester.tap(publication);
       await tester.pumpAndSettle();
       expect(c.draft!.roomFields & 2, 0);
@@ -359,7 +384,7 @@ void main() {
           if (size.width < 600) {
             await tester.tap(find.byKey(const Key('settings-section-picker')));
             await tester.pumpAndSettle();
-            await tester.tap(find.text('常规与数据').last);
+            await tester.tap(find.text('常规').last);
           } else {
             await tester.tap(
               find.byKey(const Key('settings-section-generalData')),
@@ -446,6 +471,12 @@ void main() {
     },
   );
 }
+
+Finder scopeCheckbox(String scope, String field) => find.byWidgetPredicate(
+  (w) =>
+      w is StarBridgeCheckboxTile &&
+      w.controlKey == Key('privacy-scope-$scope-switch-$field'),
+);
 
 void viewport(WidgetTester tester, Size size) {
   tester.view.physicalSize = size;

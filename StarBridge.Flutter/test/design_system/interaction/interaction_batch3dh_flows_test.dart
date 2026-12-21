@@ -21,10 +21,7 @@ StarBridgeActionButton sendAction(WidgetTester t) =>
     t.widget<StarBridgeActionButton>(
       find.ancestor(of: send, matching: find.byType(StarBridgeActionButton)),
     );
-const group = HelpSupportFeedbackContent(
-  heading: SizedBox(),
-  unavailableNotice: SizedBox(),
-);
+final group = HelpSupportFeedbackContent(onWrite: (_) {});
 
 void main() {
   setUpAll(loadFonts);
@@ -158,7 +155,7 @@ void main() {
             await t.pumpAndSettle();
             await fire(t, input, 'help-copy-feedback-team-group');
             await t.pump();
-            expect(copied, ['588620092']);
+            expect(copied, [HelpSupportFeedbackContent.contacts.first.value]);
             expect(find.text('previous'), findsOneWidget);
             pending.complete();
             await t.pumpAndSettle();
@@ -344,7 +341,7 @@ void main() {
             (error, _) => errors.add(error),
           );
           await t.pump();
-          expect(copied, ['588620092']);
+          expect(copied, [HelpSupportFeedbackContent.contacts.first.value]);
           if (result == 'disposed') {
             await t.pumpWidget(const SizedBox());
           }

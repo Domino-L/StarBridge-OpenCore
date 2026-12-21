@@ -132,7 +132,7 @@ const friendsEn = <String, String>{
   'avatar.retry': 'Read again',
   'avatar.viewProfile': 'View profile',
   'avatar.openProfileHint': 'View profile · right-click for more',
-  'avatar.profileUnavailable': 'This profile is not available yet.',
+  'avatar.profileUnavailable': "This profile can't be viewed right now.",
   ...directEn,
   ...friendActionsEn,
   'friends.title': 'Friends',

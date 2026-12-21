@@ -387,7 +387,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
               actions: [
                 StarBridgeActionButton(
                   controlKey: const ValueKey('chat-leave-keep'),
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   onActivate: (source) => dismissStarBridgeDialog(
                     context,
                     source: source,
@@ -397,7 +397,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
                 ),
                 StarBridgeActionButton(
                   controlKey: const ValueKey('chat-leave-discard'),
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   onActivate: (source) => dismissStarBridgeDialog(
                     context,
                     source: source,
@@ -462,6 +462,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
                 ? TradeChatSlot.maybeOf(context)!.build(
                     context,
                     _groupSwitch(TradeChatSlot.maybeOf(context)!),
+                    module.viewerAvatar,
                   )
                 : LayoutBuilder(
                     builder: (context, constraints) {
@@ -756,7 +757,6 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
               ),
             ),
           ),
-          const Divider(height: 1),
           DirectMessageComposer(
             module,
             reply: DirectMessageReplyStrip(_reply, peer: target.name),

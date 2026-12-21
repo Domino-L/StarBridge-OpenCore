@@ -254,7 +254,7 @@ class _RuntimeStatusDialogState extends State<RuntimeStatusDialog> {
                   ),
                   if (!widget.embedded)
                     StarBridgeActionButton(
-                      kind: StarBridgeActionKind.quiet,
+                      kind: StarBridgeActionKind.secondary,
                       controlKey: const Key('runtime-status-close'),
                       onActivate: (source) =>
                           dismissStarBridgeDialog(context, source: source),

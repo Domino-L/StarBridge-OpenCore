@@ -115,6 +115,7 @@ public sealed partial class AccountBridgeRuntime
             // the transition, and cancellation-ignoring old replies are discarded.
             if (!progress.RequestsDrained)
             {
+                RouteState?.Stop();
                 var drained = Task.WhenAll(_requestRetirement.Close(), _firstUseBusinessPreparation.Close(),
                     _firstUseInstallation?.SealAndDrainAsync() ?? Task.CompletedTask);
                 await scm.CancelLoginAsync().ConfigureAwait(false);

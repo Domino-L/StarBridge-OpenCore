@@ -286,7 +286,7 @@ internal sealed partial class CommunityClient
                 if (response.StatusCode != HttpStatusCode.OK)
                     return (response.StatusCode switch
                     {
-                        HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.Gone => new("rejected", "upgradeRequired"),
+                        HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.Gone => new("rejected", "hangarSharingUnavailable"),
                         HttpStatusCode.Conflict => new("rejected", "refreshRequired"),
                         HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge => new("rejected", "invalidDraft"),
                         HttpStatusCode.Unauthorized => new("rejected", "identityUnavailable"),
@@ -330,7 +330,7 @@ internal sealed partial class CommunityClient
         deadline.CancelAfter(TimeSpan.FromSeconds(12));
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.Gone)
-            throw new AccountBridgeHostException("communities.upgradeRequired");
+            throw new AccountBridgeHostException("communities.hangarSharingUnavailable");
         if (response.StatusCode == HttpStatusCode.Unauthorized) throw new AccountBridgeHostException("communities.identityUnavailable");
         if (response.StatusCode == HttpStatusCode.Forbidden) throw new AccountBridgeHostException("communities.notAllowed");
         if (response.StatusCode != HttpStatusCode.OK) throw new AccountBridgeHostException("communities.unavailable", true);

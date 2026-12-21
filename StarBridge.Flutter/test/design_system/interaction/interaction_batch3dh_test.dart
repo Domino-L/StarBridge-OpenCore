@@ -135,13 +135,7 @@ void main() {
     ) async {
       size(t, const Size(1400, 1100));
       await t.pumpWidget(
-        scopedApp(
-          const HelpSupportFeedbackContent(
-            heading: SizedBox(),
-            unavailableNotice: SizedBox(),
-          ),
-          suite,
-        ),
+        scopedApp(HelpSupportFeedbackContent(onWrite: (_) {}), suite),
       );
       await t.pumpAndSettle();
       expect(

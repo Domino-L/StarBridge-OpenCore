@@ -69,7 +69,7 @@ public sealed record ScmOAuthOptions(
     {
         get
         {
-            var baseUri = WebSocketServerBaseUri ?? ResourceServerBaseUri;
+            var baseUri = ScmEnvironmentSettings.NormalizeWebSocketBase(WebSocketServerBaseUri ?? ResourceServerBaseUri);
             var builder = new UriBuilder(baseUri)
             {
                 Scheme = baseUri.Scheme is "https" or "wss" ? "wss" : "ws",

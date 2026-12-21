@@ -2,14 +2,33 @@ import 'dart:math' as math;
 
 const favoriteShowcaseSlotItemId = 'slot.favorite-showcase';
 
+const achievementShowcaseSlotItemId = 'slot.achievement-showcase';
+const shipPackPrefix = 'wallpapers.ship.';
+
+typedef PointsDiscountCondition = ({
+  String kind,
+  List<String> ids,
+  int rate,
+  bool met,
+});
+
 /// Citizen points wire shapes, read from HK `/app-api/starbridge/v1/points`
 /// (V35 + D198 head 117b76c). Prices and rules always come from the server.
-enum PointsItemKind { visor, celebration, small, slot, chatBubble, unknown }
+enum PointsItemKind {
+  visor,
+  celebration,
+  small,
+  slot,
+  background,
+  chatBubble,
+  unknown,
+}
 
 PointsItemKind pointsItemKindOf(String wire) => switch (wire) {
   'visor_appearance' => PointsItemKind.visor,
   'celebration_appearance' => PointsItemKind.celebration,
   'small_item' => PointsItemKind.small,
+  'wallpaper_set' => PointsItemKind.background,
   'showcase_slot' => PointsItemKind.slot,
   'chat_bubble' => PointsItemKind.chatBubble,
   _ => PointsItemKind.unknown,
@@ -34,10 +53,16 @@ final class PointsCatalogItem {
     this.free,
     this.max,
     this.priceSteps = const [],
+    this.wallpapers = const [],
+    this.discountCondition,
+    this.owned,
   });
 
   final String id;
   final PointsItemKind kind;
+  final List<String> wallpapers;
+  final PointsDiscountCondition? discountCondition;
+  final bool? owned;
   final int? price, regularPrice;
   final String? pricePeriod, motion;
 

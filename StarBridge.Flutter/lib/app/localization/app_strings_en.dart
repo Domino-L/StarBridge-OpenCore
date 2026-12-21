@@ -24,6 +24,7 @@ import 'local_profile_strings.dart';
 import 'startup_strings.dart';
 import 'account_migration_strings.dart';
 import 'gameplay_time_strings.dart';
+import 'journal_strings.dart';
 import 'local_records_strings.dart';
 import 'game_log_strings.dart';
 import 'help_support_strings.dart';
@@ -42,6 +43,17 @@ import 'social_spaces_strings.dart';
 import 'lobby_strings.dart';
 
 const englishAppStrings = <String, String>{
+  'updates.auto.title': 'Automatic updates',
+  'updates.auto.description': 'When off, updates will no longer download or install automatically. You can still check manually.',
+  'updates.auto.failed':
+      'Could not read or save automatic update settings. Please retry.',
+  'updates.auto.retry': 'Retry',
+  'updates.notice.updated': 'Updated to {version}',
+  'updates.notice.rollback':
+      '{from} could not start correctly. Restored {version}.',
+  'updates.notice.history': 'View release history',
+  'updates.notice.gotIt': 'Got it',
+  'updates.notice.close': 'Close',
   ...pageStateEn,
   ...leaderboardEn,
   ...spacesEn,
@@ -141,6 +153,7 @@ const englishAppStrings = <String, String>{
   ...englishStartupStrings,
   ...gameplayTimeEn,
   ...localRecordsEnglish,
+  ...journalEnglish,
   ...accountMigrationEn,
   ...gameLogEn,
   ...accountHeaderEn,
@@ -162,7 +175,7 @@ const englishAppStrings = <String, String>{
   'account.menu.signedOutStatus':
       'Not signed in · Friends, chat and more after sign-in',
   'account.signedOut.title': 'Continue with your SCM account',
-  'account.signedOut.body': 'Authorization completes in your system browser. Sign-in credentials stay in StarBridge\'s local account service and are never exposed to the interface.',
+  'account.signedOut.body': 'Sign in in your system browser. Your password never passes through StarBridge.',
   'account.credentialUnavailable.title': 'SCM is temporarily unavailable',
   'account.credentialUnavailable.body': 'Your sign-in credential is still stored securely on this PC, but StarBridge cannot reach SCM right now. The credential will not be deleted, and the old account will not be enabled automatically.',
   'account.credentialUnavailable.retry': 'Check connection again',
@@ -191,18 +204,23 @@ const englishAppStrings = <String, String>{
   'account.source.live': 'Profile up to date',
   'account.source.cached': 'Offline cache',
   'account.source.unavailable': 'Profile unavailable',
-  'account.preferences.title': 'Profile preferences',
-  'account.preferences.body': 'Set the language and time zone for your SCM account. The app display language is configured separately.',
-  'account.preferences.locale': 'SCM language preference',
-  'account.preferences.timeZone': 'SCM time zone',
+  'account.page.description': 'Your signed-in SCM account, game identity and account data stored on this computer.',
+  'account.legacy.group': 'Old data',
+  'account.legacy.refresh': 'Refresh status',
+  'account.cache.short': 'Clear',
+  'account.logout.short': 'Sign out',
+  'account.locale.zhTW': 'Traditional Chinese (zh-TW)',
+  'account.preferences.title': 'SCM profile preferences',
+  'account.preferences.body': 'These preferences apply only to your SCM account. Change the app display language in General.',
+  'account.preferences.locale': 'Language',
+  'account.preferences.timeZone': 'Time zone',
   'account.preferences.save': 'Save changes',
   'account.preferences.draft': 'Unsaved changes are kept when switching pages and cleared when you sign out.',
   'account.preferences.discard': 'Discard changes',
   'account.preferences.saving': 'Saving…',
   'account.preferences.authorizing':
       'Complete authorization in your browser to continue saving.',
-  'account.preferences.cancelled':
-      'Saving cancelled. Your choices are still on this page.',
+  'account.preferences.cancelled': 'Save cancelled. Your previous settings have been restored.',
   'account.preferences.readOnly':
       'Profile preferences are read-only in this version.',
   'account.action.unavailable': 'This action is not available in this version.',
@@ -224,9 +242,9 @@ const englishAppStrings = <String, String>{
   'account.identity.revoked': 'RSI identity verification was revoked.',
   'account.identity.unknown': 'RSI identity status is temporarily unavailable.',
   'account.identity.writesAllowed':
-      'Game identity is confirmed. Related actions are available.',
+      'Your RSI account is linked; related actions are available.',
   'account.identity.writesBlocked': 'Actions that require game identity confirmation are paused. Profile viewing and local features remain available.',
-  'account.session.title': 'Session and local cache',
+  'account.session.title': 'This computer',
   'account.session.body': 'The cache contains only profile details that can be displayed. Sign-in credentials and permission information are not stored.',
   'account.cache.clear': 'Clear profile cache',
   'account.cache.clearing': 'Clearing cache…',
@@ -325,7 +343,7 @@ const englishAppStrings = <String, String>{
   'account.compatibility.dialog.accountName': 'Old account name or email',
   'account.compatibility.dialog.password': 'Old account password',
   'account.compatibility.dialog.required': 'This field is required',
-  'account.compatibility.dialog.security': 'The password is used only for this verification and is sent through the local Native Host. It is not saved, logged, or returned to the interface.',
+  'account.compatibility.dialog.security': 'The password is used only for this check. The local service sends it and never saves or logs it.',
   'account.compatibility.dialog.cancel': 'Cancel',
   'account.compatibility.dialog.submit': 'Verify and link',
   'account.compatibility.dialog.close': 'Close account-link window',
@@ -337,6 +355,7 @@ const englishAppStrings = <String, String>{
   'account.error.overseasRouteUnreachable': 'SCM could not connect over the overseas route. If you are in mainland China, turn off your proxy or game accelerator, select Automatic or Mainland China under Settings › SCM route, then select Detect route again.',
   'account.error.domesticRouteUnreachable': 'The mainland China route could not connect. In Settings › SCM route, switch to Automatic or Overseas and try again.',
   'settings.scmRoute.domestic': 'Mainland China',
+  'settings.scmRoute.checking': 'Checking the route…',
   'settings.scmRoute.redetect': 'Detect route again',
   'settings.scmRoute.detecting': 'Detecting the route…',
   'settings.scmRoute.detectedDomestic': 'Detected route: Mainland China.',
@@ -353,8 +372,17 @@ const englishAppStrings = <String, String>{
   'settings.scmRoute.noRestart': 'No restart is needed.',
   'settings.scmRoute.fixedDomestic': 'Mainland China mode is selected.',
   'settings.scmRoute.fixedOverseas': 'Overseas mode is selected.',
+  'account.error.credentialTemporarilyUnavailable':
+      "Sign-in data on this computer can't be read right now. Try again later.",
+  'account.error.networkInterrupted': "The connection was interrupted and sign-in didn't finish. If an accelerator or proxy is on, check it and try again.",
+  'account.error.loginRouteSwitchedRestart':
+      "This route couldn't connect, so the other route will be used. Restart StarBridge and sign in again.",
+  'account.error.onlineSetupFailed': 'Online features could not be enabled after sign-in. You can use local features and retry later.',
+  'account.error.loginContextChanged':
+      'Your account changed while signing in. Sign in again.',
   'account.error.authorizationExpired': 'Authorization expired. Sign in again.',
-  'account.error.authorizationIncomplete': 'The authorization result was incomplete. Sign in again.',
+  'account.error.authorizationIncomplete':
+      'The authorization result was incomplete. Sign in again.',
   'account.error.timeout':
       'The operation timed out. Refresh the status and try again.',
   'account.error.sessionChanged':
@@ -377,8 +405,6 @@ const englishAppStrings = <String, String>{
   'account.error.writeRejected':
       'The profile change is invalid and was not sent.',
   'account.error.localMode': 'Available after sign-in',
-  'profile.publicRsi.lookup': 'Find an RSI public profile',
-  'profile.publicRsi.organization': 'Find a public RSI organization',
   'profile.publicRsi.mutualFriends': 'Mutual friends',
   'profile.publicRsi.relationship': 'Friend status',
   'account.error.unavailable':
@@ -397,7 +423,7 @@ const englishAppStrings = <String, String>{
   'overlay.scene.default': 'Default info source',
   'overlay.scene.room': 'Room info',
   'overlay.scene.operation': 'Operation info',
-  'overlay.hostUnavailable': 'Native Host is unavailable',
+  'overlay.hostUnavailable': 'The local service is not connected',
   'overlay.capabilityUnavailable': 'This info source is coming soon',
   'status.host': 'Host',
   'status.game': 'Game',
@@ -423,7 +449,7 @@ const englishAppStrings = <String, String>{
   'sync.issue': 'Sync needs attention',
   'connection.host.disconnected.title': 'Client connection interrupted',
   'connection.host.disconnected.detail':
-      'Native Host is unavailable. StarBridge is reconnecting automatically.',
+      'The local service is unavailable. Reconnecting automatically.',
   'connection.account.unavailable.title': 'Cannot reach the server',
   'connection.account.unavailable.detail':
       'Online features are unavailable. Local features remain usable.',
@@ -447,6 +473,7 @@ const englishAppStrings = <String, String>{
   'window.maximize': 'Maximize',
   'window.restore': 'Restore',
   'window.close': 'Close',
+  'window.closeFirstUse': 'Save progress and close',
   'window.closeNamed': 'Close {title} window',
   'socialWindow.chatTitle': 'Chat',
   'socialWindow.actionUnconfirmed':
@@ -459,4 +486,7 @@ const englishAppStrings = <String, String>{
       'Available after sign-in. Other tools still work.',
   'socialWindow.windowsOnly': 'Separate windows are only on Windows.',
   'friendsWindow.openRecentChat': 'Open recent chats',
+  'account.login.copyDiagnostics': 'Copy diagnostic info',
+  'account.login.diagnosticsCopied': 'Copied. You can paste it to us directly.',
+  'account.login.diagnosticsFailed': "Couldn't read the diagnostic info",
 };

@@ -7,12 +7,17 @@ import 'package:flutter/foundation.dart';
 
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
+import '../../shared/conversation_drafts.dart';
+import '../../shared/draft_submission.dart';
+import '../common/ordered_send_queue.dart';
 import 'bridge_social_spaces.dart';
+import 'group_pending_drafts.dart';
 import 'core_party_view_leases.dart';
 
 final class SocialSpacesController extends ChangeNotifier {
   SocialSpacesController(this.bridge) {
     final session = bridge.session;
+    _outbox.listeners.add(_outboxChanged);
     _observeGeneration = session.observeGenerationChanges((_, _) => _reset());
     session.hostCapabilityChanges.addListener(_capabilityChanged);
     _available = bridge.available;
@@ -49,9 +54,27 @@ final class SocialSpacesController extends ChangeNotifier {
   int? _historyGeneration, _oldest, _forward;
   bool get hasHistory => _historyGeneration == bridge.session.activeGeneration;
   int lastRead = 0;
-  bool reading = false, marking = false, sending = false, hasOlder = false;
+  bool reading = false, marking = false, hasOlder = false;
   String? chatError;
-  ({String body, String id, int? replyToId})? _pendingSend;
+  late final _outbox = GroupPendingDrafts.of(bridge.session);
+  List<SpaceOutgoing> get outgoing => _outbox.forRoom(selected?.ref);
+  bool get sending =>
+      outgoing.any((entry) => entry.state == DirectOutgoingState.sending);
+  bool get saving =>
+      outgoing.any((entry) => entry.drafts != null && !entry.saved);
+
+  void _outboxChanged(SpaceRef? ref, SocialSpaceMessage? receipt) {
+    if (_closed || selected == null || ref != null && ref != selected?.ref) {
+      return;
+    }
+    if (receipt != null) {
+      _messages[receipt.sequence] = receipt;
+      // The queue notifies again after removing the local bubble.
+      return;
+    }
+    notifyListeners();
+  }
+
   bool get isOwner => selected?.isOwner == true;
   bool get unreadShown => (_forward ?? 0) > lastRead;
   bool get usable => active && bridge.available;
@@ -85,7 +108,7 @@ final class SocialSpacesController extends ChangeNotifier {
       // Retire requests whose destination is leaving the viewport.
       _list++;
       _chat++;
-      listing = reading = sending = marking = false;
+      listing = reading = marking = false;
       _release(selected);
       notifyListeners();
     }
@@ -157,11 +180,10 @@ final class SocialSpacesController extends ChangeNotifier {
     if (active) _hold(room);
     _historyGeneration = _oldest = _forward = null;
     lastRead = 0;
-    reading = marking = sending = hasOlder = false;
+    reading = marking = hasOlder = false;
     chatError = null;
     _messages.clear();
     members = const [];
-    _pendingSend = null;
   }
 
   // C6: the menu may show the same PARTY; only the last viewer deactivates.
@@ -253,6 +275,7 @@ final class SocialSpacesController extends ChangeNotifier {
       for (final item in page) {
         _messages[item.sequence] = item;
       }
+      _outbox.reconcile(room.ref, page);
       if (page.isNotEmpty) {
         final low = page.map((row) => row.sequence).reduce(min);
         final high = page.map((row) => row.sequence).reduce(max);
@@ -306,50 +329,63 @@ final class SocialSpacesController extends ChangeNotifier {
     }
   }
 
-  Future<bool> send(
+  Future<void> restorePending(
+    ConversationDrafts drafts,
+    bool Function() current,
+  ) async {
+    final room = selected;
+    if (room == null) return;
+    final ticket = _chat;
+    await _outbox.restore(
+      bridge,
+      room.ref,
+      drafts,
+      () => _messages.values,
+      () => !_closed && ticket == _chat && current(),
+    );
+  }
+
+  /// Synchronous acceptance only. Delivery and failure are visible in [outgoing].
+  bool send(
     String body, {
     int? replyToId,
     String? clientMessageId,
-  }) async {
+    DraftSubmission? draft,
+    ConversationDrafts? drafts,
+  }) {
     final room = selected;
-    if (!usable || room == null || !hasHistory || sending || body.isEmpty) {
+    if (_closed ||
+        !usable ||
+        room == null ||
+        !hasHistory ||
+        body.trim().isEmpty ||
+        body.trim().length > 1000) {
       return false;
     }
-    final ticket = _chat;
-    final previous = _pendingSend;
-    final id =
-        clientMessageId ??
-        (previous?.body == body && previous?.replyToId == replyToId
-            ? previous!.id
-            : _messageId());
-    _pendingSend = (body: body, id: id, replyToId: replyToId);
-    sending = true;
-    chatError = null;
-    notifyListeners();
-    var discarded = false;
-    try {
-      final message = await bridge.write(
-        'send',
-        (value) => SocialSpaceMessage.fromJson(value as Map),
-        ref: room.ref,
-        fields: {'clientMessageId': id, 'body': body, 'replyToId': ?replyToId},
-      );
-      if (_closed || ticket != _chat) return false;
-      _pendingSend = null;
-      _messages[message.sequence] = message;
-      return true;
-    } on DiscardedAsyncResult {
-      discarded = true;
+    final key = 'group:${room.ref.key}';
+    if (draft != null &&
+        (draft.key != key ||
+            (draft.value['text'] as String?)?.trim() != body.trim())) {
       return false;
-    } on Object catch (error) {
-      if (_closed || ticket != _chat) return false;
-      chatError = socialSpaceError(error, write: true);
-      return false;
-    } finally {
-      if (!_closed && ticket == _chat) {
-        sending = false;
-        if (!discarded) notifyListeners();
-      }
+    }
+    final token =
+        draft ??
+        DraftSubmission(
+          clientMessageId ?? 'sb-space-${newDraftMessageId()}',
+          key,
+          {
+            'text': body,
+            if (replyToId != null) 'reply': {'id': replyToId},
+          },
+        );
+    _outbox.enqueue(bridge, room.ref, token, drafts);
+    return true;
+  }
+
+  void retrySend(String id) {
+    final room = selected;
+    if (!_closed && usable && room != null && hasHistory) {
+      _outbox.retry(room.ref, id);
     }
   }
 
@@ -394,20 +430,12 @@ final class SocialSpacesController extends ChangeNotifier {
     final viewing = SocialSpaceViewing.of(bridge.session);
     if (identical(viewing._viewer, this)) viewing._viewer = null;
     if (active) _release(selected);
+    _outbox.listeners.remove(_outboxChanged);
     _observeGeneration();
     bridge.session.hostCapabilityChanges.removeListener(_capabilityChanged);
     unawaited(_events.cancel());
     super.dispose();
   }
-}
-
-String _messageId() {
-  final random = Random.secure();
-  final suffix = List.generate(
-    16,
-    (_) => random.nextInt(256),
-  ).map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-  return 'sb-space-$suffix';
 }
 
 String socialSpaceError(Object error, {bool write = false}) {

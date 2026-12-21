@@ -16,7 +16,7 @@ internal static class ScmWebsiteRoutingTests
         var settings = new ScmEnvironmentSettings("production", true, true, null,
             new("https://scm.flowcld.com/"), new("https://scmk.flowcld.com/"),
             new("https://scmk.flowcld.com/"), new("https://relay.example.invalid/"),
-            new HashSet<string>(), TimeSpan.FromSeconds(1), TimeSpan.FromDays(1));
+            new HashSet<string>(), TimeSpan.FromSeconds(1));
         ScmRegionRoute Route(string source, bool domestic) => new(
             domestic ? new("https://flowcld.xyz/") : settings.ApiBaseUri,
             domestic ? new("https://flowcld.xyz/") : settings.ResourceBaseUri,
@@ -26,8 +26,8 @@ internal static class ScmWebsiteRoutingTests
         {
             foreach (var (source, domestic) in new[]
             {
-                ("region-api", true), ("cache", true), ("overseas", false),
-                ("fallback", false), ("fallback-preflight", false),
+                ("region-api", true), ("user-domestic", true), ("overseas", false),
+                ("fallback-domestic", true), ("fallback-login-domestic", true), ("environment", false),
                 ("fallback-login", false), ("user-overseas", false),
                 ("environment-locked", false),
             })

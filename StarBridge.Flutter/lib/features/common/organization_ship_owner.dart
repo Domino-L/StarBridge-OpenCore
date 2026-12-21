@@ -51,6 +51,7 @@ class OrganizationShipOwner extends StatelessWidget {
     final target = targetFactory?.call(targetRef, ship);
     if (target == null) return child;
     return UserAvatarMenu(
+      hoverName: true,
       name: name,
       avatarBytes: avatarBytes,
       isSelf: ship.ownerIsSelf,

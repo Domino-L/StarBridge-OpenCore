@@ -18,6 +18,7 @@ import 'package:starbridge_flutter/features/direct_messages/direct_messages_page
 import '../../features/friends/social_layout_test.dart' show loadFonts;
 import 'interaction_batch3ae_test.dart' show mount;
 import 'interaction_batch3am_test.dart' show action;
+import 'interaction_batch3z_test.dart' show activateMessageRequests;
 
 final a = Conversation('a' * 32, 'Peer A', '', DateTime.utc(2026), 2, 'friend');
 final b = Conversation('b' * 32, 'Peer B', '', DateTime.utc(2026), 0, 'friend');
@@ -314,19 +315,11 @@ void main() {
           try {
             await mount(t, page(m, onBack: () => back++), suite);
             await t.enterText(find.byType(TextFormField), 'Keep me');
-            await action(
-              t,
-              const ValueKey('direct-messages-filter-true'),
-              source,
-            );
+            await activateMessageRequests(t, source);
             expect(route(t).instant, source != 'pointer');
             await action(t, const ValueKey('chat-leave-keep'), source);
             expect(m.requests, false);
-            await action(
-              t,
-              const ValueKey('direct-messages-filter-true'),
-              source,
-            );
+            await activateMessageRequests(t, source);
             await action(t, const ValueKey('chat-leave-discard'), source);
             expect(m.requests, true);
             expect(m.selected, isNull);

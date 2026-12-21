@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/points_shop/points_chat_bubbles.dart';
-import 'package:starbridge_flutter/features/points_shop/points_shop_buy.dart';
+import 'package:starbridge_flutter/features/points_shop/points_shop_band_card.dart';
 import 'package:starbridge_flutter/features/points_shop/points_shop_controller.dart';
 import 'package:starbridge_flutter/features/points_shop/points_shop_models.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
@@ -25,20 +25,17 @@ void main() {
       scopedApp(
         Scaffold(
           body: Center(
-            child: PointsChatBubbleCard(
-              item: _item,
-              state: const PointsCardState(
-                PointsCardStatus.redeemable,
-                price: 5000,
-              ),
+            child: SizedBox(
               width: 300,
-              catalog: PointsCatalog(
-                quality: const {},
-                milestones: const {},
-                items: const [_item],
+              child: PointsShopBandCard(
+                item: _item,
+                state: const PointsCardState(
+                  PointsCardStatus.redeemable,
+                  price: 5000,
+                ),
+                name: '裁决',
+                onOpen: (_) {},
               ),
-              onRedeem: (_) {},
-              onEquip: () {},
             ),
           ),
         ),
@@ -47,9 +44,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final window = find.byKey(
-      const ValueKey('points-bubble-window-bubble.verdict'),
-    );
+    final window = find.byKey(const ValueKey('points-card-bubble.verdict'));
     expect(window, findsOneWidget);
     expect(
       find.descendant(
@@ -65,11 +60,12 @@ void main() {
       ),
     );
     expect(name.style?.fontWeight, FontWeight.w700);
-    // The buy button ends at the card's right padding.
+    // The price ends at the card's right padding.
     final card = tester.getRect(
       find.byKey(const ValueKey('points-card-bubble.verdict')),
     );
-    final buy = tester.getRect(find.byType(PointsBuyButton));
+    final buy = tester.getRect(find.byType(PointsPriceLine));
+    expect(card.height, 283);
     expect(card.right - buy.right, lessThan(40));
     expect(tester.takeException(), isNull);
   });

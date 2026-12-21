@@ -10,6 +10,7 @@ import '../../design_system/interaction/starbridge_segmented_control.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
 import '../../design_system/interaction/starbridge_text_context_menu.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../shared/clock_field.dart';
 import 'global_quiet_source.dart';
 import 'global_quiet_ui.dart';
 
@@ -240,27 +241,15 @@ class _GlobalQuietCustomFormState extends State<GlobalQuietCustomForm> {
                     ),
                 ],
               ),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: SizedBox(
-                  width: 108,
-                  child: TextField(
-                    key: const Key('quiet-deadline'),
-                    controller: _deadline,
-                    contextMenuBuilder: starBridgeTextContextMenu,
-                    onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(
-                      labelText: copy.text('time'),
-                      hintText: 'HH:mm',
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                    ),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[0-9:]')),
-                      LengthLimitingTextInputFormatter(5),
-                    ],
-                  ),
-                ),
+              const SizedBox(height: 8),
+              // The shared hour and minute lists (D955), any minute like the
+              // quiet hours in settings; the line below shows the result.
+              StarBridgeClockField(
+                key: const Key('quiet-deadline'),
+                keyPrefix: 'quiet-deadline',
+                value: _deadline.text,
+                minuteSteps: List.generate(60, (minute) => minute),
+                onChanged: (value) => setState(() => _deadline.text = value),
               ),
             ],
             const SizedBox(height: 10),

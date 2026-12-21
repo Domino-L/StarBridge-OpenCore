@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_bridge_workspace.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_page_relay.dart';
@@ -77,36 +78,40 @@ void main() {
     },
   );
 
-  testWidgets('existing original is immediate and an unknown ID uses the page default', (
-    tester,
-  ) async {
-    final port = _FakeWallpaperPacks()
-      ..statuses['w180'] = const WallpaperImageStatus(
-        'local',
-        localPath: '$_fixtures/w180.jpg',
-      );
-    final bundle = _WallpaperBundle();
-    Future<void> show(String id) async {
-      await tester.pumpWidget(
-        _app(
-          ProfileWallpaperScope(
-            port: port,
-            child: DownloadableProfileBackdrop(id: id, visitor: false),
+  testWidgets(
+    'existing original is immediate and an unknown ID uses the page default',
+    (tester) async {
+      final port = _FakeWallpaperPacks()
+        ..statuses['w180'] = const WallpaperImageStatus(
+          'local',
+          localPath: '$_fixtures/w180.jpg',
+        );
+      final bundle = _WallpaperBundle();
+      Future<void> show(String id) async {
+        await tester.pumpWidget(
+          _app(
+            ProfileWallpaperScope(
+              port: port,
+              child: DownloadableProfileBackdrop(id: id, visitor: false),
+            ),
+            bundle: bundle,
           ),
-          bundle: bundle,
-        ),
-      );
-      await tester.pumpAndSettle();
-    }
+        );
+        await tester.pumpAndSettle();
+      }
 
-    await show('w180');
-    expect(find.byKey(const Key('profile-wallpaper-local')), findsOneWidget);
-    expect(find.byKey(const Key('profile-wallpaper-fade')), findsNothing);
-    await show('w999');
-    expect(find.byKey(const Key('profile-wallpaper-fallback')), findsOneWidget);
-    expect(find.byKey(const Key('profile-wallpaper-local')), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      await show('w180');
+      expect(find.byKey(const Key('profile-wallpaper-local')), findsOneWidget);
+      expect(find.byKey(const Key('profile-wallpaper-fade')), findsNothing);
+      await show('w999');
+      expect(
+        find.byKey(const Key('profile-wallpaper-fallback')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('profile-wallpaper-local')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   restrictedTestWidgets(
     'menu owner displays the verified original without rendering the page default',
@@ -237,64 +242,65 @@ void main() {
   );
 
   for (final state in ['thumbnailOnly', 'failed']) {
-    testWidgets('page waits for $state before falling back to the page default', (
-      tester,
-    ) async {
-      final result = Completer<WallpaperImageStatus>();
-      final port = _FakeWallpaperPacks()..pending['w180'] = result.future;
-      final reported = <bool>[];
-      final bundle = _WallpaperBundle();
-      await tester.pumpWidget(
-        _app(
-          ProfileWallpaperScope(
-            port: port,
-            child: DownloadableProfileBackdrop(
-              id: 'w180',
-              visitor: false,
-              onFallback: reported.add,
+    testWidgets(
+      'page waits for $state before falling back to the page default',
+      (tester) async {
+        final result = Completer<WallpaperImageStatus>();
+        final port = _FakeWallpaperPacks()..pending['w180'] = result.future;
+        final reported = <bool>[];
+        final bundle = _WallpaperBundle();
+        await tester.pumpWidget(
+          _app(
+            ProfileWallpaperScope(
+              port: port,
+              child: DownloadableProfileBackdrop(
+                id: 'w180',
+                visitor: false,
+                onFallback: reported.add,
+              ),
             ),
+            bundle: bundle,
           ),
-          bundle: bundle,
-        ),
-      );
-      for (var frame = 0; frame < 3; frame++) {
-        await tester.pump(const Duration(milliseconds: 16));
+        );
+        for (var frame = 0; frame < 3; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(
+            find.byKey(const Key('profile-wallpaper-fallback')),
+            findsNothing,
+          );
+          expect(
+            find.byKey(const Key('profile-wallpaper-thumbnail')),
+            findsNothing,
+          );
+          expect(bundle.defaultReads, 0);
+          expect(bundle.thumbnailReads, 0);
+        }
+        expect(reported, [false]);
+        result.complete(WallpaperImageStatus(state));
+        await tester.pumpAndSettle();
+        final fallback = find.byKey(const Key('profile-wallpaper-fallback'));
+        expect(fallback, findsOneWidget);
+        // The page shows the Fan Kit notice for the drawn default (W2 R2 item 5, D60).
+        expect(reported, [false, true]);
+        final image = tester.widget<Image>(
+          find.descendant(of: fallback, matching: find.byType(Image)),
+        );
         expect(
-          find.byKey(const Key('profile-wallpaper-fallback')),
-          findsNothing,
+          (image.image as ResizeImage).imageProvider,
+          isA<AssetImage>().having(
+            (image) => image.assetName,
+            'asset name',
+            'assets/profile-wallpapers/sc-4k-exterior-3.jpg',
+          ),
         );
         expect(
           find.byKey(const Key('profile-wallpaper-thumbnail')),
           findsNothing,
         );
-        expect(bundle.defaultReads, 0);
         expect(bundle.thumbnailReads, 0);
-      }
-      expect(reported, [false]);
-      result.complete(WallpaperImageStatus(state));
-      await tester.pumpAndSettle();
-      final fallback = find.byKey(const Key('profile-wallpaper-fallback'));
-      expect(fallback, findsOneWidget);
-      // The page shows the Fan Kit notice for the drawn default (W2 R2 item 5, D60).
-      expect(reported, [false, true]);
-      final image = tester.widget<Image>(
-        find.descendant(of: fallback, matching: find.byType(Image)),
-      );
-      expect(
-        (image.image as ResizeImage).imageProvider,
-        isA<AssetImage>().having(
-          (image) => image.assetName,
-          'asset name',
-          'assets/profile-wallpapers/sc-4k-exterior-3.jpg',
-        ),
-      );
-      expect(
-        find.byKey(const Key('profile-wallpaper-thumbnail')),
-        findsNothing,
-      );
-      expect(bundle.thumbnailReads, 0);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   }
 
   testWidgets('decoration never renders a rejected bundled thumbnail', (
@@ -381,7 +387,7 @@ void main() {
       expect(find.text('正在使用'), findsWidgets);
       expect(
         tester
-            .widget<TextButton>(
+            .widget<OutlinedButton>(
               find.byKey(const Key('profile-wallpaper-delete-p09')),
             )
             .onPressed,
@@ -389,10 +395,19 @@ void main() {
       );
       expect(find.text('完成「巡礼斯坦顿」后可用'), findsOneWidget);
       // Unlocked but not fully downloaded: say so (scheduler 11-23).
-      expect(find.byKey(const Key('profile-wallpaper-unlocked-download-p09')), findsOneWidget);
+      expect(
+        find.byKey(const Key('profile-wallpaper-unlocked-download-p09')),
+        findsOneWidget,
+      );
       expect(find.text('已解锁，点下载'), findsOneWidget);
-      expect(find.byKey(const Key('profile-wallpaper-unlocked-download-p01')), findsNothing);
-      expect(find.byKey(const Key('profile-wallpaper-unlocked-download-v5-stanton')), findsNothing);
+      expect(
+        find.byKey(const Key('profile-wallpaper-unlocked-download-p01')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('profile-wallpaper-unlocked-download-v5-stanton')),
+        findsNothing,
+      );
       expect(
         find.byKey(const Key('profile-wallpaper-target-w180')),
         findsNothing,
@@ -459,8 +474,11 @@ void main() {
     (tester) async {
       final port = _FakeWallpaperPacks()..packsError = StateError('manifest');
       for (final id in ['w31', 'w121']) {
-        port.statuses[id] = const WallpaperImageStatus('local',
-          localPath: 'verified.jpg', readyForUse: true);
+        port.statuses[id] = const WallpaperImageStatus(
+          'local',
+          localPath: 'verified.jpg',
+          readyForUse: true,
+        );
       }
       final selected = <String>[];
       await tester.binding.setSurfaceSize(const Size(1280, 1000));
@@ -477,15 +495,23 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final notice = find.byKey(const Key('profile-wallpaper-packs-unavailable'));
+      final notice = find.byKey(
+        const Key('profile-wallpaper-packs-unavailable'),
+      );
       expect(notice, findsOneWidget);
       expect(find.text('背景包暂时无法下载，先列出内置背景。'), findsOneWidget);
       expect(find.text('暂时无法完成，请重试。'), findsNothing);
       expect(find.byKey(const Key('legacy-grid')), findsOneWidget);
       // The downloaded pictures in use or chosen stay listed and usable.
       expect(find.text('本机已有'), findsOneWidget);
-      expect(find.byKey(const Key('profile-wallpaper-local-w31')), findsOneWidget);
-      expect(find.byKey(const Key('profile-wallpaper-local-w121')), findsOneWidget);
+      expect(
+        find.byKey(const Key('profile-wallpaper-local-w31')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('profile-wallpaper-local-w121')),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('profile-wallpaper-target-w121')));
       expect(selected, ['w121']);
       expect(port.unlockReads, 0);
@@ -511,51 +537,75 @@ void main() {
       expect(port.packReads, 3);
       expect(notice, findsNothing);
       expect(find.byKey(const Key('legacy-grid')), findsNothing);
-      expect(find.byKey(const Key('profile-wallpaper-pack-p01')), findsOneWidget);
+      expect(
+        find.byKey(const Key('profile-wallpaper-pack-p01')),
+        findsOneWidget,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
   // User 11-24 (build112): a preview build has no download sites. The panel
   // says the packs come with the full release and offers no retry.
-  testWidgets('a build without download sites says packs come later, no retry', (
-    tester,
-  ) async {
-    final port = _FakeWallpaperPacks()
-      ..packsError = const ProfileWallpaperPacksNotConfigured();
-    port.statuses['w31'] = const WallpaperImageStatus('local',
-      localPath: 'verified.jpg', readyForUse: true);
-    await tester.binding.setSurfaceSize(const Size(1280, 1000));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(
-      _app(
-        ProfileWallpaperDecoration(
-          port: port,
-          currentId: 'w31',
-          selectedId: 'w31',
-          legacy: const SizedBox(key: Key('legacy-grid')),
-          onUse: (_) {},
+  testWidgets(
+    'a build without download sites says packs come later, no retry',
+    (tester) async {
+      final port = _FakeWallpaperPacks()
+        ..packsError = const ProfileWallpaperPacksNotConfigured();
+      port.statuses['w31'] = const WallpaperImageStatus(
+        'local',
+        localPath: 'verified.jpg',
+        readyForUse: true,
+      );
+      await tester.binding.setSurfaceSize(const Size(1280, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        _app(
+          ProfileWallpaperDecoration(
+            port: port,
+            currentId: 'w31',
+            selectedId: 'w31',
+            legacy: const SizedBox(key: Key('legacy-grid')),
+            onUse: (_) {},
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('profile-wallpaper-packs-coming')), findsOneWidget);
-    expect(find.text('背景包会在正式版提供，先列出内置背景。'), findsOneWidget);
-    expect(find.byKey(const Key('profile-wallpaper-packs-coming-retry')), findsNothing);
-    expect(find.byKey(const Key('profile-wallpaper-packs-unavailable')), findsNothing);
-    expect(find.text('背景包暂时无法下载，先列出内置背景。'), findsNothing);
-    expect(find.byKey(const Key('legacy-grid')), findsOneWidget);
-    expect(find.byKey(const Key('profile-wallpaper-local-w31')), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('profile-wallpaper-packs-coming')),
+        findsOneWidget,
+      );
+      expect(find.text('背景包会在正式版提供，先列出内置背景。'), findsOneWidget);
+      expect(
+        find.byKey(const Key('profile-wallpaper-packs-coming-retry')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('profile-wallpaper-packs-unavailable')),
+        findsNothing,
+      );
+      expect(find.text('背景包暂时无法下载，先列出内置背景。'), findsNothing);
+      expect(find.byKey(const Key('legacy-grid')), findsOneWidget);
+      expect(
+        find.byKey(const Key('profile-wallpaper-local-w31')),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   for (final (locale, text) in const [
     (Locale('zh', 'TW'), '背景包會在正式版提供，先列出內建背景。'),
-    (Locale('en', 'US'),
-        'Wallpaper packs come with the full release. Built-in wallpapers are listed below.'),
+    (
+      Locale('en', 'US'),
+      'Wallpaper packs come with the full release. Built-in wallpapers are listed below.',
+    ),
   ]) {
     test('the coming-later notice in $locale', () {
-      expect(AppStrings.resolve(locale).text('profile.wallpaper.packsComing'), text);
+      expect(
+        AppStrings.resolve(locale).text('profile.wallpaper.packsComing'),
+        text,
+      );
     });
   }
 
@@ -582,11 +632,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final notice = find.byKey(const Key('profile-wallpaper-unlocks-unavailable'));
+    final notice = find.byKey(
+      const Key('profile-wallpaper-unlocks-unavailable'),
+    );
     expect(notice, findsOneWidget);
     expect(find.text('解锁记录暂时读不到，已解锁的背景可能显示为锁住。'), findsOneWidget);
     expect(find.byKey(const Key('profile-wallpaper-pack-p09')), findsOneWidget);
-    expect(find.byKey(const Key('profile-wallpaper-target-w54')), findsOneWidget);
+    expect(
+      find.byKey(const Key('profile-wallpaper-target-w54')),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('profile-wallpaper-target-w31')), findsNothing);
     expect(port.unlockReads, 1);
     expect(port.packReads, 1);
@@ -599,53 +654,49 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(notice, findsNothing);
-    expect(find.byKey(const Key('profile-wallpaper-target-w31')), findsOneWidget);
+    expect(
+      find.byKey(const Key('profile-wallpaper-target-w31')),
+      findsOneWidget,
+    );
     expect(port.unlockReads, 2);
     expect(port.packReads, 1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets(
-    'a line without download sites is greyed with a reason, not hidden',
-    (tester) async {
-      final port = _FakeWallpaperPacks()
-        ..preferences = (line: 'jp', autoDownloadUnlocked: true)
-        ..lines = {'hk'};
-      await tester.pumpWidget(_app(ProfileWallpaperSettings(port: port)));
-      await tester.pumpAndSettle();
-      final control = tester.widget<StarBridgeSegmentedControl<String>>(
-        find.byType(StarBridgeSegmentedControl<String>),
-      );
-      expect(control.value, 'auto', reason: 'a saved Japan line runs as auto');
-      expect({
-        for (final segment in control.segments) segment.value: segment.enabled,
-      }, {'auto': true, 'hk': true, 'jp': false});
-      expect(find.text('日本'), findsOneWidget);
-      expect(find.text('日本线路已停用'), findsOneWidget);
-      await tester.tap(find.text('日本'), warnIfMissed: false);
-      await tester.pumpAndSettle();
-      expect(port.saves, 0, reason: 'the greyed line never saves');
-      expect(port.preferences.line, 'jp', reason: 'the saved choice is kept');
-      await tester.tap(find.text('香港'));
-      await tester.pumpAndSettle();
-      expect(port.preferences, (line: 'hk', autoDownloadUnlocked: true));
-    },
-  );
-
-  testWidgets('a build without download sites says so, not Japan retired', (
+  testWidgets('a line without download sites is not shown (D793)', (
     tester,
   ) async {
-    final port = _FakeWallpaperPacks()..lines = <String>{};
+    final port = _FakeWallpaperPacks()
+      ..preferences = (line: 'jp', autoDownloadUnlocked: true)
+      ..lines = {'hk'};
     await tester.pumpWidget(_app(ProfileWallpaperSettings(port: port)));
     await tester.pumpAndSettle();
     final control = tester.widget<StarBridgeSegmentedControl<String>>(
       find.byType(StarBridgeSegmentedControl<String>),
     );
-    expect({
-      for (final segment in control.segments) segment.value: segment.enabled,
-    }, {'auto': true, 'hk': false, 'jp': false});
-    expect(find.text('此版本不提供背景下载'), findsOneWidget);
+    expect(control.value, 'auto', reason: 'a saved Japan line runs as auto');
+    expect(
+      [for (final segment in control.segments) segment.value],
+      ['auto', 'hk'],
+    );
+    expect(find.text('日本'), findsNothing);
     expect(find.text('日本线路已停用'), findsNothing);
+    expect(port.saves, 0);
+    expect(port.preferences.line, 'jp', reason: 'the saved choice is kept');
+    await tester.tap(find.text('香港'));
+    await tester.pumpAndSettle();
+    expect(port.preferences, (line: 'hk', autoDownloadUnlocked: true));
+  });
+
+  testWidgets('a build without download sites shows no download group', (
+    tester,
+  ) async {
+    final port = _FakeWallpaperPacks()..lines = <String>{};
+    await tester.pumpWidget(_app(ProfileWallpaperSettings(port: port)));
+    await tester.pumpAndSettle();
+    expect(find.byType(StarBridgeSegmentedControl<String>), findsNothing);
+    expect(find.byKey(const Key('settings-wallpaper-auto-pack')), findsNothing);
+    expect(find.text('此版本不提供背景下载'), findsNothing);
   });
 
   testWidgets('an older Host offers every line without a reason', (
@@ -670,7 +721,7 @@ void main() {
       await tester.pumpWidget(_app(ProfileWallpaperSettings(port: port)));
       await tester.pumpAndSettle();
       final toggle = find.byKey(const Key('settings-wallpaper-auto-pack'));
-      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      expect(tester.widget<StarBridgeSwitch>(toggle).value, isTrue);
       expect(port.preferences, (line: 'auto', autoDownloadUnlocked: true));
       await tester.tap(find.text('香港'));
       await tester.pumpAndSettle();
@@ -679,7 +730,7 @@ void main() {
         find.descendant(of: toggle, matching: find.byType(Switch)),
       );
       await tester.pumpAndSettle();
-      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      expect(tester.widget<StarBridgeSwitch>(toggle).value, isFalse);
       expect(port.preferences, (line: 'hk', autoDownloadUnlocked: false));
     },
   );

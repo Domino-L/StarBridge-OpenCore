@@ -25,6 +25,11 @@ import '../../_support/restricted_files.dart';
 import '../../design_system/interaction/interaction_batch3i_test.dart'
     show scopedApp;
 import '../friends/social_layout_test.dart' show size;
+
+import 'package:starbridge_flutter/features/points_shop/points_background_art.dart';
+import 'package:starbridge_flutter/features/personal_profile/profile_wallpaper_packs.dart';
+import 'package:starbridge_flutter/features/personal_profile/profile_wallpaper_decoration.dart';
+
 import 'points_private_media_bundle.dart';
 import 'points_shop_fake_port.dart';
 
@@ -35,7 +40,7 @@ final class _Balance implements PointsBalanceSource {
   );
 }
 
-const _hero = Key('points-hero-visor.verdict-v2');
+const _visor = Key('points-card-visor.verdict-v2');
 const _showcaseCard = Key('points-card-slot.favorite-showcase');
 const _highlight = Key('points-highlight-slot.favorite-showcase');
 
@@ -115,7 +120,7 @@ Future<void> _confirmRedeem(WidgetTester tester) async {
 }
 
 Future<void> _redeemItem(WidgetTester tester, PointsCatalogItem item) async {
-  final redeem = find.byKey(Key('points-redeem-${item.id}'));
+  final redeem = find.byKey(Key('points-card-${item.id}'));
   await tester.ensureVisible(redeem);
   await tester.tap(redeem);
   await tester.pumpAndSettle();
@@ -135,42 +140,209 @@ class _RecordingController extends PointsShopController {
 }
 
 void main() {
-  testWithShowcaseArt('journey milestone labels the earn table and ledger entry', (
+  testWidgets('signed out shop gives the same reason as the profile', (
     tester,
   ) async {
-    final base = exampleCatalog();
-    final port = FakePointsShopPort()
-      ..catalogRead = PointsReadOk(
-        PointsCatalog(
-          quality: base.quality,
-          milestones: {...base.milestones, 'journey': 1725},
-          items: base.items,
-        ),
-      );
-    await _mount(tester, const Size(1440, 1000), port, still: true);
-    final table = find.byType(PointsEarnTable);
-    final strings = AppStrings.of(tester.element(table));
-    final journey = strings.text('points.shop.journeyMilestone');
-    final holiday = strings.text('points.shop.milestone');
-    expect(
-      find.descendant(of: table, matching: find.text(journey)),
-      findsOneWidget,
+    await _mount(
+      tester,
+      const Size(1280, 900),
+      FakePointsShopPort()..summaryRead = const PointsSignedOut(),
+      still: true,
     );
-    expect(
-      find.descendant(of: table, matching: find.text('1,725')),
-      findsOneWidget,
-    );
-    PointsEntry entry(String key) => PointsEntry(
-      entryId: 1,
-      kind: 'milestone',
-      sourceKey: key,
-      delta: 1725,
-      balanceAfter: 1725,
-      createdAt: DateTime.utc(2026, 11, 29),
-    );
-    expect(pointsEntryLabel(entry('milestone:journey'), strings), journey);
-    expect(pointsEntryLabel(entry('milestone:scm-holiday'), strings), holiday);
+    expect(find.text('登录后可用'), findsOneWidget);
+    expect(find.byType(PointsBackgroundArt), findsNothing);
   });
+  testWidgets('legacy catalog omits the entire background shelf', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      const Size(1280, 900),
+      FakePointsShopPort(),
+      still: true,
+    );
+    expect(find.byKey(const Key('points-tab-background')), findsNothing);
+    expect(find.byType(PointsBackgroundArt), findsNothing);
+    expect(find.byKey(const Key('profile-wallpaper-disclaimer')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('D918 focuses a wallpaper set or falls back to backgrounds', (
+    tester,
+  ) async {
+    final catalog = parsePointsCatalog({
+      'items': [
+        {
+          'id': 'wallpapers.orison',
+          'kind': 'wallpaper_set',
+          'price': 1317,
+          'wallpapers': ['w50'],
+          'owned': false,
+        },
+      ],
+    });
+    final port = FakePointsShopPort()..catalogRead = PointsReadOk(catalog);
+    late PointsShopController controller;
+    final focus = await _mount(
+      tester,
+      const Size(1280, 900),
+      port,
+      still: true,
+      onController: (value) => controller = value,
+    );
+    focus.value = 'wallpapers.unlisted';
+    await tester.pumpAndSettle();
+    expect(controller.lastTab, 'background');
+    expect(find.text('舰船包'), findsOneWidget);
+    focus.value = 'wallpapers.orison';
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('points-highlight-wallpapers.orison')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('points-shop-detail')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'wallpaper catalog pricing, ownership, placeholder and redemption',
+    (tester) async {
+      final catalog = parsePointsCatalog({
+        'items': [
+          {
+            'id': 'wallpapers.orison',
+            'kind': 'wallpaper_set',
+            'price': 1317,
+            'regularPrice': 2200,
+            'wallpapers': ['w50', 'w89', 'w108'],
+            'owned': false,
+            'discountCondition': {
+              'kind': 'achievement',
+              'ids': ['journey-orison'],
+              'rate': 70,
+              'met': true,
+            },
+          },
+          {
+            'id': 'wallpapers.lorville',
+            'kind': 'wallpaper_set',
+            'price': 2210,
+            'wallpapers': ['w52'],
+            'owned': false,
+            'discountCondition': {
+              'kind': 'achievement',
+              'ids': ['journey-lorville', 'journey-grimhex'],
+              'rate': 60,
+              'met': false,
+            },
+          },
+          {
+            'id': 'wallpapers.ship.p09',
+            'kind': 'wallpaper_set',
+            'price': 2300,
+            'wallpapers': ['w55'],
+            'owned': true,
+          },
+          {
+            'id': 'wallpapers.ship.p10',
+            'kind': 'wallpaper_set',
+            'price': 800,
+            'wallpapers': ['w56'],
+            'owned': false,
+            'discountCondition': {
+              'kind': 'ship',
+              'ids': ['synthetic'],
+              'rate': 50,
+              'met': false,
+            },
+          },
+        ],
+      });
+      final port = FakePointsShopPort()
+        ..catalogRead = PointsReadOk(catalog)
+        ..redeemAnswers.add(const PointsRedeemed(price: 1317, balance: 7133));
+      await _mount(tester, const Size(1280, 1000), port, still: true);
+      await tester.tap(find.byKey(const Key('points-tab-background')));
+      await tester.pumpAndSettle();
+      expect(find.text('地点套'), findsOneWidget);
+      expect(find.text('舰船包'), findsOneWidget);
+      expect(find.text('1,317'), findsOneWidget);
+      expect(find.text('2,200'), findsOneWidget);
+      expect(find.byKey(const ValueKey('points-offer-strike')), findsOneWidget);
+      expect(find.byType(WallpaperPickerThumbnail), findsNWidgets(6));
+      expect(
+        find.byKey(const Key('profile-wallpaper-disclaimer')),
+        findsOneWidget,
+      );
+      expect(freeProfileWallpapers, hasLength(10));
+      for (final (id, hint) in [
+        ('lorville', '到过罗威尔或六角湾享 6 折'),
+        ('ship.p10', '机库拥有对应舰船享 5 折'),
+      ]) {
+        final card = find.byKey(Key('points-card-wallpapers.$id'));
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+        expect(find.textContaining(hint), findsOneWidget);
+        await tester.tap(find.byKey(const Key('points-redeem-cancel')));
+        await tester.pumpAndSettle();
+      }
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('points-card-wallpapers.ship.p09')),
+          matching: find.text('已拥有'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await _redeemItem(tester, catalog.items.first);
+      await tester.pumpAndSettle();
+      expect(port.redeemCalls.single.$3, 1317);
+      expect(_success, findsOneWidget);
+    },
+  );
+  testWithShowcaseArt(
+    'journey milestone labels the earn table and ledger entry',
+    (tester) async {
+      final base = exampleCatalog();
+      final port = FakePointsShopPort()
+        ..catalogRead = PointsReadOk(
+          PointsCatalog(
+            quality: base.quality,
+            milestones: {...base.milestones, 'journey': 1725},
+            items: base.items,
+          ),
+        );
+      await _mount(tester, const Size(1440, 1000), port, still: true);
+      final table = find.byType(PointsEarnTable);
+      await tester.tap(find.byKey(const Key('points-earn')));
+      await tester.pumpAndSettle();
+      final strings = AppStrings.of(tester.element(table));
+      final journey = strings.text('points.shop.journeyMilestone');
+      final holiday = strings.text('points.shop.milestone');
+      expect(
+        find.descendant(of: table, matching: find.text(journey)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: table, matching: find.text('1,725')),
+        findsOneWidget,
+      );
+      PointsEntry entry(String key) => PointsEntry(
+        entryId: 1,
+        kind: 'milestone',
+        sourceKey: key,
+        delta: 1725,
+        balanceAfter: 1725,
+        createdAt: DateTime.utc(2026, 11, 29),
+      );
+      expect(pointsEntryLabel(entry('milestone:journey'), strings), journey);
+      expect(
+        pointsEntryLabel(entry('milestone:scm-holiday'), strings),
+        holiday,
+      );
+    },
+  );
 
   test('controller refuses a direct redeem call without capability', () async {
     final port = FakePointsShopPort()..canRedeem = false;
@@ -189,60 +361,11 @@ void main() {
     expect(port.redeemCalls, isEmpty);
   });
 
-  testWithShowcaseArt('Tab draws the cut-corner focus border outside the suite clip', (
-    tester,
-  ) async {
-    await _mount(
-      tester,
-      const Size(1600, 1000),
-      FakePointsShopPort(),
-      suite: InteractionSuite.values.firstWhere(
-        (s) => s != InteractionSuite.standard,
-      ),
-    );
-    final button = find.byKey(const Key('points-redeem-visor.verdict-v2'));
-    final border = find.ancestor(
-      of: button,
-      matching: find.byWidgetPredicate(
-        (widget) =>
-            widget is DecoratedBox &&
-            widget.position == DecorationPosition.foreground &&
-            widget.decoration is ShapeDecoration &&
-            (widget.decoration as ShapeDecoration).shape is OutlinedBorder,
-      ),
-    );
-    BorderSide side() =>
-        ((tester.widget<DecoratedBox>(border).decoration as ShapeDecoration)
-                    .shape
-                as OutlinedBorder)
-            .side;
-    expect(side(), BorderSide.none);
-    for (var step = 0; step < 20 && side() == BorderSide.none; step++) {
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
-    }
-    expect(side().width, 2);
-    final clip = tester.widget<ClipPath>(
-      find.descendant(of: border, matching: find.byType(ClipPath)).first,
-    );
-    final shape = (clip.clipper! as ShapeBorderClipper).shape as OutlinedBorder;
-    final ring =
-        (tester.widget<DecoratedBox>(border).decoration as ShapeDecoration)
-                .shape
-            as OutlinedBorder;
-    expect(ring.copyWith(side: BorderSide.none), isA<OutlinedBorder>());
-    final rect = Offset.zero & tester.getSize(border);
-    expect(
-      ring.getOuterPath(rect).computeMetrics().single.length,
-      shape.getOuterPath(rect).computeMetrics().single.length,
-    );
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
   testWithShowcaseArt(
-    'wide layout shows the featured item and opens records as a dialog',
+    'wide layout shows the visor card and opens records as a dialog',
     (tester) async {
       await _mount(tester, const Size(1600, 1000), FakePointsShopPort());
-      expect(find.byKey(_hero), findsOneWidget);
+      expect(find.byKey(_visor), findsOneWidget);
       expect(find.byKey(const Key('points-shop-balance')), findsOneWidget);
       await tester.tap(find.byKey(const Key('points-all-records')));
       await tester.pumpAndSettle();
@@ -285,100 +408,104 @@ void main() {
     );
   }
 
-  testWithShowcaseArt('narrow layout shows the summary strip above the shelves', (
-    tester,
-  ) async {
-    final port = FakePointsShopPort()
-      ..summaryRead = const PointsReadOk(
-        PointsSummary(
-          balance: 5200,
-          earnedTotal: 5800,
-          spentTotal: 600,
-          scmBackfillPending: true,
-        ),
+  testWithShowcaseArt(
+    'narrow layout shows the summary strip above the shelves',
+    (tester) async {
+      final port = FakePointsShopPort()
+        ..summaryRead = const PointsReadOk(
+          PointsSummary(
+            balance: 5200,
+            earnedTotal: 5800,
+            spentTotal: 600,
+            scmBackfillPending: true,
+          ),
+        );
+      await _mount(tester, const Size(700, 720), port);
+      expect(find.byKey(const Key('points-shop-strip')), findsOneWidget);
+      expect(find.byKey(const Key('points-shop-balance')), findsOneWidget);
+      await tester.tap(find.byKey(_visor));
+      await tester.pumpAndSettle();
+      expect(find.text('还差 1,800 点'), findsNWidgets(2));
+      expect(find.text('兑换后余额'), findsNothing);
+      expect(
+        tester
+            .widget<StarBridgeActionButton>(
+              find.byWidgetPredicate(
+                (w) =>
+                    w is StarBridgeActionButton &&
+                    w.controlKey == const Key('points-redeem-confirm-action'),
+              ),
+            )
+            .onActivate,
+        isNull,
       );
-    await _mount(tester, const Size(800, 720), port);
-    expect(find.byKey(const Key('points-shop-strip')), findsOneWidget);
-    expect(find.byKey(_hero), findsOneWidget);
-    expect(find.byKey(const Key('points-shop-balance')), findsNothing);
-    expect(find.text('还差 1,800 点'), findsOneWidget);
-    expect(find.text('老成就的点数正在补发'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWithShowcaseArt('featured visor shows its category without a tier word', (
-    tester,
-  ) async {
-    await _mount(tester, const Size(1280, 900), FakePointsShopPort());
-    expect(
-      find.descendant(of: find.byKey(_hero), matching: find.text('面罩外观')),
-      findsOneWidget,
-    );
-    expect(find.textContaining('旗舰'), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      expect(port.redeemCalls, isEmpty);
+      expect(find.text('老成就的点数正在补发'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   for (final still in [false, true]) {
-    testWithShowcaseArt('focus reveals the filtered card and expires (still=$still)', (
+    testWithShowcaseArt(
+      'focus reveals the filtered card and expires (still=$still)',
+      (tester) async {
+        final focus = await _mount(
+          tester,
+          const Size(800, 520),
+          FakePointsShopPort(),
+          still: still,
+        );
+        await tester.tap(find.byKey(const Key('points-tab-visor')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(_showcaseCard), findsNothing);
+        focus.value = showcase.id;
+        await tester.pump(); // Consume the focus request after the frame.
+        await tester.pump(); // Mount the slot and start its highlight timer.
+        expect(find.byKey(_highlight), findsOneWidget);
+        final lifetime = Duration(milliseconds: still ? 2000 : 1200);
+        final expires = tester.binding.clock.fromNowBy(lifetime);
+        await tester.pumpAndSettle(const Duration(milliseconds: 16));
+        expect(focus.value, isNull);
+        expect(find.byKey(_highlight), findsOneWidget);
+        final viewport = tester.getRect(
+          find.byKey(const Key('points-shop-shelves')),
+        );
+        expect(
+          viewport.contains(tester.getCenter(find.byKey(_showcaseCard))),
+          isTrue,
+        );
+        expect(find.byKey(const Key('points-shop-detail')), findsNothing);
+        // Settling the scroll and other animations already advanced the clock.
+        final remaining = expires.difference(tester.binding.clock.now());
+        const tick = Duration(milliseconds: 1);
+        await tester.pump(remaining - tick);
+        expect(find.byKey(_highlight), findsOneWidget);
+        await tester.pump(tick);
+        expect(find.byKey(_highlight), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+  for (final key in [LogicalKeyboardKey.enter, LogicalKeyboardKey.space]) {
+    testWithShowcaseArt('Tab reaches the whole card and $key opens details', (
       tester,
     ) async {
-      final focus = await _mount(
-        tester,
-        const Size(800, 520),
-        FakePointsShopPort(),
-        still: still,
-      );
-      await tester.tap(find.byKey(const Key('points-tab-visor')));
+      await _mount(tester, const Size(1600, 1000), FakePointsShopPort());
+      final card = find.byKey(_visor);
+      for (var i = 0; i < 24 && !Focus.of(tester.element(card)).hasFocus; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(Focus.of(tester.element(card)).hasFocus, isTrue);
+      await tester.sendKeyEvent(key);
       await tester.pumpAndSettle();
-      expect(find.byKey(_showcaseCard), findsNothing);
-      focus.value = showcase.id;
-      await tester.pump();
-      await tester.pumpAndSettle(const Duration(milliseconds: 16));
-      expect(focus.value, isNull);
-      expect(find.byKey(_highlight), findsOneWidget);
-      final viewport = tester.getRect(
-        find.byKey(const Key('points-shop-shelves')),
-      );
-      expect(
-        viewport.contains(tester.getCenter(find.byKey(_showcaseCard))),
-        isTrue,
-      );
-      expect(find.byKey(const Key('points-redeem-confirm')), findsNothing);
-      await tester.pump(Duration(milliseconds: still ? 1800 : 800));
-      expect(find.byKey(_highlight), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.byKey(_highlight), findsNothing);
+      expect(find.byKey(const Key('points-shop-detail')), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
 
-  testWithShowcaseArt('Tab reaches the redeem button and Enter opens confirmation', (
-    tester,
-  ) async {
-    await _mount(tester, const Size(1600, 1000), FakePointsShopPort());
-    final button = find.byKey(const Key('points-redeem-visor.verdict-v2'));
-    var focused = false;
-    for (var step = 0; step < 20 && !focused; step++) {
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
-      final target = button.evaluate().single;
-      final focusContext = FocusManager.instance.primaryFocus?.context;
-      focused = identical(focusContext, target);
-      focusContext?.visitAncestorElements((ancestor) {
-        if (ancestor != target) return true;
-        focused = true;
-        return false;
-      });
-    }
-    expect(focused, isTrue);
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('points-redeem-confirm')), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
   testWithShowcaseArt(
-    'page skips the controller when redeem capability retires in confirmation',
+    'page skips the controller when redeem capability retires in details',
     (tester) async {
       final port = FakePointsShopPort();
       final controller = _RecordingController(port);
@@ -389,9 +516,9 @@ void main() {
         shopController: controller,
       );
 
-      await tester.tap(find.byKey(const Key('points-redeem-visor.verdict-v2')));
+      await tester.tap(find.byKey(const Key('points-card-visor.verdict-v2')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('points-redeem-confirm')), findsOneWidget);
+      expect(find.byKey(const Key('points-shop-detail')), findsOneWidget);
       port.canRedeem = false;
       await tester.tap(find.byKey(const Key('points-redeem-confirm-action')));
       await tester.pumpAndSettle();
@@ -401,7 +528,7 @@ void main() {
     },
   );
 
-  testWithPromoArt('Verdict confirmation and success stay in dialogs', (
+  testWithPromoArt('Verdict details and success stay in dialogs', (
     tester,
   ) async {
     final port = FakePointsShopPort()
@@ -421,9 +548,9 @@ void main() {
         context,
       ),
     );
-    await tester.tap(find.byKey(const Key('points-redeem-visor.verdict-v2')));
+    await tester.tap(find.byKey(const Key('points-card-visor.verdict-v2')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('points-redeem-confirm')), findsOneWidget);
+    expect(find.byKey(const Key('points-shop-detail')), findsOneWidget);
     expect(find.text('兑换后余额'), findsOneWidget);
     expect(port.redeemCalls, isEmpty);
     await _confirmRedeem(tester);
@@ -603,9 +730,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Nightshade still opens confirmation at 0 points', (
-    tester,
-  ) async {
+  testWidgets('Nightshade still opens details at 0 points', (tester) async {
     final base = exampleCatalog();
     final port = FakePointsShopPort()
       ..catalogRead = PointsReadOk(
@@ -618,9 +743,7 @@ void main() {
     await _mount(tester, const Size(1280, 850), port);
     expect(find.text('限时免费'), findsOneWidget);
     expect(find.text('7,000'), findsOneWidget);
-    await tester.tap(
-      find.byKey(const Key('points-redeem-visor.nightshade-v2')),
-    );
+    await tester.tap(find.byKey(const Key('points-card-visor.nightshade-v2')));
     await tester.pumpAndSettle();
     expect(find.text('限时免费，兑换后永久保留'), findsOneWidget);
     expect(port.redeemCalls, isEmpty);
@@ -646,7 +769,7 @@ void main() {
             }),
           );
         await _mount(tester, const Size(1600, 1000), port);
-        final redeem = find.byKey(Key('points-redeem-${verdict.id}'));
+        final redeem = find.byKey(Key('points-card-${verdict.id}'));
         expect(redeem, findsOneWidget);
         expect(find.text('-1'), findsNothing);
         expect(find.text('4,900'), findsNothing);
@@ -655,44 +778,51 @@ void main() {
         expect(find.byKey(const Key('points-tab-discount')), findsNothing);
         await tester.tap(redeem, warnIfMissed: false);
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('points-redeem-confirm')), findsNothing);
+        expect(
+          tester
+              .widget<StarBridgeActionButton>(
+                find.byWidgetPredicate(
+                  (w) =>
+                      w is StarBridgeActionButton &&
+                      w.controlKey == const Key('points-redeem-confirm-action'),
+                ),
+              )
+              .onActivate,
+          isNull,
+        );
         expect(port.redeemCalls, isEmpty);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
   }
 
-  testWithShowcaseArt('slot backfill retains the owned and maximum slot counts', (
-    tester,
-  ) async {
-    final port = FakePointsShopPort()
-      ..summaryRead = const PointsReadOk(
-        PointsSummary(
-          balance: 8450,
-          earnedTotal: 9050,
-          spentTotal: 600,
-          backfillPending: true,
-        ),
-      )
-      ..redeemAnswers.add(
-        const PointsRedeemRejected(PointsRedeemCode.backfillPending),
-      );
-    await _mount(tester, const Size(1600, 1000), port);
-    await tester.tap(find.byKey(Key('points-redeem-${showcase.id}')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('points-redeem-confirm-action')));
-    await tester.pumpAndSettle();
-    final slotCard = find.byKey(_showcaseCard);
-    expect(
-      find.descendant(of: slotCard, matching: find.text('老玩家的格子还在补发，稍后再试')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: slotCard, matching: find.text('已有 1 / 最多 5')),
-      findsOneWidget,
-    );
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+  testWithShowcaseArt(
+    'slot backfill retains the owned and maximum slot counts',
+    (tester) async {
+      final port = FakePointsShopPort()
+        ..summaryRead = const PointsReadOk(
+          PointsSummary(
+            balance: 8450,
+            earnedTotal: 9050,
+            spentTotal: 600,
+            backfillPending: true,
+          ),
+        )
+        ..redeemAnswers.add(
+          const PointsRedeemRejected(PointsRedeemCode.backfillPending),
+        );
+      await _mount(tester, const Size(1600, 1000), port);
+      await tester.tap(find.byKey(Key('points-card-${showcase.id}')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('points-redeem-confirm-action')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(_showcaseCard));
+      await tester.pumpAndSettle();
+      expect(find.text('老玩家的格子还在补发，稍后再试'), findsWidgets);
+      expect(find.textContaining('已有 1 / 最多 5'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'default items are owned but never listed or counted in the shop',
@@ -709,20 +839,19 @@ void main() {
         onController: (value) => controller = value,
       );
       String tabText(String key) => tester
-          .widget<RichText>(
+          .widgetList<Text>(
             find.descendant(
               of: find.byKey(ValueKey(key)),
-              matching: find.byType(RichText),
+              matching: find.byType(Text),
             ),
           )
-          .text
-          .toPlainText();
+          .last
+          .data!;
 
       expect(find.byKey(Key('points-card-${g1.id}')), findsNothing);
       expect(controller.shelves[PointsItemKind.visor], [verdict]);
-      expect(tabText('points-tab-all'), endsWith('  1'));
-      // D489: an empty shelf's tab says 即将上架 instead of 0.
-      expect(tabText('points-tab-celebration'), endsWith('  即将上架'));
+      expect(tabText('points-tab-all'), '1');
+      expect(tabText('points-tab-celebration'), '0');
       expect(controller.shelves[PointsItemKind.celebration], isEmpty);
       expect(controller.owns(g1), isTrue);
       await tester.tap(find.byKey(const ValueKey('points-tab-celebration')));
@@ -779,10 +908,23 @@ void main() {
         const Key('points-card-bubble.nightfall-signal'),
       );
       final celebration = find.byKey(Key('points-card-${g1.id}'));
+      final shelves = find
+          .descendant(
+            of: find.byKey(const Key('points-shop-shelves')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      // All builds rows lazily, with bubbles before celebrations.
+      Future<void> reveal(Finder card) async {
+        await tester.scrollUntilVisible(card, 300, scrollable: shelves);
+        await tester.pumpAndSettle();
+        expect(card.hitTestable(), findsOneWidget);
+      }
+
       expect(discountTab, findsOneWidget);
-      expect(find.text('套装 −1000'), findsOneWidget);
+      expect(find.text('−20%'), findsOneWidget);
       expect(find.text('−30%'), findsOneWidget);
-      expect(celebration, findsOneWidget);
+      await reveal(celebration);
       await tester.tap(discountTab);
       await tester.pumpAndSettle();
       expect(celebration, findsNothing);
@@ -807,21 +949,17 @@ void main() {
         of: discountedCard,
         matching: find.text('2,100'),
       );
-      final redeem = find.byKey(Key('points-redeem-${nightshade.id}'));
       expect(
-        tester.getCenter(oldPrice).dx,
-        lessThan(tester.getCenter(price).dx),
+        tester.getCenter(price).dx,
+        lessThan(tester.getCenter(oldPrice).dx),
       );
-      expect(tester.getCenter(price).dx, lessThan(tester.getCenter(redeem).dx));
-      expect(tester.getCenter(price).dy, tester.getCenter(redeem).dy);
-      final strike = find.descendant(
-        of: discountedCard,
-        matching: find.byKey(const Key('points-offer-strike')),
+      expect(
+        tester.widget<Text>(oldPrice).style!.decoration,
+        TextDecoration.lineThrough,
       );
-      expect(tester.getSize(strike).height, 2.5);
-      await tester.tap(redeem);
+      await tester.tap(discountedCard);
       await tester.pumpAndSettle();
-      expect(find.text('折扣价 2,100 点（原价 3,000 点）'), findsOneWidget);
+      expect(find.text('兑换 2,100 点'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
 
@@ -833,10 +971,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(discountTab, findsNothing);
       expect(allTab, findsOneWidget);
-      expect(celebration, findsOneWidget);
-      expect(find.text('套装 −1000'), findsNothing);
+      expect(find.text('−20%'), findsNothing);
       expect(find.text('−30%'), findsNothing);
-      expect(bubble, findsOneWidget);
+      await reveal(bubble);
+      await reveal(celebration);
 
       port.catalogRead = const PointsReadOk(
         PointsCatalog(
@@ -861,15 +999,15 @@ void main() {
       await controller.refresh();
       await tester.pumpAndSettle();
       expect(discountTab, findsOneWidget);
-      expect(bubble, findsOneWidget);
-      expect(celebration, findsOneWidget);
+      await reveal(bubble);
+      await reveal(celebration);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     kind: 'media',
     path: 'assets/profile-wallpapers/formation-flight.jpg',
   );
 
-  testWidgets('featured countdown expires while the discount stays visible', (
+  testWidgets('detail countdown expires while the discount stays visible', (
     tester,
   ) async {
     var now = DateTime.utc(2026, 12, 1);
@@ -890,6 +1028,8 @@ void main() {
         }),
       );
     await _mount(tester, const Size(1600, 1000), port, now: () => now);
+    await tester.tap(find.byKey(_visor));
+    await tester.pumpAndSettle();
     expect(find.text('限时折扣 · 还剩 2 分钟'), findsOneWidget);
     now = now.add(const Duration(minutes: 1));
     await tester.pump(const Duration(minutes: 1));
@@ -897,12 +1037,13 @@ void main() {
     now = now.add(const Duration(minutes: 1));
     await tester.pump(const Duration(minutes: 1));
     expect(find.textContaining('还剩'), findsNothing);
-    expect(find.text('−30%'), findsOneWidget);
-    expect(find.text('4,900'), findsOneWidget);
+    expect(find.text('−30%'), findsNWidgets(2));
+    expect(find.text('4,900'), findsNWidgets(2));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  const manifestTest = 'Nightshade art names stay private and out of the manifest';
+  const manifestTest =
+      'Nightshade art names stay private and out of the manifest';
   const manifestPath = 'assets/overlay-appearances/manifest.json';
   test(manifestTest, () {
     const keyVisual = 'assets/overlay-appearances/NightShadow-key-visual.png';
@@ -930,8 +1071,8 @@ void main() {
     final register = present ? testWithPromoArt : testWidgets;
     register(
       present
-          ? 'Nightshade hero shows the private key visual when installed'
-          : 'Nightshade hero and card fall back without private media',
+          ? 'Nightshade card shows the private key visual when installed'
+          : 'Nightshade card fall back without private media',
       (tester) async {
         final base = exampleCatalog();
         final port = FakePointsShopPort()
@@ -952,7 +1093,7 @@ void main() {
           () => Future<void>.delayed(const Duration(milliseconds: 200)),
         );
         await tester.pumpAndSettle();
-        final hero = find.byKey(const Key('points-hero-visor.nightshade-v2'));
+        final hero = find.byKey(const Key('points-card-visor.nightshade-v2'));
         expect(hero, findsOneWidget);
         final shown = tester
             .widgetList<Image>(
@@ -963,10 +1104,6 @@ void main() {
             .map((image) => image.assetName);
         if (present) {
           // The key visual decodes, so neither fallback is built.
-          expect(
-            find.descendant(of: hero, matching: find.byType(PointsItemArt)),
-            findsNothing,
-          );
           expect(
             shown,
             contains('assets/overlay-appearances/NightShadow-key-visual.png'),

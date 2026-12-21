@@ -43,6 +43,7 @@ public sealed partial class AccountBridgeRuntime
                 schemaVersion = 1, state, observedAtUtc = view.ObservedAt,
                 enabled = view.SourceKey is not null && view.ListeningEnabled != false,
                 localIdentityConfirmed = view.IdentityConfirmed,
+                localIdentityBlocked = view.LocalIdentityBlocked,
                 handle = state == "identified" ? view.Handle : null, match = "unknown",
                 channel, selection = "manual", channels = new[] { "LIVE", channel }.Distinct().ToArray(),
                 verifiedChannels = Array.Empty<string>(),

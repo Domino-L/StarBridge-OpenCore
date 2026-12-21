@@ -27,7 +27,7 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
     private readonly AchievementCelebrationActivity _celebration = AchievementCelebrationActivity.Shared;
     private bool _celebrationPaused, _serialAfterCelebration;
     private sealed class Entry(DesktopNotification notice, Window window) {
-        internal readonly DesktopNotification Notice = notice;
+        internal DesktopNotification Notice = notice;
         internal readonly Window Window = window;
         internal TimeSpan Remaining = DisplayLifetime(notice);
         internal long LastTick = Stopwatch.GetTimestamp();
@@ -257,6 +257,7 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
                 if (notice.GlobalQuietSummaryGeneration is not null || notice.AllowsGlobalQuiet(_quiet)) deferIfSuppressed?.Invoke();
                 return false;
             }
+            notice = PrepareWindowForShow(entry);
             if (!DesktopNotificationPresentation.TryShow(notice, window.Show)) {
                 notice.ReportDiagnostic("expired");
                 Remove(entry);
@@ -268,6 +269,21 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
             if (!passive) DesktopNotificationMotion.Fade(window, 1, 180, animate);
             return true;
         } catch { notice.ReportDiagnostic("showFailed"); Remove(entry); return false; }
+    }
+
+    private DesktopNotification PrepareWindowForShow(Entry entry) =>
+        entry.Notice = PrepareWindowForShow(entry.Notice, entry.Window, () => Open(entry), () => Dismiss(entry));
+
+    internal static DesktopNotification PrepareWindowForShow(DesktopNotification notice, Window window, Action open, Action dismiss)
+    {
+        // Synchronous Dispatcher step immediately before TryShow, also on celebration restoration.
+        if (notice.Community is not { SourceKind: OrganizationNotificationSourceKind.OfficialFleet } community ||
+            notice.OfficialFleetAuthorValidUntil is not { } until ||
+            ((notice.OfficialFleetAuthorNow?.Invoke() ?? DateTimeOffset.UtcNow) < until && notice.IsCurrent()))
+            return notice;
+        var prepared = notice with { Community = community with { Callsign = "" } };
+        window.Content = new DesktopNotificationCard(prepared, open, dismiss);
+        return prepared;
     }
 
     private void Place(Entry entry, System.Drawing.Rectangle area, int index)
@@ -402,7 +418,9 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
                 var canRestore = await e.Notice.CanPresentAsync(authorization.Token) && !_disposed &&
                     _visible.Contains(e) && !_celebration.IsActive &&
                     DesktopCelebrationDeferral.Current(e.Notice, DateTimeOffset.UtcNow) && Allowed(e.Notice);
-                if (!canRestore || !DesktopNotificationPresentation.TryShow(e.Notice, e.Window.Show)) Remove(e);
+                if (!canRestore) { Remove(e); continue; }
+                PrepareWindowForShow(e);
+                if (!DesktopNotificationPresentation.TryShow(e.Notice, e.Window.Show)) Remove(e);
                 continue;
             }
             // Each card owns its display interval. Dispatcher time spent before

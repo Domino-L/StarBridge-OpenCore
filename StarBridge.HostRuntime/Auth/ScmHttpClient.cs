@@ -155,15 +155,42 @@ public sealed class ScmHttpClient
 
 internal sealed class ScmHttpHandler : DelegatingHandler
 {
+    private static void AddProfileAndAchievementHeaders(HttpRequestMessage request, Uri endpoint)
+    {
+        const string prefix = "/app-api/starbridge/v1/";
+        const string visitor = "personal-profile/visitor/";
+        var path = endpoint.AbsolutePath;
+        if (!path.StartsWith(prefix, StringComparison.Ordinal)) return;
+        // /app-api/starbridge/v1/ is our own Java service on every region origin (scm.flowcld.com included).
+        var route = path[prefix.Length..];
+        var visitorTarget = route.StartsWith(visitor, StringComparison.Ordinal) && route.Length > visitor.Length &&
+            !route.AsSpan(visitor.Length).Contains('/');
+        var visitorRead = route is "personal-profile/visitor-legacy" or "personal-profile/visitor/scm-member"
+            ? request.Method == HttpMethod.Post
+            : visitorTarget && request.Method == HttpMethod.Get;
+        if (visitorRead)
+            request.Headers.Add("X-StarBridge-Public-Header", "background-introduction");
+
+        if (route is "achievements" or "achievements/rarity" or "points/entries"
+            or "achievements/observations/first-entry" or "achievements/observations/city"
+            or "achievements/observations/contract" or "achievements/observations/hangar"
+            or "personal-profile" or "personal-profile/presentation" or "personal-profile/visitor-legacy"
+            || visitorTarget)
+            request.Headers.Add("X-StarBridge-Achievement-Sets", "contract-totals,contract-orison");
+    }
+
     internal static readonly HttpRequestOptionsKey<string> AccessTokenOption =
         new("StarBridge.Scm.AccessToken");
-    internal static readonly HttpRequestOptionsKey<Action> ResponseReceivedOption =
+    internal static readonly HttpRequestOptionsKey<Action<HttpResponseMessage>> ResponseReceivedOption =
         new("StarBridge.Scm.ResponseReceived");
 
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
         CancellationToken cancellationToken)
     {
+        if (request.RequestUri is { IsAbsoluteUri: true } endpoint)
+            AddProfileAndAchievementHeaders(request, endpoint);
+
         if (!request.Headers.Accept.Any(header => header.MediaType == "application/json"))
         {
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -186,7 +213,10 @@ internal sealed class ScmHttpHandler : DelegatingHandler
         var response = await base.SendAsync(request, cancellationToken);
         // Observe headers before HttpClient can fail while buffering the body.
         if (request.Options.TryGetValue(ResponseReceivedOption, out var responseReceived))
-            responseReceived();
+        {
+            try { responseReceived(response); }
+            catch { response.Dispose(); throw; }
+        }
         ScmAuthDiagnostics.Write(
             request.Headers.GetValues(ScmAuthDiagnostics.CorrelationHeader).FirstOrDefault()
                 ?? "missing",

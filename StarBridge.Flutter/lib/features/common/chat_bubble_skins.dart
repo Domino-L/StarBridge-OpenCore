@@ -8,6 +8,7 @@ import 'chat_bubble_nightfall.dart';
 import 'chat_bubble_skin.dart';
 import 'chat_bubble_skin_source.dart';
 import 'chat_bubble_skins_074.dart';
+import 'chat_bubble_sky.dart';
 
 typedef _EdgePainter = void Function(Canvas, RRect, double, ChatBubbleColors);
 
@@ -135,6 +136,20 @@ final _plates = <(String, bool), ChatBubbleAccent>{};
 abstract final class ChatBubbleSkins {
   /// Unknown ids leave the caller's normal default/scope lookup in charge.
   static ChatBubbleSkin? lookup(String itemId, BuildContext context) {
+    if (itemId == 'bubble.sky') {
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      final timeColor = context.tokens.colors.textSecondary;
+      ChatBubbleSkin at(DateTime sentAt, Duration offset, bool incoming) =>
+          skyBubbleSkin(
+            dark: dark,
+            sentAt: sentAt,
+            offset: offset,
+            incoming: incoming,
+            timeColor: timeColor,
+          );
+      final now = DateTime.now();
+      return at(now, now.timeZoneOffset, false).withTiming(at);
+    }
     final spec = _skins[itemId];
     if (spec == null) return null;
     final dark = Theme.of(context).brightness == Brightness.dark;

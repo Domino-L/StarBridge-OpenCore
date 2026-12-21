@@ -26,6 +26,9 @@ internal static partial class ContractAchievementTests
             var rows = Read(live).Entries;
             Require(rows.Count > 2 && rows.Any(e => e.Title == "合约完成：需要战术打击群"), "live self reader emits contract history");
             Require(rows.All(e => e.Category == "contract"), "contract history remains separate");
+            Require(rows.Count(e => e.Title.StartsWith("合约完成：")) == 1 &&
+                rows.Single(e => e.Title.StartsWith("合约完成：")).Detail.Contains("接单到完成"),
+                "the record path row with its duration wins over the plain log row");
         }
         using (var historical = new ReaderHarness(full))
         {
@@ -42,7 +45,11 @@ internal static partial class ContractAchievementTests
         using (var disconnected = new ReaderHarness(connected: false))
         {
             disconnected.Select(); disconnected.Append(full);
-            Require(Read(disconnected).Entries.Count == 0, "disconnected source cannot record contract history");
+            var rows = Read(disconnected).Entries;
+            Require(rows.Any(e => e.Title.StartsWith("接受合约：")) &&
+                rows.Single(e => e.Title.StartsWith("合约完成：")).Detail.Contains("接单到完成"),
+                "without shard evidence the record path still supplies one timed history row");
+            Require(Pending(disconnected.Store).CompleteRun, "the same local run reaches achievements");
         }
         using (var foreign = new ReaderHarness())
         {

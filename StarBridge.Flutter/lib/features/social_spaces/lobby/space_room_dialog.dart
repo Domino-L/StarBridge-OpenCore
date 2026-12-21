@@ -718,7 +718,7 @@ class _SpaceRoomDialogState extends State<_SpaceRoomDialog> {
         ),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             controlKey: const Key('space-room-cancel'),
             onActivate: _submitting
                 ? null

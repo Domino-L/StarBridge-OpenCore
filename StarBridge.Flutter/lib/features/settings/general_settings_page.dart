@@ -7,6 +7,8 @@ import '../../app/localization/app_strings.dart';
 import '../../app/preferences/app_preferences.dart';
 import '../../app/preferences/app_preferences_port.dart';
 import '../../app/preferences/app_preferences_projection.dart';
+import '../../app/routing/open_destination_intent.dart';
+import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
@@ -15,35 +17,47 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../gameplay_time/gameplay_time_controller.dart';
 import '../gameplay_time/gameplay_time_panel.dart';
 import 'chat_bubble_setting.dart';
+import 'user_background_setting.dart';
 import 'general_settings_appearance.dart';
 import 'general_settings_behavior.dart';
 import 'general_settings_language.dart';
 import 'general_settings_interaction.dart';
-import 'general_settings_sections.dart';
+import 'settings_capability_row.dart';
 import 'general_settings_sidebar.dart';
 import '../../shared/guide/guide_settings_section.dart';
-import '../../shared/release/official_client_profile.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
 import 'general_settings_failure_banner.dart';
 import 'general_settings_motion.dart';
 import 'scm_route_port.dart';
 import 'scm_route_settings.dart';
+import 'settings_models.dart';
+import 'v2/settings_layout.dart';
 import '../personal_profile/profile_wallpaper_packs.dart';
 import '../personal_profile/profile_wallpaper_settings.dart';
-import '../../design_system/typography/cjk_line_break.dart';
 
+/// The three preference-backed settings pages (0.7.4.2 settings v2):
+/// 常规 ([SettingsSection.generalData]), 个性化 and 数据与记录. They share
+/// one preferences projection, so loading, saving and failure look the same.
 class GeneralSettingsPage extends StatelessWidget {
   const GeneralSettingsPage({
     required this.preferences,
+    this.section = SettingsSection.generalData,
+    this.firstUse = false,
     this.gameplayTime,
     this.localRecordsBuilder,
     this.scmRoute,
     this.openAccountAndIdentity,
     super.key,
-  });
+  }) : assert(
+         section == SettingsSection.generalData ||
+             section == SettingsSection.personalization ||
+             section == SettingsSection.dataRecords,
+       );
 
   final AppPreferencesPort preferences;
+  final SettingsSection section;
+  final bool firstUse;
   final GameplayTimeController? gameplayTime;
   final Widget Function(bool? gameplayEnabled)? localRecordsBuilder;
 
@@ -52,6 +66,12 @@ class GeneralSettingsPage extends StatelessWidget {
 
   /// Present when the Host offers the route preference (domestic route, 0.7.2).
   final ScmRoutePort? scmRoute;
+
+  String get _route => switch (section) {
+    SettingsSection.personalization => '/settings/personalization',
+    SettingsSection.dataRecords => '/settings/data',
+    _ => '/settings',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +83,7 @@ class GeneralSettingsPage extends StatelessWidget {
             builder: (context, projection, _) {
               if (projection.isInitialLoading) {
                 return LoadingContentProbe(
-                  route: '/settings',
+                  route: _route,
                   status: LoadingContentStatus.waiting,
                   child: _SettingsLoading(motion: motion),
                 );
@@ -71,7 +91,7 @@ class GeneralSettingsPage extends StatelessWidget {
               if (projection.phase == AppPreferencesPhase.unavailable &&
                   projection.confirmed == null) {
                 return LoadingContentProbe(
-                  route: '/settings',
+                  route: _route,
                   status: LoadingContentStatus.unavailable,
                   child: _SettingsUnavailable(
                     messageKey: generalSettingsFailureKey(projection.failure),
@@ -79,19 +99,31 @@ class GeneralSettingsPage extends StatelessWidget {
                   ),
                 );
               }
+              final page = _PreferencePage(
+                preferences: preferences,
+                projection: projection,
+                motion: motion,
+              );
               return LoadingContentProbe(
-                route: '/settings',
+                route: _route,
                 status: LoadingContentStatus.data,
                 items: 1,
-                child: _GeneralSettingsContent(
-                  preferences: preferences,
-                  projection: projection,
-                  motion: motion,
-                  gameplayTime: gameplayTime,
-                  localRecordsBuilder: localRecordsBuilder,
-                  scmRoute: scmRoute,
-                  openAccountAndIdentity: openAccountAndIdentity,
-                ),
+                child: switch (section) {
+                  SettingsSection.personalization => page.personalization(
+                    context,
+                  ),
+                  SettingsSection.dataRecords => page.dataRecords(
+                    context,
+                    gameplayTime: gameplayTime,
+                    localRecordsBuilder: localRecordsBuilder,
+                    openAccountAndIdentity: openAccountAndIdentity,
+                  ),
+                  _ => page.general(
+                    context,
+                    scmRoute: scmRoute,
+                    firstUse: firstUse,
+                  ),
+                },
               );
             },
           ),
@@ -99,453 +131,330 @@ class GeneralSettingsPage extends StatelessWidget {
   }
 }
 
-class _GeneralSettingsContent extends StatelessWidget {
-  const _GeneralSettingsContent({
+class _PreferencePage {
+  const _PreferencePage({
     required this.preferences,
     required this.projection,
     required this.motion,
-    this.gameplayTime,
-    this.localRecordsBuilder,
-    this.scmRoute,
-    this.openAccountAndIdentity,
   });
 
   final AppPreferencesPort preferences;
   final AppPreferencesProjection projection;
   final GeneralSettingsMotionState motion;
-  final GameplayTimeController? gameplayTime;
-  final Widget Function(bool? gameplayEnabled)? localRecordsBuilder;
-  final ScmRoutePort? scmRoute;
-  final Future<void> Function(BuildContext)? openAccountAndIdentity;
 
-  @override
-  Widget build(BuildContext context) {
+  AppPreferences get _effective => projection.effective;
+  bool get _enabled => projection.canEdit;
+
+  Widget _layout(
+    BuildContext context, {
+    required String titleKey,
+    required String descriptionKey,
+    required List<Widget> groups,
+  }) {
     final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    final effective = projection.effective;
-    final enabled = projection.canEdit;
-    return SingleChildScrollView(
-      padding: EdgeInsetsDirectional.fromSTEB(
-        tokens.space.xl,
-        tokens.space.lg,
-        tokens.space.xl,
-        tokens.space.xxl,
+    return SettingsPageLayout(
+      title: strings.text(titleKey),
+      description: strings.text(descriptionKey),
+      status: _StatusSlot(
+        preferences: preferences,
+        projection: projection,
+        motion: motion,
       ),
-      child: Align(
-        alignment: AlignmentDirectional.topCenter,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: tokens.density.contentMaxWidth),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                strings.text('settings.general.title'),
-                style: Theme.of(context).textTheme.headlineSmall,
+      children: groups,
+    );
+  }
+
+  Widget _switchRow(
+    BuildContext context, {
+    required String id,
+    required String title,
+    required String hint,
+    required bool value,
+    required Future<bool> Function() Function(bool value) save,
+  }) => SettingsRow(
+    id: id,
+    title: title,
+    hint: hint,
+    enabled: _enabled,
+    trailing: StarBridgeSwitch(
+      controlKey: Key(id),
+      label: title,
+      value: value,
+      onChanged: _enabled ? (next) => motion.run(save(next)) : null,
+    ),
+  );
+
+  Widget general(
+    BuildContext context, {
+    ScmRoutePort? scmRoute,
+    bool firstUse = false,
+  }) {
+    final strings = AppStrings.of(context);
+    final effective = _effective;
+    return _layout(
+      context,
+      titleKey: 'settings.generalData',
+      descriptionKey: 'settings.v2.general.description',
+      groups: [
+        SettingsGroup(
+          title: strings.text('settings.v2.group.language'),
+          rows: [
+            SettingsRow(
+              id: 'general-language',
+              title: strings.text('settings.general.language.title'),
+              hint: strings.text('settings.v2.language.hint'),
+              trailing: GeneralSettingsLanguageChoices(
+                value: effective.locale,
+                enabled: _enabled,
+                onChanged: (value) =>
+                    motion.run(() => preferences.setLocale(value)),
               ),
-              SizedBox(height: tokens.space.xs),
-              Text(
-                strings.text('settings.general.description'),
-                style: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(color: tokens.colors.textSecondary),
-              ),
-              // Saving waits in a reserved one-line slot: inserting the line
-              // on every save pushed all switches down and back (反馈 8).
-              SizedBox(height: tokens.space.md),
-              if (projection.phase == AppPreferencesPhase.loading)
-                GeneralSettingsWaiting(
-                  source: motion.source,
-                  staticWait: motion.staticWait,
-                )
-              else
-                ConstrainedBox(
-                  key: const Key('general-settings-wait-slot'),
-                  constraints: BoxConstraints(
-                    minHeight: MediaQuery.textScalerOf(context).scale(
-                      (Theme.of(context).textTheme.bodyMedium?.fontSize ?? 14) *
-                          (Theme.of(context).textTheme.bodyMedium?.height ??
-                              1.43),
-                    ),
-                  ),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child:
-                        projection.operation == AppPreferencesOperation.saving
-                        ? GeneralSettingsWaiting(
-                            source: motion.source,
-                            staticWait: motion.staticWait,
-                            saving: true,
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                ),
-              if (projection.failure case final failure?) ...[
-                SizedBox(height: tokens.space.md),
-                GeneralSettingsFailureBanner(
-                  failure: failure,
-                  messageKey: generalSettingsFailureKey(failure),
-                  onRetry: projection.phase == AppPreferencesPhase.unavailable
-                      ? () => motion.run(preferences.retry)
-                      : null,
-                ),
-              ],
-              SizedBox(height: tokens.space.lg),
-              _SettingsPanel(
-                icon: StarBridgeIconSemantic.generalData,
-                title: strings.text('settings.general.language.title'),
-                subtitle: strings.text('settings.general.language.description'),
-                child: GeneralSettingsLanguageChoices(
-                  value: effective.locale,
-                  enabled: enabled,
-                  onChanged: (value) =>
-                      motion.run(() => preferences.setLocale(value)),
-                ),
-              ),
-              SizedBox(height: tokens.space.md),
-              _SettingsPanel(
-                icon: StarBridgeIconSemantic.scene,
-                title: strings.text('settings.general.appearance.title'),
-                subtitle: strings.text(
-                  'settings.general.appearance.description',
-                ),
-                child: Column(
-                  children: [
-                    GeneralSettingsAppearanceChoices(
-                      value: effective.appearanceMode,
-                      styleId: effective.designStyleId,
-                      enabled: enabled,
-                      onChanged: (value) => motion.run(
-                        () => preferences.setAppearanceMode(value),
-                      ),
-                    ),
-                    const ChatBubbleSetting(),
-                    Divider(height: tokens.space.lg),
-                    const GeneralSettingsSidebar(),
-                    if (OfficialClientProfile.advancedInteractions) ...[
-                      Divider(height: tokens.space.lg),
-                      GeneralSettingsInteraction(
-                        value: effective.interactionStyle,
-                        enabled: enabled,
-                        onChanged: (value) => motion.run(
-                          () => preferences.setInteractionStyle(value),
-                        ),
-                      ),
-                    ],
-                    Divider(height: tokens.space.lg),
-                    _SwitchSetting(
-                      controlKey: const Key('general-organization-presence'),
-                      titleKey: 'settings.general.organizationPresence.title',
-                      descriptionKey:
-                          'settings.general.organizationPresence.description',
-                      value: effective.showOrganizationPresence,
-                      enabled: enabled,
-                      onChanged: (value) => motion.run(
-                        () => preferences.setShowOrganizationPresence(value),
-                      ),
-                    ),
-                    Divider(height: tokens.space.lg),
-                    _HolidaySetting(
-                      value: effective.holidayAppearance,
-                      enabled: enabled,
-                      onChanged: (value) => motion.run(
-                        () => preferences.setHolidayAppearance(value),
-                      ),
-                    ),
-                    Divider(height: tokens.space.lg),
-                    _SwitchSetting(
-                      controlKey: const Key('general-performance-mode'),
-                      titleKey: 'settings.general.performance.title',
-                      descriptionKey:
-                          'settings.general.performance.description',
-                      value: effective.performanceMode,
-                      enabled: enabled,
-                      onChanged: (value) => motion.run(
-                        () => preferences.setPerformanceMode(value),
-                      ),
-                    ),
-                    Divider(height: tokens.space.lg),
-                    _MotionSetting(
-                      value:
-                          effective.motionPreference == MotionPreference.reduce,
-                      enabled: enabled,
-                      onChanged: (value) => motion.run(
-                        () => preferences.setMotionPreference(
-                          value
-                              ? MotionPreference.reduce
-                              : MotionPreference.followSystem,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(height: tokens.space.md),
-              _SettingsPanel(
-                icon: StarBridgeIconSemantic.settings,
-                title: strings.text('settings.general.behavior.title'),
-                subtitle: strings.text('settings.general.behavior.description'),
-                child: GeneralSettingsBehavior(
-                  trayLeftClick: effective.trayLeftClick,
-                  onTrayLeftClickChanged: (target) =>
-                      motion.run(() => preferences.setTrayLeftClick(target)),
-                  value: effective.applicationBehavior,
-                  enabled: enabled,
-                  onChanged: (value) => motion.run(
-                    () => preferences.setApplicationBehavior(value),
-                  ),
-                ),
-              ),
-              GuideSettingsSection(
-                panel: (title, subtitle, child) => Padding(
-                  padding: EdgeInsets.only(top: tokens.space.md),
-                  child: _SettingsPanel(
-                    icon: StarBridgeIconSemantic.settings,
-                    title: title,
-                    subtitle: subtitle,
-                    child: child,
-                  ),
-                ),
-              ),
-              SizedBox(height: tokens.space.md),
-              if (gameplayTime != null) ...[
-                GameplayTimePanel(
-                  controller: gameplayTime!,
-                  onConfirmIdentity: openAccountAndIdentity,
-                  localRecordsBuilder: localRecordsBuilder,
-                ),
-                SizedBox(height: tokens.space.md),
-              ],
-              if (scmRoute != null) ...[
-                _SettingsPanel(
-                  icon: StarBridgeIconSemantic.statusNetwork,
-                  title: scmRouteCopy(context, 'panel'),
-                  subtitle: scmRouteCopy(context, 'panelHint'),
-                  child: ScmRouteSettings(port: scmRoute!),
-                ),
-                SizedBox(height: tokens.space.md),
-              ],
-              if (ProfileWallpaperScope.of(context) case final port?
-                  when port.available) ...[
-                _SettingsPanel(
-                  icon: StarBridgeIconSemantic.statusNetwork,
-                  title: strings.text('profile.wallpaper.settings'),
-                  subtitle: strings.text('profile.wallpaper.settingsHint'),
-                  child: ProfileWallpaperSettings(
-                    // The app rebuilds the port object on every preferences
-                    // save; remount only when the session or the capability
-                    // actually changes (反馈 8 page jump; review P0).
-                    key: ValueKey((port.generation, port.available)),
-                    port: port,
-                  ),
-                ),
-                SizedBox(height: tokens.space.md),
-              ],
-              const GeneralSettingsDataSections(),
-              SizedBox(height: tokens.space.md),
-              Text(
-                strings.text('settings.general.deviceNotice'),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+            ),
+          ],
+        ),
+        if (firstUse) appearance(context),
+        GeneralSettingsBehavior(
+          trayLeftClick: effective.trayLeftClick,
+          onTrayLeftClickChanged: (target) =>
+              motion.run(() => preferences.setTrayLeftClick(target)),
+          value: effective.applicationBehavior,
+          enabled: _enabled,
+          onChanged: (value) =>
+              motion.run(() => preferences.setApplicationBehavior(value)),
+        ),
+        SettingsGroup(
+          title: strings.text('settings.v2.group.sidebar'),
+          rows: [
+            const GeneralSettingsSidebar(),
+            _switchRow(
+              context,
+              id: 'general-organization-presence',
+              title: strings.text('settings.v2.organizationPresence.title'),
+              hint: strings.text('settings.v2.organizationPresence.hint'),
+              value: effective.showOrganizationPresence,
+              save: (value) =>
+                  () => preferences.setShowOrganizationPresence(value),
+            ),
+          ],
+        ),
+        if (scmRoute != null)
+          SettingsGroup(
+            title: strings.text('settings.v2.group.network'),
+            rows: [ScmRouteSettings(port: scmRoute)],
+          ),
+        GuideSettingsSection(
+          panel: (title, subtitle, child) => SettingsGroup(
+            title: title,
+            rows: [
+              SettingsRow(id: 'guide-settings', title: subtitle, below: child),
             ],
           ),
         ),
-      ),
+        SettingsGroup(
+          title: strings.text('settings.v2.group.overlay'),
+          rows: [
+            SettingsRow(
+              id: 'general-overlay-link',
+              title: strings.text('navigation.overlay'),
+              hint: strings.text('settings.v2.overlay.hint'),
+              trailing: const SettingsChevron(),
+              onActivate:
+                  Actions.maybeFind<OpenDestinationIntent>(context) == null
+                  ? null
+                  : (source) => runStarBridgeActivation(
+                      source,
+                      () => Actions.invoke(
+                        context,
+                        const OpenDestinationIntent('/overlay'),
+                      ),
+                    ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget appearance(BuildContext context) {
+    final strings = AppStrings.of(context);
+    final effective = _effective;
+    return SettingsGroup(
+      title: strings.text('settings.v2.group.appearance'),
+      rows: [
+        SettingsRow(
+          id: 'general-appearance-mode',
+          title: strings.text('settings.v2.appearance.row'),
+          hint: strings.text('settings.v2.appearance.hint'),
+          below: GeneralSettingsAppearanceChoices(
+            value: effective.appearanceMode,
+            styleId: effective.designStyleId,
+            enabled: _enabled,
+            onChanged: (value) =>
+                motion.run(() => preferences.setAppearanceMode(value)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget personalization(BuildContext context) {
+    final strings = AppStrings.of(context);
+    final effective = _effective;
+    return _layout(
+      context,
+      titleKey: 'settings.personalization',
+      descriptionKey: 'settings.v2.personalization.description',
+      groups: [
+        appearance(context),
+        SettingsGroup(
+          title: strings.text('settings.v2.group.background'),
+          rows: const [UserBackgroundSetting()],
+        ),
+        SettingsGroup(
+          title: strings.text('settings.v2.group.decor'),
+          rows: [
+            _switchRow(
+              context,
+              id: 'general-holiday-appearance',
+              title: strings.text('settings.general.holiday.title'),
+              hint: strings.text('settings.v2.holiday.hint'),
+              value: effective.holidayAppearance,
+              save: (value) =>
+                  () => preferences.setHolidayAppearance(value),
+            ),
+            const ChatBubbleSetting(),
+          ],
+        ),
+        SettingsGroup(
+          title: strings.text('settings.v2.group.motion'),
+          rows: [
+            GeneralSettingsInteraction(
+              value: effective.interactionStyle,
+              enabled: _enabled,
+              onChanged: (value) =>
+                  motion.run(() => preferences.setInteractionStyle(value)),
+            ),
+            _switchRow(
+              context,
+              id: 'general-reduce-motion',
+              title: strings.text('settings.general.motion.reduce'),
+              hint: strings.text('settings.v2.reduceMotion.hint'),
+              value: effective.motionPreference == MotionPreference.reduce,
+              save: (value) =>
+                  () => preferences.setMotionPreference(
+                    value
+                        ? MotionPreference.reduce
+                        : MotionPreference.followSystem,
+                  ),
+            ),
+            _switchRow(
+              context,
+              id: 'general-performance-mode',
+              title: strings.text('settings.general.performance.title'),
+              hint: strings.text('settings.v2.performance.hint'),
+              value: effective.performanceMode,
+              save: (value) =>
+                  () => preferences.setPerformanceMode(value),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget dataRecords(
+    BuildContext context, {
+    GameplayTimeController? gameplayTime,
+    Widget Function(bool? gameplayEnabled)? localRecordsBuilder,
+    Future<void> Function(BuildContext)? openAccountAndIdentity,
+  }) {
+    final strings = AppStrings.of(context);
+    return _layout(
+      context,
+      titleKey: 'settings.dataRecords',
+      descriptionKey: 'settings.v2.data.description',
+      groups: [
+        if (gameplayTime != null)
+          GameplayTimePanel(
+            controller: gameplayTime,
+            onConfirmIdentity: openAccountAndIdentity,
+            localRecordsBuilder: localRecordsBuilder,
+          ),
+        SettingsGroup(
+          title: strings.text('settings.v2.group.localData'),
+          rows: const [
+            SettingsCapabilityRow(id: 'local-data-management'),
+            SettingsCapabilityRow(id: 'local-data-storage'),
+          ],
+        ),
+        if (ProfileWallpaperScope.of(context) case final port?
+            when port.available)
+          ProfileWallpaperSettings(
+            // The app rebuilds the port object on every preferences save;
+            // remount only when the session or the capability actually
+            // changes (反馈 8 page jump; review P0).
+            key: ValueKey((port.generation, port.available)),
+            port: port,
+          ),
+      ],
     );
   }
 }
 
-class _SettingsPanel extends StatelessWidget {
-  const _SettingsPanel({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.child,
+/// Saving waits in a reserved one-line slot: inserting the line on every
+/// save pushed all switches down and back (反馈 8). Failures show under it.
+class _StatusSlot extends StatelessWidget {
+  const _StatusSlot({
+    required this.preferences,
+    required this.projection,
+    required this.motion,
   });
 
-  final StarBridgeIconSemantic icon;
-  final String title;
-  final String subtitle;
-  final Widget child;
+  final AppPreferencesPort preferences;
+  final AppPreferencesProjection projection;
+  final GeneralSettingsMotionState motion;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return StarBridgeSurface(
-      role: SurfaceRole.panel,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              StarBridgeIcon(
-                icon,
-                size: tokens.icons.medium,
-                color: tokens.colors.textSecondary,
-              ),
-              SizedBox(width: tokens.space.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: Theme.of(context).textTheme.titleMedium),
-                    SizedBox(height: tokens.space.xxs),
-                    Text(
-                      keepLastTwo(subtitle),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-            ],
+    final body = Theme.of(context).textTheme.bodyMedium;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(height: tokens.space.xs),
+        if (projection.phase == AppPreferencesPhase.loading)
+          GeneralSettingsWaiting(
+            source: motion.source,
+            staticWait: motion.staticWait,
+          )
+        else
+          ConstrainedBox(
+            key: const Key('general-settings-wait-slot'),
+            constraints: BoxConstraints(
+              minHeight: MediaQuery.textScalerOf(context)
+                  .scale((body?.fontSize ?? 14) * (body?.height ?? 1.43)),
+            ),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: projection.operation == AppPreferencesOperation.saving
+                  ? GeneralSettingsWaiting(
+                      source: motion.source,
+                      staticWait: motion.staticWait,
+                      saving: true,
+                    )
+                  : const SizedBox.shrink(),
+            ),
           ),
-          SizedBox(height: tokens.space.md),
-          child,
+        if (projection.failure case final failure?) ...[
+          SizedBox(height: tokens.space.sm),
+          GeneralSettingsFailureBanner(
+            failure: failure,
+            messageKey: generalSettingsFailureKey(failure),
+            onRetry: projection.phase == AppPreferencesPhase.unavailable
+                ? () => motion.run(preferences.retry)
+                : null,
+          ),
         ],
-      ),
-    );
-  }
-}
-
-class _MotionSetting extends StatelessWidget {
-  const _MotionSetting({
-    required this.value,
-    required this.enabled,
-    required this.onChanged,
-  });
-
-  final bool value;
-  final bool enabled;
-  final Future<bool> Function(bool value) onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                strings.text('settings.general.motion.reduce'),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              SizedBox(height: tokens.space.xxs),
-              Text(
-                strings.text('settings.general.motion.reduceDescription'),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
-        ),
-        SizedBox(width: tokens.space.md),
-        StarBridgeSwitch(
-          controlKey: const Key('general-reduce-motion'),
-          label: strings.text('settings.general.motion.reduce'),
-          value: value,
-          onChanged: enabled ? onChanged : null,
-        ),
-      ],
-    );
-  }
-}
-
-/// A titled on/off row with a one-line description.
-class _SwitchSetting extends StatelessWidget {
-  const _SwitchSetting({
-    required this.controlKey,
-    required this.titleKey,
-    required this.descriptionKey,
-    required this.value,
-    required this.enabled,
-    required this.onChanged,
-  });
-
-  final Key controlKey;
-  final String titleKey;
-  final String descriptionKey;
-  final bool value;
-  final bool enabled;
-  final Future<bool> Function(bool value) onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                strings.text(titleKey),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              SizedBox(height: tokens.space.xxs),
-              Text(
-                strings.text(descriptionKey),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
-        ),
-        SizedBox(width: tokens.space.md),
-        StarBridgeSwitch(
-          controlKey: controlKey,
-          label: strings.text(titleKey),
-          value: value,
-          onChanged: enabled ? onChanged : null,
-        ),
-      ],
-    );
-  }
-}
-
-class _HolidaySetting extends StatelessWidget {
-  const _HolidaySetting({
-    required this.value,
-    required this.enabled,
-    required this.onChanged,
-  });
-
-  final bool value;
-  final bool enabled;
-  final Future<bool> Function(bool value) onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                strings.text('settings.general.holiday.title'),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              SizedBox(height: tokens.space.xxs),
-              Text(
-                strings.text('settings.general.holiday.description'),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
-        ),
-        SizedBox(width: tokens.space.md),
-        StarBridgeSwitch(
-          controlKey: const Key('general-holiday-appearance'),
-          label: strings.text('settings.general.holiday.title'),
-          value: value,
-          onChanged: enabled ? onChanged : null,
-        ),
       ],
     );
   }
@@ -561,17 +470,12 @@ class _SettingsLoading extends StatelessWidget {
     return Center(
       child: Padding(
         padding: EdgeInsets.all(tokens.space.xl),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 300,
-              child: GeneralSettingsWaiting(
-                source: motion.source,
-                staticWait: motion.staticWait,
-              ),
-            ),
-          ],
+        child: SizedBox(
+          width: 300,
+          child: GeneralSettingsWaiting(
+            source: motion.source,
+            staticWait: motion.staticWait,
+          ),
         ),
       ),
     );

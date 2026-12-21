@@ -17,6 +17,7 @@ import 'package:starbridge_flutter/features/communities/community_chat_controlle
 import 'package:starbridge_flutter/features/communities/community_chat_copy.dart';
 import 'package:starbridge_flutter/features/communities/community_chat_port.dart';
 import 'package:starbridge_flutter/features/communities/community_chat_send_port.dart';
+import 'package:starbridge_flutter/features/communities/community_local_message_tile.dart';
 import 'package:starbridge_flutter/features/communities/example_communities.dart';
 import 'package:starbridge_flutter/features/direct_messages/chat_message_bubble.dart';
 import 'package:starbridge_flutter/features/common/user_avatar_menu.dart';
@@ -27,6 +28,7 @@ import 'community_chat_test.dart' show ChatDetailFake, chatPage;
 import 'community_workspace_view_test.dart' show host;
 import '../friends/social_layout_test.dart'
     show
+        app,
         chatVisualFile,
         expectMessageSkin,
         fixtureChatSkin,
@@ -85,6 +87,54 @@ Future<void> showChat(
 
 void main() {
   setUpAll(loadFonts);
+  testWidgets('menu local copy has an inline status and full-size actions', (
+    tester,
+  ) async {
+    final calls = <String>[];
+    Future<void> show(String state) async {
+      await tester.pumpWidget(
+        app(
+          SizedBox(
+            width: 480,
+            child: CommunityLocalMessageTile.presentation(
+              displayId: 'local',
+              text: '到达集合点',
+              state: state,
+              createdAt: DateTime.utc(2026),
+              onRetry: () => calls.add('retry'),
+              onRestore: () => calls.add('restore'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show('sending');
+    final body = find.text('到达集合点');
+    expect(
+      tester.getRect(body).left,
+      lessThan(tester.getRect(find.text('我').first).right),
+    );
+    await show('failed');
+    final status = tester.getRect(find.text('没发出去，草稿已保留'));
+    expect(tester.getRect(body).left, closeTo(status.left, 0.5));
+    expect(status.top - tester.getRect(body).bottom, closeTo(2, 0.5));
+    expect(find.text(' · '), findsNWidgets(2));
+    for (final (action, label) in [('retry', '重试'), ('restore', '放回输入框编辑')]) {
+      final target = find.byKey(ValueKey('chat-send-$action-local'));
+      final rect = tester.getRect(target);
+      expect(rect.width, greaterThanOrEqualTo(64));
+      expect(rect.height, greaterThanOrEqualTo(44));
+      expect(
+        tester.getCenter(find.text(label)).dy,
+        closeTo(status.center.dy, 0.5),
+      );
+      await tester.tapAt(rect.topCenter + const Offset(0, 2));
+      await tester.pump();
+    }
+    expect(calls, ['retry', 'restore']);
+  });
   testWidgets('organization chat selects skin by sender reference', (
     tester,
   ) async {
@@ -451,7 +501,11 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(ChatMessageBubble),
-          matching: find.byType(CircularProgressIndicator),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is StandardIcon &&
+                w.semantic == StandardIconSemantic.schedule,
+          ),
         ),
         findsOneWidget,
       );
@@ -467,6 +521,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(input).controller!.text, 'Next draft');
       expect(find.byType(ChatMessageBubble), findsOneWidget);
+      final id = port.sends.single.requestId;
+      expect(find.byKey(ValueKey('chat-send-alert-$id')), findsOneWidget);
+      expect(find.byKey(ValueKey('chat-send-retry-$id')), findsOneWidget);
       expect(tester.takeException(), isNull);
       if (locale.countryCode == 'CN') {
         final boundary = tester.renderObject<RenderRepaintBoundary>(

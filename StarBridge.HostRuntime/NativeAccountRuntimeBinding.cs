@@ -89,6 +89,11 @@ public sealed partial class NativeAccountRuntimeBinding : IBridgeRequestDispatch
 
     public long Generation => Read(owner => _root.FirstUseMode?.ControlGeneration ?? owner.Generation, -1L);
 
+    // Follow the installed owner's active route, including before sign-in.
+    // Saved choices and redetection results can still be pending a restart.
+    internal Uri? PublicDomesticApiBase() => Read<Uri?>(owner =>
+        owner.RouteState?.IsDomestic == true ? Auth.ScmWebsiteRouting.DomesticRoot : null, null);
+
     private (Slot Slot, AsyncWorkRetirement.Lease? Lease) Enter(CancellationToken token)
     {
         lock (_gate) return (_current, _disposed || !_current.Active ? null : _current.Work.Enter(token));
@@ -224,6 +229,7 @@ public sealed partial class NativeAccountRuntimeBinding : IBridgeRequestDispatch
     }
     private static Task CloseSlot(Slot slot)
     {
+        slot.Owner.RouteState?.Stop();
         var drained = slot.Work.Close();
         slot.Owner.RetireActivities();
         slot.Unsubscribe();

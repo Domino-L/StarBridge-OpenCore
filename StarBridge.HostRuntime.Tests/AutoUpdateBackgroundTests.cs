@@ -26,7 +26,9 @@ internal static class AutoUpdateBackgroundTests
 
     internal static async Task Verify()
     {
+        await DisabledStartupCheckAsync();
         RenameFiles();
+        await ConcurrentMetadataPublishAsync();
         await ResumeAsync("206");
         await ResumeAsync("206", shortRoot: true);
         await ResumeAsync("206", extendedRoot: true);
@@ -36,7 +38,9 @@ internal static class AutoUpdateBackgroundTests
         await ResumeAsync("bad-total");
         await FailuresAsync(badHash: true);
         await FailuresAsync(badHash: false);
+        await RejectWhileReaderContendsAsync();
         await RejectInvalidPackagesAsync();
+        await PublishSharingAsync();
         await OccupiedFinalNameAsync();
         await FinalNameCollisionAtRenameAsync();
         await LockedPartialUsesStagingAsync();
@@ -54,6 +58,58 @@ internal static class AutoUpdateBackgroundTests
         await CurrentCaseAliasAsync();
         await UnsafeCurrentStorageAsync();
         Console.WriteLine("SUMMARY AUTOUPDATE passed=1 failed=0");
+    }
+
+    internal static async Task DisabledStartupCheckAsync()
+    {
+        var enabled = false;
+        var requests = 0;
+        var bridge = new FlutterUpdateBridgeDispatcher(
+            new FlutterInstallerUpdateSource(new Uri("https://offline.invalid/v1"), Platform, "0.7.4", new Dictionary<string, string>(),
+                new FakeHandler((_, _) => { requests++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)); })),
+            () => "0.7.4", () => 0) { ReadAutomaticEnabled = () => enabled };
+        var automatic = BridgeEnvelope.Request(FlutterUpdateBridgeDispatcher.RequestName, "disabled-startup", 0,
+            new { schemaVersion = 1, automatic = true });
+        var result = await bridge.DispatchAsync(automatic);
+        Require(result.Response.Payload.GetProperty("state").GetString() == "auto-disabled" && requests == 0,
+            "Disabled automatic startup check sent a request");
+        var manual = BridgeEnvelope.Request(FlutterUpdateBridgeDispatcher.RequestName, "manual-startup", 0, new { schemaVersion = 1 });
+        Require((await bridge.DispatchAsync(manual)).Response.Status == "ok" && requests == 1,
+            "Disabling automatic checks suppressed a manual request");
+        enabled = true;
+        Require((await bridge.DispatchAsync(automatic)).Response.Status == "ok" && requests == 2,
+            "Enabled automatic check did not use the source");
+        enabled = false;
+        await bridge.DispatchAsync(automatic);
+        Require(requests == 2, "Turning automatic checks off again sent a request");
+        bridge.Dispose();
+    }
+
+    private static async Task ConcurrentMetadataPublishAsync()
+    {
+        await using var fixture = new Fixture();
+        var downloads = fixture.Store.OpenDirectories().Downloads;
+        var final = fixture.Sha + ".exe";
+        using var start = new Barrier(2);
+
+        // A missing notice still replaces state.json while the transfer checks the
+        // final name. Exercise both directions of the Windows parent-directory race.
+        var notice = Task.Run(() =>
+        {
+            Require(start.SignalAndWait(TimeSpan.FromSeconds(10)), "notice writer started");
+            for (var i = 0; i < 32; i++)
+                fixture.Store.UpdateState(s => s with { NoticeVersion = null, EndOfServiceAt = null });
+        });
+        var transfer = Task.Run(() =>
+        {
+            Require(start.SignalAndWait(TimeSpan.FromSeconds(10)), "download checker started");
+            for (var i = 0; i < 512; i++)
+            {
+                using var occupied = downloads.Open(final, share: FileShare.None);
+                Require(occupied is null, "metadata publish does not create a package");
+            }
+        });
+        await Task.WhenAll(notice, transfer);
     }
 
     private static async Task ResumeAsync(string mode, bool shortRoot = false, bool extendedRoot = false)
@@ -78,7 +134,7 @@ internal static class AutoUpdateBackgroundTests
             });
         };
         await fixture.CheckAndWait();
-        Require(fixture.Scheduler.Snapshot.State == "ready", mode + " produces ready");
+        Require(fixture.Scheduler.Snapshot.State == "ready", mode + " produces ready" + fixture.FailureDetails());
         Require(starts.SequenceEqual(mode is "416" or "bad-total" ? new long?[] { 3, null } : [3]),
             mode + " uses expected ranges");
         Require(!File.Exists(partial) && File.ReadAllBytes(fixture.PackagePath(".exe")).SequenceEqual(fixture.Package),
@@ -135,6 +191,75 @@ internal static class AutoUpdateBackgroundTests
             fixture.DownloadRequests == 0 &&
             fixture.Diagnostics.Any(item => item.Contains("reason=unsafe-auto-update-directory", StringComparison.Ordinal)),
             "extended UNC is rejected before any request with a fixed diagnostic");
+    }
+
+    private static async Task PublishSharingAsync()
+    {
+        foreach (var reject in new[] { false, true })
+        foreach (var replace in new[] { false, true })
+        {
+            await using var fixture = new Fixture();
+            var partial = fixture.PackagePath(".partial");
+            var final = fixture.PackagePath(".exe");
+            var contested = reject ? final : partial;
+            File.WriteAllBytes(partial, fixture.Package[..3]);
+            FileStream? reader = null;
+            var retried = false;
+            var sent = 0;
+            using var http = new HttpClient(new FakeHandler((request, _) =>
+            {
+                sent++;
+                Require(Start(request) == 3, "contended download resumes from the partial");
+                return Task.FromResult(Ok(fixture.Package));
+            }));
+            var downloader = new AutoUpdateDownloader(fixture.Store, http, (path, _, _) =>
+            {
+                if (!reject) return Task.CompletedTask;
+                reader = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                throw new InvalidDataException();
+            }, detail =>
+            {
+                // Release only after a real sharing violation. No timing or polling dependency.
+                var step = reject ? "discard-package" : "publish";
+                if (!detail.StartsWith($"step={step} retry=sharing ", StringComparison.Ordinal) ||
+                    !detail.Contains("code=80070020", StringComparison.Ordinal) || reader is null) return;
+                reader.Dispose();
+                reader = null;
+                retried = true;
+                if (!replace) return;
+                File.Move(contested, contested + ".saved");
+                File.WriteAllBytes(contested, fixture.Package); // Same bytes, different file ID.
+            }, beforePublishRename: () =>
+            {
+                if (!reject) reader = File.Open(partial, FileMode.Open, FileAccess.Read, FileShare.Read);
+            });
+
+            try
+            {
+                using var package = await downloader.PrepareAsync(fixture.Release, null, () => long.MaxValue, _ => { }, default);
+                Require(!reject && !replace && package.Name == fixture.Sha + ".exe" &&
+                    File.ReadAllBytes(final).SequenceEqual(fixture.Package), "only the original verified package is published");
+            }
+            catch (InvalidDataException error) when (reject || replace)
+            {
+                var expected = (reject, replace) switch
+                {
+                    (false, true) => "auto-update-package-object-changed",
+                    (true, true) => "auto-update-completed-unavailable",
+                    _ => "auto-download-mirrors-exhausted"
+                };
+                Require(error.Message == expected, "publisher rejection and file substitution fail closed");
+            }
+            finally { reader?.Dispose(); }
+            Require(retried && sent == 1, "sharing retry does not redownload");
+            if (replace)
+                Require(File.Exists(contested + ".saved") && File.ReadAllBytes(contested).SequenceEqual(fixture.Package) &&
+                    !File.Exists(reject ? partial : final),
+                    "retry leaves a replacement file untouched");
+            else
+                Require(!File.Exists(partial) && File.Exists(final) == !reject,
+                    "retry publishes the approved installer and removes a rejected one");
+        }
     }
 
     private static async Task OccupiedFinalNameAsync()
@@ -241,6 +366,50 @@ internal static class AutoUpdateBackgroundTests
         fixture.JapanManifest = fixture.Manifest = fixture.SignedV3(release, Now);
     }
 
+    private static async Task RejectWhileReaderContendsAsync()
+    {
+        await using var fixture = new Fixture();
+        var partial = fixture.PackagePath(".partial");
+        var completed = fixture.PackagePath(".exe");
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var firstOpen = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? reader = null;
+        fixture.Download = async (_, _) =>
+        {
+            // A scanner tries to open the partial as soon as the exclusive writer lets go.
+            reader = Task.Factory.StartNew(() =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    using var handle = CreateFileW(partial, 0x80000000, FileShare.Read, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                    var error = handle.IsInvalid ? Marshal.GetLastWin32Error() : 0;
+                    firstOpen.TrySetResult(error);
+                    if (!handle.IsInvalid) { stop.Token.WaitHandle.WaitOne(); return; }
+                    if (error != 32) return;
+                }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            await WithTimeout(firstOpen.Task);
+            return Ok(new byte[fixture.Package.Length]);
+        };
+        bool? cleanAtFailure = null;
+        fixture.Scheduler.Changed += snapshot =>
+        {
+            if (snapshot.State == "failed")
+                cleanAtFailure = !File.Exists(partial) && !File.Exists(completed) && fixture.Store.ReadReady() is null;
+        };
+        try { await fixture.CheckAndWait(); }
+        finally
+        {
+            stop.Cancel();
+            if (reader is not null) await WithTimeout(reader);
+        }
+        Require(firstOpen.Task.IsCompletedSuccessfully && await firstOpen.Task == 32 &&
+            fixture.Diagnostics.Any(d => d.Contains("reason=auto-download-hash-mismatch", StringComparison.Ordinal)),
+            "reader encounters a sharing violation before hash validation fails");
+        Require(cleanAtFailure == true && !File.Exists(partial),
+            "failed validation removes candidate files before publishing failure despite a competing reader");
+    }
+
     private static async Task FailuresAsync(bool badHash)
     {
         await using var fixture = new Fixture();
@@ -252,7 +421,7 @@ internal static class AutoUpdateBackgroundTests
             Require(fixture.Scheduler.Snapshot.State == "failed" &&
                 fixture.Store.ReadState().Failures.GetValueOrDefault(Version) == count, "failure increments once per round");
             Require(!File.Exists(fixture.PackagePath(".partial")) && !File.Exists(fixture.PackagePath(".exe")) &&
-                fixture.Store.ReadReady() is null, "failed validation removes candidate files");
+                fixture.Store.ReadReady() is null, "failed validation removes candidate files" + fixture.FailureDetails());
         }
         await fixture.CheckAndWait();
         Require(fixture.DownloadRequests == 3, "fourth attempt is suppressed");
@@ -410,7 +579,7 @@ internal static class AutoUpdateBackgroundTests
         await using (var tampered = new Fixture())
         {
             await tampered.CheckAndWait();
-            Require(tampered.Store.ReadReady() is not null, "fixture publishes initial ready record");
+            Require(tampered.Store.ReadReady() is not null, "fixture publishes initial ready record" + tampered.FailureDetails());
             var path = tampered.PackagePath(".exe");
             File.WriteAllBytes(path, new byte[tampered.Package.Length]);
             tampered.Download = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
@@ -425,7 +594,7 @@ internal static class AutoUpdateBackgroundTests
             await rejected.CheckAndWait();
             Require(rejected.PublisherChecks == 1 && rejected.PublisherFile == rejected.Sha + ".exe" &&
                 rejected.Scheduler.Snapshot.State == "failed" && !File.Exists(rejected.PackagePath(".exe")) &&
-                !File.Exists(rejected.ReadyPath), "publisher failure on the final name leaves no ready record");
+                !File.Exists(rejected.ReadyPath), "publisher failure on the final name leaves no ready record" + rejected.FailureDetails());
         }
 
         await using var swapped = new Fixture();
@@ -526,13 +695,14 @@ internal static class AutoUpdateBackgroundTests
         await WithTimeout(fixture.Scheduler.WaitForDownloadAsync());
         await fixture.CheckAndWait();
         Require(disabled.Status == BridgeResponseStatuses.Ok && disabled.Payload.GetProperty("state").GetString() == "disabled" &&
-            fixture.Scheduler.Snapshot.TestChannel && fixture.ManifestRequests == 1 && fixture.DownloadRequests == 1 &&
-            fixture.Store.ReadReady() is not null && new FileInfo(fixture.PackagePath(".partial")).Length == 3,
-            "disable cancels without discarding ready or partial and blocks further checks");
+            fixture.Scheduler.Snapshot.TestChannel && fixture.ManifestRequests == 2 && fixture.DownloadRequests == 1 &&
+            fixture.Store.ReadReady() is null && new FileInfo(fixture.PackagePath(".partial")).Length == 3,
+            "disable cancels downloads, revokes ready and permits only status checks while preserving partial");
         Require(events.Any(value => value.Name == FlutterUpdateBridgeDispatcher.AutoChangedEventName &&
             value.Payload.GetProperty("state").GetString() == "disabled") &&
             events.All(value => value.Payload.EnumerateObject().All(property =>
-                property.Name is "schemaVersion" or "enabled" or "testChannel" or "state" or "version" or "progress")),
+                property.Name is "schemaVersion" or "enabled" or "testChannel" or "state" or "version" or "progress"
+                    or "currentVersionBlocked" or "endOfServiceAt" or "updateUnavailableReason")),
             "events publish only public state");
 
         async Task<BridgeEnvelope> Request(string name, object payload) =>
@@ -834,6 +1004,8 @@ internal static class AutoUpdateBackgroundTests
         internal List<string> ManifestHosts { get; } = [];
         internal List<string> LegacyProtocols { get; } = [];
         internal ConcurrentQueue<string> Diagnostics { get; } = new();
+        internal string FailureDetails() => $" (state={Scheduler.Snapshot.State} publisherChecks={PublisherChecks} " +
+            string.Join(" ", Diagnostics.Where(d => d.Contains("exceptionType=", StringComparison.Ordinal))) + ")";
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Download;
 
         internal Fixture(bool twoMirrors = false, bool shortRoot = false, bool extendedRoot = false)
@@ -861,6 +1033,10 @@ internal static class AutoUpdateBackgroundTests
             _keys, new DeviceNetworkAdmission(() => Online),
             new FakeHandler((request, _) =>
             {
+                var path = request.RequestUri!.AbsolutePath;
+                if (path.EndsWith("/StarBridge-flutter-delta-v1.json", StringComparison.Ordinal) ||
+                    path.EndsWith(FlutterServiceNotice.FileName, StringComparison.Ordinal))
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
                 ManifestRequests++;
                 var host = request.RequestUri!.Host;
                 ManifestHosts.Add(host);
@@ -885,7 +1061,7 @@ internal static class AutoUpdateBackgroundTests
                 PublisherChecks++;
                 PublisherFile = Path.GetFileName(file);
                 return RejectPublisher ? Task.FromException(new InvalidDataException()) : Task.CompletedTask;
-            }, () => Now, Diagnostics.Enqueue);
+            }, () => Now, Diagnostics.Enqueue, markCurrentBlocked: _ => { });
 
         internal byte[] SignedV3(FlutterUpdateChannelRelease release, DateTimeOffset issued, string[]? blocked = null)
         {

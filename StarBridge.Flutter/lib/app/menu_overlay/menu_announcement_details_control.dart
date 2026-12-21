@@ -183,7 +183,7 @@ class _DialogState extends State<_DetailsDialog> {
       actions: [
         StarBridgeActionButton(
           controlKey: const Key('menu-announcement-details-close'),
-          kind: StarBridgeActionKind.quiet,
+          kind: StarBridgeActionKind.secondary,
           onActivate: (source) =>
               dismissStarBridgeDialog(context, source: source),
           child: Text(MaterialLocalizations.of(context).closeButtonLabel),

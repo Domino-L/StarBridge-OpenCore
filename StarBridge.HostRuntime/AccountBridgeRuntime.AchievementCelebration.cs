@@ -54,11 +54,15 @@ public sealed partial class AccountBridgeRuntime
     }
 
     // Native composition only; never advertised on the Flutter request bridge.
-    public void ConfigureAchievementCelebration(IAchievementCelebrationSink sink)
+    public void ConfigureAchievementCelebration(IAchievementCelebrationSink sink) =>
+        ConfigureAchievementCelebration(sink, null);
+
+    private void ConfigureAchievementCelebration(IAchievementCelebrationSink sink,
+        Func<Notifications.AchievementReminderSettings>? reminders)
     {
         using var configuration = EnterAccountBusinessConfiguration();
         if (configuration is null) throw new InvalidOperationException("Account background work has retired.");
-        _achievementCelebration?.Configure(sink);
+        _achievementCelebration?.Configure(sink, reminders);
         _scmAchievementCelebrationReady = true;
         _scmAchievementUnlocks?.Wake();
     }

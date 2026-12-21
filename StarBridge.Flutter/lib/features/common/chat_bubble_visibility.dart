@@ -5,11 +5,16 @@ import 'package:flutter/widgets.dart';
 class ChatBubbleVisibility extends StatefulWidget {
   const ChatBubbleVisibility({
     required this.onChanged,
+    this.onVisible,
     required this.child,
     super.key,
   });
 
   final ValueChanged<bool> onChanged;
+
+  /// A skin may resolve after the row entered the viewport. Check the
+  /// current clip again before starting its optional one-shot read.
+  final VoidCallback? onVisible;
   final Widget child;
 
   @override
@@ -21,6 +26,16 @@ class _ChatBubbleVisibilityState extends State<ChatBubbleVisibility> {
   bool _queued = false;
   bool _visible = false;
   bool _enabled = true;
+  bool _checkVisibleAction = false;
+
+  @override
+  void didUpdateWidget(ChatBubbleVisibility oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onVisible != null && widget.onVisible != oldWidget.onVisible) {
+      _checkVisibleAction = true;
+      _queueCheck();
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -52,9 +67,13 @@ class _ChatBubbleVisibilityState extends State<ChatBubbleVisibility> {
       if (!mounted) return;
       final box = context.findRenderObject();
       final visible = _enabled && box is RenderBox && _isVisible(box);
-      if (visible == _visible) return;
-      _visible = visible;
-      widget.onChanged(visible);
+      final changed = visible != _visible;
+      if (changed) {
+        _visible = visible;
+        widget.onChanged(visible);
+      }
+      if (visible && (changed || _checkVisibleAction)) widget.onVisible?.call();
+      _checkVisibleAction = false;
     });
   }
 

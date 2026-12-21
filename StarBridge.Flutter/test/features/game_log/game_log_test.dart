@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
+import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
+import 'package:starbridge_flutter/features/account/account_header_strip.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/game_log/game_log_controller.dart';
 import 'package:starbridge_flutter/features/game_log/game_log_header_cells.dart';
@@ -56,7 +58,7 @@ class Harness {
   final channels = <String>['LIVE', 'PTU'];
   final verifiedChannels = <String>[];
   String? handle, recentHandle, path, error, observedAtUtc;
-  Object? localIdentityConfirmed;
+  Object? localIdentityConfirmed, localIdentityBlocked;
   bool includeLocalIdentityConfirmed = false;
   bool hold = false, wrongOwner = false, enabled = false;
   int changes = 0;
@@ -150,6 +152,7 @@ class Harness {
                   'enabled': enabled,
                   if (includeLocalIdentityConfirmed)
                     'localIdentityConfirmed': localIdentityConfirmed,
+                  'localIdentityBlocked': localIdentityBlocked,
                   'channel': channel,
                   'selection': selection,
                   'channels': channels,
@@ -229,6 +232,128 @@ void main() {
     expect(h.requests.where((r) => r.name == 'gameLog.read').length, reads + 1);
     expect(h.controller.value.error, isNull);
     expect(find.text(strings.text('gameLog.ownerPending')), findsNothing);
+    // A recovered controller keeps polling; stop it before the test ends.
+    await tester.pumpWidget(const SizedBox());
+    h.controller.dispose();
+  });
+
+  for (final code in [
+    'storage',
+    'path',
+    'notFound',
+    'unavailable',
+    'accountChanged',
+  ]) {
+    testWidgets('successful polling read clears read error $code', (
+      tester,
+    ) async {
+      final h = Harness()
+        ..error = 'gameLog.$code'
+        ..enabled = true
+        ..state = 'identified'
+        ..handle = 'Pilot_A'
+        ..path = 'C:/synthetic/Game.log'
+        ..match = 'match';
+      await tester.pump();
+      await tester.pumpWidget(
+        support.app(GameLogHeaderCell.log(controller: h.controller)),
+      );
+      await tester.pumpAndSettle();
+      expect(h.controller.value.error, code);
+      expect(find.text('需要处理'), findsOneWidget);
+      final header = find.byKey(const Key('account-header-log'));
+      final colors = tester
+          .element(find.byType(GameLogHeaderCell))
+          .tokens
+          .colors;
+      expect(tester.widget<AccountHeaderCell>(header).color, colors.warning);
+
+      // A repeated failed poll must keep the error until a read succeeds.
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(h.controller.value.error, code);
+      final reads = h.requests.where((r) => r.name == 'gameLog.read').length;
+      h.error = null;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(
+        h.requests.where((r) => r.name == 'gameLog.read'),
+        hasLength(reads + 1),
+      );
+      expect(h.controller.value.error, isNull);
+      expect(find.text('需要处理'), findsNothing);
+      expect(find.text('LIVE 已连接'), findsOneWidget);
+      expect(tester.widget<AccountHeaderCell>(header).color, colors.success);
+      await tester.pumpWidget(const SizedBox());
+      await h.close(tester);
+    });
+  }
+
+  for (final recovery in ['select', 'retry']) {
+    testWidgets('select path error survives reads until successful $recovery', (
+      tester,
+    ) async {
+      final h = Harness();
+      await tester.pump();
+      h.error = 'gameLog.path';
+      final select = h.controller.pick(() async => 'C:/synthetic/Game.log');
+      await tester.pump();
+      await select;
+      expect(h.requests.last.name, 'gameLog.select');
+      expect(h.controller.value.error, 'path');
+      h.error = null;
+      for (var i = 0; i < 2; i++) {
+        await tester.pump(const Duration(seconds: 3));
+        expect(h.requests.last.name, 'gameLog.read');
+        expect(h.controller.value.error, 'path');
+      }
+      final recover = h.controller.run(
+        command: recovery,
+        path: recovery == 'select' ? 'C:/synthetic/Game.log' : null,
+      );
+      await tester.pump();
+      await recover;
+      expect(h.controller.value.error, isNull);
+      await h.close(tester);
+    });
+  }
+
+  for (final code in ['unavailable', 'accountChanged']) {
+    testWidgets('successful read still clears user command error $code', (
+      tester,
+    ) async {
+      final h = Harness();
+      await tester.pump();
+      h.error = 'gameLog.$code';
+      final select = h.controller.run(
+        command: 'select',
+        path: 'C:/synthetic/Game.log',
+      );
+      await tester.pump();
+      await select;
+      expect(h.controller.value.error, code);
+      h.error = null;
+      final read = h.controller.run();
+      await tester.pump();
+      await read;
+      expect(h.controller.value.error, isNull);
+      await h.close(tester);
+    });
+  }
+
+  testWidgets('picker error after a read failure survives successful polling', (
+    tester,
+  ) async {
+    final h = Harness()..error = 'gameLog.storage';
+    await tester.pump();
+    expect(h.controller.value.error, 'storage');
+    final pick = h.controller.pick(() async => throw StateError('synthetic'));
+    await tester.pump();
+    await pick;
+    expect(h.controller.value.error, 'picker');
+    h.error = null;
+    await tester.pump(const Duration(seconds: 3));
+    expect(h.controller.value.error, 'picker');
     await h.close(tester);
   });
 

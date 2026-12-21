@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences_store.dart';
@@ -14,6 +15,7 @@ void main() {
   _performanceModeTests();
   _readOwnHealthTests();
   _readOwnHealthInBackgroundTests();
+  _settingsV2StorageCompatTests();
   test('reads and patches device settings without account context', () async {
     final pair = InMemoryBridgeConnection.createPair();
     final updateRequest = Completer<BridgeEnvelope>();
@@ -151,7 +153,9 @@ void _readOwnHealthTests() {
         }
 
         if (request.name == 'applicationPreferences.get') {
-          await pair.host.send(_ok(request, payload(1, reads++ > 0 ? true : null)));
+          await pair.host.send(
+            _ok(request, payload(1, reads++ > 0 ? true : null)),
+          );
           return;
         }
         if (request.name == 'applicationPreferences.update') {
@@ -190,40 +194,47 @@ void _readOwnHealthTests() {
     await pair.host.close();
   });
 
-  test('readOwnHealth: a non-boolean value from the Host is rejected', () async {
-    final pair = InMemoryBridgeConnection.createPair();
-    unawaited(
-      pair.host.incoming.forEach((request) async {
-        final p = _payload(
-          revision: 1,
-          localeOverride: null,
-          appearanceMode: 'dark',
-          motionPreference: 'followSystem',
-          storageState: 'ready',
-        );
-        p['preferences'] = Map<String, Object?>.from(p['preferences'] as Map)
-          ..['readOwnHealth'] = 'yes';
-        await pair.host.send(_ok(request, p));
-      }),
-    );
-    final session = BridgeClientSession(
-      connection: pair.client,
-      sessionGeneration: 7,
-    );
-    final store = BridgeAppPreferencesStore(session);
-    await expectLater(
-      store.read(),
-      throwsA(isA<AppPreferencesStoreException>()),
-    );
-    store.dispose();
-    await session.close();
-    await pair.host.close();
-  });
+  test(
+    'readOwnHealth: a non-boolean value from the Host is rejected',
+    () async {
+      final pair = InMemoryBridgeConnection.createPair();
+      unawaited(
+        pair.host.incoming.forEach((request) async {
+          final p = _payload(
+            revision: 1,
+            localeOverride: null,
+            appearanceMode: 'dark',
+            motionPreference: 'followSystem',
+            storageState: 'ready',
+          );
+          p['preferences'] = Map<String, Object?>.from(p['preferences'] as Map)
+            ..['readOwnHealth'] = 'yes';
+          await pair.host.send(_ok(request, p));
+        }),
+      );
+      final session = BridgeClientSession(
+        connection: pair.client,
+        sessionGeneration: 7,
+      );
+      final store = BridgeAppPreferencesStore(session);
+      await expectLater(
+        store.read(),
+        throwsA(isA<AppPreferencesStoreException>()),
+      );
+      store.dispose();
+      await session.close();
+      await pair.host.close();
+    },
+  );
 }
 
 // 游戏在后台时也读取：读血的子开关，默认关（用户 11-13）。b93 的 Host 不带这个字段时按关；改动时只发这一个字段。
 void _readOwnHealthInBackgroundTests() {
-  Map<String, Object?> payload(int revision, Object? value, {bool include = true}) {
+  Map<String, Object?> payload(
+    int revision,
+    Object? value, {
+    bool include = true,
+  }) {
     final p = _payload(
       revision: revision,
       localeOverride: null,
@@ -238,51 +249,68 @@ void _readOwnHealthInBackgroundTests() {
     return p;
   }
 
-  test('readOwnHealthInBackground: missing reads as false, true reads as true', () async {
-    final pair = InMemoryBridgeConnection.createPair();
-    final updateRequest = Completer<BridgeEnvelope>();
-    var reads = 0;
-    unawaited(
-      pair.host.incoming.forEach((request) async {
-        if (request.name == 'applicationPreferences.get') {
-          await pair.host.send(
-            _ok(request, reads++ > 0 ? payload(1, true) : payload(1, null, include: false)),
-          );
-          return;
-        }
-        if (request.name == 'applicationPreferences.update') {
-          updateRequest.complete(request);
-          await pair.host.send(_ok(request, payload(2, true)));
-        }
-      }),
-    );
-    final session = BridgeClientSession(
-      connection: pair.client,
-      sessionGeneration: 7,
-    );
-    final store = BridgeAppPreferencesStore(session);
+  test(
+    'readOwnHealthInBackground: missing reads as false, true reads as true',
+    () async {
+      final pair = InMemoryBridgeConnection.createPair();
+      final updateRequest = Completer<BridgeEnvelope>();
+      var reads = 0;
+      unawaited(
+        pair.host.incoming.forEach((request) async {
+          if (request.name == 'applicationPreferences.get') {
+            await pair.host.send(
+              _ok(
+                request,
+                reads++ > 0
+                    ? payload(1, true)
+                    : payload(1, null, include: false),
+              ),
+            );
+            return;
+          }
+          if (request.name == 'applicationPreferences.update') {
+            updateRequest.complete(request);
+            await pair.host.send(_ok(request, payload(2, true)));
+          }
+        }),
+      );
+      final session = BridgeClientSession(
+        connection: pair.client,
+        sessionGeneration: 7,
+      );
+      final store = BridgeAppPreferencesStore(session);
 
-    final missing = await store.read();
-    expect(missing.values.readOwnHealthInBackground, isFalse);
-    final explicit = await store.read();
-    expect(explicit.values.readOwnHealthInBackground, isTrue);
+      final missing = await store.read();
+      expect(missing.values.readOwnHealthInBackground, isFalse);
+      final explicit = await store.read();
+      expect(explicit.values.readOwnHealthInBackground, isTrue);
 
-    final updated = await store.update(
-      const AppPreferencesPatch.readOwnHealthInBackground(true),
-      expectedRevision: 1,
-    );
-    final request = await updateRequest.future;
-    expect(request.payload['patch'], {'readOwnHealthInBackground': true});
-    expect(updated.values.readOwnHealthInBackground, isTrue);
-    expect(const AppPreferencesPatch.readOwnHealth(true).readOwnHealthInBackground, isNull);
-    expect(const AppPreferencesPatch.readOwnHealthInBackground(true).readOwnHealth, isNull);
-    expect(const AppPreferencesPatch.readOwnHealthInBackground(false).isEmpty, isFalse);
-    expect(AppPreferences.defaults.readOwnHealthInBackground, isFalse);
+      final updated = await store.update(
+        const AppPreferencesPatch.readOwnHealthInBackground(true),
+        expectedRevision: 1,
+      );
+      final request = await updateRequest.future;
+      expect(request.payload['patch'], {'readOwnHealthInBackground': true});
+      expect(updated.values.readOwnHealthInBackground, isTrue);
+      expect(
+        const AppPreferencesPatch.readOwnHealth(true).readOwnHealthInBackground,
+        isNull,
+      );
+      expect(
+        const AppPreferencesPatch.readOwnHealthInBackground(true).readOwnHealth,
+        isNull,
+      );
+      expect(
+        const AppPreferencesPatch.readOwnHealthInBackground(false).isEmpty,
+        isFalse,
+      );
+      expect(AppPreferences.defaults.readOwnHealthInBackground, isFalse);
 
-    store.dispose();
-    await session.close();
-    await pair.host.close();
-  });
+      store.dispose();
+      await session.close();
+      await pair.host.close();
+    },
+  );
 
   for (final bad in <Object?>['yes', null, 1]) {
     test('readOwnHealthInBackground: $bad from the Host is rejected', () async {
@@ -519,5 +547,95 @@ BridgeEnvelope _ok(BridgeEnvelope request, Map<String, Object?> payload) {
     sessionGeneration: request.sessionGeneration,
     payload: payload,
     status: 'ok',
+  );
+}
+
+/// Settings v2 trial (0.7.4.2) must not change what is stored, so a user who
+/// goes back to 0.7.4.1 keeps every setting. Every field the settings pages
+/// can save is sent in the exact 0.7.4.1 update shape: same request name,
+/// schemaVersion 1, same keys, same value encodings, no extra keys.
+void _settingsV2StorageCompatTests() {
+  test(
+    'settings v2 saves in the 0.7.4.1 applicationPreferences shape',
+    () async {
+      final pair = InMemoryBridgeConnection.createPair();
+      final update = Completer<BridgeEnvelope>();
+      unawaited(
+        pair.host.incoming.forEach((request) async {
+          if (request.name == 'applicationPreferences.update') {
+            update.complete(request);
+          }
+          await pair.host.send(
+            _ok(
+              request,
+              _payload(
+                revision: 2,
+                localeOverride: 'zh-TW',
+                appearanceMode: 'light',
+                motionPreference: 'reduce',
+                storageState: 'ready',
+              ),
+            ),
+          );
+        }),
+      );
+      final session = BridgeClientSession(
+        connection: pair.client,
+        sessionGeneration: 1,
+      );
+      final store = BridgeAppPreferencesStore(session);
+      await store.update(
+        const AppPreferencesPatch(
+          includesLocaleOverride: true,
+          localeOverride: Locale('zh', 'TW'),
+          appearanceMode: AppearanceMode.light,
+          motionPreference: MotionPreference.reduce,
+          interactionStyle: InteractionStyle.rail,
+          holidayAppearance: false,
+          performanceMode: true,
+          showOrganizationPresence: false,
+          readOwnHealth: true,
+          readOwnHealthInBackground: false,
+          applicationBehavior: ApplicationBehaviorPreferences(
+            launchAtStartup: true,
+            keepRunningInBackground: false,
+            startMinimized: true,
+            startupChoiceMade: true,
+            closeBehaviorChoiceMade: true,
+            backgroundHintShown: true,
+          ),
+        ),
+        expectedRevision: 1,
+      );
+      final request = await update.future;
+      expect(request.name, 'applicationPreferences.update');
+      // Pinned from 0.7.4.1 (dc61c0062). Changing this breaks going back.
+      expect(request.payload, {
+        'schemaVersion': 1,
+        'expectedRevision': 1,
+        'patch': {
+          'localeOverride': 'zh-TW',
+          'appearanceMode': 'light',
+          'motionPreference': 'reduce',
+          'interactionStyle': 'rail',
+          'holidayAppearance': false,
+          'performanceMode': true,
+          'showOrganizationPresence': false,
+          'readOwnHealth': true,
+          'readOwnHealthInBackground': false,
+          'applicationBehavior': {
+            'launchAtStartup': true,
+            'keepRunningInBackground': false,
+            'startMinimized': true,
+            'startupChoiceMade': true,
+            'closeBehaviorChoiceMade': true,
+            'backgroundHintShown': true,
+          },
+        },
+      });
+      store.dispose();
+      await session.close();
+      await pair.host.close();
+    },
   );
 }

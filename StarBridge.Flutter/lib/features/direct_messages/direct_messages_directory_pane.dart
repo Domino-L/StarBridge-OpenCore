@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app/localization/app_strings.dart';
 import '../../design_system/icons/standard_icon.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
-import '../../design_system/interaction/starbridge_choice_chip.dart';
+import '../../design_system/interaction/starbridge_segmented_control.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -96,9 +96,12 @@ class DirectMessagesDirectoryPane extends StatelessWidget {
                 decoration: InputDecoration(
                   isDense: true,
                   hintText: t('search'),
-                  prefixIcon: const StandardIcon(
-                    StandardIconSemantic.search,
-                    size: 18,
+                  // The decorator stretches its prefix to 48 px; centre the
+                  // icon so it keeps its own size.
+                  prefixIcon: const Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: StandardIcon(StandardIconSemantic.search, size: 18),
                   ),
                 ),
                 contextMenuBuilder: starBridgeTextContextMenu,
@@ -108,28 +111,22 @@ class DirectMessagesDirectoryPane extends StatelessWidget {
           ?filters,
           Padding(
             padding: const EdgeInsets.all(8),
-            child: Wrap(
-              spacing: 6,
-              children: [
+            // One two-way switch, the same control as elsewhere in the app.
+            child: StarBridgeSegmentedControl<bool>(
+              controlKey: const Key('direct-messages-filter'),
+              segments: [
                 for (final requests in [false, true])
-                  StarBridgeChoiceChip(
-                    controlKey: Key('direct-messages-filter-$requests'),
+                  StarBridgeSegment(
+                    value: requests,
                     label: t(requests ? 'requests' : 'conversations'),
-                    selected: module.requests == requests,
-                    onSelected: module.busy
-                        ? null
-                        : (_) => unawaited(
-                            runStarBridgeActivation<void>(
-                              currentStarBridgeActivationSource,
-                              () async {
-                                if (await leaveDraft()) {
-                                  module.group(requests);
-                                }
-                              },
-                            ),
-                          ),
                   ),
               ],
+              value: module.requests,
+              onActivate: module.busy
+                  ? null
+                  : (requests, _) async {
+                      if (await leaveDraft()) module.group(requests);
+                    },
             ),
           ),
           Expanded(child: directory),

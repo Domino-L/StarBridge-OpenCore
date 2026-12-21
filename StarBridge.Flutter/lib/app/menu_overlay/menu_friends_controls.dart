@@ -245,13 +245,37 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
           focusNode: focus,
           key: const ValueKey('friends-manage'),
           label: menuText(context, 'menu.overlay.friends.manage'),
+          // The compact header row is 30 px; the outlined box needs 3 px
+          // of it, not 6, or its text is cut at the bottom.
           padding: compact
-              ? const EdgeInsets.symmetric(horizontal: 4, vertical: 6)
+              ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
               : const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
           onPressed: () => toggle(currentStarBridgeActivationSource),
-          child: Text(
-            menuText(context, 'menu.overlay.friends.manageMenu'),
-            style: TextStyle(fontSize: compact ? 12 : 13, color: ink.blue),
+          // An outlined button with a drawn arrow, not blue text with a
+          // "▾" character (WG1-5).
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border.all(color: ink.blue.withValues(alpha: .55)),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 1, 5, 1),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    menuText(context, 'menu.overlay.friends.manageMenu'),
+                    style: TextStyle(
+                      fontSize: compact ? 12 : 13,
+                      height: 1.3,
+                      color: ink.blue,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  MenuGlyphView(MenuGlyph.down, size: 14, color: ink.blue),
+                ],
+              ),
+            ),
           ),
         ),
       );

@@ -10,6 +10,7 @@ import 'package:starbridge_flutter/app/preferences/app_preferences_store.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/features/settings/general_settings_page.dart';
+import 'package:starbridge_flutter/features/settings/settings_models.dart';
 import 'package:starbridge_flutter/features/settings/general_settings_motion.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
@@ -291,7 +292,10 @@ void main() {
                 builder: (context) => starBridgeInitialReadViewport(
                   context,
                   source: InteractionSource.keyboard,
-                  child: GeneralSettingsPage(preferences: owner),
+                  child: GeneralSettingsPage(
+                    preferences: owner,
+                    section: SettingsSection.personalization,
+                  ),
                 ),
               ),
               suite,
@@ -323,7 +327,7 @@ void main() {
     testWidgets(
       '$suite leaving pending preference preserves Owner and ignores disposed UI completion',
       (t) async {
-        final h = SettingsFixture();
+        final h = SettingsFixture(section: SettingsSection.generalData);
         try {
           await h.mount(t, suite);
           await activate(t, 'keyboard', 'general-language-control-en-US');

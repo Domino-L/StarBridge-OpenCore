@@ -4,16 +4,17 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/icons/icon_semantic.dart';
-import '../../design_system/icons/starbridge_icon.dart';
+
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../tools/key_bindings_port.dart';
+import 'achievement_reminder_section.dart';
 import 'notification_settings_activity.dart';
 import 'notification_settings_channels.dart';
 import 'notification_settings_common.dart';
 import 'notification_settings_models.dart';
 import 'notification_settings_module.dart';
 import 'notification_settings_play_reminders.dart';
-import 'notification_settings_sources.dart';
+import 'notification_source_browser.dart';
 import '../../app/global_quiet/global_quiet_ui.dart';
 import 'global_quiet_settings_section.dart';
 import 'notification_audio_controller.dart';
@@ -22,9 +23,11 @@ import 'chat_flash_setting_panel.dart';
 import 'notification_audio_panel.dart';
 import 'settings_capability_overview.dart';
 import 'settings_models.dart';
-import 'notification_editor_frame.dart';
+import 'notification_save_queue.dart';
+import 'notification_sources_connected_panel.dart';
+import 'v2/settings_layout.dart';
 import 'notification_connected_panels.dart';
-import 'notification_settings_comparison.dart';
+
 import 'help_support_waiting.dart';
 import '../../platform/bridge/activity_protocol.dart';
 import '../../platform/bridge/bridge_client_session.dart';
@@ -50,7 +53,7 @@ class NotificationSettingsPage extends StatelessWidget {
   final ChatFlashPreference? chatFlash;
 
   @override
-  Widget build(BuildContext context) => NotificationEditorFrame(
+  Widget build(BuildContext context) => NotificationSaveFrame(
     owner: module,
     session: session,
     child: _NotificationSettingsBody(
@@ -137,12 +140,26 @@ class _NotificationSettingsBodyState extends State<_NotificationSettingsBody> {
     super.dispose();
   }
 
+  bool _expanded = false;
+  final _sourcesKey = GlobalKey();
+  void _open(bool value) => setState(() => _expanded = value);
+
   @override
   Widget build(BuildContext context) {
+    final queue = NotificationSaveScope.of(context)!;
+    final strings = AppStrings.of(context);
+    String t(String key) => strings.text('settings.notification.v2.$key');
     return ValueListenableBuilder<NotificationSettingsProjection>(
       valueListenable: module.projection,
       builder: (context, projection, _) {
-        final content = switch (projection.availability) {
+        final saved = projection.settings;
+        final failure = projection.failure ?? queue.failure;
+        final settings = saved == null ? null : queue.project(saved);
+        final connected =
+            session != null && (settings == null || settings.localInAppOnly);
+        final enabled =
+            projection.allowEditing && (projection.canEdit || queue.busy);
+        final state = switch (projection.availability) {
           NotificationSettingsAvailability.loading => NotificationLoadingView(
             key: ValueKey((module, _phase)),
             source: _source,
@@ -163,51 +180,214 @@ class _NotificationSettingsBodyState extends State<_NotificationSettingsBody> {
             onAction: module.refresh,
             warning: true,
           ),
-          NotificationSettingsAvailability.available =>
-            _NotificationSettingsContent(
-              module: module,
-              projection: projection,
-              waitSource: _source,
-              waitPhase: _phase,
-              audioPanelKey: _audioPanelKey,
-              audio: audio,
-              desktop: desktop,
-              session: session,
-              chatFlash: widget.chatFlash,
-            ),
+
+          NotificationSettingsAvailability.available => null,
         };
-        if ((audio == null && session == null) ||
-            projection.availability ==
-                NotificationSettingsAvailability.available) {
-          return content;
+        if (state != null && audio == null && !connected) return state;
+        Widget page(Widget? sources, Widget? activity, Widget? play) {
+          final expanded = _expanded && sources != null;
+          final main = SettingsPageLayout(
+            key: const Key('notification-settings-content'),
+            title: t('title'),
+            description: t('intro'),
+            children: [
+              ?state,
+              if (settings != null)
+                NotificationChannelPanel(
+                  desktop: desktop,
+                  keyBindings:
+                      session?.hostCapabilities.contains('keyBindings.read') ==
+                          true
+                      ? BridgeKeyBindings(session!)
+                      : null,
+                  onPreviewRally:
+                      session?.hostCapabilities.contains(
+                            'notificationSettings.previewRally',
+                          ) ==
+                          true
+                      ? () => _previewRally(session!, desktop, strings)
+                      : null,
+                  showSound: audio == null,
+                  settings: settings,
+                  enabled: enabled,
+                  onSave: module.save,
+                ),
+              if (audio != null)
+                NotificationAudioPanel(key: _audioPanelKey, controller: audio!),
+              if (!expanded && sources != null) sources,
+              if (settings != null && settings.achievementRemindersAvailable)
+                AchievementReminderSection(
+                  settings: settings,
+                  enabled: enabled,
+                  onSave: module.save,
+                ),
+              ?activity,
+              ?play,
+              if (GlobalQuietUiScope.maybeOf(context) case final quiet?)
+                GlobalQuietSettingsSection(source: quiet),
+              if (settings != null &&
+                  !settings.localInAppOnly &&
+                  widget.chatFlash != null)
+                ChatFlashSettingPanel(preference: widget.chatFlash!),
+              if ((settings, session) case (final settings?, final host?))
+                ListenableBuilder(
+                  listenable: ActivityProtocol.of(host),
+                  builder: (context, _) {
+                    if (!ActivityProtocol.of(host).eventsForwarded) {
+                      return const SizedBox.shrink();
+                    }
+                    const id = 'notification-event-reminders';
+                    final live = enabled && !queue.pending(id);
+                    return SettingsGroup(
+                      title: t('other'),
+                      rows: [
+                        SettingsRow(
+                          title: t('events'),
+                          enabled: live,
+                          trailing: StarBridgeSwitch(
+                            label: t('events'),
+                            controlKey: const Key(id),
+                            value: settings.channels.eventRemindersEnabled,
+                            onChanged: !live
+                                ? null
+                                : (v) => saveNotificationField(
+                                    context,
+                                    id,
+                                    settings,
+                                    module.save,
+                                    (s) => s.copyWith(
+                                      channels: s.channels.copyWith(
+                                        eventRemindersEnabled: v,
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              if (settings?.localInAppOnly == true && !connected)
+                const PlannedSettingsCapabilities(
+                  section: SettingsSection.notifications,
+                ),
+            ],
+          );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Offstage(
+                      offstage: expanded,
+                      child: TickerMode(enabled: !expanded, child: main),
+                    ),
+                    if (expanded) sources,
+                  ],
+                ),
+              ),
+              if (settings != null &&
+                  (projection.operation ==
+                          NotificationSettingsOperation.saving ||
+                      failure != null))
+                Padding(
+                  key: const Key('notification-settings-feedback'),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: context.tokens.space.xl,
+                    vertical: context.tokens.space.sm,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (projection.operation ==
+                          NotificationSettingsOperation.saving)
+                        KeyedSubtree(
+                          key: const Key('notification-settings-saving'),
+                          child: HelpSupportWaiting(
+                            key: ValueKey((module, _phase)),
+                            source: _source,
+                            label:
+                                '${t('title')} · ${strings.text('privacy.local.saving')}',
+                          ),
+                        ),
+                      if (failure != null)
+                        NotificationFailureBanner(
+                          messageKey: _failureKey(failure),
+                          onRetry: () {
+                            queue.clearFailure();
+                            return module.refresh();
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          );
         }
-        return ListView(
-          children: [
-            if (GlobalQuietUiScope.maybeOf(context) case final quiet?)
-              Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: context.tokens.space.xl,
-                ),
-                child: GlobalQuietSettingsSection(source: quiet),
+
+        if (connected) {
+          return NotificationConnectedPanels(
+            session: session!,
+            builder: (port, activity, play) => page(
+              NotificationSourcesConnectedPanel(
+                key: _sourcesKey,
+                port: port,
+                expanded: _expanded,
+                onOpen: _open,
               ),
-            if (audio != null)
-              Padding(
-                padding: EdgeInsets.all(context.tokens.space.lg),
-                child: NotificationAudioPanel(
-                  key: _audioPanelKey,
-                  controller: audio!,
-                ),
+              activity,
+              play,
+            ),
+          );
+        }
+        if (settings == null || settings.localInAppOnly) {
+          return page(null, null, null);
+        }
+        return page(
+          NotificationSourceBrowser(
+            key: _sourcesKey,
+            rules: settings.sourceRules,
+            enabled: enabled && !queue.pending('sources'),
+            expanded: _expanded,
+            onOpen: _open,
+            onModes: (changes) => saveNotificationField(
+              context,
+              'sources',
+              settings,
+              module.save,
+              (s) => s.copyWith(
+                sourceRules: [
+                  for (final rule in s.sourceRules)
+                    rule.copyWith(mode: changes[rule.sourceRef]),
+                ],
               ),
-            content,
-            if (session != null)
-              NotificationConnectedPanels(
-                key: ValueKey((
-                  'notification-connected',
-                  NotificationDraftScope.of(context)?.epoch,
-                )),
-                session: session!,
-              ),
-          ],
+            ),
+          ),
+          PlayerActivityNotificationPanel(
+            settings: settings,
+            enabled: enabled && !queue.pending('activity'),
+            onSave: (value) => saveNotificationField(
+              context,
+              'activity',
+              settings,
+              module.save,
+              (s) => s.copyWith(playerActivity: value.playerActivity),
+            ),
+          ),
+          ContinuousPlayReminderPanel(
+            settings: settings,
+            enabled: enabled && !queue.pending('play'),
+            onSave: (value) => saveNotificationField(
+              context,
+              'play',
+              settings,
+              module.save,
+              (s) => s.copyWith(continuousPlay: value.continuousPlay),
+            ),
+          ),
         );
       },
     );
@@ -257,366 +437,4 @@ Future<void> _previewRally(
     strings.text('settings.notification.channels.rally.sampleTitle'),
     strings.text('settings.notification.channels.rally.sampleBody'),
   );
-}
-
-class _NotificationSettingsContent extends StatelessWidget {
-  const _NotificationSettingsContent({
-    required this.module,
-    required this.projection,
-    required this.waitSource,
-    required this.waitPhase,
-    required this.audioPanelKey,
-    this.audio,
-    this.desktop,
-    this.session,
-    this.chatFlash,
-  });
-
-  final NotificationSettingsModule module;
-  final NotificationSettingsProjection projection;
-  final ChatFlashPreference? chatFlash;
-  final InteractionSource waitSource;
-  final int waitPhase;
-  final Key audioPanelKey;
-  final NotificationAudioController? audio;
-  final DesktopNotificationPort? desktop;
-  final BridgeClientSession? session;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    final drafts = NotificationDraftScope.of(context);
-    final saved = projection.settings!;
-    final settings = drafts?.value('notifications', saved) ?? saved;
-    final enabled = projection.canEdit && !(drafts?.saving ?? false);
-    Future<bool> stage(NotificationSettingsValue next) async {
-      if (drafts == null) return module.save(next);
-      final revision = projection.revision;
-      drafts.edit(
-        'notifications',
-        saved,
-        sameNotificationSettings(saved, next) ? saved : next,
-        (value) async {
-          if (module.projection.value.revision != revision) return false;
-          return module.save(value);
-        },
-      );
-      return true;
-    }
-
-    final content = SingleChildScrollView(
-      key: const Key('notification-settings-content'),
-      padding: EdgeInsetsDirectional.fromSTEB(
-        tokens.space.xl,
-        tokens.space.lg,
-        tokens.space.xl,
-        tokens.space.xxl,
-      ),
-      child: Align(
-        alignment: AlignmentDirectional.topCenter,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: tokens.density.contentMaxWidth),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (settings.localInAppOnly) ...[
-                Text(
-                  strings.text('settings.notification.title'),
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                Text(strings.text('settings.notification.local.description')),
-              ] else
-                _PageHeader(strings: strings),
-              SizedBox(height: tokens.space.lg),
-              if (GlobalQuietUiScope.maybeOf(context) case final quiet?)
-                GlobalQuietSettingsSection(source: quiet),
-              if (audio != null) ...[
-                NotificationAudioPanel(key: audioPanelKey, controller: audio!),
-                SizedBox(height: tokens.space.md),
-              ],
-              if (chatFlash != null && !settings.localInAppOnly) ...[
-                ChatFlashSettingPanel(preference: chatFlash!),
-                SizedBox(height: tokens.space.md),
-              ],
-              _ResponsivePair(
-                primaryFlex: 3,
-                secondaryFlex: 2,
-                primary: NotificationChannelPanel(
-                  key: ValueKey(('notification-channels', drafts?.epoch)),
-                  desktop: desktop,
-                  keyBindings: session != null &&
-                          session!.hostCapabilities.contains('keyBindings.read')
-                      ? BridgeKeyBindings(session!)
-                      : null,
-                  onPreviewRally:
-                      session?.hostCapabilities.contains(
-                            'notificationSettings.previewRally',
-                          ) ==
-                          true
-                      ? () => _previewRally(session!, desktop, strings)
-                      : null,
-                  showSound: audio == null,
-                  settings: settings,
-                  enabled: enabled,
-                  onSave: stage,
-                ),
-                secondary: NotificationPreviewPanel(
-                  settings: settings,
-                  enabled: enabled,
-                  onSave: stage,
-                ),
-              ),
-              SizedBox(height: tokens.space.md),
-              if (session case final host?)
-                ListenableBuilder(
-                  listenable: ActivityProtocol.of(host),
-                  builder: (context, _) =>
-                      ActivityProtocol.of(host).eventsForwarded
-                      ? StarBridgeSwitch.tile(
-                          label: '活动日程开始前提醒',
-                          controlKey: const Key('notification-event-reminders'),
-                          value: settings.channels.eventRemindersEnabled,
-                          onChanged: enabled
-                              ? (value) => stage(
-                                  settings.copyWith(
-                                    channels: settings.channels.copyWith(
-                                      eventRemindersEnabled: value,
-                                    ),
-                                  ),
-                                )
-                              : null,
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              if (!settings.localInAppOnly) ...[
-                NotificationSourceRulesPanel(
-                  settings: settings,
-                  enabled: enabled,
-                  onSave: stage,
-                ),
-                SizedBox(height: tokens.space.md),
-                _ResponsivePair(
-                  primaryFlex: 3,
-                  secondaryFlex: 2,
-                  primary: PlayerActivityNotificationPanel(
-                    settings: settings,
-                    enabled: enabled,
-                    onSave: stage,
-                  ),
-                  secondary: ContinuousPlayReminderPanel(
-                    key: ValueKey(('notification-play', drafts?.epoch)),
-                    settings: settings,
-                    enabled: enabled,
-                    onSave: stage,
-                  ),
-                ),
-              ] else if (session != null)
-                NotificationConnectedPanels(
-                  key: ValueKey(('notification-connected', drafts?.epoch)),
-                  session: session!,
-                )
-              else
-                const PlannedSettingsCapabilities(
-                  section: SettingsSection.notifications,
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(child: content),
-        if (projection.operation == NotificationSettingsOperation.saving ||
-            projection.failure != null)
-          Padding(
-            key: const Key('notification-settings-feedback'),
-            padding: EdgeInsets.symmetric(
-              horizontal: tokens.space.xl,
-              vertical: tokens.space.sm,
-            ),
-            child: Align(
-              alignment: AlignmentDirectional.center,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: tokens.density.contentMaxWidth,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (projection.operation ==
-                        NotificationSettingsOperation.saving)
-                      KeyedSubtree(
-                        key: const Key('notification-settings-saving'),
-                        child: HelpSupportWaiting(
-                          key: ValueKey((module, waitPhase)),
-                          source: waitSource,
-                          label:
-                              '${strings.text('settings.notification.title')} · ${strings.text('privacy.local.saving')}',
-                        ),
-                      ),
-                    if (projection.failure case final failure?)
-                      NotificationFailureBanner(
-                        messageKey: _failureKey(failure),
-                        onRetry: module.refresh,
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _PageHeader extends StatelessWidget {
-  const _PageHeader({required this.strings});
-
-  final AppStrings strings;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final copy = Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              strings.text('settings.notification.title'),
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            SizedBox(height: tokens.space.xs),
-            Text(
-              strings.text('settings.notification.description'),
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(color: tokens.colors.textSecondary),
-            ),
-          ],
-        );
-        final scope = Wrap(
-          spacing: tokens.space.xs,
-          runSpacing: tokens.space.xs,
-          children: [
-            _ScopeBadge(
-              icon: StarBridgeIconSemantic.diagnostics,
-              label: strings.text('settings.notification.scope.device'),
-              color: tokens.colors.info,
-            ),
-            _ScopeBadge(
-              icon: StarBridgeIconSemantic.account,
-              label: strings.text('settings.notification.scope.account'),
-              color: tokens.colors.success,
-            ),
-          ],
-        );
-        if (constraints.maxWidth < 700) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              copy,
-              SizedBox(height: tokens.space.sm),
-              scope,
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(child: copy),
-            SizedBox(width: tokens.space.md),
-            scope,
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _ScopeBadge extends StatelessWidget {
-  const _ScopeBadge({
-    required this.icon,
-    required this.label,
-    required this.color,
-  });
-
-  final StarBridgeIconSemantic icon;
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: tokens.space.sm,
-        vertical: tokens.space.xs,
-      ),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        border: Border.all(
-          color: color.withValues(alpha: 0.38),
-          width: tokens.stroke.hairline,
-        ),
-        borderRadius: tokens.shape.small,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          StarBridgeIcon(icon, size: tokens.icons.small, color: color),
-          SizedBox(width: tokens.space.xs),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelSmall
-                ?.copyWith(color: color),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ResponsivePair extends StatelessWidget {
-  const _ResponsivePair({
-    required this.primaryFlex,
-    required this.secondaryFlex,
-    required this.primary,
-    required this.secondary,
-  });
-
-  final int primaryFlex;
-  final int secondaryFlex;
-  final Widget primary;
-  final Widget secondary;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth < 980) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              primary,
-              SizedBox(height: tokens.space.md),
-              secondary,
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(flex: primaryFlex, child: primary),
-            SizedBox(width: tokens.space.md),
-            Expanded(flex: secondaryFlex, child: secondary),
-          ],
-        );
-      },
-    );
-  }
 }

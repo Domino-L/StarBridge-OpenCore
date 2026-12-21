@@ -306,8 +306,7 @@ final class BridgeLocalPersonalProfile
       if (!_current(epoch, account.sessionGeneration)) return _staleSnapshot;
       final response = results[0] as BridgeEnvelope;
       _validate(response, account.accountContext!);
-      final local = parseLocalProfileRevision(response.payload);
-      final (:revision, :content) = local;
+      var local = parseLocalProfileRevision(response.payload);
       final remote = results[1] as PersonalProfileSnapshot;
       final scope = ProfileReadScope.fromLocalResponse(
         account,
@@ -335,13 +334,38 @@ final class BridgeLocalPersonalProfile
           failureKey: 'profile.error.ownerReadFailed',
         );
       }
+      bool current() =>
+          _current(epoch, account.sessionGeneration) &&
+          _ownerLocks.isCurrent(owner);
+      var reset = remote.backgroundReset;
+      Future<void> applyReset() async {
+        final before = local.revision;
+        local = await resetLocalProfileBackground(local, (payload) async {
+          if (!current()) throw StateError('stale');
+          final saved = await _session.request(
+            'personalProfile.localSave',
+            accountContext: account.accountContext,
+            timeout: _timeout,
+            payload: {'schemaVersion': 1, ...payload},
+          );
+          _validate(saved, account.accountContext!);
+          return saved.payload;
+        });
+        if (local.revision != before) _ownerLocks.notifySave(owner, this);
+      }
+
+      if (reset != null) {
+        await applyReset();
+        if (!current()) return _staleSnapshot;
+      }
+      final (:revision, :content) = local;
       PersonalProfileSnapshot project(
         PersonalProfileSnapshot source,
         Set<String> preferLocal,
         bool pending,
       ) => projectLocalProfile(
         source,
-        content,
+        local.content,
         results[2] as LocalHangarSnapshot?,
         DateTime.tryParse(response.payload['savedAt'] as String? ?? ''),
         draftDisplayName:
@@ -349,6 +373,7 @@ final class BridgeLocalPersonalProfile
         accountAvatarImageData: account.payload['avatarImageData'] as String?,
         legacyAccount: account.payload['state'] == 'legacySignedIn',
         accountCallSign: account.payload['state'] == 'signedIn',
+        backgroundReset: reset,
         preferLocalGroups: preferLocal,
         autoImportPending: pending,
         timeZones: {
@@ -359,9 +384,6 @@ final class BridgeLocalPersonalProfile
         },
       );
       final writer = _remote;
-      bool current() =>
-          _current(epoch, account.sessionGeneration) &&
-          _ownerLocks.isCurrent(owner);
       final snapshot =
           account.payload['state'] == 'signedIn' &&
               revision > 0 &&
@@ -390,6 +412,11 @@ final class BridgeLocalPersonalProfile
                         PersonalProfileAvailability.available ||
                     latest.presentation == null) {
                   return null;
+                }
+                if (latest.backgroundReset != null) {
+                  reset = latest.backgroundReset;
+                  await applyReset();
+                  if (!current()) return null;
                 }
                 return latest;
               },
@@ -513,17 +540,22 @@ final class BridgeLocalPersonalProfile
       }
       final groups = personalProfileEditGroups(lease.displayed, edit);
       final wallpapers = BridgeProfileWallpaperPacks(_session);
-      if (wallpapers.available && groups.containsKey('wallpaper') &&
+      if (wallpapers.available &&
+          groups.containsKey('wallpaper') &&
           edit.wallpaperId != 'none') {
         keepLease = true;
-        final status = await wallpapers.prepareUse(edit.wallpaperId, lease.owner);
+        final status = await wallpapers.prepareUse(
+          edit.wallpaperId,
+          lease.owner,
+        );
         if (!currentLease()) return _stale;
         if (!status.readyForUse) {
           return PersonalProfileActionResult(
             PersonalProfileActionOutcome.failed,
             failureKey: switch (status.error) {
-              'wallpaper.disk_full' || 'wallpaper.network' || null =>
-                'profile.wallpaper.openDownloadStatus',
+              'wallpaper.disk_full' ||
+              'wallpaper.network' ||
+              null => 'profile.wallpaper.openDownloadStatus',
               _ => profileWallpaperFailureKey(status.error),
             },
           );

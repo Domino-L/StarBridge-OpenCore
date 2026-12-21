@@ -6,7 +6,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/features/settings/diagnostics_maintenance_panel.dart';
-import 'package:starbridge_flutter/features/settings/flutter_installation_panel.dart';
 import 'package:starbridge_flutter/features/settings/help_support_waiting.dart';
 import 'package:starbridge_flutter/features/settings/maintenance_action.dart';
 
@@ -112,8 +111,6 @@ void main() {
                           support: support,
                           session: fixture.session,
                         ),
-                        const SizedBox(height: 24),
-                        FlutterInstallationPanel(session: fixture.session),
                       ],
                     ),
                   ),

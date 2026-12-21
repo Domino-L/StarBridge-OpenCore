@@ -4,6 +4,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/features/settings/diagnostics_maintenance_panel.dart';
 import 'package:starbridge_flutter/features/settings/flutter_installation_panel.dart';
 import 'package:starbridge_flutter/features/settings/help_support_waiting.dart';
+import 'package:starbridge_flutter/features/settings/image_cache_maintenance_controller.dart';
 import 'package:starbridge_flutter/features/settings/application_support_models.dart';
 
 import 'interaction_batch3do_test.dart'
@@ -19,6 +20,80 @@ import 'interaction_batch3do_test.dart'
 
 void main() {
   setUpAll(loadFonts);
+  testWidgets(
+    'maintenance keeps the last receipt on its own row until completion',
+    (t) async {
+      size(t, const Size(900, 700));
+      final fixture = BridgeFixture(), support = SupportFixture();
+      final maintenance = ImageCacheMaintenanceController(fixture.session);
+      addTearDown(fixture.close);
+      addTearDown(support.dispose);
+      addTearDown(maintenance.dispose);
+      await t.pumpWidget(
+        scopedApp(
+          DiagnosticsMaintenancePanel(
+            support: support,
+            session: fixture.session,
+            imageMaintenance: maintenance,
+          ),
+          InteractionSuite.standard,
+        ),
+      );
+      await t.pumpAndSettle();
+      final cache = find.byKey(
+        const Key('settings-row-maintenance-clear-cache'),
+      );
+      final folder = find.byKey(
+        const Key('settings-row-maintenance-open-folder'),
+      );
+      Future<void> clear() async {
+        await invoke(t, 'maintenance-clear-cache', '清理图片缓存', 'pointer');
+        await t.pumpAndSettle();
+        await invoke(t, 'maintenance-confirm-execute', '清理图片缓存', 'keyboard');
+        await t.pump(const Duration(milliseconds: 350));
+        waiting(t, 'keyboard');
+        expect(maintenance.busy, isTrue);
+        expect(maintenance.result, isNull);
+      }
+
+      await clear();
+      expect(find.textContaining('已清理可重新下载'), findsNothing);
+      await fixture.reply(0, {'schemaVersion': 1, 'count': 0});
+      await t.pumpAndSettle();
+      expect(maintenance.result, 'cleared');
+
+      await clear();
+      expect(
+        find.descendant(
+          of: cache,
+          matching: find.textContaining('上次结果 · 已清理可重新下载'),
+        ),
+        findsOneWidget,
+      );
+      expect(fixture.requests, hasLength(2));
+      await fixture.reply(1, {'schemaVersion': 1, 'count': -1});
+      await t.pumpAndSettle();
+      expect(maintenance.result, 'failed');
+      expect(find.textContaining('已清理可重新下载'), findsNothing);
+
+      await invoke(t, 'maintenance-open-folder', '打开数据目录', 'pointer');
+      await t.pump(const Duration(milliseconds: 100));
+      waiting(t, 'pointer');
+      final failure = find.textContaining('操作未确认完成');
+      expect(find.descendant(of: cache, matching: failure), findsOneWidget);
+      expect(find.descendant(of: folder, matching: failure), findsNothing);
+      support.opening.complete(ApplicationSupportActionResult.completed);
+      await t.pumpAndSettle();
+      expect(
+        find.descendant(of: folder, matching: find.text('已打开。')),
+        findsOneWidget,
+      );
+      expect(failure, findsNothing);
+      expect(fixture.requests, hasLength(2));
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
   for (final suite in InteractionSuite.values) {
     testWidgets('$suite disconnected capability gates retain no side effects', (
       t,
@@ -30,15 +105,9 @@ void main() {
       addTearDown(support.dispose);
       await t.pumpWidget(
         scopedApp(
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DiagnosticsMaintenancePanel(
-                support: support,
-                session: fixture.session,
-              ),
-              FlutterInstallationPanel(session: fixture.session),
-            ],
+          DiagnosticsMaintenancePanel(
+            support: support,
+            session: fixture.session,
           ),
           suite,
         ),
@@ -58,6 +127,40 @@ void main() {
       await t.pumpWidget(const SizedBox());
       expect(t.takeException(), isNull);
     });
+    testWidgets(
+      '$suite only the unsupported maintenance row explains the missing capability',
+      (t) async {
+        size(t, const Size(900, 700));
+        final fixture = BridgeFixture(
+          capabilities: ['diagnostics.openDataDirectory'],
+        );
+        final support = SupportFixture();
+        addTearDown(fixture.close);
+        addTearDown(support.dispose);
+        await t.pumpWidget(
+          scopedApp(
+            DiagnosticsMaintenancePanel(
+              support: support,
+              session: fixture.session,
+            ),
+            suite,
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(template(t, 'maintenance-open-folder').onPressed, isNotNull);
+        expect(template(t, 'maintenance-clear-cache').onPressed, isNull);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('settings-row-maintenance-clear-cache')),
+            matching: find.byKey(const Key('maintenance-unavailable-reason')),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('维护工具尚未连接，请重新打开客户端后重试。'), findsOneWidget);
+        expect(fixture.requests, isEmpty);
+        await t.pumpWidget(const SizedBox());
+      },
+    );
     for (final operation in ['uninstall', 'clean']) {
       testWidgets(
         '$suite $operation success is only shown after authoritative completed acknowledgement',

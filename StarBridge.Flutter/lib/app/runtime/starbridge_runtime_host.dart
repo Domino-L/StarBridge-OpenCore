@@ -33,6 +33,7 @@ import '../startup/startup_first_content.dart';
 import '../startup/startup_readiness_binding.dart';
 import 'application_behavior_prompt.dart';
 import 'application_close_request.dart';
+import 'automatic_update_guard.dart';
 import 'application_lifecycle_prompts.dart';
 import 'example_scene_control.dart';
 import 'runtime_example_composition.dart';
@@ -156,7 +157,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
               '/settings/privacy',
             ),
             onLocalRecordsAdjust: () => _navigationRequests.value =
-                const OpenDestinationIntent('/settings'),
+                const OpenDestinationIntent('/settings/data'),
           );
     _privacyFlow?.wake();
     _migrationFlow?.dispose();
@@ -195,6 +196,8 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
         case final MethodChannelApplicationLifecycle native) {
       native.confirmFullExit = () =>
           confirmApplicationDraftExit(native, _navigatorKey.currentContext);
+      native.silentUpdate = () =>
+          silentUpdateOnExit(_composition.firstUseSession);
     }
     _startup.nativeWindowActive = widget.initialNativeLoading;
     _preferences = AppPreferencesModule(
@@ -380,6 +383,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
         !(decliningTerms &&
             completelyExit &&
             _noticeFlow?.ownsCurrentRoute == true),
+    closeFirstUse: _prompts.closeFirstUse,
     readComposition: () => _composition,
     navigatorContext: () => _navigatorKey.currentContext,
     preferences: _preferences,
@@ -389,7 +393,19 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
     canExit: () => mounted && !_disposed,
     completelyExit: completelyExit,
     beforeExit: beforeExit,
+    silentUpdate: () async {
+      if (_applicationLifecycle is MethodChannelApplicationLifecycle &&
+          !await _applicationLifecycle.beginSilentUpdate()) {
+        return;
+      }
+      await silentUpdateOnExit(_composition.firstUseSession);
+    },
     onFinished: () {
+      final lifecycle = _applicationLifecycle;
+      if (lifecycle is! MethodChannelApplicationLifecycle ||
+          !lifecycle.exitCommitted) {
+        AutomaticUpdateGuard.instance.finishExit();
+      }
       _handlingCloseRequest = false;
       _scheduleStartupChoice();
     },

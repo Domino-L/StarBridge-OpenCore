@@ -151,7 +151,11 @@ void main() {
             isNull,
             reason: '$locale/$width/$state',
           );
-          final statusAction = find.byType(OutlinedButton).first;
+          final statusAction = find.byKey(
+            ValueKey(
+              state == 'failed' ? 'chat-send-retry-l1' : 'chat-send-check-l1',
+            ),
+          );
           expect(statusAction.hitTestable(), findsOneWidget);
           expect(tester.getSize(statusAction).height, greaterThanOrEqualTo(44));
           if (locale == const Locale('zh', 'CN') && width == 420) {

@@ -83,7 +83,9 @@ class HandleMismatchBanner extends StatelessWidget {
               return Row(
                 children: [
                   Expanded(child: content),
-                  action,
+                  // Keep long/localized actions within the banner's width.
+                  // A non-flex child otherwise receives unbounded width.
+                  Flexible(child: action),
                 ],
               );
             },

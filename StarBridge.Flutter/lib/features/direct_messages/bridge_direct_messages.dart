@@ -1,4 +1,5 @@
 import '../common/last_online_days.dart';
+import '../common/message_utc_offset.dart';
 
 import 'dart:async';
 
@@ -500,6 +501,9 @@ final class BridgeDirectMessages
           DateTime.parse(_string(row, 'createdAt', 64)),
           row['attachmentKind'] as String?,
           clientMessageId: row['clientMessageId'] as String?,
+          senderUtcOffsetMinutes: parseSenderUtcOffsetMinutes(
+            row['senderUtcOffsetMinutes'],
+          ),
           tradeContext: DirectOrderContext.parse(row['tradeContext']),
         ),
       );
@@ -720,6 +724,9 @@ DirectPage parseDirectPage(Map<String, Object?> data) {
           : ChatRoomInvitation.parse(roomInvitation as Map),
       replyTo: DirectMessageReplyTo.parse(row['replyTo']),
       clientMessageId: row['clientMessageId'] as String?,
+      senderUtcOffsetMinutes: parseSenderUtcOffsetMinutes(
+        row['senderUtcOffsetMinutes'],
+      ),
       tradeContext: DirectOrderContext.parse(row['tradeContext']),
       kind: row['kind'] is String ? row['kind'] as String : 'player',
     );

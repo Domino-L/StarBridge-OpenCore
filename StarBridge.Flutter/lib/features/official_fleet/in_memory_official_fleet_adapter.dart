@@ -18,7 +18,7 @@ final class InMemoryOfficialFleetAdapter implements OfficialFleetPort {
           sid: 'ASTER',
           name: "Aster's Wing",
           officialRankName: 'Officer',
-          officialRankValue: 4,
+          officialRankValue: 2,
           profile: OfficialFleetProfileDetails(
             recruitingLabel: '正在招募',
             memberCount: 1286,

@@ -111,7 +111,7 @@ void main() {
             const ValueKey<(String, String)>(('market-search-clear', '最近搜索')),
           ),
         ),
-        const Rect.fromLTRB(880, 66, 928, 114),
+        const Rect.fromLTRB(876, 66, 928, 114),
       );
       expect(
         tester.getRect(

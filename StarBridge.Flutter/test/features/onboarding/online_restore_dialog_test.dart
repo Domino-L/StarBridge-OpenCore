@@ -627,7 +627,7 @@ void main() {
     expect(refreshed, 0);
     expect(
       tester
-          .widget<TextButton>(find.byKey(const Key('online-restore-recheck')))
+          .widget<OutlinedButton>(find.byKey(const Key('online-restore-recheck')))
           .onPressed,
       isNull,
     );

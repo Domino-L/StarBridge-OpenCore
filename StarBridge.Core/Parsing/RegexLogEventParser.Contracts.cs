@@ -25,6 +25,21 @@ public sealed partial class RegexLogEventParser
     private static readonly Regex EndState = ContractPattern(@"\bCompletionType\[(?<state>Complete|Fail|Deactivate|Abandon)\]");
     private static readonly Regex EndPlayer = ContractPattern(@"\bPlayer\[(?<player>[^\]\r\n]{1,64})\]");
     private static readonly Regex CreatedObjective = ContractPattern(@"\bcreated\s+1\b");
+    private static readonly Regex SiegeEntry = ContractPattern(
+        @"(?:\bPlayer\s*\[(?<name>[^\]\r\n]+)\]|\b(?:Player\s+)?['""]?(?<name>[\w-]+)['""]?(?:\[\d+\])?|\bLocal player)\s+entered instance StreamingSOC_siege_instance_main\[\d+\]");
+
+    // Contract-only facts. Do not publish generic incapacitation or an instance entry
+    // as a location or player-status change to the rest of the client.
+    public static FleetEvent? OrisonEvidence(string line, string localHandle, DateTimeOffset at)
+    {
+        if (line.Contains("entered instance StreamingSOC_siege_instance_main[", StringComparison.Ordinal) &&
+            SiegeEntry.Match(line) is { Success: true } entry &&
+            (!entry.Groups["name"].Success || entry.Groups["name"].Value.Equals(localHandle, StringComparison.OrdinalIgnoreCase)))
+            return new(FleetEventType.OrisonInstanceEntered, "LocalPlayer", Timestamp: at);
+        if (IsAddedNotification(line) && ResolveDownedContext(line) == LifeEventContext.Incapacitated)
+            return new(FleetEventType.PlayerDowned, "LocalPlayer", Timestamp: at);
+        return null;
+    }
     // Audited PlayerJoined push: player_id is a GEID, not a display name.
     private static readonly Regex ContractPlayer = ContractPattern(@"\bplayer_id\s+(?<id>[0-9]+)\b");
 
@@ -84,7 +99,7 @@ public sealed partial class RegexLogEventParser
             if (!state.Success || !player.Success) return null; // Exclude Couldn't find active mission errors.
             var outcome = state.Groups["state"].Value.ToLowerInvariant() switch {
                 "complete" => "COMPLETED", "fail" => "FAILED", "deactivate" => "WITHDRAWN", _ => "ABANDONED" };
-            return Event(FleetEventType.ContractEnded, data with { State = outcome }, player.Groups["player"].Value);
+            return Event(FleetEventType.ContractEnded, data with { State = outcome, PlayerEnd = true }, player.Groups["player"].Value);
         }
         if (line.Contains("<ObjectiveUpserted>", StringComparison.Ordinal) || line.Contains("<ObjectiveComplete>", StringComparison.Ordinal))
         {
@@ -101,6 +116,13 @@ public sealed partial class RegexLogEventParser
             return objectiveId is null ? Event(FleetEventType.ContractAccepted, data with { Text = hud.Groups["text"].Value.Trim().TrimEnd(':', '：', ' ') }) : null;
         var completed = kind is "任务完成" || kind.StartsWith("Objective Complete", StringComparison.OrdinalIgnoreCase);
         var text = hud.Groups["text"].Value.Trim().TrimEnd(':', '：', ' ');
+        // The joined siege HUD title can include a second, English name. Only
+        // the verified simplified Chinese objective is a start, even with an empty ObjectiveId.
+        const string platform = "抵达索兰奇平台";
+        if (kind == "新的任务" && text.StartsWith(platform, StringComparison.Ordinal) &&
+            (text.Length == platform.Length || char.IsWhiteSpace(text[platform.Length]) || text[platform.Length] is '(' or '（'))
+            return Event(FleetEventType.ContractObjective, data with {
+                Created = true, State = "INPROGRESS", Text = text, OrisonStart = true });
         // Onyx arrivals can carry a MissionId without an objective ID.
         if (objectiveId is null && !(completed && ContractAchievementPolicy.IsHyperionArrival(text))) return null;
         return Event(FleetEventType.ContractObjective, data with { Created = !completed,

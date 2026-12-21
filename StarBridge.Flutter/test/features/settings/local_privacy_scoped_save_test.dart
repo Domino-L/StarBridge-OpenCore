@@ -10,6 +10,7 @@ import 'package:starbridge_flutter/features/settings/official_runtime_privacy_po
 import 'package:starbridge_flutter/features/settings/privacy_publication_port.dart';
 
 import 'official_runtime_privacy_test.dart' show OfficialPrivacyFixture;
+import 'privacy_preview_test.dart' show fleetPrivacyTile;
 import 'local_privacy_page_test.dart' show app, viewport;
 
 const _joined = '2026-01-01T00:00:00Z';
@@ -166,6 +167,7 @@ void main() {
             SingleChildScrollView(
               child: OrganizationPrivacyPane(
                 controller: c,
+                mainFleet: official,
                 communityCode: official ? null : 'A',
               ),
             ),
@@ -173,18 +175,27 @@ void main() {
         );
         await tester.pumpAndSettle();
         if (official) {
-          c.editOfficialFields(1);
+          await tester.tap(fleetPrivacyTile('presence'));
         } else {
           c.editCommunity(_scope('A', fields: 1));
         }
         await tester.pumpAndSettle();
-        final save = find.byKey(const Key('organization-privacy-save'));
-        await tester.ensureVisible(save);
-        await tester.tap(save);
+        // D805: communities save on change; while paused the page is read-only.
+        // The scoped controller save still preserves publication pause.
+        expect(
+          find.byKey(const Key('organization-privacy-save')),
+          findsNothing,
+        );
+        if (official) {
+          expect(officialPort.savedFields, 1);
+          expect(
+            officialPort.calls.where((call) => call == 'officialSave'),
+            hasLength(1),
+          );
+        } else {
+          await c.saveOrganization('A');
+        }
         await tester.pumpAndSettle();
-        // D3: the main fleet footer now names the publication state (withdrawn); the
-        // organization footer keeps the local-only wording.
-        expect(find.text(official ? '已撤回共享' : '已保存到本机 · 尚未对外生效'), findsWidgets);
         expect(c.publicationView.state, 'withdrawn');
         expect(localPort.actions.where((a) => a != 'status'), isEmpty);
         expect(officialPort.applies, 0);

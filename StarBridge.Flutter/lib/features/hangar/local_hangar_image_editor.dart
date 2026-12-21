@@ -148,7 +148,7 @@ class _LocalHangarImageEditorState extends State<LocalHangarImageEditor> {
           ),
           actions: [
             StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               controlKey: const Key('hangar-image-cancel'),
               onActivate: (source) => dismissStarBridgeDialog(
                 context,
@@ -224,7 +224,7 @@ class _LocalHangarImageEditorState extends State<LocalHangarImageEditor> {
           ),
           actions: [
             StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               controlKey: const Key('hangar-image-restore-cancel'),
               onActivate: (source) => dismissStarBridgeDialog(
                 context,
@@ -310,7 +310,7 @@ class _LocalHangarImageEditorState extends State<LocalHangarImageEditor> {
           widget.fallback,
         if (widget.editable && widget.port.canPickLogo)
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             controlKey: const Key('hangar-image-choose'),
             onActivate: _busy
                 ? null
@@ -322,7 +322,7 @@ class _LocalHangarImageEditorState extends State<LocalHangarImageEditor> {
             widget.port.canPickLogo &&
             (_image != null || _message == 'read'))
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             controlKey: const Key('hangar-image-restore'),
             onActivate: _busy
                 ? null

@@ -6,6 +6,7 @@ import '../../features/settings/application_update_dialog.dart';
 import '../../features/settings/application_update_status.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import 'startup_prompt_queue.dart';
+import 'updated_summary_flow.dart';
 
 /// Checks silently after entry; only a verified available update becomes a
 /// queued secondary dialog. Consent/privacy/manual routes remain higher priority.
@@ -28,8 +29,15 @@ final class ApplicationUpdateFlow {
   Timer? _retry;
   BridgeRequestOperation? _operation;
   VoidCallback? _dismiss;
+  late final _updated = UpdatedSummaryFlow(
+    session: session,
+    queue: queue,
+    ready: ready,
+    canPresent: canPresent,
+  );
 
   void wake() {
+    if (!_disposed) _updated.wake();
     if (_disposed ||
         _reading ||
         _checked ||
@@ -49,18 +57,25 @@ final class ApplicationUpdateFlow {
       _operation = session.beginRequest(
         'applicationUpdates.check',
         payload: const {'schemaVersion': 1, 'automatic': true},
-        timeout: const Duration(seconds: 35),
+        timeout: const Duration(seconds: 150),
       );
       final response = await _operation!.future;
       if (_disposed || session.activeGeneration != generation) return;
       final status = ApplicationUpdateStatus.parse(response.payload);
+      ApplicationUpdateAvailability.forSession(session).checked(status);
       if (status.state == 'channel-unavailable') {
         _scheduleRetry();
         return;
       }
       _checked = true;
-      if (status.state != 'available') return;
-      final version = status.version!;
+      if (![
+        'available',
+        'recovery-completed',
+        'recovery-failed',
+      ].contains(status.state)) {
+        return;
+      }
+      final version = status.version ?? status.state;
       queue.enqueue(
         _key,
         priority: 150,
@@ -120,6 +135,7 @@ final class ApplicationUpdateFlow {
 
   void dispose() {
     _disposed = true;
+    _updated.dispose();
     shownVersions.addAll(applicationUpdateShownVersions(session));
     _retry?.cancel();
     unawaited(_operation?.cancel());

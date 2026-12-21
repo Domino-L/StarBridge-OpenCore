@@ -13,6 +13,7 @@ import '../../app/localization/app_strings.dart';
 import 'direct_messages_module.dart';
 import 'chat_send_shortcuts.dart';
 import 'chat_connection_notice.dart';
+import 'chat_composer_resize_handle.dart';
 
 class DirectMessageComposer extends StatefulWidget {
   const DirectMessageComposer(
@@ -36,6 +37,16 @@ class DirectMessageComposer extends StatefulWidget {
 
 class _DirectMessageComposerState extends State<DirectMessageComposer> {
   late final _controller = TextEditingController(text: widget.module.draft);
+  final _fieldKey = GlobalKey();
+
+  /// Null until the user drags the handle; then the box keeps that height.
+  double? _fieldHeight;
+
+  void _resize(double dy) {
+    final current =
+        _fieldHeight ?? _fieldKey.currentContext?.size?.height ?? 96;
+    setState(() => _fieldHeight = (current - dy).clamp(56.0, 360.0));
+  }
 
   @override
   void didUpdateWidget(covariant DirectMessageComposer oldWidget) {
@@ -64,11 +75,14 @@ class _DirectMessageComposerState extends State<DirectMessageComposer> {
         : module.sendStatus == 'identity_unavailable'
         ? null
         : module.sendStatus;
+    final height = _fieldHeight;
     return Padding(
-      padding: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.only(top: 1),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Replaces the divider and the 12 px gap above the box.
+          ChatComposerResizeHandle(onDrag: _resize),
           DraftSaveNotice(
             module.selected == null ? null : directDraftKey(module.selected!),
           ),
@@ -100,39 +114,45 @@ class _DirectMessageComposerState extends State<DirectMessageComposer> {
                 onDeleted: () => module.setOrderContext(null),
               ),
             ),
-          ChatSendShortcuts(
-            controller: _controller,
-            onSend: () {
-              if (module.readyToSend) (onSend ?? module.send)();
-            },
-            child: StarBridgeFieldFrame(
-              // A2: typing continues while earlier messages are sending.
-              enabled: !module.authorizationExpired,
-              error: module.draft.trim().length > 1000,
-              builder: (_, focus) => TextFormField(
-                focusNode: focus,
-                key: ValueKey(
-                  '${module.selected?.ref}:${module.draftRevision}',
+          SizedBox(
+            height: height,
+            child: ChatSendShortcuts(
+              controller: _controller,
+              onSend: () {
+                if (module.readyToSend) (onSend ?? module.send)();
+              },
+              child: StarBridgeFieldFrame(
+                key: _fieldKey,
+                // A2: typing continues while earlier messages are sending.
+                enabled: !module.authorizationExpired,
+                error: module.draft.trim().length > 1000,
+                builder: (_, focus) => TextFormField(
+                  focusNode: focus,
+                  key: ValueKey(
+                    '${module.selected?.ref}:${module.draftRevision}',
+                  ),
+                  controller: _controller,
+                  readOnly: module.authorizationExpired,
+                  minLines: height == null ? 3 : null,
+                  maxLines: height == null ? 4 : null,
+                  expands: height != null,
+                  textAlignVertical: TextAlignVertical.top,
+                  maxLength: 1000,
+                  // Count UTF-16 code units, matching the existing .NET contract.
+                  maxLengthEnforcement: MaxLengthEnforcement.none,
+                  onChanged: module.editDraft,
+                  decoration: InputDecoration(
+                    hintText: t('send.input'),
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    counterText: '${module.draft.length}/1000',
+                    errorText: module.draft.trim().length > 1000
+                        ? t('send.tooLong')
+                        : null,
+                  ),
+                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
-                controller: _controller,
-                readOnly: module.authorizationExpired,
-                minLines: 3,
-                maxLines: 4,
-                maxLength: 1000,
-                // Count UTF-16 code units, matching the existing .NET contract.
-                maxLengthEnforcement: MaxLengthEnforcement.none,
-                onChanged: module.editDraft,
-                decoration: InputDecoration(
-                  hintText: t('send.input'),
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  counterText: '${module.draft.length}/1000',
-                  errorText: module.draft.trim().length > 1000
-                      ? t('send.tooLong')
-                      : null,
-                ),
-                contextMenuBuilder: starBridgeTextContextMenu,
               ),
             ),
           ),

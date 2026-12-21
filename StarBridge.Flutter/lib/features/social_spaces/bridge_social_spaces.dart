@@ -1,6 +1,7 @@
 import '../../platform/bridge/bridge_account_access.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
+import '../common/message_utc_offset.dart';
 import '../communities/menu_directory_failure_policy.dart';
 
 enum SocialSpaceKind {
@@ -44,6 +45,9 @@ final class SocialSpaceMessage {
       sequence = readInt(json['sequence']),
       isSelf = json['isSelf'] == true,
       senderRef = json['senderRef'] as String?,
+      senderUtcOffsetMinutes = parseSenderUtcOffsetMinutes(
+        json['senderUtcOffsetMinutes'],
+      ),
       profileRef = _optionalUserReference(json['profileRef']),
       clientMessageId = json['clientMessageId'] as String?,
       senderName = json['senderName'] as String?,
@@ -54,6 +58,7 @@ final class SocialSpaceMessage {
   final int id, sequence;
   final bool isSelf;
   final int? replyToId;
+  final int? senderUtcOffsetMinutes;
   final String body;
   final String? senderName, senderRef, profileRef, clientMessageId;
   final DateTime createdAt;

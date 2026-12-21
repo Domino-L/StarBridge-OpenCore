@@ -14,7 +14,10 @@ lib/design_system/appearance/frame_backing.dart	FrameBackingPainter	decoration	t
 lib/design_system/appearance/shell_frame_backdrop.dart	ShellFrameScrimPainter	decoration	test/app/holiday_decoration_layer_test.dart
 lib/design_system/appearance/shell_frame_fireworks.dart	ShellFrameFireworksPainter	decoration	test/app/holiday_decoration_layer_test.dart
 lib/design_system/appearance/shell_frame_snow.dart	ShellFrameSnowPainter	decoration	test/app/holiday_decoration_layer_test.dart
+lib/design_system/appearance/shell_frame_spring.dart	ShellFrameSpringPainter	decoration	test/app/holiday_decoration_layer_test.dart
 lib/design_system/appearance/surface_print.dart	SurfacePrintPainter	decoration	test/app/holiday_decoration_layer_test.dart
+lib/design_system/appearance/user_backdrop.dart	UserBackdropPainter	decoration	test/app/holiday_decoration_layer_test.dart
+lib/design_system/appearance/user_backdrop.dart	_QuietBehindText	decoration	test/app/holiday_decoration_layer_test.dart
 lib/design_system/brand/github_mark.dart	GitHubMarkPainter	content	绘制 GitHub 入口的品牌图标。
 lib/design_system/brand/scm_success_motion.dart	_ScmPainter	pending	现有 _ScmPainter 外观或动效装饰，尚未接入公共几何检查。
 lib/design_system/icons/avionics_icon.dart	AvionicsIconPainter	content	绘制功能入口的航空语义图标。
@@ -81,8 +84,6 @@ lib/features/overlay_settings/overlay_workspace_preview_stage.dart	_SpacePainter
 lib/features/points_shop/points_redeem_success_art.dart	_NightfallBandEdges	pending	现有 _NightfallBandEdges 外观或动效装饰，尚未接入公共几何检查。
 lib/features/points_shop/points_redeem_success_art.dart	_VerdictRevealEdge	pending	现有 _VerdictRevealEdge 外观或动效装饰，尚未接入公共几何检查。
 lib/features/points_shop/points_redeem_success_effect.dart	PointsRedeemSuccessPainter	pending	现有 PointsRedeemSuccessPainter 外观或动效装饰，尚未接入公共几何检查。
-lib/features/points_shop/points_shop_card.dart	_StepPanelPainter	pending	现有 _StepPanelPainter 外观或动效装饰，尚未接入公共几何检查。
-lib/features/points_shop/points_shop_deep_space.dart	PointsDeepSpacePainter	pending	现有 PointsDeepSpacePainter 外观或动效装饰，尚未接入公共几何检查。
 lib/features/tools/key_bindings_devices.dart	_DevicePainter	content	绘制键位绑定中可选设备的图形。
 lib/shared/guide/guide_tour_layer.dart	_SpotPainter	pending	现有 _SpotPainter 外观或动效装饰，尚未接入公共几何检查。
 lib/shared/ships/catalog_vehicle_icon.dart	_CatalogVehiclePainter	content	绘制船舶目录的载具图标。

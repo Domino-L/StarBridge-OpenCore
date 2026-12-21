@@ -7,6 +7,12 @@ import 'package:starbridge_flutter/features/official_fleet/official_fleet_manage
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_models.dart';
 import 'package:starbridge_flutter/features/official_fleet/official_fleet_rally.dart';
 import 'package:starbridge_flutter/features/settings/organization_personal_settings.dart';
+import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
+import 'package:starbridge_flutter/features/settings/v2/settings_layout.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_alert_dialog.dart';
+
+import '../settings/official_runtime_privacy_test.dart'
+    show OfficialPrivacyFixture;
 
 import '../common/organization_announcement_management_session_test.dart'
     show FixtureManagementPort;
@@ -161,6 +167,8 @@ class _WorkspaceRally extends Fake implements OfficialFleetRallyPort {
 
 class _Hangar extends Fake implements OrganizationHangarSharingPort {
   @override
+  Stream<void> get invalidations => const Stream.empty();
+  @override
   bool get available => true;
 }
 
@@ -210,13 +218,15 @@ void main() {
       addTearDown(management.changes.close);
       addTearDown(communication.dispose);
       addTearDown(rally.dispose);
+      final privacy = LocalPrivacyController(OfficialPrivacyFixture());
+      addTearDown(privacy.dispose);
       rally.bind(source);
       await communication.open(source);
       await rally.refresh(eligibility: true);
       await tester.pumpWidget(
         app(
           OrganizationPersonalSettings(
-            privacy: null,
+            privacy: privacy,
             notificationSources: () =>
                 throw StateError('The notification pane is not selected'),
             child: OfficialFleetManageWorkspace(
@@ -258,6 +268,40 @@ void main() {
         find.byKey(const Key('organization-personal-result')),
         findsNothing,
       );
+      await tester.tap(nav('sharing'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('organization-personal-result')),
+        findsNothing,
+      );
+      final page = find.byType(SettingsPageLayout);
+      expect(tester.widget<SettingsPageLayout>(page).title, fleet.name);
+      expect(tester.widget<SettingsPageLayout>(page).leading, isNotNull);
+      expect(
+        tester.getTopLeft(page).dy -
+            tester
+                .getTopLeft(
+                  find.byKey(const ValueKey('official-fleet-manage-sharing')),
+                )
+                .dy,
+        24,
+      );
+      expect(find.byType(StarBridgeAlertDialog), findsNothing);
+      final hangar = find.text('机库');
+      await tester.ensureVisible(hangar);
+      await tester.tap(hangar);
+      await tester.pumpAndSettle();
+      final dialog = find.byType(StarBridgeAlertDialog);
+      expect(
+        find.descendant(
+          of: dialog,
+          matching: find.byKey(const Key('official-fleet-manage-sharing')),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.descendant(of: dialog, matching: find.text('关闭')));
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
       final outcomes = find.byKey(
         const Key('official-fleet-announcement-outcomes'),
       );

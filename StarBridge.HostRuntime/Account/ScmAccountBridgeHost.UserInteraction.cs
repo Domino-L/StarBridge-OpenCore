@@ -271,14 +271,24 @@ internal sealed partial class ScmAccountBridgeHost
         JsonElement payload, CancellationToken token)
     {
         var target = ParseAvatarTarget(payload);
-        if (target.Source is "officialFleet" or "market") throw new AccountBridgeHostException("users.social_unavailable");
+        if (target.Source == "market") throw new AccountBridgeHostException("users.social_unavailable");
         var session = RequireRelaySession(context); var generation = Generation;
         if (_credentialTemporarilyUnavailable && !_reauthorizationRequired)
             throw new AccountBridgeHostException(AccountBridgeStableErrors.CredentialTemporarilyUnavailable, retryable: true);
         if (_reauthorizationRequired)
             throw new AccountBridgeHostException(AccountBridgeStableErrors.ReauthorizationRequired);
         var scope = FriendScope(context, generation);
-        var id = await ResolveAvatarAsync(target, session, scope, context, generation, token);
+        var query = target.Query;
+        var id = target.Source == "officialFleet"
+            ? await ResolveOfficialFleetProfileTargetAsync(target, context, generation, token,
+                identity => query = identity.Callsign ?? "")
+            : await ResolveAvatarAsync(target, session, scope, context, generation, token);
+        if (target.Source == "officialFleet")
+        {
+            var viewer = await OfficialFleetSocialViewerAsync(context, generation, token);
+            if (id == viewer)
+                return new(null, DateTimeOffset.UtcNow, [], [], [], [], [new("", "", "self", null, DateTimeOffset.UtcNow)]);
+        }
         if (id == session.Legacy?.AccountId)
             return new(null, DateTimeOffset.UtcNow, [], [], [], [], [new("", "", "self", null, DateTimeOffset.UtcNow)]);
         void Current() {
@@ -287,7 +297,7 @@ internal sealed partial class ScmAccountBridgeHost
         }
         var result = await SendRelayRequestAsync(session, (active, ct) =>
             (_friends ?? throw new AccountBridgeHostException("friends.read_unavailable"))
-                .ReadAvatarSocialAsync(active.AccessToken, id, target.Query, scope, Current, ct,
+                .ReadAvatarSocialAsync(active.AccessToken, id, query, scope, Current, ct,
                     active.Scm is { } scm ? (q, cancellation) => _oauth.SearchParticipantsAsync(scm, q, cancellation) : null), token);
         Current();
         // The profile action must open the same Core peer as the friends list.
@@ -296,6 +306,12 @@ internal sealed partial class ScmAccountBridgeHost
             ? await WithCoreChatAsync(context, _friends!, result.ActiveSession.AccessToken, generation, result.Result, token)
             : result.Result;
         Current();
+        if (target.Source == "officialFleet")
+        {
+            var confirmed = await ResolveOfficialFleetProfileTargetAsync(target, context, generation, token);
+            if (confirmed != id) throw new AccountBridgeHostException("users.targetChanged");
+            Current();
+        }
         return view;
     }
 }

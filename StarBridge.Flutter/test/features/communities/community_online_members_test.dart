@@ -233,7 +233,7 @@ void main() {
             find
                 .descendant(
                   of: find.byType(AlertDialog),
-                  matching: find.byType(TextButton),
+                  matching: find.byType(OutlinedButton),
                 )
                 .last,
           );

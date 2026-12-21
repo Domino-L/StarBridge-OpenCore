@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
+
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/features/settings/notification_audio_controller.dart';
 import 'package:starbridge_flutter/features/settings/notification_audio_panel.dart';
@@ -10,12 +10,12 @@ import 'package:starbridge_flutter/features/settings/notification_editor_frame.d
 import 'package:starbridge_flutter/features/settings/notification_settings_models.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_module.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_page.dart';
-import 'package:starbridge_flutter/features/settings/privacy_page_drafts.dart';
+import 'package:starbridge_flutter/features/settings/notification_save_queue.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import 'interaction_batch3do_test.dart' show act, loadFonts, scopedApp, size;
+import 'interaction_batch3do_test.dart' show loadFonts, scopedApp, size;
 import 'interaction_batch3dw_test.dart' show NotificationMotionPort;
 
 const _timeout = Timeout(Duration(seconds: 45));
@@ -149,11 +149,10 @@ class _Harness {
     await _frames(t);
   }
 
-  PrivacyPageDrafts get drafts => NotificationDraftScope.of(
-    t.element(find.byType(NotificationAudioPanel)),
-  )!;
+  NotificationSaveQueue get queue =>
+      NotificationSaveScope.of(t.element(find.byType(NotificationAudioPanel)))!;
 
-  Future<void> stageAudio() async {
+  Future<void> changeAudio() async {
     final row = find
         .ancestor(
           of: find.byKey(const Key('audio-enabled')),
@@ -166,7 +165,7 @@ class _Harness {
     await _frames(t, count: 2);
   }
 
-  Future<void> stageWindows() async {
+  Future<void> changeWindows() async {
     final row = find
         .ancestor(
           of: find.byKey(const Key('notification-channel-windows')),
@@ -176,11 +175,6 @@ class _Harness {
     await t.ensureVisible(row);
     await t.pump();
     await t.tap(row);
-    await _frames(t, count: 2);
-  }
-
-  Future<void> save() async {
-    await act(t, find.byKey(const Key('notification-save')), 'pointer', '保存更改');
     await _frames(t, count: 2);
   }
 
@@ -215,18 +209,6 @@ class _Harness {
   }
 }
 
-StarBridgeActionButton _button(WidgetTester t, String key) {
-  final keyed = find.byKey(Key(key));
-  if (t.widget(keyed) is StarBridgeActionButton) {
-    return t.widget<StarBridgeActionButton>(keyed);
-  }
-  return t.widget<StarBridgeActionButton>(
-    find
-        .ancestor(of: keyed, matching: find.byType(StarBridgeActionButton))
-        .first,
-  );
-}
-
 void _confirmedAudio(_Harness h) {
   expect(h.audio.value, same(h.port.stored));
   expect(h.audio.value!.revision, 4);
@@ -250,16 +232,16 @@ void main() {
           final h = _Harness(t, suite);
           try {
             await h.mount();
-            await h.stageAudio();
-            final drafts = h.drafts;
-            final epoch = drafts.epoch;
-            final panel = t.state(find.byType(NotificationAudioPanel));
             final receipt = h.port.holdSave();
-            await h.save();
+            await h.changeAudio();
+            final queue = h.queue;
+
+            final panel = t.state(find.byType(NotificationAudioPanel));
+
             expect(h.port.writes, hasLength(1));
             expect(h.port.writes.single.$1.revision, 3);
             expect(h.port.writes.single.$4, isTrue);
-            expect(drafts.saving, isTrue);
+            expect(queue.busy, isTrue);
             expect(h.audio.value!.revision, 3);
             final read = h.holdRead();
             final refreshing = h.module.refresh();
@@ -269,15 +251,15 @@ void main() {
               NotificationSettingsAvailability.loading,
             );
             expect(t.state(find.byType(NotificationAudioPanel)), same(panel));
-            expect(h.drafts, same(drafts));
-            expect(h.drafts.epoch, epoch);
+            expect(h.queue, same(queue));
+            expect(queue.pending(h.audio), isTrue);
             expect(h.port.stops, 0);
             expect(h.notifications.reads, hasLength(2));
             if (readFirst) {
               read.complete(h.notifications.stored);
               await refreshing;
               await _frames(t);
-              expect(drafts.saving, isTrue);
+              expect(queue.busy, isTrue);
               expect(h.audio.value!.revision, 3);
               h.port.accept(receipt);
               await _frames(t);
@@ -285,8 +267,8 @@ void main() {
               h.port.accept(receipt);
               await _frames(t);
               _confirmedAudio(h);
-              expect(drafts.dirty, isFalse);
-              expect(drafts.failed, isFalse);
+              expect(queue.busy, isFalse);
+
               expect(
                 h.module.projection.value.availability,
                 NotificationSettingsAvailability.loading,
@@ -297,15 +279,14 @@ void main() {
             }
             _confirmedAudio(h);
             expect(t.state(find.byType(NotificationAudioPanel)), same(panel));
-            expect(h.drafts, same(drafts));
-            expect(drafts.epoch, epoch);
-            expect(drafts.saving, isFalse);
-            expect(drafts.dirty, isFalse);
-            expect(drafts.failed, isFalse);
+            expect(h.queue, same(queue));
+
+            expect(queue.busy, isFalse);
+            expect(queue.pending(h.audio), isFalse);
             expect(h.port.writes, hasLength(1));
             expect(h.port.stops, 0);
             expect(h.notifications.writes, isEmpty);
-            expect(_button(t, 'notification-save').onActivate, isNull);
+            expect(find.byKey(const Key('notification-save')), findsNothing);
             expect(t.takeException(), isNull);
           } finally {
             await h.close();
@@ -321,11 +302,11 @@ void main() {
         final h = _Harness(t, suite);
         try {
           await h.mount();
-          await h.stageAudio();
-          final drafts = h.drafts;
-          final panel = t.state(find.byType(NotificationAudioPanel));
           final receipt = h.port.holdSave();
-          await h.save();
+          await h.changeAudio();
+          final queue = h.queue;
+          final panel = t.state(find.byType(NotificationAudioPanel));
+
           final read = h.holdRead();
           final refreshing = h.module.refresh();
           await _frames(t, count: 2);
@@ -345,15 +326,14 @@ void main() {
             NotificationSettingsFailure.readFailed,
           );
           expect(t.state(find.byType(NotificationAudioPanel)), same(panel));
-          expect(h.drafts, same(drafts));
-          expect(drafts.saving, isTrue);
+          expect(h.queue, same(queue));
+          expect(queue.busy, isTrue);
           expect(h.audio.value!.revision, 3);
           h.port.accept(receipt);
           await _frames(t);
           _confirmedAudio(h);
-          expect(drafts.dirty, isFalse);
-          expect(drafts.failed, isFalse);
-          expect(drafts.saving, isFalse);
+          expect(queue.busy, isFalse);
+          expect(queue.pending(h.audio), isFalse);
           expect(
             h.module.projection.value.availability,
             NotificationSettingsAvailability.unavailable,
@@ -371,17 +351,17 @@ void main() {
     );
 
     testWidgets(
-      '$suite audio failure after refresh keeps only its draft and explicit retry never replays confirmed notifications',
+      '$suite audio failure after refresh rolls back and explicit retry never replays confirmed notifications',
       (t) async {
         final h = _Harness(t, suite);
         try {
           await h.mount();
           // The original queue commits the notification entry first.
-          await h.stageWindows();
-          await h.stageAudio();
-          final drafts = h.drafts;
+          await h.changeWindows();
           final receipt = h.port.holdSave();
-          await h.save();
+          await h.changeAudio();
+          final queue = h.queue;
+
           expect(h.notifications.writes, hasLength(1));
           expect(h.module.projection.value.revision, 12);
           expect(h.port.writes, hasLength(1));
@@ -396,9 +376,8 @@ void main() {
           expect(h.audio.value!.revision, 3);
           expect(h.audio.value!.enabled, isTrue);
           expect(h.audio.error, 'conflict');
-          expect(drafts.dirty, isTrue);
-          expect(drafts.failed, isTrue);
-          expect(drafts.saving, isFalse);
+          expect(queue.pending(h.audio), isFalse);
+          expect(queue.busy, isFalse);
           expect(h.port.writes, hasLength(1));
           expect(h.notifications.writes, hasLength(1));
           expect(h.notifications.reads, hasLength(2));
@@ -408,7 +387,7 @@ void main() {
             hasLength(1),
             reason: 'No automatic rewrite after rejection or view reparent.',
           );
-          await h.save();
+          await h.changeAudio();
           await _frames(t);
           _confirmedAudio(h);
           expect(h.port.writes, hasLength(2));
@@ -416,8 +395,8 @@ void main() {
           expect(h.notifications.writes, hasLength(1));
           expect(h.module.projection.value.revision, 12);
           expect(h.notifications.reads, hasLength(2));
-          expect(drafts.dirty, isFalse);
-          expect(drafts.failed, isFalse);
+          expect(queue.busy, isFalse);
+
           expect(h.port.stops, 0);
           expect(t.takeException(), isNull);
         } finally {
@@ -438,15 +417,15 @@ void main() {
         try {
           await h.mount();
           await nextAudio.refresh();
-          await h.stageAudio();
-          final drafts = h.drafts;
-          final panel = t.state(find.byType(NotificationAudioPanel));
           final receipt = h.port.holdSave();
-          await h.save();
+          await h.changeAudio();
+          final queue = h.queue;
+          final panel = t.state(find.byType(NotificationAudioPanel));
+
           await t.pumpWidget(h.app(nextAudio: nextAudio));
           await _frames(t);
           expect(t.state(find.byType(NotificationAudioPanel)), same(panel));
-          expect(h.drafts, same(drafts));
+          expect(h.queue, same(queue));
           expect(h.port.stops, 1);
           expect(nextPort.reads, 1);
           expect(nextPort.writes, isEmpty);
@@ -455,32 +434,20 @@ void main() {
           expect(h.audio.value!.revision, 4);
           expect(nextAudio.value!.revision, 3);
           expect(nextAudio.value!.enabled, isTrue);
-          expect(drafts.dirty, isTrue);
-          expect(
-            drafts.failed,
-            isTrue,
-            reason: 'A stable widget key must not acknowledge a replaced controller lease.',
-          );
+          expect(queue.pending(nextAudio), isFalse);
+          expect(nextAudio.error, isNull);
           expect(nextPort.writes, isEmpty);
           expect(h.port.writes, hasLength(1));
-          await act(
-            t,
-            find.byKey(const Key('notification-discard')),
-            'pointer',
-            '放弃更改',
-          );
-          await _frames(t, count: 2);
-          expect(drafts.dirty, isFalse);
-          await h.stageAudio();
-          expect(nextPort.writes, isEmpty);
-          await h.save();
+          expect(queue.busy, isFalse);
+          await h.changeAudio();
+
           await _frames(t);
           expect(nextPort.writes, hasLength(1));
           expect(nextAudio.value!.revision, 4);
           expect(nextAudio.value!.doNotDisturb, isTrue);
           expect(nextAudio.value!.enabled, isFalse);
-          expect(drafts.dirty, isFalse);
-          expect(drafts.failed, isFalse);
+          expect(queue.busy, isFalse);
+
           expect(h.port.previews, 0);
           expect(nextPort.previews, 0);
           expect(t.takeException(), isNull);
@@ -501,28 +468,37 @@ void main() {
         try {
           await h.mount();
           await nextModule.initialize();
-          await h.stageAudio();
-          final oldDrafts = h.drafts;
-          final oldPanel = t.state(find.byType(NotificationAudioPanel));
-          final oldSave = _button(t, 'notification-save').onActivate!;
+          final oldSave = t
+              .widget<StarBridgeSwitch>(
+                find
+                    .ancestor(
+                      of: find.byKey(const Key('audio-enabled')),
+                      matching: find.byType(StarBridgeSwitch),
+                    )
+                    .first,
+              )
+              .onChanged!;
           final receipt = h.port.holdSave();
-          await h.save();
+          await h.changeAudio();
+          final oldQueue = h.queue;
+          final oldPanel = t.state(find.byType(NotificationAudioPanel));
+
           await t.pumpWidget(h.app(nextModule: nextModule));
           await _frames(t);
-          final fresh = h.drafts;
-          expect(fresh, isNot(same(oldDrafts)));
+          final fresh = h.queue;
+          expect(fresh, isNot(same(oldQueue)));
           expect(oldPanel.mounted, isFalse);
-          expect(fresh.dirty, isFalse);
-          expect(fresh.failed, isFalse);
+          expect(fresh.busy, isFalse);
+          expect(fresh.pending(h.audio), isFalse);
           expect(h.port.stops, greaterThanOrEqualTo(1));
-          oldSave(InteractionSource.keyboard);
+          oldSave(false);
           expect(h.port.writes, hasLength(1));
           h.port.accept(receipt);
           await _frames(t);
           _confirmedAudio(h);
-          expect(fresh.dirty, isFalse);
-          expect(fresh.failed, isFalse);
-          expect(fresh.saving, isFalse);
+          expect(fresh.busy, isFalse);
+          expect(fresh.pending(h.audio), isFalse);
+          expect(fresh.busy, isFalse);
           expect(notificationLeaveGuards[h.module], isNull);
           expect(notificationLeaveGuards[nextModule], isNotNull);
           expect(h.notifications.writes, isEmpty);
@@ -552,24 +528,23 @@ void main() {
         );
         try {
           await h.mount(session: first);
-          await h.stageAudio();
-          final old = h.drafts;
-          final panel = t.state(find.byType(NotificationAudioPanel));
           final receipt = h.port.holdSave();
-          await h.save();
+          await h.changeAudio();
+          final old = h.queue;
+          final panel = t.state(find.byType(NotificationAudioPanel));
+
           await t.pumpWidget(h.app(session: next));
           await _frames(t);
-          final fresh = h.drafts;
+          final fresh = h.queue;
           expect(fresh, isNot(same(old)));
           expect(panel.mounted, isFalse);
-          expect(fresh.dirty, isFalse);
-          expect(fresh.saving, isFalse);
+          expect(fresh.busy, isFalse);
           expect(h.port.stops, greaterThanOrEqualTo(1));
           h.port.accept(receipt);
           await _frames(t);
           _confirmedAudio(h);
-          expect(fresh.dirty, isFalse);
-          expect(fresh.failed, isFalse);
+          expect(fresh.busy, isFalse);
+          expect(fresh.pending(h.audio), isFalse);
           expect(h.port.writes, hasLength(1));
           expect(h.notifications.writes, isEmpty);
           expect(h.notifications.reads, hasLength(1));
@@ -594,11 +569,11 @@ void main() {
           final h = _Harness(t, suite);
           try {
             await h.mount();
-            await h.stageAudio();
-            final drafts = h.drafts;
-            final panel = t.state(find.byType(NotificationAudioPanel));
             final receipt = h.port.holdSave();
-            await h.save();
+            await h.changeAudio();
+            final queue = h.queue;
+            final panel = t.state(find.byType(NotificationAudioPanel));
+
             if (removeAudioOnly) {
               await t.pumpWidget(h.app(omitAudio: true));
             } else {
@@ -616,21 +591,8 @@ void main() {
             expect(h.notifications.writes, isEmpty);
             expect(h.notifications.reads, hasLength(1));
             if (removeAudioOnly) {
-              expect(drafts.dirty, isTrue);
-              expect(
-                drafts.failed,
-                isTrue,
-                reason: 'Removing audio is real retirement, not a pure read reparent.',
-              );
-              expect(drafts.saving, isFalse);
-              await act(
-                t,
-                find.byKey(const Key('notification-discard')),
-                'pointer',
-                '放弃更改',
-              );
-              await _frames(t, count: 2);
-              expect(drafts.dirty, isFalse);
+              expect(queue.busy, isFalse);
+              expect(queue.pending(h.audio), isFalse);
               expect(h.port.writes, hasLength(1));
             } else {
               expect(notificationLeaveGuards[h.module], isNull);

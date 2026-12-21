@@ -7,31 +7,48 @@ import '../../app/routing/open_destination_intent.dart';
 import '../../design_system/styles/home_today_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../official_fleet/official_fleet_rally.dart';
-import '../party_rooms/party_rooms_module.dart';
-import '../party_rooms/room_display.dart';
 import '../tools/exec_hangar_overview.dart';
 import 'home_live_data.dart';
+import 'home_official_status.dart';
+import 'home_status_card.dart';
 import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_snack_bar.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 import 'home_shelf_data.dart';
 
+/// 动态: the executive hangar, official status and a live rally. Rooms and
+/// the daily sign live elsewhere (user 12-12: rooms stay on the rooms page,
+/// the sign heads 社交). Signed out it keeps the hangar and status.
 HomeShelfData homeTodayShelf(
   BuildContext context, {
-  required HomeLiveData data,
-  required HomeDailySign? dailySign,
-  required PartyRoom? room,
+  required HomeLiveData? data,
+  required HomeStatusController? status,
   required HomeHangarStatus? hangar,
   required VoidCallback? retryHangar,
   required bool compact,
 }) {
+  void open(String route) =>
+      Actions.maybeInvoke(context, OpenDestinationIntent(route));
+  final statusCard = HomeShelfCard(
+    id: 'official-status',
+    width: 300,
+    builder: (_) => HomeStatusCard(status),
+  );
+  final hangarCard = HomeShelfCard(
+    id: 'executive-hangar',
+    width: 300,
+    onOpen: () => open('/tools/exec-hangar'),
+    builder: (_) => _HangarCard(hangar, retryHangar, compact),
+  );
+  if (data == null || data.accountKind() == HomeAccountKind.local) {
+    return HomeShelfData.today(status: statusCard, hangar: hangarCard);
+  }
   final controller = data.rally;
   final rally = controller?.current;
   final now = controller?.now();
-  final sign = dailySign?.card;
-  void open(String route) =>
-      Actions.maybeInvoke(context, OpenDestinationIntent(route));
   return HomeShelfData.today(
+    status: statusCard,
+    hangar: hangarCard,
     rally: rally != null && rally.activeAt(now!)
         ? HomeShelfCard(
             id: 'rally',
@@ -40,29 +57,6 @@ HomeShelfData homeTodayShelf(
             builder: (_) => _RallyCard(controller!, rally, now, compact),
           )
         : null,
-    dailySign: sign == null
-        ? null
-        : HomeShelfCard(
-            id: sign.id,
-            builder: sign.builder,
-            important: sign.important,
-            width: 420,
-            onOpen: sign.onOpen,
-          ),
-    dailySignDrawn: dailySign?.drawn ?? false,
-    hangar: HomeShelfCard(
-      id: 'executive-hangar',
-      width: 300,
-      onOpen: () => open('/tools/exec-hangar'),
-      builder: (_) => _HangarCard(hangar, retryHangar, compact),
-    ),
-    room: room == null
-        ? null
-        : HomeShelfCard(
-            id: 'current-room',
-            width: 300,
-            builder: (_) => _RoomCard(room, () => open('/rooms'), compact),
-          ),
   );
 }
 
@@ -336,93 +330,6 @@ class _HangarCard extends StatelessWidget {
               ),
           ],
         ],
-      ),
-    );
-  }
-}
-
-class _RoomCard extends StatelessWidget {
-  const _RoomCard(this.room, this.open, this.compact);
-  final PartyRoom room;
-  final VoidCallback open;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final avatarSize = compact ? 30.0 : 36.0;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(
-          left: BorderSide(color: context.tokens.colors.info, width: 5),
-        ),
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(compact ? 14 : 17),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(strings.text('home.today.room'), style: _caption(context)),
-            SizedBox(height: compact ? 9 : 13),
-            Text(
-              room.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: compact ? 17 : 20,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              strings
-                  .text(
-                    room.viewerIsHost
-                        ? 'home.today.roomHost'
-                        : 'home.today.roomMember',
-                  )
-                  .replaceFirst('{members}', '${room.members.length}')
-                  .replaceFirst('{capacity}', '${room.capacity}'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: _caption(context),
-            ),
-            SizedBox(height: compact ? 12 : 20),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                const gap = 8.0;
-                final slots =
-                    ((constraints.maxWidth + gap) / (avatarSize + gap)).floor();
-                final count = room.members.length > slots
-                    ? (slots - 1).clamp(0, room.members.length)
-                    : room.members.length;
-                return Wrap(
-                  spacing: gap,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final member in room.members.take(count))
-                      RoomAvatar(member: member, size: avatarSize),
-                    if (count < room.members.length)
-                      SizedBox(
-                        width: avatarSize,
-                        child: Text(
-                          '+${room.members.length - count}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: _caption(context),
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
-            const Spacer(),
-            _CardButton(
-              label: strings.text('home.today.roomBack'),
-              onPressed: open,
-            ),
-          ],
-        ),
       ),
     );
   }

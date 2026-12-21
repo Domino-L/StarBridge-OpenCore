@@ -273,9 +273,18 @@ void main() {
   ) async {
     final (port, _, held) = await _sendOne(tester, earlierOwn: ['f' * 32]);
     final top = tester.getRect(find.byKey(_noteKey)).top;
+    final id = port.sends.single.requestId;
+    expect(find.byKey(ValueKey('chat-send-pending-$id')), findsOneWidget);
+    final bubble = find.ancestor(
+      of: find.text(_draft),
+      matching: find.byType(ChatMessageBubble),
+    );
+    final height = tester.getSize(bubble).height;
     await _confirm(tester, port, held, earlierOwn: ['f' * 32]);
     expect(find.text('已发送'), findsOneWidget);
     expect(tester.getRect(find.byKey(_noteKey)).top, top);
+    expect(tester.getSize(bubble).height, height);
+    expect(find.byKey(ValueKey('chat-send-pending-$id')), findsNothing);
   });
 
   testWidgets('a reply in the same read does not take the receipt away', (
@@ -394,6 +403,20 @@ void main() {
       const CommunityChatSendOutcome('rejected', error: 'serverRejected'),
     );
     await tester.pump();
+    final id = port.sends.single.requestId;
+    expect(find.byKey(ValueKey('chat-send-alert-$id')), findsOneWidget);
+    expect(find.text('没发出去，草稿已保留'), findsOneWidget);
+    expect(find.byKey(ValueKey('chat-send-retry-$id')), findsOneWidget);
+    expect(find.text('放回输入框编辑'), findsOneWidget);
+    final body = tester.getRect(find.text(_draft));
+    final status = tester.getRect(find.text('没发出去，草稿已保留'));
+    expect(body.left, closeTo(status.left, .5));
+    expect(status.top - body.bottom, closeTo(2, .5));
+    expect(tester.getCenter(find.text('重试')).dy, closeTo(status.center.dy, .5));
+    expect(
+      tester.getCenter(find.text('放回输入框编辑')).dy,
+      closeTo(status.center.dy, .5),
+    );
     port.heldSend = Completer<CommunityChatSendOutcome>()
       ..complete(const CommunityChatSendOutcome('accepted', sequence: 11));
     await tester.enterText(find.byType(TextField).first, '再补一句');

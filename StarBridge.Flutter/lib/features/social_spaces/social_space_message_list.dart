@@ -5,9 +5,12 @@ import '../common/chat_bubble_skin_source.dart';
 import '../common/chat_message_grouping.dart';
 import '../common/chat_reply_widgets.dart';
 import '../direct_messages/chat_message_bubble.dart';
+import '../direct_messages/direct_message_outgoing_bubble.dart';
 import '../direct_messages/communication_time_formatter.dart';
 import '../common/user_avatar_menu.dart';
+import '../common/ordered_send_queue.dart';
 import 'bridge_social_spaces.dart';
+import 'group_pending_drafts.dart';
 import 'lobby/space_avatar.dart';
 import 'social_space_controls.dart';
 
@@ -16,7 +19,7 @@ String spaceSenderName(
   SocialSpaceMessage message,
   Map<String, String?> names,
 ) => message.isSelf
-    ? spaceText(context, 'you')
+    ? AppStrings.of(context).text('direct.me')
     : message.senderName ??
           names[message.senderRef] ??
           spaceText(context, 'member');
@@ -31,11 +34,22 @@ class SocialSpaceMessageList extends StatelessWidget {
     required this.names,
     required this.lastRead,
     required this.onReply,
+    this.outgoing = const [],
+    this.onRetry,
+    this.avatars = const {},
+    this.selfAvatar,
     super.key,
   });
 
+  /// Member avatar links by member ref, and the viewer's own (from the
+  /// member list): the history carries none (user 12-13: "你" squares).
+  final Map<String, String?> avatars;
+  final String? selfAvatar;
+
   /// Oldest first.
   final List<SocialSpaceMessage> messages;
+  final List<SpaceOutgoing> outgoing;
+  final ValueChanged<String>? onRetry;
   final String spaceKey;
   final Map<String, String?> names;
   final int lastRead;
@@ -50,16 +64,51 @@ class SocialSpaceMessageList extends StatelessWidget {
       isSelf: message.isSelf,
       time: message.createdAt,
     );
+    final (:timeline, :pinned) = orderedMessageTimeline(
+      messages,
+      outgoing,
+      (message) => message.createdAt,
+    );
+    final rows = [...timeline, ...pinned];
+    Widget pending(SpaceOutgoing message, Object? previous) {
+      final before = switch (previous) {
+        SpaceOutgoing(:final time) => time,
+        SocialSpaceMessage(isSelf: true, :final createdAt) => createdAt,
+        _ => null,
+      };
+      return OutgoingMessageBubble(
+        key: ValueKey('group-pending-${message.id}'),
+        id: message.id,
+        state: message.state,
+        sentAt: message.time,
+        sender: AppStrings.of(context).text('direct.me'),
+        avatar: selfAvatar,
+        senderRef: selfRef,
+        continued:
+            before != null &&
+            !chatMessageNewDay(before, message.time) &&
+            message.time.difference(before).abs() < chatMessageGroupWindow,
+        onRetry: onRetry == null ? null : () => onRetry!(message.id),
+        child: Text(message.text),
+      );
+    }
+
     return ListView.builder(
       reverse: true,
-      itemCount: messages.length,
+      itemCount: rows.length,
       itemBuilder: (context, index) {
-        final position = messages.length - 1 - index;
-        final message = messages[position];
-        final previous = position == 0 ? null : messages[position - 1];
+        final position = rows.length - 1 - index;
+        final row = rows[position];
+        final prior = position == 0 ? null : rows[position - 1];
+        if (row is SpaceOutgoing) return pending(row, prior);
+        final message = row as SocialSpaceMessage;
+        final previous = prior is SocialSpaceMessage ? prior : null;
         final self = message.isSelf;
         final senderRef = message.senderRef;
         final profileRef = message.profileRef;
+        final target = profileRef == null
+            ? null
+            : UserTarget('market', profileRef);
         final profileDisabledReason = !self && profileRef == null
             ? AppStrings.of(context).text('avatar.profileUnavailable')
             : null;
@@ -79,6 +128,8 @@ class SocialSpaceMessageList extends StatelessWidget {
         return ChatBubbleSkinBinding(
           key: ValueKey(('space-bubble', spaceKey, message.id)),
           senderRef: self ? selfRef : senderRef,
+          senderUtcOffsetMinutes: message.senderUtcOffsetMinutes,
+          profileTarget: self ? null : target,
           builder: (context, skin) => ChatMessageBubble(
             key: ValueKey(message.id),
             skin: skin,
@@ -88,16 +139,20 @@ class SocialSpaceMessageList extends StatelessWidget {
             continued: continued,
             sender: sender,
             linkSelfName: self,
-            userTarget: profileRef == null
-                ? null
-                : UserTarget('market', profileRef),
+            userTarget: target,
             profileDisabledReason: profileDisabledReason,
+            avatar: self ? selfAvatar : avatars[senderRef],
+            allowProfileUrl: true,
             avatarWidget: profileDisabledReason != null
                 ? UserAvatarMenu(
                     name: sender,
                     target: null,
                     profileDisabledReason: profileDisabledReason,
-                    child: SpaceAvatar(name: sender, size: 36),
+                    child: SpaceAvatar(
+                      name: sender,
+                      link: avatars[senderRef],
+                      size: 36,
+                    ),
                   )
                 : null,
             time: communicationTime(

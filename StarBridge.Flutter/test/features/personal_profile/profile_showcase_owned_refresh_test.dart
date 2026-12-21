@@ -31,6 +31,42 @@ class _OwnedOnlyPort extends FakePointsShopPort {
 
 void main() {
   test(
+    'editor distinguishes the old catalog from an unpurchased free slot',
+    () async {
+      final port = FakePointsShopPort()..ownedRead = const PointsReadOk([]);
+      final controller = PointsShopController(port);
+      addTearDown(controller.dispose);
+      await controller.refreshOwned(includeSlotCatalog: true);
+      expect(controller.slotTotal(achievementShowcaseSlotItemId), isNull);
+      controller.invalidateAccount();
+      port.catalogRead = const PointsReadOk(
+        PointsCatalog(
+          quality: {},
+          milestones: {},
+          items: [
+            PointsCatalogItem(
+              id: achievementShowcaseSlotItemId,
+              kind: PointsItemKind.slot,
+              free: 1,
+              max: 5,
+            ),
+          ],
+        ),
+      );
+      await controller.refreshOwned(includeSlotCatalog: true);
+      expect(controller.slotTotal(achievementShowcaseSlotItemId), 1);
+      port.ownedRead = const PointsReadOk([
+        PointsOwnedItem(
+          itemId: achievementShowcaseSlotItemId,
+          source: 'redeem',
+          quantity: 4,
+        ),
+      ]);
+      await controller.refreshOwned();
+      expect(controller.slotTotal(achievementShowcaseSlotItemId), 5);
+    },
+  );
+  test(
     'refreshOwned reads only the ledger and ignores a previous account',
     () async {
       final port = _OwnedOnlyPort();

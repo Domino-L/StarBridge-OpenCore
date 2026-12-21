@@ -17,10 +17,12 @@ import 'marketplace_copy.dart';
 
 /// Reuse the existing native-sized retry face without moving availability or
 /// work out of its caller. Null means genuinely disabled, never an enabled no-op.
+// Quiet on pages (notices, stale lines); outlined in dialogs, popups and
+// sheets (D971 / D990).
 Widget marketRetryAction(VoidCallback? retry, {Key? key}) =>
     _MarketRetryAction(retry, key: key);
 
-/// The same native-sized text action for marketplace labels other than retry.
+/// Keep inline page links quiet and outline actions on transient surfaces.
 /// Availability and work remain owned by the caller.
 Widget marketTextAction({
   required Widget child,
@@ -39,6 +41,7 @@ Widget marketButtonAction(
   button.onPressed,
   key: key,
   button: button,
+  inlineOnPage: false,
   danger: danger,
   hoverFace: hoverFace,
 );
@@ -48,6 +51,7 @@ class _MarketRetryAction extends StatelessWidget {
     this.retry, {
     this.child,
     this.button,
+    this.inlineOnPage = true,
     this.danger = false,
     this.hoverFace = true,
     super.key,
@@ -55,6 +59,7 @@ class _MarketRetryAction extends StatelessWidget {
   final VoidCallback? retry;
   final Widget? child;
   final ButtonStyleButton? button;
+  final bool inlineOnPage;
   final bool danger;
 
   /// False inside a hover card, which draws the hover itself.
@@ -64,17 +69,25 @@ class _MarketRetryAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final onRetry = retry;
     final states = <WidgetState>{if (onRetry == null) WidgetState.disabled};
+    final inline =
+        inlineOnPage &&
+        ModalRoute.of(context) is! PopupRoute &&
+        context.findAncestorWidgetOfExactType<Dialog>() == null &&
+        context.findAncestorWidgetOfExactType<BottomSheet>() == null &&
+        context.findAncestorWidgetOfExactType<SnackBar>() == null &&
+        context.findAncestorWidgetOfExactType<CompositedTransformFollower>() ==
+            null;
     final native =
         button ??
-        TextButton(
+        OutlinedButton(
           onPressed: onRetry,
           child: child ?? Text(marketText(context, 'retry')),
         );
     final kind = native is FilledButton
         ? StarBridgeActionKind.primary
-        : native is OutlinedButton
-        ? StarBridgeActionKind.secondary
-        : StarBridgeActionKind.quiet;
+        : inline || native is TextButton
+        ? StarBridgeActionKind.quiet
+        : StarBridgeActionKind.secondary;
     final themeStyle = switch (kind) {
       StarBridgeActionKind.primary ||
       StarBridgeActionKind.danger => FilledButtonTheme.of(context).style,
@@ -583,9 +596,10 @@ class _MarketRefilterState extends State<MarketRefilter>
                           ),
                         ),
                         if (slow)
-                          marketTextAction(
+                          _MarketRetryAction(
+                            widget.onCancel,
                             key: const Key('market-refilter-cancel'),
-                            onPressed: widget.onCancel,
+                            inlineOnPage: false,
                             child: Text(marketText(context, 'refilterCancel')),
                           )
                         else

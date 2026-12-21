@@ -22,6 +22,7 @@ public sealed class LoopbackCallbackListener : IAsyncDisposable
     }
 
     public Uri RedirectUri { get; }
+    // Only the last request on the callback path counts; unrelated paths leave this unchanged.
     public bool SawIncompleteCallback { get; private set; }
 
     public static LoopbackCallbackListener Start(string callbackPath)
@@ -63,7 +64,7 @@ public sealed class LoopbackCallbackListener : IAsyncDisposable
                 var requestLine = await ReadRequestLineAsync(stream, requestBudget.Token);
                 await ConsumeRequestHeadersAsync(stream, requestBudget.Token);
                 var parts = requestLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length != 3 || !parts[0].Equals("GET", StringComparison.Ordinal) ||
+                if (parts.Length != 3 ||
                     (parts[2] != "HTTP/1.1" && parts[2] != "HTTP/1.0"))
                 {
                     continue;
@@ -77,6 +78,11 @@ public sealed class LoopbackCallbackListener : IAsyncDisposable
                     continue;
                 }
 
+                SawIncompleteCallback = false;
+                if (!parts[0].Equals("GET", StringComparison.Ordinal))
+                {
+                    continue;
+                }
                 query = ParseQuery(requestUri.Query);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -97,13 +103,13 @@ public sealed class LoopbackCallbackListener : IAsyncDisposable
                 SawIncompleteCallback = true;
                 ScmAuthDiagnostics.Write(correlationId ?? "", "callback-ignored", "ignored",
                     string.IsNullOrEmpty(state) ? "reason=state-missing" : "reason=state-mismatch");
-                await WriteResponseAsync(stream, false, cancellationToken);
+                await TryWriteResponseAsync(stream, false, cancellationToken, correlationId);
                 continue;
             }
 
             if (query.TryGetValue("error", out var error))
             {
-                await WriteResponseAsync(stream, false, cancellationToken);
+                await TryWriteResponseAsync(stream, false, cancellationToken, correlationId);
                 if (error.Equals("access_denied", StringComparison.OrdinalIgnoreCase))
                     throw new OAuthAuthorizationDeniedException();
                 throw new OAuthCallbackIncompleteException();
@@ -113,11 +119,11 @@ public sealed class LoopbackCallbackListener : IAsyncDisposable
             {
                 SawIncompleteCallback = true;
                 ScmAuthDiagnostics.Write(correlationId ?? "", "callback-ignored", "ignored", "reason=code-missing");
-                await WriteResponseAsync(stream, false, cancellationToken);
+                await TryWriteResponseAsync(stream, false, cancellationToken, correlationId);
                 continue;
             }
 
-            await WriteResponseAsync(stream, true, cancellationToken);
+            await TryWriteResponseAsync(stream, true, cancellationToken, correlationId);
             return new OAuthCallback(code);
         }
     }
@@ -193,7 +199,22 @@ public sealed class LoopbackCallbackListener : IAsyncDisposable
         return values;
     }
 
-    private static async Task WriteResponseAsync(NetworkStream stream, bool succeeded, CancellationToken cancellationToken)
+    internal static async Task TryWriteResponseAsync(Stream stream, bool succeeded,
+        CancellationToken cancellationToken, string? correlationId)
+    {
+        try
+        {
+            await WriteResponseAsync(stream, succeeded, cancellationToken);
+        }
+        catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ScmAuthDiagnostics.Write(correlationId ?? "", "callback-response-write-failed", "failed");
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    private static async Task WriteResponseAsync(Stream stream, bool succeeded, CancellationToken cancellationToken)
     {
         var title = succeeded ? "SCM 授权成功" : "SCM 授权失败";
         var message = succeeded ? "可以关闭此页面并返回星海舰桥。" : "请返回星海舰桥后重试。";

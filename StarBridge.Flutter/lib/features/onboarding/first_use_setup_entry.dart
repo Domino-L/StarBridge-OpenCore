@@ -38,23 +38,18 @@ class FirstUseSetupShortcut extends StatelessWidget {
     final copy = OnboardingCopy(Localizations.localeOf(context));
     final open = FirstUseSetupEntry.of(context);
     final available = FirstUseSetupEntry.manualAvailabilityOf(context);
-    Widget entry(bool enabled) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        StarBridgeActionButton(
-          controlKey: const Key('first-use-account-entry'),
-          kind: StarBridgeActionKind.secondary,
-          onActivate: enabled && open != null ? (_) => open(context) : null,
-          child: Text(copy.text('entry')),
-        ),
-        if (!enabled || open == null) Text(copy.text('setupEntryUnavailable')),
-      ],
+    // Hidden once this device no longer needs first-use setup (user 12-10).
+    if (available == null || open == null) return const SizedBox.shrink();
+    return ValueListenableBuilder<bool>(
+      valueListenable: available,
+      builder: (_, enabled, _) => !enabled
+          ? const SizedBox.shrink()
+          : StarBridgeActionButton(
+              controlKey: const Key('first-use-account-entry'),
+              kind: StarBridgeActionKind.secondary,
+              onActivate: (_) => open(context),
+              child: Text(copy.text('entry')),
+            ),
     );
-    return available == null || open == null
-        ? entry(false)
-        : ValueListenableBuilder<bool>(
-            valueListenable: available,
-            builder: (_, enabled, _) => entry(enabled),
-          );
   }
 }

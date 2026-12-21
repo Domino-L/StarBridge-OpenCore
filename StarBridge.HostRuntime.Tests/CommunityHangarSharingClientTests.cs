@@ -145,7 +145,7 @@ internal static class CommunityHangarSharingClientTests
                 "owner:1", () => { }, default);
             Check(expansion is { Status: "rejected", Error: "refreshRequired" } && writes == beforeExpansion + 1,
                 "expansion conflict still requires explicit confirmation without retry");
-            foreach (var (failure, error) in new[] { ("unsupported", "communities.upgradeRequired"), ("read-offline", "communities.unavailable"), ("malformed", "communities.dataInvalid"),
+            foreach (var (failure, error) in new[] { ("unsupported", "communities.hangarSharingUnavailable"), ("read-offline", "communities.unavailable"), ("malformed", "communities.dataInvalid"),
                 ("changed-read", "communities.refreshRequired"), ("invalidate", "communities.refreshRequired") })
             {
                 mode = failure;

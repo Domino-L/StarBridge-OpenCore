@@ -100,6 +100,7 @@ final class PersonalProfileModuleLayoutItem {
     required this.position,
     this.favoriteShipIds,
     this.showcaseExtra,
+    this.achievementIds,
   });
 
   final String moduleId;
@@ -114,11 +115,15 @@ final class PersonalProfileModuleLayoutItem {
   /// Null where the page cannot hold it (see [PersonalProfileFavoriteExtra]).
   final List<String>? showcaseExtra;
 
+  /// Extra achievement groups live only in the remote page layout.
+  final List<String>? achievementIds;
+
   PersonalProfileModuleLayoutItem copyWith({
     PersonalProfileModuleSize? size,
     bool? isVisible,
     int? position,
     List<String>? favoriteShipIds,
+    List<String>? achievementIds,
   }) {
     return PersonalProfileModuleLayoutItem(
       moduleId: moduleId,
@@ -127,6 +132,7 @@ final class PersonalProfileModuleLayoutItem {
       position: position ?? this.position,
       favoriteShipIds: favoriteShipIds ?? this.favoriteShipIds,
       showcaseExtra: showcaseExtra,
+      achievementIds: achievementIds ?? this.achievementIds,
     );
   }
 }
@@ -366,6 +372,30 @@ final class PersonalProfileHangarSummary {
   final String syncedAtLabel;
 }
 
+/// Identity is shared by every projection of the same response.
+@immutable
+final class ProfileBackgroundReset {
+  const ProfileBackgroundReset(this.previousWallpaperId, this.setId);
+
+  final String previousWallpaperId;
+  final String setId;
+  static ProfileBackgroundReset? tryParse(Object? value) {
+    if (value case {
+      'previousWallpaperId': final String previous,
+      'setId': final String set,
+    }) {
+      if (previous.length <= 80 &&
+          previous != 'none' &&
+          RegExp(r'^[a-z0-9][a-z0-9-]*$').hasMatch(previous) &&
+          set.length <= 100 &&
+          RegExp(r'^wallpapers\.[a-z0-9][a-z0-9._-]*$').hasMatch(set)) {
+        return ProfileBackgroundReset(previous, set);
+      }
+    }
+    return null;
+  }
+}
+
 @immutable
 final class PersonalProfileSnapshot {
   const PersonalProfileSnapshot.signedOut()
@@ -382,6 +412,7 @@ final class PersonalProfileSnapshot {
       avatarStyle = 0,
       avatarImageData = null,
       wallpaperId = 'none',
+      backgroundReset = null,
       visibility = PersonalProfileVisibility.onlyMe,
       presenceIntent = PersonalProfilePresenceIntent.none,
       affiliations = const [],
@@ -420,6 +451,7 @@ final class PersonalProfileSnapshot {
        avatarStyle = 0,
        avatarImageData = null,
        wallpaperId = 'none',
+       backgroundReset = null,
        visibility = PersonalProfileVisibility.onlyMe,
        presenceIntent = PersonalProfilePresenceIntent.none,
        affiliations = const [],
@@ -453,6 +485,7 @@ final class PersonalProfileSnapshot {
     required this.about,
     required this.avatarStyle,
     required this.wallpaperId,
+    this.backgroundReset,
     required this.visibility,
     required this.presenceIntent,
     required this.affiliations,
@@ -515,6 +548,7 @@ final class PersonalProfileSnapshot {
   final int avatarStyle;
   final String? avatarImageData;
   final String wallpaperId;
+  final ProfileBackgroundReset? backgroundReset;
   final PersonalProfileVisibility visibility;
   final PersonalProfilePresenceIntent presenceIntent;
   final List<PersonalProfileAffiliationSummary> affiliations;
@@ -547,6 +581,7 @@ final class PersonalProfileProjection {
     required this.about,
     required this.avatarStyle,
     required this.wallpaperId,
+    this.backgroundReset,
     required this.visibility,
     required this.presenceIntent,
     required this.affiliations,
@@ -612,6 +647,7 @@ final class PersonalProfileProjection {
   final String about;
   final int avatarStyle;
   final String wallpaperId;
+  final ProfileBackgroundReset? backgroundReset;
   final PersonalProfileVisibility visibility;
   final PersonalProfilePresenceIntent presenceIntent;
   final List<PersonalProfileAffiliationSummary> affiliations;
@@ -679,6 +715,7 @@ final class PersonalProfileProjection {
       avatarStyle: avatarStyle ?? this.avatarStyle,
       avatarImageData: avatarImageData ?? this.avatarImageData,
       wallpaperId: wallpaperId ?? this.wallpaperId,
+      backgroundReset: backgroundReset,
       visibility: visibility ?? this.visibility,
       presenceIntent: presenceIntent,
       affiliations: affiliations ?? this.affiliations,
@@ -722,6 +759,7 @@ final class PersonalProfileProjection {
       avatarStyle: snapshot.avatarStyle,
       avatarImageData: snapshot.avatarImageData,
       wallpaperId: snapshot.wallpaperId,
+      backgroundReset: snapshot.backgroundReset,
       visibility: snapshot.visibility,
       presenceIntent: snapshot.presenceIntent,
       affiliations: List.unmodifiable(snapshot.affiliations),

@@ -58,7 +58,10 @@ void main() {
                   data: MediaQueryData(textScaler: TextScaler.linear(scale)),
                   child: RepaintBoundary(
                     key: frame,
-                    child: GeneralSettingsPage(preferences: owner),
+                    child: GeneralSettingsPage(
+                      preferences: owner,
+                      firstUse: true,
+                    ),
                   ),
                 ),
                 suite,
@@ -132,7 +135,7 @@ void main() {
           Widget page(bool reduce) => scopedApp(
             RepaintBoundary(
               key: frame,
-              child: GeneralSettingsPage(preferences: owner),
+              child: GeneralSettingsPage(preferences: owner, firstUse: true),
             ),
             suite,
             reduce: reduce,

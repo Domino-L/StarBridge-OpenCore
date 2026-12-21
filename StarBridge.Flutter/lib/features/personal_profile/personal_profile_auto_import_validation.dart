@@ -106,11 +106,14 @@ bool _canonicalLayout(Map<String, Object?> fields) {
       ids.toSet().length == modules.length &&
       showcases.length <= PersonalProfileShowcases.maximum &&
       modules.every((module) {
+        final id = module['id'];
+        if (id is! String || !PersonalProfileShowcases.isModuleId(id)) {
+          return false;
+        }
         final picks = (module['favoriteShipIds'] as List? ?? const [])
             .cast<String>();
         final position = module['position'] as int;
-        return PersonalProfileShowcases.isKnownId(module['id'] as String) &&
-            picks.length <= 3 &&
+        return picks.length <= 3 &&
             picks.map((pick) => pick.toLowerCase()).toSet().length ==
                 picks.length &&
             picks.every(shipId.hasMatch) &&

@@ -165,12 +165,12 @@ void main() {
       expect(module.selectedRoom!.pendingApplications, isEmpty);
       expect(find.text('暂无待处理的加入申请。'), findsOneWidget);
       expect(module.commandMessage, 'declined');
-      await tester.tap(find.widgetWithText(TextButton, '完成'));
+      await tester.tap(find.widgetWithText(OutlinedButton, '完成'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(OutlinedButton, '解散房间'));
       await tester.pumpAndSettle();
       expect(find.textContaining('所有成员'), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.tap(find.widgetWithText(OutlinedButton, '取消'));
       await tester.pumpAndSettle();
       expect(module.directory!.currentRoomId, isNotNull);
       await tester.tap(find.widgetWithText(OutlinedButton, '解散房间'));

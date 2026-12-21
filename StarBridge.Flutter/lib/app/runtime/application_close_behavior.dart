@@ -18,14 +18,22 @@ Future<void> applyApplicationCloseBehavior({
   required BuildContext? navigatorContext,
   required bool Function() mounted,
   bool Function()? isQuiet,
+  Future<void> Function()? silentUpdate,
+  Future<bool> Function()? confirmExit,
 }) async {
   final confirmed = preferences.projection.value.confirmed;
   if (confirmed == null) {
+    if (confirmExit != null && !await confirmExit()) {
+      await lifecycle.cancelCloseRequest();
+      return;
+    }
+    if (navigatorContext != null && !navigatorContext.mounted) return;
     if (!await confirmApplicationDraftExit(lifecycle, navigatorContext)) {
       await cancelCloseAfterDraftExit(lifecycle);
       return;
     }
     await menuLifetime.completeExit();
+    await silentUpdate?.call();
     await lifecycle.exitApplication();
     return;
   }
@@ -73,6 +81,10 @@ Future<void> applyApplicationCloseBehavior({
       );
     }
   } else {
+    if (confirmExit != null && !await confirmExit()) {
+      await lifecycle.cancelCloseRequest();
+      return;
+    }
     if (!await confirmApplicationDraftExit(
       lifecycle,
       navigatorContext != null && navigatorContext.mounted
@@ -83,6 +95,7 @@ Future<void> applyApplicationCloseBehavior({
       return;
     }
     await menuLifetime.completeExit();
+    await silentUpdate?.call();
     await lifecycle.exitApplication();
   }
 }

@@ -50,7 +50,8 @@ Future<bool> confirmDeleteListing(
       title: Text(listingText(context, '删除挂单？')),
       content: Text(listingText(context, '删除后无法恢复。')),
       actions: [
-        marketButtonAction(key: const Key('market-listing-delete-cancel'), TextButton(
+        marketButtonAction(key: const Key('market-listing-delete-cancel'), OutlinedButton(
+          style: ButtonStyle(padding: TextButtonTheme.of(dialog).style?.padding),
           autofocus: true,
           onPressed: () => dismissStarBridgeDialog<bool>(
             dialog,
@@ -334,8 +335,9 @@ class _EditListingState extends State<_EditListingDialog> {
                 const SizedBox(height: 18),
                 Row(
                   children: [
-                    marketButtonAction(key: const Key('market-listing-delete'), danger: true, TextButton(
-                      style: TextButton.styleFrom(
+                    marketButtonAction(key: const Key('market-listing-delete'), danger: true, OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        padding: EdgeInsets.symmetric(horizontal: t.space.sm),
                         foregroundColor: t.colors.danger,
                       ),
                       // Same rule as the row menu: no delete while a trade is in progress.

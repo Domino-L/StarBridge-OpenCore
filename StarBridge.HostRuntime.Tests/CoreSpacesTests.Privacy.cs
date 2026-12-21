@@ -148,8 +148,8 @@ internal static partial class CoreSpacesTests
             member.GetProperty("memberRef").GetString() == message.GetProperty("senderRef").GetString(),
             "Without trade.read both surfaces omit profileRef but retain the shared bubble binding");
         Check(member.GetProperty("avatar").ValueKind == JsonValueKind.Null &&
-            self.GetProperty("avatar").GetString() == "https://avatar.example.test/pilot.png",
-            "Only the avatar URL carrying a Core account ID is suppressed");
+              self.GetProperty("avatar").ValueKind == JsonValueKind.Null,
+            "Both Core custom avatars are suppressed when the RSI route is unavailable");
     }
 
     private static NativeClient PrivacyClient(CoreFixture core, RelayTrap relay, bool peer = false, bool profile = false,

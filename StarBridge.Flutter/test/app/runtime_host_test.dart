@@ -898,7 +898,7 @@ void main() {
     expect(find.byKey(const Key('connection-status-notice')), findsOneWidget);
     expect(find.text('客户端连接中断'), findsOneWidget);
     expect(find.byKey(const Key('startup-loading-page')), findsNothing);
-    expect(find.text('Native Host 暂时不可用，应用正在自动重连。'), findsOneWidget);
+    expect(find.text('本机服务暂时不可用，正在自动重新连接。'), findsOneWidget);
     expect(find.text('Aster Lin'), findsNothing);
   });
 

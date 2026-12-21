@@ -30,6 +30,9 @@ class FriendRequestPrivacySetting extends StatelessWidget {
     final snapshot = projection?.snapshot;
     final availability = snapshot?.availability;
     return AuthoritativePrivacySetting(
+      confirmedValue: () =>
+          module?.projection.value.snapshot.allowFriendRequests ?? false,
+      failureKey: () => _failureText(false, module?.projection.value.failure),
       presentationChanges: module?.projection,
       settingKey: const Key('privacy-friend-requests-authoritative'),
       titleKey: 'settings.privacy.social.friendRequests',

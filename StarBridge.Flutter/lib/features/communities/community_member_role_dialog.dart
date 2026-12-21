@@ -106,7 +106,7 @@ class _CommunityMemberRoleDialogState extends State<CommunityMemberRoleDialog> {
                   actions: [
                     StarBridgeDialogAction.close(
                       controlKey: const Key('member-role-confirm-cancel'),
-                      kind: StarBridgeActionKind.quiet,
+                      kind: StarBridgeActionKind.secondary,
                       label: memberRoleText(context, 'cancel'),
                       result: false,
                     ),
@@ -363,7 +363,7 @@ class _CommunityMemberRoleDialogState extends State<CommunityMemberRoleDialog> {
                   children: [
                     StarBridgeActionButton(
                       controlKey: const Key('member-role-reload'),
-                      kind: StarBridgeActionKind.quiet,
+                      kind: StarBridgeActionKind.secondary,
                       onActivate:
                           model.loading ||
                               model.submitting ||

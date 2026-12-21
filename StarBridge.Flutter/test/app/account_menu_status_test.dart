@@ -200,7 +200,7 @@ void main() {
     // The retry gets its own window before the actions show again.
     expect(find.byKey(const Key('account-loading-retry')), findsNothing);
     await tester.pump(const Duration(seconds: 16));
-    final login = tester.widget<FilledButton>(
+    final login = tester.widget<ButtonStyleButton>(
       find.byKey(const Key('account-loading-login')),
     );
     expect(login.onPressed, isNotNull, reason: 'sign-in stays enabled');

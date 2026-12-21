@@ -4,7 +4,10 @@ import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../points_shop/points_scope.dart';
-import '../points_shop/points_shop_models.dart' show favoriteShowcaseSlotItemId;
+import '../points_shop/points_shop_models.dart'
+    show favoriteShowcaseSlotItemId, achievementShowcaseSlotItemId;
+import 'profile_showcase_extensions.dart';
+import 'personal_profile_showcase_copy.dart';
 import 'personal_profile_favorite_modules.dart';
 import 'personal_profile_layout.dart';
 import 'personal_profile_models.dart';
@@ -15,13 +18,14 @@ class ProfileShowcaseLimitNotice extends StatefulWidget {
     required this.saved,
     this.onLayoutChanged,
     this.saveRejected = false,
+    this.achievement = false,
     super.key,
   });
 
   final List<PersonalProfileModuleLayoutItem> layout;
   final List<PersonalProfileModuleLayoutItem> saved;
   final ValueChanged<List<PersonalProfileModuleLayoutItem>>? onLayoutChanged;
-  final bool saveRejected;
+  final bool saveRejected, achievement;
 
   @override
   State<ProfileShowcaseLimitNotice> createState() =>
@@ -84,6 +88,53 @@ class _ProfileShowcaseLimitNoticeState
     return ListenableBuilder(
       listenable: slots?.changes ?? const AlwaysStoppedAnimation(null),
       builder: (context, _) {
+        if (widget.achievement) {
+          final total = slots?.totalOf(achievementShowcaseSlotItemId);
+          final count = layout
+              .where(
+                (e) =>
+                    e.isVisible &&
+                    ProfileAchievementSlots.ids.contains(e.moduleId),
+              )
+              .length;
+          if (!saveRejected && (total == null || count < total)) {
+            return const SizedBox.shrink();
+          }
+          return PointsShopAvailabilityBuilder(
+            builder: (context, available) => Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: context.tokens.space.sm,
+              children: [
+                Text(
+                  profileShowcaseCopy(
+                    context,
+                    saveRejected ? 'achievementRejected' : 'achievementLimit',
+                  ).replaceAll('{n}', '$total'),
+                  key: Key(
+                    saveRejected
+                        ? 'profile-save-error'
+                        : 'profile-achievement-limit',
+                  ),
+                  style: TextStyle(color: context.tokens.colors.warning),
+                ),
+                if (available &&
+                    (total ?? 1) < ProfileAchievementSlots.ids.length)
+                  StarBridgeActionButton(
+                    controlKey: Key(
+                      saveRejected
+                          ? 'profile-save-achievement-unlock'
+                          : 'profile-achievement-unlock',
+                    ),
+                    onActivate: (_) => openPointsShop(
+                      context,
+                      focusItemId: achievementShowcaseSlotItemId,
+                    ),
+                    child: Text(profileShowcaseCopy(context, 'redeem')),
+                  ),
+              ],
+            ),
+          );
+        }
         final total = slots?.totalOf(favoriteShowcaseSlotItemId);
         final count = ProfileFavoriteModules.visibleCount(layout);
         final allowed = ProfileFavoriteModules.allowed(total, saved);

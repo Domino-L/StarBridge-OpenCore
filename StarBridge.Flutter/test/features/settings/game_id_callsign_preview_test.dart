@@ -118,7 +118,7 @@ void main() {
           '飞鹰',
         );
         await t.pump();
-        await t.tap(find.byKey(const Key('game-id-callsign-save')));
+        expect(find.byKey(const Key('game-id-callsign-save')), findsNothing);
         await _settle(t);
         expect(find.text('呼号已保存，但还有一处没同步好，点这里重试。'), findsOneWidget);
       }

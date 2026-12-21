@@ -25,6 +25,7 @@ internal static class AccountBridgeRequestNames
     internal const string GetProfileDisplayData = "profile.getDisplayData";
     internal const string GetProfileTimeZoneDirectory = "profile.getTimeZoneDirectory";
     internal const string GetPersonalProfile = "personalProfile.getSelf";
+    internal const string Salute = "personalProfile.salute";
     internal const string ReadMigrationHangar = "hangar.migrationRead";
     internal const string UpdatePersonalProfile = "personalProfile.updateSelf";
     internal const string GetLegacyProfileMigrationStatus = "personalProfile.migrationStatus";
@@ -156,6 +157,8 @@ internal static class AccountBridgeStableErrors
     internal const string EnvironmentNotEnabled = "account.environment_not_enabled";
     internal const string LoginCancelled = "account.login_cancelled";
     internal const string LoginTimeout = "account.login_timeout";
+    internal const string LoginNetworkInterrupted = "account.login_network_interrupted";
+    internal const string LoginRouteSwitchedRestart = "account.login_route_switched_restart";
     internal const string AuthorizationExpired = "account.authorization_expired";
     internal const string AuthorizationIncomplete = "account.authorization_incomplete";
     internal const string OverseasRouteUnreachable = "account.login_overseas_route_unreachable";
@@ -415,6 +418,9 @@ internal interface IAccountBridgeHost
 
     Task<object> ReadAccountFactsAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload,
         CancellationToken token) => Task.FromResult<object>(new Dictionary<string, object?> { ["schemaVersion"] = 1, ["facts"] = null });
+
+    Task<bool> SaluteAsync(BridgeAccountContext context, string businessSubjectId, CancellationToken token) =>
+        throw new AccountBridgeHostException("profile.visitor_unavailable");
 
     Task<object> ProfileBackgroundAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload,
         bool save, CancellationToken token) => throw new AccountBridgeHostException("profile.background_unavailable");

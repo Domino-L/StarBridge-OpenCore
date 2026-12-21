@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/icons/standard_icon.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/features/communities/community_creation_port.dart';
@@ -61,6 +62,16 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Open'));
         await tester.pumpAndSettle();
+        final searchIcon = find.descendant(
+          of: find.byType(TextField),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is StandardIcon && w.semantic == StandardIconSemantic.search,
+          ),
+        );
+        final size = tester.getSize(searchIcon);
+        expect(size.width, inInclusiveRange(1, 20));
+        expect(size.height, inInclusiveRange(1, 20));
         await tester.scrollUntilVisible(
           find.byKey(const ValueKey('tag-tag5')),
           100,

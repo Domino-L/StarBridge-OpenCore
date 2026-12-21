@@ -32,7 +32,7 @@ void main() {
       await t.tap(find.byKey(const Key('overlay-scene-selector-locked')));
       await sourceFrames(t);
       expect(find.byType(SnackBar), findsOneWidget);
-      expect(find.textContaining('Native Host'), findsWidgets);
+      expect(find.textContaining('本机服务'), findsWidgets);
       expect(port.calls, isEmpty);
       await t.pumpWidget(const SizedBox());
     });
@@ -58,7 +58,7 @@ void main() {
       final data = t
           .getSemantics(find.bySemanticsLabel(RegExp('Auto source')))
           .getSemanticsData();
-      expect(data.hint, contains('Native Host'));
+      expect(data.hint, contains('本机服务'));
 
       // Keyboard: Tab reaches the locked control and Enter explains it.
       await t.sendKeyEvent(LogicalKeyboardKey.tab);

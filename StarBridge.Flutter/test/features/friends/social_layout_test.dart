@@ -297,8 +297,6 @@ void main() {
         await tester.tap(find.byKey(ValueKey('browse-tag-$id')));
         await tester.pumpAndSettle();
       }
-      await tester.tap(find.byKey(const Key('room-tag-add-current')));
-      await tester.pumpAndSettle();
       expect(find.byKey(const Key('selected-tag-combat')), findsNothing);
       expect(find.byKey(const Key('selected-tag-pve_bounty')), findsOneWidget);
       final context = tester.element(find.byType(AlertDialog));

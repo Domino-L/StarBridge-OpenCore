@@ -293,6 +293,26 @@ void main() {
       expect(() => fixture.adapter.save(checkpoint()), throwsStateError);
     },
   );
+  test('picking a log by hand outlasts the default timeout; other requests keep it', () async {
+    final fixture = Fixture(requestTimeout: const Duration(milliseconds: 50));
+    addTearDown(fixture.close);
+    await fixture.adapter.read();
+    // The Host answers only after the user leaves the file dialog.
+    fixture.onRequest = (request) async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await fixture.respond(request);
+    };
+    final reply = await fixture.adapter.execute(
+      OnboardingAction.selectLog,
+      checkpoint(),
+    );
+    expect(reply.facts.logReady, isTrue);
+    expect(fixture.requests.last.payload['action'], 'selectLog');
+    await expectLater(
+      fixture.adapter.read(),
+      throwsA(isA<BridgeTimeoutException>()),
+    );
+  });
   test('transport failure clears the prior write observation', () async {
     final fixture = Fixture();
     addTearDown(fixture.close);
@@ -333,10 +353,11 @@ void main() {
 }
 
 class Fixture {
-  Fixture() {
+  Fixture({Duration? requestTimeout}) {
     session = BridgeClientSession(
       connection: pair.client,
       sessionGeneration: 3,
+      requestTimeout: requestTimeout ?? const Duration(seconds: 15),
     );
     session.acceptHostCapabilities([BridgeOnboardingAdapter.capability]);
     adapter = BridgeOnboardingAdapter(session);

@@ -177,6 +177,8 @@ internal sealed partial class PrivacyRelayWriter : IDisposable
             "/api/official-fleets/realtime/context" => "official-context",
             "/api/official-fleets/realtime/consent" => put ? "official-consent-save" : "official-consent-read",
             "/api/official-fleets/realtime/publish" => "official-publish",
+            "/api/official-fleets/realtime/read" => "official-read",
+            "/api/official-fleets/realtime/activity" => "official-activity",
             _ when path.StartsWith("/api/official-fleets/", StringComparison.Ordinal) => "official-other",
             _ => "other"
         };

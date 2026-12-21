@@ -190,19 +190,19 @@ class _ClientVersionDialogState extends State<ClientVersionDialog> {
       ),
       actions: [
         StarBridgeDialogAction(
-          kind: StarBridgeActionKind.quiet,
+          kind: StarBridgeActionKind.secondary,
           controlKey: const Key('client-version-retry'),
           onActivate: _busy || _copying ? null : _load,
           label: t('retry'),
         ),
         StarBridgeDialogAction(
-          kind: StarBridgeActionKind.quiet,
+          kind: StarBridgeActionKind.secondary,
           controlKey: const Key('client-version-copy'),
           onActivate: _version == null || _busy || _copying ? null : _copy,
           label: t('copy'),
         ),
         StarBridgeDialogAction.close(
-          kind: StarBridgeActionKind.quiet,
+          kind: StarBridgeActionKind.secondary,
           controlKey: const Key('client-version-close'),
           label: t('close'),
         ),

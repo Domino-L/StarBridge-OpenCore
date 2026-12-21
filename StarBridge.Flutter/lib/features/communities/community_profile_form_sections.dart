@@ -467,7 +467,7 @@ final class CommunityProfileFormSections {
               ),
               if (fields['publicShowExternalContacts'] != true)
                 StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   controlKey: const Key('profile-publish-contacts'),
                   onActivate: busy || !model.profile!.canEditProfile
                       ? null

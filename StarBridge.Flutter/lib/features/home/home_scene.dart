@@ -41,11 +41,18 @@ abstract final class HomeScenes {
     posterAsset: 'assets/home-scenes/lorville-port-poster-v1.jpg',
     locationKey: 'home.scene.lorville',
   );
+  static const newBabbagePeaks = HomeScene(
+    id: 'new-babbage-peaks',
+    videoAsset: 'assets/home-scenes/new-babbage-peaks-loop-v1.mp4',
+    posterAsset: 'assets/home-scenes/new-babbage-peaks-poster-v1.jpg',
+    locationKey: 'home.scene.newBabbage',
+  );
   static const values = [
     orisonNight,
     area18Dusk,
     lorvilleSkyline,
     lorvillePort,
+    newBabbagePeaks,
   ];
 
   /// Lazily choose once per application isolate, never on a page rebuild,

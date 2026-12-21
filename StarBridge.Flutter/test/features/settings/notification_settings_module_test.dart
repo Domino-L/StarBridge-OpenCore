@@ -1,9 +1,51 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/settings/in_memory_notification_settings_adapter.dart';
+import 'package:starbridge_flutter/features/settings/notification_settings_comparison.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_models.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_module.dart';
 
 void main() {
+  test('achievement channel equality and in-memory saves retain mute', () async {
+    final adapter = InMemoryNotificationSettingsAdapter.forReview();
+    final module = createNotificationSettingsModule(adapter);
+    addTearDown(module.dispose);
+    await module.initialize();
+    final initial = module.projection.value.settings!;
+    final channels = initial.channels;
+    expect(channels.achievementCard, isTrue);
+    expect(channels.achievementSound, isTrue);
+    expect(
+      channels.achievementPosition,
+      DesktopNotificationPosition.bottomRight,
+    );
+    expect(channels.copyWith(), channels);
+    expect(channels.copyWith().hashCode, channels.hashCode);
+    for (final edited in [
+      channels.copyWith(achievementCard: false),
+      channels.copyWith(achievementSound: false),
+      channels.copyWith(
+        achievementPosition: DesktopNotificationPosition.topLeft,
+      ),
+    ]) {
+      expect(edited, isNot(channels));
+      expect(
+        sameNotificationSettings(initial, initial.copyWith(channels: edited)),
+        isFalse,
+      );
+    }
+    final muted = channels.copyWith(
+      achievementSound: false,
+      achievementPosition: DesktopNotificationPosition.bottomLeft,
+    );
+    final disabled = muted.copyWith(achievementCard: false);
+    expect(await module.save(initial.copyWith(channels: disabled)), isTrue);
+    await module.refresh();
+    final restored = module.projection.value.settings!;
+    expect(restored.channels, disabled);
+    expect(restored.channels.copyWith(achievementCard: true), muted);
+    expect(adapter.current.settings!.channels, disabled);
+  });
+
   test('module applies one revisioned semantic notification update', () async {
     final adapter = InMemoryNotificationSettingsAdapter.forReview();
     final module = createNotificationSettingsModule(adapter);

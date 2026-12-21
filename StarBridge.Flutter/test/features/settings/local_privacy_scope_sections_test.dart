@@ -8,23 +8,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/localization/privacy_scope_settings_strings.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/features/settings/community_sharing.dart';
 import 'package:starbridge_flutter/features/communities/community_logo.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_page.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_settings.dart';
+import 'package:starbridge_flutter/features/settings/organization_privacy_widgets.dart';
 import 'package:starbridge_flutter/features/settings/privacy_publication_port.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 
 import 'community_sharing_test.dart'
     show SharingFixture, target, membershipTime;
-import 'local_privacy_page_test.dart' show app, viewport, MemoryPrivacy;
+import 'local_privacy_page_test.dart'
+    show app, scopeCheckbox, viewport, MemoryPrivacy;
 import '../communities/community_image_test_support.dart';
 
-Future<void> tapKey(WidgetTester tester, String key) async {
-  final finder = find.byKey(Key(key));
+Future<void> tapKey(WidgetTester tester, String key) =>
+    tapVisible(tester, find.byKey(Key(key)));
+
+Future<void> tapVisible(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.tap(finder);
   await tester.pumpAndSettle();
@@ -43,7 +47,7 @@ void main() {
       )..addFont(rootBundle.load('assets/fonts/${entry.value}'))).load();
     }
   });
-  testWidgets('organization scope card uses its supplied logo without writes', (
+  testWidgets('organization row uses its supplied logo without writes', (
     tester,
   ) async {
     viewport(tester, const Size(1280, 900));
@@ -65,13 +69,35 @@ void main() {
     final controller = LocalPrivacyController(port);
     addTearDown(controller.dispose);
     await tester.pumpWidget(app(LocalPrivacyPage(controller: controller)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('privacy-scope-A')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('privacy-scope-A')),
+        matching: find.text('Fixture organization'),
+      ),
+      findsOneWidget,
+    );
+    // The v2 organization row now owns the avatar, outside the scope editor.
+    final current = controller.communityTargets!.communities.single;
+    await tester.pumpWidget(
+      app(
+        OrganizationPrivacyRow(
+          target: current,
+          scope: current.choice(),
+          defaults: 0,
+          onOpen: () {},
+        ),
+      ),
+    );
     await settleCommunityImages(tester);
-    final card = find.byKey(const Key('privacy-scope-A'));
     final image = find.descendant(
-      of: card,
+      of: find.byType(OrganizationPrivacyRow),
       matching: find.byType(CommunityLogo),
     );
     expect(tester.widget<CommunityLogo>(image).data, logo);
+    expect(tester.widget<CommunityLogo>(image).framed, isFalse);
+    expect(tester.getSize(image), const Size(32, 32));
     expect(
       find.descendant(of: image, matching: find.byType(Image)),
       findsOneWidget,
@@ -185,7 +211,7 @@ void main() {
     expect(port.writes, 0);
   });
   testWidgets(
-    'cards edit only their organization and preserve separate bits/groups',
+    'rows edit only their organization and preserve separate bits/groups',
     (tester) async {
       viewport(tester, const Size(1280, 900));
       final port = SharingFixture()
@@ -209,23 +235,17 @@ void main() {
       expect(port.writes, 0);
       expect(find.byKey(const Key('privacy-scope-A')), findsOneWidget);
       expect(find.byKey(const Key('privacy-scope-B')), findsOneWidget);
-      final organizationLogo = find.descendant(
-        of: find.byKey(const Key('privacy-scope-A')),
-        matching: find.byType(CommunityLogo),
-      );
-      expect(tester.widget<CommunityLogo>(organizationLogo).framed, isFalse);
-      expect(tester.getSize(organizationLogo), const Size(36, 36));
       for (final field in ['presence', 'ship', 'location', 'server']) {
         expect(
           tester
-              .widget<StarBridgeSwitch>(
-                find.byKey(Key('privacy-scope-official-fleet-field-$field')),
+              .widget<StarBridgeCheckboxTile>(
+                scopeCheckbox('official-fleet', field),
               )
               .onChanged,
           isNull,
         );
       }
-      await tapKey(tester, 'privacy-scope-A-field-ship');
+      await tapVisible(tester, scopeCheckbox('A', 'ship'));
       expect(controller.draft!.communities!.single.fields, 3);
       expect(controller.draft!.communities!.single.visibilityGroupIds, [
         'kept-group',
@@ -233,7 +253,7 @@ void main() {
       await tapKey(tester, 'privacy-scope-B-confirm-none');
       expect(controller.unconfirmedCommunities, isEmpty);
       expect(controller.draft!.communities!.last.fields, 0);
-      await tapKey(tester, 'privacy-scope-room-field-server');
+      await tapVisible(tester, scopeCheckbox('room', 'server'));
       expect(controller.draft!.roomFields, 55);
       expect(controller.draft!.fleetFields, port.settings.fleetFields);
       await tapKey(tester, 'privacy-save');
@@ -297,7 +317,7 @@ void main() {
         c.communityTargetsFailure,
         CommunityTargetsFailure.serviceUnavailable,
       );
-      expect(find.text('逐组织设置尚未上线'), findsOneWidget);
+      expect(find.text('暂时无法读取逐组织设置'), findsOneWidget);
       expect(find.textContaining('组织资料没有丢失'), findsOneWidget);
       expect(find.textContaining('正在自动重试'), findsNothing);
       expect(find.text('已有共享仍在生效，逐组织设置暂不可用。'), findsOneWidget);
@@ -450,7 +470,7 @@ void main() {
   );
 
   for (final locale in AppStrings.supportedLocales) {
-    testWidgets('organization cards fit narrow large-text $locale', (
+    testWidgets('organization rows fit narrow large-text $locale', (
       tester,
     ) async {
       viewport(tester, const Size(430, 900));
@@ -464,7 +484,7 @@ void main() {
         app(LocalPrivacyPage(controller: c), locale: locale, textScale: 1.6),
       );
       await tester.pumpAndSettle();
-      await tapKey(tester, 'privacy-scope-B-field-server');
+      await tapVisible(tester, scopeCheckbox('B', 'server'));
       expect(c.draft!.communities!.single.fields, 8);
       expect(tester.takeException(), isNull);
       for (final key in simplifiedPrivacyScopeSettingsStrings.keys) {

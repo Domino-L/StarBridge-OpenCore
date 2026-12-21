@@ -94,6 +94,7 @@ class _CommunityProfileWideImagesState
 
   Widget row(String kind) {
     final profile = widget.model.profile!;
+    final inDialog = context.findAncestorWidgetOfExactType<Dialog>() != null;
     final changes = widget.model.changes;
     final bytes = draft(kind);
     final clearing =
@@ -191,7 +192,9 @@ class _CommunityProfileWideImagesState
                     ),
                     if (exists || bytes != null)
                       StarBridgeActionButton(
-                        kind: StarBridgeActionKind.quiet,
+                        kind: inDialog
+                            ? StarBridgeActionKind.secondary
+                            : StarBridgeActionKind.quiet,
                         controlKey: ValueKey('profile-remove-$kind'),
                         onActivate:
                             !widget.busy && profile.canEditBanner && !clearing

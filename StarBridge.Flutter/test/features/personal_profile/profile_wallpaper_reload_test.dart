@@ -31,10 +31,40 @@ Widget _app(
 Finder _pack(String id) => find.byKey(Key('profile-wallpaper-pack-$id'));
 
 void main() {
-  testWidgets('change during a failed first load still reads again', (tester) async {
+  testWidgets(
+    'redeeming reloads unlocks in the open picker for this port only',
+    (tester) async {
+      final port = FakeWallpaperPacks()
+        ..catalog = [
+          const ProfileWallpaperPack('p09', 'Ship', ['w55']),
+        ];
+      final other = FakeWallpaperPacks();
+      addTearDown(port.events.close);
+      addTearDown(other.events.close);
+      await tester.pumpWidget(_app(port));
+      await tester.pumpAndSettle();
+      final label = find.byKey(
+        const Key('profile-wallpaper-unlocked-download-p09'),
+      );
+      expect(label, findsNothing);
+      port.owned = const ProfileWallpaperUnlocks({'w55'});
+      ProfileWallpaperRefresh.notify(other);
+      await tester.pumpAndSettle();
+      expect(port.unlockReads, 1);
+      ProfileWallpaperRefresh.notify(port);
+      await tester.pumpAndSettle();
+      expect(port.unlockReads, 2);
+      expect(label, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets('change during a failed first load still reads again', (
+    tester,
+  ) async {
     final first = Completer<List<ProfileWallpaperPack>>();
     final port = FakeWallpaperPacks();
-    port.readPacks = () => port.packReads == 1 ? first.future : Future.value([_new]);
+    port.readPacks = () =>
+        port.packReads == 1 ? first.future : Future.value([_new]);
     addTearDown(port.events.close);
     await tester.pumpWidget(_app(port));
     await tester.pump(); // localizations first, then the list

@@ -179,7 +179,7 @@ Future<_OverlayWorkspaceLeaveChoice?> _leavePrompt(
         ),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             controlKey: Key('$prefix-unsaved-leave-cancel'),
             onActivate: (source) => dismissStarBridgeDialog(
               context,
@@ -191,7 +191,7 @@ Future<_OverlayWorkspaceLeaveChoice?> _leavePrompt(
             ),
           ),
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             controlKey: Key('$prefix-unsaved-leave-discard'),
             onActivate: (source) => dismissStarBridgeDialog(
               context,

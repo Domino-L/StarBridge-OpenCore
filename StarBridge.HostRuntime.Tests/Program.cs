@@ -37,6 +37,8 @@ if (args is ["--verify-flutter-manifest-v3", var manifestV3, var publicKeyV3, va
     }
 }
 if (args is ["--flutter-manifest-v3-only"]) { await FlutterInstallerManifestV3Tests.Verify(); return 0; }
+if (args is ["--login-diagnostics-only"]) return await LoginDiagnosticsTests.Run();
+if (args is ["--service-notice-only"]) { await FlutterServiceNoticeTests.Verify(); return 0; }
 if (args.Contains("--activities-only", StringComparer.Ordinal))
 {
     if (args is not ["--activities-only"]) { Console.Error.WriteLine("Unexpected argument with --activities-only."); return 1; }
@@ -54,6 +56,11 @@ if (args is ["--oauth-callback-only"])
 {
     var callbackTests = new (string Name, Func<Task> Run)[]
     {
+        ("LoginWaitsForResolvedRoute", ScmRouteStateTests.LoginWaitsForResolvedRoute),
+        ("GetCurrentWithoutAcceptsRestoringIsByteIdentical", ScmRouteStateTests.GetCurrentWithoutAcceptsRestoringIsByteIdentical),
+        ("PendingRestoreReturnsDisplayOnly", ScmRouteStateTests.PendingRestoreReturnsDisplayOnly),
+        ("RestoringGrantsNoPermissions", ScmRouteStateTests.RestoringGrantsNoPermissions),
+        ("LateRestoreDoesNotOverrideSignOut", ScmRouteStateTests.LateRestoreDoesNotOverrideSignOut),
         ("closed connection", LoopbackCallbackListenerTests.ClosedEmptyConnection),
         ("silent connection", LoopbackCallbackListenerTests.SilentOpenConnection),
         ("favicon", LoopbackCallbackListenerTests.FaviconBeforeCallback),
@@ -66,13 +73,55 @@ if (args is ["--oauth-callback-only"])
         ("Loopback wrong-state code is rejected", LoopbackCallbackListenerTests.WrongStateCodeBeforeCallback),
         ("Loopback HEAD keeps waiting", LoopbackCallbackListenerTests.HeadBeforeCallback),
         ("Loopback missing state keeps waiting", LoopbackCallbackListenerTests.MissingStateBeforeCallback),
-        ("OAuth HTTP 400 maps to expired login", OAuthCallbackFailureTests.ExpiredLogin),
+        ("Loopback response failures preserve cancellation", LoopbackCallbackListenerTests.ResponseWriteFailures),
+        ("Loopback disconnected wrong state keeps waiting", LoopbackCallbackListenerTests.DisconnectedWrongState),
+        ("Loopback disconnected success keeps code", LoopbackCallbackListenerTests.DisconnectedSuccess),
+        ("Identity link HTTP 400 maps to expired", OAuthCallbackFailureTests.ExpiredIdentityLink),
+        ("Identity link denied maps to cancelled", OAuthCallbackFailureTests.DeniedIdentityLink),
+        ("Compatibility provision HTTP 400 maps to expired", OAuthCallbackFailureTests.ExpiredProvision),
+        ("Compatibility provision denied maps to cancelled", OAuthCallbackFailureTests.DeniedProvision),
+        ("Automatic route transport schedules restart", OAuthCallbackFailureTests.AutomaticTransport),
+        ("Token 502 schedules restart", OAuthCallbackFailureTests.TokenBadGateway),
+        ("Overseas transport keeps route hint", OAuthCallbackFailureTests.OverseasTransport),
+        ("Automatic route me timeout keeps timeout", OAuthCallbackFailureTests.AutomaticTimeout),
+        ("Proxy statuses schedule restart", OAuthCallbackFailureTests.ProxyStatuses),
+        ("OAuth me transport retries once and signs in", OAuthCallbackFailureTests.MeTransportRecovers),
+        ("OAuth me second 502 schedules restart", OAuthCallbackFailureTests.MeBadGatewayTwice),
+        ("OAuth me 502 sends one request on restore and two on login", AccountSessionRestoreTests.Me502RetriesOnlyDuringLogin),
+        ("OAuth me TimeoutException does not retry", OAuthCallbackFailureTests.MeTimeoutNoRetry),
+        ("OAuth exchange retries refused connection", OAuthCallbackFailureTests.ExchangeRefusedRecovers),
+        ("OAuth exchange retries TLS handshake failure", OAuthCallbackFailureTests.ExchangeHandshakeRecovers),
+        ("OAuth exchange never retries after response headers", OAuthCallbackFailureTests.ExchangeResponseInterrupted),
+        ("OAuth exchange never replays reset or written requests", OAuthCallbackFailureTests.ExchangeUncertainNoRetry),
+        ("OAuth retries device registration during login but not the subsequent status check", OAuthCallbackFailureTests.OnlyLoginDeviceRegistrationRetries),
+        ("Server forbidden and protocol failures unchanged", OAuthCallbackFailureTests.ServerFailuresUnchanged),
+        ("OAuth other token HTTP 400 failures stay unchanged", OAuthCallbackFailureTests.OtherTokenBadRequests),
+        ("OAuth incomplete then callback HEAD maps to timeout", OAuthCallbackFailureTests.IncompleteThenHead),
+        ("OAuth incomplete then other path stays incomplete", OAuthCallbackFailureTests.IncompleteThenOtherPath),
+        ("OAuth invalid_grant HTTP 400 maps to expired login", OAuthCallbackFailureTests.ExpiredLogin),
         ("OAuth expired exception preserves HTTP status", OAuthCallbackFailureTests.ExpiredStatusCode),
         ("OAuth incomplete callback timeout", OAuthCallbackFailureTests.IncompleteTimeout),
         ("OAuth incomplete result maps to incomplete login", OAuthCallbackFailureTests.IncompleteLogin),
         ("OAuth denied result maps to cancelled login", OAuthCallbackFailureTests.DeniedLogin),
         ("OAuth empty callback timeout stays cancelled", OAuthCallbackFailureTests.EmptyTimeout),
         ("OAuth caller cancellation stays cancelled", OAuthCallbackFailureTests.CallerCancellation),
+        ("OAuth route domestic reset after retry selects overseas", OAuthLoginRouteTests.Reset),
+        ("OAuth route 403 challenge selects overseas", OAuthLoginRouteTests.Challenge),
+        ("OAuth route 200 HTML selects overseas", OAuthLoginRouteTests.Html),
+        ("OAuth route domestic DNS miss skips retry", OAuthLoginRouteTests.Dns),
+        ("OAuth route domestic DNS no data skips retry", OAuthLoginRouteTests.NoData),
+        ("OAuth route token HTML selects overseas", OAuthLoginRouteTests.TokenHtml),
+        ("OAuth route device 403 HTML selects overseas", OAuthLoginRouteTests.DeviceHtml),
+        ("OAuth route overseas failure selects domestic", OAuthLoginRouteTests.Reverse),
+        ("OAuth route second failure reports interrupted", OAuthLoginRouteTests.BothUnavailable),
+        ("OAuth route manual domestic stays fixed", OAuthLoginRouteTests.ManualDomestic),
+        ("OAuth route timeouts keep current endpoints", OAuthLoginRouteTests.Timeout),
+        ("OAuth route success cancels pending switch", OAuthLoginRouteTests.SuccessClears),
+        ("OAuth route failed persistence does not promise restart", OAuthLoginRouteTests.WriteFailure),
+        ("Local mode permits SCM route settings", ScmRouteStateTests.LocalModeRoutes),
+        ("Local cold startup permits SCM route settings and blocks account.getCurrent", ScmRouteStateTests.LocalColdStartRoutes),
+        ("First-use candidate permits SCM route settings", ScmRouteStateTests.FirstUseCandidateRoutes),
+        ("Local mode still blocks account.getCurrent", ScmRouteStateTests.LocalModeBlocksAccountRead),
     };
     var failed = 0;
     foreach (var (name, run) in callbackTests)
@@ -84,15 +133,14 @@ if (args is ["--oauth-callback-only"])
     return failed == 0 ? 0 : 1;
 }
 if (args is ["--catalog-only"]) { await ScmCatalogReaderTests.Run(); return 0; }
+if (args is ["--public-read-route-only"]) { await ScmPublicReadRouteTests.Run(); return 0; }
 if (args is ["--unasked-consent-only"]) { await UnaskedSharingConsentTests.Run(); UnaskedSharingConsentTests.FriendOnlineScopeDefault(); Console.WriteLine("PASS unasked consent + activity scope"); return 0; }
-if (args is ["--public-organization-r3-only"]) { await PublicOrganizationBridgeTests.Run(); return 0; }
 if (args is ["--public-account-r4-only"])
 {
     await PublicR4Tests.Images();
     await PublicR4Tests.Retirement();
-    await PublicR4Tests.Citizen();
     await RemoteImageCacheBridgeTests.PrivateAccountIsolation();
-    Console.WriteLine("R4 public reads and private isolation: 4 passed.");
+    Console.WriteLine("R4 public reads and private isolation: 3 passed.");
     return 0;
 }
 if (args is ["--visitor-gameplay-time-only"]) { await VisitorGameplayTimeTests.Run(); return 0; }
@@ -109,6 +157,7 @@ if (args is ["--gameplay-owner-only"])
         ("owner recovery notifications", GameplayTransient073Tests.OwnerRecoveryNotifications),
         ("owner probe read failure backoff", GameplayTransient073Tests.OwnerProbeReadFailureBackoff),
         ("early owner gap", () => GameplayTimeRuntimeTests.EarlyOwnerGapResumesWithSavedConsent()),
+        ("missing recording owner", GameplayTimeRuntimeTests.MissingRecordingOwnerIsPending),
         ("history once-only", () => GameplayHistoryRuntimeTests.OnceOnlyAndMigration()),
         ("reset recovery", () => GameplayHistoryRuntimeTests.ResetRecovery()),
         ("reset confirmation", () => GameplayHistoryRuntimeTests.ResetBridgeConfirmation()) };
@@ -194,6 +243,7 @@ if (args is ["--hud-health-only"])
     await ApplicationPreferencesTests.ReadOwnHealthInBackgroundIsOffByDefaultAndPersists();
     return 0;
 }
+if (args is ["--player-activity-targets-only"]) { await PlayerActivityTargetTests.Run(); return 0; }
 if (args is ["--activity-settle-only"]) { await PlayerActivityOfflineSettleTests.Run(); return 0; }
 if (args is ["--visor-switch-only"]) { await OverlayVisorSwitchTests.Run(); await OverlayVisorAppearanceStoreTests.Run(); await OverlayVisorRollbackTests.Run(); await OverlaySettingsTests.SavesWorkspaceLoadedFromLegacyExperimentalRenderMode(); await OverlaySettingsTests.WritesFullWorkspaceWithBackupAndRevisionGuard(); await PlayerActivityGroupTests.Run(); return 0; }
 if (args is ["--cx-announce-cold-worker", var coldRoot, var phase]) return await AnnouncementPersistenceTests.ColdWorker(coldRoot, phase);
@@ -290,6 +340,7 @@ if (args is ["--data-continuity-only"]) {
         ("account total transport", AccountTotalTransportTests.Run),
         ("runtime consent/reopen", GameplayTimeRuntimeTests.ConsentAndReopen),
         ("runtime ownership", GameplayTimeRuntimeTests.OwnershipAndProtocol),
+        ("runtime missing recording owner", GameplayTimeRuntimeTests.MissingRecordingOwnerIsPending),
         ("runtime storage", GameplayTimeRuntimeTests.StorageFailures),
         ("runtime failure log/backoff", GameplayTimeRuntimeTests.FailuresLogAndRecoverOnBackoff),
         ("runtime suspended reopen backoff", GameplayTimeRuntimeTests.SuspendedReopenWaitsForBackoff),
@@ -317,8 +368,33 @@ if (args.Length == 0 && await ContractAchievementTests.OwnerGate073Contracts() !
 if (args is ["--contract-collaboration-only"]) { await ContractCollaborationNoticeTests.VerifyAsync(); Console.WriteLine("PASS contract collaboration records (D650)"); return 0; }
 if (args is ["--contract-outcomes-only"]) { await ContractOutcomeNoticeTests.VerifyAsync(); Console.WriteLine("PASS contract outcome records"); return 0; }
 if (args is ["--contract-prerequisites-only"]) { await ContractAchievementTests.GauntletObservation(); return 0; }
+static Task RunContractHostTests() => ContractAchievementTests.Run([
+    ("Orison full run and mid-join", ContractAchievementTests.OrisonFull),
+    ("Orison deaths from first evidence", ContractAchievementTests.OrisonDeaths),
+    ("Orison reading gap and restart", ContractAchievementTests.OrisonContinuity),
+    ("Orison non-live replay", ContractAchievementTests.OrisonReplay),
+    ("Orison restart coverage and replay deduplication", ContractAchievementTests.OrisonRestart),
+    ("Orison voluntary leave and return", ContractAchievementTests.OrisonReturn),
+    ("Orison reconnect and local death counts", ContractAchievementTests.OrisonReconnect),
+    ("Orison game restart and log rotation", ContractAchievementTests.OrisonRotation),
+    ("Orison evidence and outcomes", ContractAchievementTests.OrisonEvidence),
+    ("Orison three-line start and local end", ContractAchievementTests.OrisonReader),
+    ("Orison receipts and veteran counts", ContractAchievementTests.OrisonReceipts),
+    ("local run without shard evidence", ContractAchievementTests.LocalRunWithoutShard),
+    ("disconnected death and deathless eligibility", ContractAchievementTests.DisconnectedDeath),
+    ("local actor and handle required without shard evidence", ContractAchievementTests.LocalEvidenceOnly),
+    ("historical acceptance after sharing", ContractAchievementTests.HistoricalSharedAcceptance),
+    ("late heartbeat preserves consumed batch", ContractAchievementTests.LateHeartbeatBatch),
+    ("late heartbeat covers events through the preceding sample", ContractAchievementTests.LateHeartbeatBatchBoundary),
+    ("late heartbeat splits a multiline acceptance", ContractAchievementTests.LateHeartbeatSplitAcceptance),
+    ("historical end without live acceptance", ContractAchievementTests.HistoricalEndWithoutAcceptance),
+    ("rejected history stays discarded after identity match", ContractAchievementTests.RejectedHistoryBatch),
+    ("repeated contract discard journal", ContractAchievementTests.RepeatedDiscardJournal),
+    ("contract batch discard journal", ContractAchievementTests.ContractDiscardJournal),
+    ("contract history identity and replay gates", ContractAchievementTests.LocalHistoryRuntimeGates)
+]);
 if (args is ["--contract-host-only"]) {
-    try { await ContractAchievementTests.Run(); return 0; }
+    try { await RunContractHostTests(); return 0; }
     catch (Exception e) { Console.WriteLine("FAIL CONTRACT HOST " + e.Message); return 1; }
 }
 if (args is ["--cx-owner-gate-073"]) return await OwnerGate073Tests.Run() == 0 ? 0 : 1;
@@ -392,6 +468,7 @@ if (args is ["--cx-gov-3-read-cancel-only"]) {
 if (args.Length == 0) await ActivityWaitLaneTests.RunAsync();
 if (args is ["--cx-gov-2-only"]) { await OfficialFleetGov2ClientTests.RunAsync(); await OfficialFleetCommunicationBridgeTests.Run(); await AccountDispatchConcurrencyTests.VerifyOfficialActivityLane(); return 0; }
 if (args.Length == 0) await OfficialFleetGov2ClientTests.RunAsync();
+if (args is ["--official-fleet-role-edit-only"]) { await OfficialFleetRoleEditProjectionTests.ReasonsAndCompatibility(); return 0; }
 if (args is ["--official-fleet-governance-management-only"]) { await OfficialFleetGovernanceManagementClientTests.RunAsync(); return 0; }
 if (args.Length == 0) await OfficialFleetGovernanceManagementClientTests.RunAsync();
 if (args.Length == 0)
@@ -709,6 +786,7 @@ if (args is ["--trade-profile-only"]) { await TradeProfileTests.Run(); return 0;
 if (args is ["--profile-public-header-only"]) { await ProfilePublicHeaderTests.Run(); return 0; }
 if (args is ["--notification-inbox-scm-only"]) { await NotificationInboxScmMessagesTests.Run(); return 0; }
 if (args is ["--marketplace-write-only"]) { await MarketplaceWriteTests.Run(); return 0; }
+if (args is ["--marketplace-chat-only"]) { await MarketplaceChatTests.Run(); return 0; }
 if (args is ["--marketplace-only"]) { await MarketplaceWriteTests.Run(); await ScmSpecHostTests.Run(); await MarketplaceTests.Run(); await MarketplaceListingTests.Run(); await TradeProfileTests.Run(); await ProfilePublicHeaderTests.Run(); await MarketplaceRecordsTests.Run(); await MarketplaceChatTests.Run(); await MarketplaceContractsTests.Run(); await MarketplaceWarehouseTests.Run(); await MarketplaceNoticesTests.Run(); await AccountDispatchConcurrencyTests.LiveEventSkipsDispatchWaitWithoutOvertaking(); Console.WriteLine("PASS trade-chat live pushes skip the dispatch wait without overtaking queued events"); await CompositeBridgeDispatcherTests.RoutesMarketplaceRequests(); Console.WriteLine("PASS composed Native Host routes every marketplace request to the account owner"); return 0; }
 if (args is ["--ship-specifications-only"]) { await ShipSpecificationTests.Run(); return 0; }
 if (args is ["--ship-specifications-live"]) { await ShipSpecificationTests.Live(); return 0; }
@@ -788,6 +866,14 @@ if (args is ["--official-fleet-notifications-only"])
     await NotificationPolicyBridgeTests.Run();
     await CommunityNotificationAudioTests.Run();
     Console.WriteLine("PASS official fleet notifications");
+    return 0;
+}
+
+if (args is ["--official-fleet-0742-b2-only"])
+{
+    await OfficialFleetNotificationAuthorTests.Run();
+    await OfficialFleetIdentityTests.SocialMenus();
+    Console.WriteLine("PASS official fleet 0742 B2 notification authors and social menus");
     return 0;
 }
 
@@ -1040,16 +1126,33 @@ if (args is ["--first-use-device-owner-compatibility-only"])
     return 0;
 }
 
-if (args is ["--regional-fallback-only"])
+if (args is ["--regional-fallback-only"] or ["--route-state-only"])
 {
-    var regionalCases = new (string Name, Func<Task> Run)[]
+    var routeStateCases = new (string Name, Func<Task> Run)[]
     {
-        ("routing", ScmRegionFallbackTests.Verify),
-        ("websites", ScmWebsiteRoutingTests.Verify),
-        ("runtime environment", ScmRegionalRoutePreservesStableEnvironment),
+        ("PendingRouteAllowsStartupAndReads", ScmRouteStateTests.PendingRouteAllowsStartupAndReads),
+        ("FiveConsumersWaitBeforeHttp", ScmRouteStateTests.FiveConsumersWaitBeforeHttp),
+        ("ScmRouteReadWithoutAcceptsCheckingIsLegacyShape", ScmRouteStateTests.ScmRouteReadWithoutAcceptsCheckingIsLegacyShape),
+        ("ScmRouteReadReportsChecking", ScmRouteStateTests.ScmRouteReadReportsChecking),
+        ("redetection", ScmRouteStateTests.RedetectionAndForcedDomestic),
+        ("login route errors", ScmRouteStateTests.LoginRouteErrors),
         ("login", ScmRouteStateTests.LoginFailures),
         ("bridge", ScmRouteStateTests.PreferencesAndBridge)
     };
+    (string Name, Func<Task> Run)[] regionalCases = args is ["--route-state-only"] ? routeStateCases :
+    [
+        ("defaults", UnconfiguredHostUsesProductionDefaults),
+        .. routeStateCases,
+        ("routing", ScmRegionFallbackTests.Verify),
+        ("DomesticWebSocketBase", ScmRegionFallbackTests.DomesticWebSocketBase),
+        ("DiscoveryFailureUsesDomestic", ScmRegionFallbackTests.DiscoveryFailureUsesDomestic),
+        ("CnUsesDomestic", ScmRegionFallbackTests.CnUsesDomestic),
+        ("DomesticFallbackLoginFailure", ScmRegionFallbackTests.DomesticFallbackLoginFailure),
+        ("NonCnUsesEnvironment", ScmRegionFallbackTests.NonCnUsesEnvironment),
+        ("old region files", ScmRegionFallbackTests.OldRegionFileIgnoredAcrossStarts),
+        ("websites", ScmWebsiteRoutingTests.Verify),
+        ("runtime environment", ScmRegionalRoutePreservesStableEnvironment)
+    ];
     var regionalFailed = 0;
     foreach (var regional in regionalCases)
     {
@@ -1121,6 +1224,7 @@ if (args is ["--compatibility-gameplay-time-only"])
     await CompatibilityGameplayTimeTests.Verify();
     await GameplayTimeRuntimeTests.ConsentAndReopen();
     await GameplayTimeRuntimeTests.OwnershipAndProtocol();
+    await GameplayTimeRuntimeTests.MissingRecordingOwnerIsPending();
     await GameplayTimeRuntimeTests.StorageFailures();
     await GameplayTimeRuntimeTests.FailuresLogAndRecoverOnBackoff();
     await GameplayTimeRuntimeTests.EarlyOwnerGapResumesWithSavedConsent();
@@ -1140,6 +1244,22 @@ if (args is ["--cx-074-presence-owner-grace-only"])
     }
     Console.WriteLine($"SUMMARY CX074 passed={GameLogRuntimeTests.OwnerGraceCases.Length - failed} failed={failed}");
     return failed == 0 ? 0 : 1;
+}
+if (args is ["--event-log-presentation-only"])
+{
+    try
+    {
+        await GameLogJournalSourceTests.WpfPresentationParity();
+        await SharedLocalEventJournalTests.InterleavedNavigationDuplicates();
+        Console.WriteLine("SUMMARY event-log-presentation passed=2 failed=0");
+        return 0;
+    }
+    catch (Exception error)
+    {
+        Console.WriteLine("FAIL event-log-presentation: " + error);
+        Console.WriteLine("SUMMARY event-log-presentation passed=0 failed=1");
+        return 1;
+    }
 }
 if (args is ["--compatibility-game-log-only"])
 {
@@ -1685,6 +1805,7 @@ if (args is ["--avatar-only"])
 {
     await LegacyPasswordLoginTests.AvatarUpdate();
     await LegacyPasswordLoginTests.ScmAvatarWrite();
+    await LegacyPasswordLoginTests.ScmAvatarSync();
     await FirstUseModeTests.OfflineAvatarSurvivesDownloadOutage();
     await FirstUseModeTests.OfflineAvatarConfirmedAbsent();
     await CommunityLogoBridgeTests.Verify();
@@ -2070,14 +2191,65 @@ if (args is ["--update-hero-only"])
     await FlutterUpdateHeroTests.Verify();
     return 0;
 }
+if (args is ["--jz-review-only"]) { await InstalledUpdateJzTests.Verify(); return 0; }
+if (args is ["--jy-review-only"]) { await InstalledUpdateJyTests.Verify(); return 0; }
+if (args is ["--jw-core-only"]) { await InstalledUpdateJwTests.VerifyCore(); return 0; }
+if (args is ["--silent-review-regressions"])
+{
+    var groups = new (string Name, Func<Task> Run)[] {
+        ("KA", InstalledUpdateKaTests.Verify), ("JZ", InstalledUpdateJzTests.Verify), ("JY", InstalledUpdateJyTests.Verify), ("JW", InstalledUpdateJwTests.Verify),
+        ("preservation-review", UpdatePreservationReviewTests.Verify),
+        ("launch-health-review", LaunchHealthReviewTests.Verify),
+        ("review", SilentUpdateReviewTests.Verify),
+        ("package-failure-storage", () => { SilentUpdateReviewTests.VerifyStorage(); return Task.CompletedTask; }), ("policy", () => SilentUpdateTests.Verify(includeStorage: false)),
+        ("S3", InstalledLaunchHealthTests.Verify), ("D1-D2", DeltaUpdateTests.Verify),
+        ("patch", InstalledDeltaPatchTests.Verify), ("D3", InstalledUpdateD3Tests.Verify),
+        ("S4", SilentUpdateNoticeTests.Verify), ("recovery", InstalledUpdateRecoveryTests.Verify),
+        ("transactions", InstalledUpdateTransactionTests.Verify), ("bridge", FlutterUpdateBridgeTests.Verify) };
+    var reviewFailures = 0;
+    foreach (var (name, run) in groups) {
+        try { await run(); Console.WriteLine("PASS review regression " + name); }
+        catch (Exception error) { reviewFailures++; Console.WriteLine("FAIL review regression " + name + ": " + error); }
+    }
+    Console.WriteLine($"Review regression groups: {groups.Length - reviewFailures} passed, {reviewFailures} failed.");
+    return reviewFailures == 0 ? 0 : 1;
+}
+if (args is ["--health-read-sharing-only"]) { await LaunchHealthReviewTests.VerifyReadSharing(); return 0; }
+if (args is ["--silent-policy-only"]) { await SilentUpdateTests.Verify(includeStorage: false); return 0; }
+if (args is ["--silent-review-only"]) { await SilentUpdateReviewTests.Verify(); return 0; }
+if (args is ["--installed-d3-only"]) { await InstalledUpdateD3Tests.Verify(); return 0; }
+if (args is ["--delta-updates-only"]) { await DeltaUpdateTests.Verify(); await InstalledDeltaPatchTests.Verify(); await InstalledUpdateD3Tests.Verify(); return 0; }
+if (args is ["--s4-updates-only"]) { await SilentUpdateNoticeTests.Verify(); return 0; }
+if (args is ["--s3-updates-only"])
+{
+    await UpdatePreservationReviewTests.Verify();
+    await LaunchHealthReviewTests.Verify();
+    await InstalledLaunchHealthTests.Verify();
+    await SilentUpdateTests.Verify();
+    await InstalledUpdateRecoveryTests.Verify();
+    await InstalledUpdateTransactionTests.Verify();
+    await FlutterUpdateBridgeTests.Verify();
+    return 0;
+}
+if (args is ["--s2-updates-only"])
+{
+    await SilentUpdateTests.Verify();
+    await InstalledUpdateTransactionTests.Verify();
+    await FlutterUpdateBridgeTests.Verify();
+    return 0;
+}
+if (args is ["--s1-updates-only"]) return await InstalledUpdateRecoveryTests.VerifyAffected();
 if (args is ["--flutter-updates-only"])
 {
+    await InstalledUpdateRecoveryTests.Verify();
     await InstalledUpdateTransactionTests.VerifyOriginalVersionReinstall();
     await InstalledUpdateTransactionTests.VerifyReinstallRecoveryGuards();
     await InstalledUpdateTransactionTests.Verify();
     await FlutterInstallerUpdateTests.Verify();
     await FlutterUpdateMirrorTests.Verify();
+    await FlutterUpdateMirrorTests.MirrorClassificationIsProcessLocal();
     await FlutterInstallerManifestV3Tests.Verify();
+    await FlutterServiceNoticeTests.Verify();
     await AutoUpdateBackgroundTests.Verify();
     await FlutterInstallerDownloadTests.Verify();
     await FlutterInstallerDownloadTests.VerifyPreparationDiagnostics();
@@ -2181,6 +2353,15 @@ if (args is ["--desktop-notifications-only"])
 }
 
 if (args is ["--realtime-client-only"]) { await RealtimeClientRecoveryTests.Verify(); return 0; }
+if (args is ["--scm-realtime-only", "--in-memory"])
+{
+    await ScmRegionalRoutePreservesStableEnvironment();
+    await ScmRealtimeLifecycleTests.VerifyStartup();
+    await IdleHeartbeatTests.DeadlineAndSubscriptionWake();
+    await IdleHeartbeatTests.AcknowledgementTimeoutUnchanged();
+    Console.WriteLine("PASS SCM realtime routes, startup and heartbeats (4 groups, no loopback listener)");
+    return 0;
+}
 if (args is ["--scm-realtime-only"])
 {
     await ScmRealtimeLifecycleTests.Verify();
@@ -2394,9 +2575,39 @@ if (args.Length == 2 && args[0] == "--hangar-catalog-bundle")
     return 0;
 }
 if (args is ["--idle-wakeups-only"]) args = ["--filter", "Idle wakeups:"];
+if (args is ["--journal-only"]) args = ["--filter", "Journal read:"];
 var tests = new (string Name, Func<Task> Test)[]
 {
+    LoginDiagnosticsTests.Cases[0],
+    LoginDiagnosticsTests.Cases[1],
+    LoginDiagnosticsTests.Cases[2],
+    LoginDiagnosticsTests.Cases[3],
+    LoginDiagnosticsTests.Cases[4],
+    LoginDiagnosticsTests.Cases[5],
+    LoginDiagnosticsTests.Cases[6],
     ("CX0742 relogin owner recovery", ReloginOwnerTests.Run),
+    ("Composite Host Flutter request inventory stays current", FlutterRequestRoutingTests.InventoryIsCurrent),
+    ("Composite Host profile zone mapping", CompositeBridgeDispatcherTests.MapsProfileZone),
+    ("Composite Host profile zone request", CompositeBridgeDispatcherTests.ReadsLocalZone),
+    ("Composite Host official status parsing", OfficialStatusTests.Parse),
+    ("Composite Host official status cache and failure", OfficialStatusTests.CacheAndFailure),
+    ("Composite Host official status fixed link", OfficialStatusTests.StatusLink),
+    ("Composite Host routes every Flutter request", FlutterRequestRoutingTests.EveryRequestHasAnOwner),
+    ("Composite Host routes local records requests", CompositeBridgeDispatcherTests.RoutesLocalRecordsRequests),
+    ("Composite Host local records reaches the real account runtime and preserves retirement", CompositeBridgeDispatcherTests.LocalRecordsReachesAccountRuntime),
+    ("Composite Host routes hangar image requests", CompositeBridgeDispatcherTests.RoutesHangarImageRequests),
+    ("Journal read: states and request validation", JournalReadTests.States),
+    ("Journal read: monthly projection and read-only storage", JournalReadTests.Month),
+    ("Journal read: cross-month highlights and legacy coverage", JournalReadTests.Highlights),
+    ("Journal read: account isolation and generation change", JournalReadTests.Isolation),
+    ("Journal read: ordering and output limits", JournalReadTests.Limits),
+    ("Journal read: exact location artwork", JournalReadTests.PlaceArt),
+    ("Local detailed records ship days accumulate models and deduplicate", LocalDetailedGameplayRecordsTests.ShipDayAccumulation),
+    ("Local detailed records ship days split midnight", LocalDetailedGameplayRecordsTests.ShipDayMidnight),
+    ("Local detailed records ship days preserve legacy coverage", LocalDetailedGameplayRecordsTests.ShipDayLegacyCoverage),
+    ("Local detailed records ship days survive rollback conservatively", LocalDetailedGameplayRecordsTests.ShipDayRollback),
+    ("Local detailed records ship days import verified history", LocalDetailedGameplayRecordsTests.ShipDayHistory),
+    ("Local detailed records ship days retain and isolate data", LocalDetailedGameplayRecordsTests.ShipDayRetentionIsolation),
     ("CX-074 H8 Event pruned last grant closes publication and blocks defaults", LocalPrivacyPublicationGuardTests.EventPrunedLastGrantClosesPublication),
     ("CONSENT-STATE #26 events basis H1 split writes", EventSharingBasisTests.H1),
     ("CONSENT-STATE #28 events basis H2 legacy downgrade", EventSharingBasisTests.H2),
@@ -2430,6 +2641,9 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Global quiet: business cards are held at source", GlobalQuietDeliveryTests.BusinessCards),
     ("Global quiet: presence keeps its baseline through suppression", GlobalQuietDeliveryTests.PresenceKeepsItsBaseline),
     ("Global quiet: achievement receipts are consumed and counted once", GlobalQuietDeliveryTests.AchievementReceiptsAreConsumed),
+    ("CX-0743 achievement reminder defaults, partial saves and reopen", GlobalQuietDeliveryTests.AchievementPreferences),
+    ("CX-0743 achievement and event reminder rollback", GlobalQuietDeliveryTests.AchievementPreferenceRollback),
+    ("CX-0743 achievement reminder delivery, backlog, SCM summary and mute", GlobalQuietDeliveryTests.AchievementReminderDelivery),
     ("Global quiet: shared activity consumes suppressed entries", GlobalQuietDeliveryTests.SharedActivityDoesNotReplay),
     ("Global quiet: evaluate schedules and boundaries", GlobalQuietTests.Evaluate),
     ("Global quiet: validate and save operations", GlobalQuietTests.Operations),
@@ -2518,13 +2732,55 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Loopback wrong-state code is rejected", LoopbackCallbackListenerTests.WrongStateCodeBeforeCallback),
     ("Loopback HEAD keeps waiting", LoopbackCallbackListenerTests.HeadBeforeCallback),
     ("Loopback missing state keeps waiting", LoopbackCallbackListenerTests.MissingStateBeforeCallback),
-    ("OAuth HTTP 400 maps to expired login", OAuthCallbackFailureTests.ExpiredLogin),
+    ("Loopback response failures preserve cancellation", LoopbackCallbackListenerTests.ResponseWriteFailures),
+    ("Loopback disconnected wrong state keeps waiting", LoopbackCallbackListenerTests.DisconnectedWrongState),
+    ("Loopback disconnected success keeps code", LoopbackCallbackListenerTests.DisconnectedSuccess),
+    ("Identity link HTTP 400 maps to expired", OAuthCallbackFailureTests.ExpiredIdentityLink),
+    ("Identity link denied maps to cancelled", OAuthCallbackFailureTests.DeniedIdentityLink),
+    ("Compatibility provision HTTP 400 maps to expired", OAuthCallbackFailureTests.ExpiredProvision),
+    ("Compatibility provision denied maps to cancelled", OAuthCallbackFailureTests.DeniedProvision),
+    ("Automatic route transport schedules restart", OAuthCallbackFailureTests.AutomaticTransport),
+    ("Token 502 schedules restart", OAuthCallbackFailureTests.TokenBadGateway),
+    ("Overseas transport keeps route hint", OAuthCallbackFailureTests.OverseasTransport),
+    ("Automatic route me timeout keeps timeout", OAuthCallbackFailureTests.AutomaticTimeout),
+    ("Proxy statuses schedule restart", OAuthCallbackFailureTests.ProxyStatuses),
+    ("OAuth me transport retries once and signs in", OAuthCallbackFailureTests.MeTransportRecovers),
+    ("OAuth me second 502 schedules restart", OAuthCallbackFailureTests.MeBadGatewayTwice),
+    ("OAuth me 502 sends one request on restore and two on login", AccountSessionRestoreTests.Me502RetriesOnlyDuringLogin),
+    ("OAuth me TimeoutException does not retry", OAuthCallbackFailureTests.MeTimeoutNoRetry),
+    ("OAuth exchange retries refused connection", OAuthCallbackFailureTests.ExchangeRefusedRecovers),
+    ("OAuth exchange retries TLS handshake failure", OAuthCallbackFailureTests.ExchangeHandshakeRecovers),
+    ("OAuth exchange never retries after response headers", OAuthCallbackFailureTests.ExchangeResponseInterrupted),
+    ("OAuth exchange never replays reset or written requests", OAuthCallbackFailureTests.ExchangeUncertainNoRetry),
+    ("OAuth retries device registration during login but not the subsequent status check", OAuthCallbackFailureTests.OnlyLoginDeviceRegistrationRetries),
+    ("Server forbidden and protocol failures unchanged", OAuthCallbackFailureTests.ServerFailuresUnchanged),
+    ("OAuth other token HTTP 400 failures stay unchanged", OAuthCallbackFailureTests.OtherTokenBadRequests),
+    ("OAuth incomplete then callback HEAD maps to timeout", OAuthCallbackFailureTests.IncompleteThenHead),
+    ("OAuth incomplete then other path stays incomplete", OAuthCallbackFailureTests.IncompleteThenOtherPath),
+    ("OAuth invalid_grant HTTP 400 maps to expired login", OAuthCallbackFailureTests.ExpiredLogin),
     ("OAuth expired exception preserves HTTP status", OAuthCallbackFailureTests.ExpiredStatusCode),
     ("OAuth incomplete callback timeout", OAuthCallbackFailureTests.IncompleteTimeout),
     ("OAuth incomplete result maps to incomplete login", OAuthCallbackFailureTests.IncompleteLogin),
     ("OAuth denied result maps to cancelled login", OAuthCallbackFailureTests.DeniedLogin),
     ("OAuth empty callback timeout stays cancelled", OAuthCallbackFailureTests.EmptyTimeout),
     ("OAuth caller cancellation stays cancelled", OAuthCallbackFailureTests.CallerCancellation),
+    ("OAuth route domestic reset after retry selects overseas", OAuthLoginRouteTests.Reset),
+    ("OAuth route 403 challenge selects overseas", OAuthLoginRouteTests.Challenge),
+    ("OAuth route 200 HTML selects overseas", OAuthLoginRouteTests.Html),
+    ("OAuth route domestic DNS miss skips retry", OAuthLoginRouteTests.Dns),
+    ("OAuth route domestic DNS no data skips retry", OAuthLoginRouteTests.NoData),
+    ("OAuth route token HTML selects overseas", OAuthLoginRouteTests.TokenHtml),
+    ("OAuth route device 403 HTML selects overseas", OAuthLoginRouteTests.DeviceHtml),
+    ("OAuth route overseas failure selects domestic", OAuthLoginRouteTests.Reverse),
+    ("OAuth route second failure reports interrupted", OAuthLoginRouteTests.BothUnavailable),
+    ("OAuth route manual domestic stays fixed", OAuthLoginRouteTests.ManualDomestic),
+    ("OAuth route timeouts keep current endpoints", OAuthLoginRouteTests.Timeout),
+    ("OAuth route success cancels pending switch", OAuthLoginRouteTests.SuccessClears),
+    ("OAuth route failed persistence does not promise restart", OAuthLoginRouteTests.WriteFailure),
+    ("Local mode permits SCM route settings", ScmRouteStateTests.LocalModeRoutes),
+    ("Local cold startup permits SCM route settings and blocks account.getCurrent", ScmRouteStateTests.LocalColdStartRoutes),
+    ("First-use candidate permits SCM route settings", ScmRouteStateTests.FirstUseCandidateRoutes),
+    ("Local mode still blocks account.getCurrent", ScmRouteStateTests.LocalModeBlocksAccountRead),
     ("Loopback callback ignores a closed empty connection", LoopbackCallbackListenerTests.ClosedEmptyConnection),
     ("Loopback callback bounds a silent open connection", LoopbackCallbackListenerTests.SilentOpenConnection),
     ("Loopback callback ignores favicon requests", LoopbackCallbackListenerTests.FaviconBeforeCallback),
@@ -2687,7 +2943,7 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Old feedback group is absent from product text", OldFeedbackGroupTests.Verify),
     ("Help support opens the public RSI citizen page", HelpSupportTests.OpenRsiCitizen),
     ("Mission and blueprint catalogue reads (27 synthetic cases)", ScmCatalogReaderTests.Run),
-    ("R3 anonymous public organization profile boundary", PublicOrganizationBridgeTests.Run),
+    ("Anonymous catalogue and executive hangar route fallback", ScmPublicReadRouteTests.Run),
     ("Public profile header reads the shared sample and visitor facts", ProfilePublicHeaderTests.Run),
     ("Legacy visitor profile with callsign matches the shared sample",
         () => ProfilePublicHeaderTests.LegacyVisitorFoundMatchesTheHongKongSample("visitor-legacy-found.json", "Old Pilot")),
@@ -2723,6 +2979,15 @@ var tests = new (string Name, Func<Task> Test)[]
     ("WPF migration preflight is read-only and never authorizes removal", WpfMigrationPreflightTests.Verify),
     ("Flutter startup receipt rejects incomplete or mismatched evidence", FlutterStartupReceiptTests.Verify),
     ("Flutter updates isolate package identity, signatures and staging", FlutterUpdateTests.Verify),
+    ("Interrupted installed updates recover safely with bounded attempts", InstalledUpdateRecoveryTests.Verify),
+    ("Update manifest deadlines preserve mirror and v1 fallback", InstalledUpdateRecoveryTests.VerifyCheckBudget),
+    ("Delta updates select, verify and fall back", DeltaUpdateTests.Verify),
+    ("Delta installer transactions verify, roll back and recover", InstalledDeltaPatchTests.Verify),
+    ("D3 installer interruption and directory identity guards", InstalledUpdateD3Tests.Verify),
+    ("Silent updates enforce ready policy and quiet transaction rollback", SilentUpdateTests.Verify),
+    ("Silent update preferences and notices persist without an account", SilentUpdateNoticeTests.Verify),
+    ("RunOnce recovery fits Windows limits and survives rollback authorization interruption", InstalledUpdateJzTests.Verify),
+    ("Silent launch health recovers committed updates with bounded rollback", InstalledLaunchHealthTests.Verify),
     ("Installed updates retain registry, uninstaller and recoverable startup", InstalledUpdateTransactionTests.Verify),
     ("Installed updates archive committed transactions after reinstalling the original version", InstalledUpdateTransactionTests.VerifyOriginalVersionReinstall),
     ("Installed updates retain unresolved or damaged recovery records", InstalledUpdateTransactionTests.VerifyReinstallRecoveryGuards),
@@ -2805,7 +3070,9 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Profile unlocks save conflicts preserve response transport failures", LegacyPasswordLoginTests.ProfileUnlocksSaveConflictBodyReadFails),
     ("Flutter installer update checks preserve release identity and trust", FlutterInstallerUpdateTests.Verify),
     ("Flutter update mirrors preserve signed regional fallback and cleanup", FlutterUpdateMirrorTests.Verify),
+    ("Update mirrors use only the current instance classification", FlutterUpdateMirrorTests.MirrorClassificationIsProcessLocal),
     ("Flutter installer manifest v3 signing, mirrors and decisions", FlutterInstallerManifestV3Tests.Verify),
+    ("Blocked versions persist and service notices verify independently", FlutterServiceNoticeTests.Verify),
     ("Automatic updates check and prepare in the background", AutoUpdateBackgroundTests.Verify),
     ("Flutter installer downloads preserve integrity, cancellation and publisher gates", FlutterInstallerDownloadTests.Verify),
     ("Flutter update preparation logs safe failure steps once per request", FlutterInstallerDownloadTests.VerifyPreparationDiagnostics),
@@ -2887,6 +3154,7 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Local clear confirms device scope and uses shared writer", LocalEventClearBridgeTests.ExactScopeConfirmationAndSharedOwner),
     ("Local clear cancellation and disposal preserve records", LocalEventClearBridgeTests.CancellationAndDisposedAreNotSuccess),
     ("Shared WPF journal retains rules and one writer", SharedLocalEventJournalTests.ReusesWpfRulesAndSingleWriter),
+    ("Navigation journal suppresses interleaved confirmations", SharedLocalEventJournalTests.InterleavedNavigationDuplicates),
     ("Shared journal clear commits primary and backup", SharedLocalEventJournalTests.ClearCommitsBothFilesAndNeverResurrects),
     ("Shared journal clear failures retain history", SharedLocalEventJournalTests.FailureAndCancellationKeepReadableHistory),
     ("Shared journal handles backup and corruption honestly", SharedLocalEventJournalTests.BackupOnlyAndCorruptionAreHonest),
@@ -2908,6 +3176,13 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Local detailed records replay corrupt UTF-8 and rotated logs through the live reader and archive scanner", LocalDetailedGameplayRecordsTests.RawReaderReplay),
     ("Local detailed records preserve LF delivery for existing live consumers", LocalDetailedGameplayRecordsTests.LegacyLfDelivery),
     ("Local detailed records keep the file fingerprint across a game quit", LocalDetailedGameplayRecordsTests.QuitKeepsFileFingerprint),
+    ("Local detailed records count a routed ship without any seat log", LocalDetailedGameplayRecordsTests.RoutedShipCountsWithoutSeatLog),
+    ("Local detailed records catch up reads each finished log once", LocalDetailedGameplayRecordsTests.CatchUpReadsEachFinishedLogOnce),
+    ("Local detailed records catch up waits for game and responds to cancellation", LocalDetailedGameplayRecordsTests.CatchUpWaitsForGame),
+    ("Local detailed records catch up resumes durable checkpoints", LocalDetailedGameplayRecordsTests.CatchUpCheckpoints),
+    ("Local detailed records catch up requires both commits before advancing", LocalDetailedGameplayRecordsTests.CatchUpRequiresBothCommits),
+    ("Local detailed records catch up runs at lowest background priority", LocalDetailedGameplayRecordsTests.CatchUpPriority),
+    ("Local detailed records only journal requests start catch up", LocalDetailedGameplayRecordsTests.CatchUpJournalRequests),
     ("Local detailed records reject oversized and invalid archive evidence before any write", LocalDetailedGameplayRecordsTests.InvalidArchiveEvidence),
     ("Local detailed records unassign former ships after a partial hangar scan", LocalDetailedGameplayRecordsTests.PartialHangarUnassign),
     ("Local detailed records report archives held open by a writer", LocalDetailedGameplayRecordsTests.ArchiveWriteSharing),
@@ -2965,12 +3240,17 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Contract history uses real parsed timeline", LocalContractHistoryTests.RealTimeline),
     ("Contract history historical acceptance admits live evidence", LocalContractHistoryTests.HistoricalAcceptanceLiveEvidence),
     ("Contract history corrupt source preserves legacy operations", LocalContractHistoryTests.CorruptContractsDoNotBlockLegacy),
-    ("Contract history respects real reader identity and replay gates", ContractAchievementTests.LocalHistoryRuntimeGates),
     ("Contract history records completed named stages and whole endings", LocalContractHistoryTests.StageTextAndOutcomes),
     ("Contract history preserves legacy reads and recovery states", LocalContractHistoryTests.MissingCorruptRecoveryAndLegacy),
     ("Contract history merges sort pages revisions and category", LocalContractHistoryTests.MergePaginationRevisionAndFilter),
     ("Contract history clears both stores and isolates failures", LocalContractHistoryTests.ClearIsolationAndWriteFailure),
-    ("Contract achievement host groups (contract-host-only)", ContractAchievementTests.Run),
+    ("Contract achievement host groups (contract-host-only)", RunContractHostTests),
+    ("Contract achievement settlement: recent 400 retries and safe diagnostics", ContractAchievementTests.RecentRejection),
+    ("Contract achievement settlement: ordered gauntlet retries and release", ContractAchievementTests.GauntletQueue),
+    ("Contract achievement settlement: gauntlet acknowledgement", ContractAchievementTests.GauntletObservation),
+    ("Contract notification lines: live and archive three-line title", ContractAchievementTests.ThreeLineTitle),
+    ("Contract notification lines: interrupted titles and length limit", ContractAchievementTests.InterruptedTitle),
+    ("Contract notification lines: Hyperion three-line arrival", ContractAchievementTests.HyperionThreeLineArrival),
     ("Local history paginates and filters within bounds", LocalEventHistoryBridgeTests.PaginationAndFilter),
     ("Local history rejects mixed revisions", LocalEventHistoryBridgeTests.RevisionChangesNeverMixPages),
     ("Local history preserves missing corrupt and backup states", LocalEventHistoryBridgeTests.MissingCorruptBackupAndRejectedQueries),
@@ -2997,6 +3277,10 @@ var tests = new (string Name, Func<Task> Test)[]
     ("0.7.3 card preferences keep a separate file and switch Windows cards on once", NotificationCardPreferencesTests.Run),
     ("0.7.3 activity cards: the third member onward within a minute shares one card", PlayerActivityGroupTests.Run),
     ("0.7.4 main fleet activity cards: own key default on, 2-person groups, 5-minute grouped cap", PlayerActivityOfficialFleetTests.Run),
+    ("CX-0742 role edit projection: reasons and compatibility", OfficialFleetRoleEditProjectionTests.ReasonsAndCompatibility),
+    ("CX-0742 connected projection: counts privacy and scope", OfficialFleetConnectedProjectionTests.CountsPrivacyAndScope),
+    ("CX-0742 connected projection: Host fences and identity batches", OfficialFleetReadTests.ConnectedProjectionHostFencesAndBatches),
+    ("CX-0742 connected cards: fleet beyond one page still presents card", OfficialFleetConnectedActivityTests.FleetBeyondOnePageStillPresentsCard),
     ("CX-074 fleet cards: subscription and fallback", OfficialFleetConnectedActivityTests.SubscriptionAndFallback),
     ("CX-074 fleet cards: complete snapshots and cards", OfficialFleetConnectedActivityTests.CompleteSnapshotsAndCards),
     ("CX-074 fleet cards: friend priority", OfficialFleetConnectedActivityTests.FriendsKeepPriority),
@@ -3034,10 +3318,12 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Privacy publication requires explicit consent and retries withdrawal only", PrivacyPublicationTests.Lifecycle),
     ("Privacy publication serializes stop after in-flight writes", PrivacyPublicationTests.Ordering),
     ("Privacy publication validates S2 group ownership and policy acknowledgement", PrivacyPublicationTests.Wire),
+    ("Official fleet diagnostic operation names", OfficialFleetDiagnosticOperationNames),
     ("Organization sharing binds membership, preserves account grants and verifies acknowledgments", CommunitySharingTests.Verify),
     ("Communities bounded reads and scoped membership commands", CommunityClientTests.Verify),
     ("SCM community omitted logos retain bounded media loading", CommunityDeferredLogoTests.Verify),
     ("SCM account and sharing identity policy agree before game launch", () => { CompatibilityPublicationIdentityTests.Verify(); return Task.CompletedTask; }),
+    ("Player activity target overrides and migration", PlayerActivityTargetTests.Run),
     ("Player activity sources require complete authorized identities", PlayerActivitySourcesTests.Verify),
     ("Player activity preserves every real transition without replay", PlayerActivityTransitionReliabilityTests.Run),
     ("Player activity settles offline for 20 seconds and suppresses brief reconnects", PlayerActivityOfflineSettleTests.Run),
@@ -3318,6 +3604,13 @@ var tests = new (string Name, Func<Task> Test)[]
     ("CX-074 Core space bubble privacy revocation", CoreSpacesTests.BubblePrivacyRevocation),
     ("CX-074 Core space blocked member management", CoreSpacesTests.BlockedMemberManagement),
     ("CX-074 Core space missing profile scope", CoreSpacesTests.MissingSpaceProfileScope),
+    ("D962 Core space RSI avatar priority and cache", CoreSpacesTests.AvatarPriority),
+    ("D962 Core space RSI avatar fallback and retry", CoreSpacesTests.AvatarFallback),
+    ("D962 Core space RSI avatar visibility and scope", CoreSpacesTests.AvatarVisibility),
+    ("D962 Core space RSI avatar response validation", CoreSpacesTests.AvatarValidation),
+    ("D962 Core space RSI avatar batches and eviction", CoreSpacesTests.AvatarBatches),
+    ("D962 Core space RSI avatar deadline and late block", CoreSpacesTests.AvatarDeadline),
+    ("D962 room lobby RSI owner avatars", RoomLobbyTests.OwnerAvatars),
     ("D434 room lobby bridges Hong Kong discover, join and listing with strict payloads", RoomLobbyTests.Verify),
     ("D566 room lobby owner profile references", RoomLobbyTests.OwnerProfileReferences),
     ("D413 Core chat hints coalesce into socialSpaces.changed", SocialChatHintCoalescerTests.Run),
@@ -3331,12 +3624,15 @@ var tests = new (string Name, Func<Task> Test)[]
     ("CX81 direct unread full response and generation boundaries", DirectUnreadOverlayTests.ResponseBoundaries),
     ("CX81 direct unread lifecycle invalidation and sink failures", DirectUnreadOverlayTests.LifecycleAndFailures),
     ("Official fleet notifications reuse current authorized reads and the shared lifecycle", OfficialFleetNotificationTests.Run),
+    ("Official fleet 0742 B2 notification author visibility", OfficialFleetNotificationAuthorTests.Run),
+    ("Official fleet 0742 B2 social menu identity and privacy", OfficialFleetIdentityTests.SocialMenus),
     ("Announcement notifications consume stable IDs before output", AnnouncementNotificationTests.Run),
     ("Announcement startup summaries consume before output", AnnouncementSummaryTests.Run),
     ("Announcement membership persists and output reuses the current read", AnnouncementPersistenceTests.Run),
     ("Announcement quiet recovery, membership revisions and deferred audio revalidation", AnnouncementRevisionTests.Run),
     ("Organization announcements follow the reminder mode by default and persist the choice", AnnouncementDefaultFollowTests.Run),
     ("Notification repair D218 restores the written triple once", NotificationRepairD218Tests.Run),
+    ("Organization notification presets preserve tasks and invalidate queued delivery", FleetPrivacyNotificationTests.OrganizationPresets),
     ("Announcement default follow reconciles notification writes", AnnouncementDefaultFollowTests.Reconciliation),
     ("Organization notification reads and source importance are bounded", CommunityNotificationTests.Run),
     ("Organization background delivery honors saved source policy", CommunityNotificationDeliveryTests.Run),
@@ -3412,6 +3708,7 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Gameplay time runtime consent, independent timer and reopen", GameplayTimeRuntimeTests.ConsentAndReopen),
     ("Compatible time preserves old ownership without duplicate leases", CompatibilityGameplayTimeTests.Verify),
     ("Gameplay time runtime ownership and protocol guards", GameplayTimeRuntimeTests.OwnershipAndProtocol),
+    ("Gameplay time missing recording owner is pending", GameplayTimeRuntimeTests.MissingRecordingOwnerIsPending),
     ("Gameplay time runtime storage failures, retry and exclusive writer", GameplayTimeRuntimeTests.StorageFailures),
     ("Gameplay time failures log a reason and reload on a backoff", GameplayTimeRuntimeTests.FailuresLogAndRecoverOnBackoff),
     ("Gameplay time resumes with saved consent after an early owner gap", GameplayTimeRuntimeTests.EarlyOwnerGapResumesWithSavedConsent),
@@ -3427,6 +3724,7 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Legacy entitlement account lifecycle", LegacyPasswordLoginTests.EntitlementLifecycle),
     ("Global account avatar update and owner isolation", LegacyPasswordLoginTests.AvatarUpdate),
     ("SCM avatar comes from RSI only; custom upload refused", LegacyPasswordLoginTests.ScmAvatarWrite),
+    ("SCM avatar found later updates the top bar once", LegacyPasswordLoginTests.ScmAvatarSync),
     ("SCM callsign Java ownership, grant and CAS", LegacyPasswordLoginTests.ScmCallSignWrite),
     ("SCM single callsign: Relay first, Hong Kong in step", LegacyPasswordLoginTests.ScmSingleCallsign),
     ("SCM single callsign: first rename and unreadable Hong Kong keep the import", LegacyPasswordLoginTests.ScmSingleCallsignImportGuards),
@@ -3434,6 +3732,9 @@ var tests = new (string Name, Func<Task> Test)[]
     ("SCM single callsign: Settings rename and sync retry refresh the account name like the profile editor", LegacyPasswordLoginTests.ScmCallsignPresentationEvent),
     ("Profile showcases and public achievements", ProfileShowcaseTests.Run),
     ("Page presentation bounded transport and provenance", PagePresentationClientTests.Verify),
+    ("D918 profile reset on owner read", ProfileBackgroundResetTests.Owner),
+    ("D918 profile reset excluded from visitors and saves", ProfileBackgroundResetTests.Private),
+    ("D918 absent or malformed reset preserves the page", ProfileBackgroundResetTests.Optional),
     ("Profile bridge preserves nullable page provenance", ProfilePresentationBridgeResponseTests.Verify),
     ("Page presentation normal authority readback and isolation", LegacyPasswordLoginTests.ScmPagePresentationWrite),
     ("Page presentation sends the schedule time zone as IANA (TODO 41)", LegacyPasswordLoginTests.ScmPagePresentationTimeZone),
@@ -3702,8 +4003,23 @@ var tests = new (string Name, Func<Task> Test)[]
     ("Resource reads preserve explicit caller cancellation", ResourceReadTimeoutTests.CallerCancellationStillStopsRead),
     ("Resource reads bound deadlines and preserve writes and queued account context", ResourceReadTimeoutTests.FiniteBudgetsAndQueueKeepTheirBoundaries),
     ("Unconfigured Host defaults to the production environment", UnconfiguredHostUsesProductionDefaults),
-    ("Regional discovery failures preserve the configured SCM fallback", ScmRegionFallbackTests.Verify),
+    ("Regional discovery uses one classifier and direct domestic fallback", ScmRegionFallbackTests.Verify),
+    ("DomesticWebSocketBase", ScmRegionFallbackTests.DomesticWebSocketBase),
+    ("DiscoveryFailureUsesDomestic", ScmRegionFallbackTests.DiscoveryFailureUsesDomestic),
+    ("CnUsesDomestic", ScmRegionFallbackTests.CnUsesDomestic),
+    ("DomesticFallbackLoginFailure", ScmRegionFallbackTests.DomesticFallbackLoginFailure),
+    ("NonCnUsesEnvironment", ScmRegionFallbackTests.NonCnUsesEnvironment),
+    ("Regional startup ignores old files", ScmRegionFallbackTests.OldRegionFileIgnoredAcrossStarts),
     ("Regional login failures select overseas on next startup", ScmRouteStateTests.LoginFailures),
+    ("PendingRouteAllowsStartupAndReads", ScmRouteStateTests.PendingRouteAllowsStartupAndReads),
+    ("LoginWaitsForResolvedRoute", ScmRouteStateTests.LoginWaitsForResolvedRoute),
+    ("FiveConsumersWaitBeforeHttp", ScmRouteStateTests.FiveConsumersWaitBeforeHttp),
+    ("GetCurrentWithoutAcceptsRestoringIsByteIdentical", ScmRouteStateTests.GetCurrentWithoutAcceptsRestoringIsByteIdentical),
+    ("PendingRestoreReturnsDisplayOnly", ScmRouteStateTests.PendingRestoreReturnsDisplayOnly),
+    ("RestoringGrantsNoPermissions", ScmRouteStateTests.RestoringGrantsNoPermissions),
+    ("LateRestoreDoesNotOverrideSignOut", ScmRouteStateTests.LateRestoreDoesNotOverrideSignOut),
+    ("ScmRouteReadWithoutAcceptsCheckingIsLegacyShape", ScmRouteStateTests.ScmRouteReadWithoutAcceptsCheckingIsLegacyShape),
+    ("ScmRouteReadReportsChecking", ScmRouteStateTests.ScmRouteReadReportsChecking),
     ("Regional preferences and safe bridge projections", ScmRouteStateTests.PreferencesAndBridge),
     ("Regional redetection preserves mode and forced domestic does not fall back", ScmRouteStateTests.RedetectionAndForcedDomestic),
     ("SCM login classifies route failures after authorization", ScmRouteStateTests.LoginRouteErrors),
@@ -3715,6 +4031,20 @@ var tests = new (string Name, Func<Task> Test)[]
     ("SCM runtime isolates production and IDEA development accounts", ScmRuntimeIsolatesProductionAndDevelopment),
     ("SCM regional routing preserves the stable account environment", ScmRegionalRoutePreservesStableEnvironment),
     ("Account lifecycle and scoped profile actions retain the retired-operation gate", AccountLifecycleIsEnabled),
+    ("Profile salute: composite POST and escaped path", ProfileSaluteTests.Created),
+    ("Profile salute: already today is fresh", ProfileSaluteTests.AlreadyToday),
+    ("Profile salute: self", () => ProfileSaluteTests.Error(HttpStatusCode.BadRequest, "profile.salute_self")),
+    ("Profile salute: denied", () => ProfileSaluteTests.Error(HttpStatusCode.Forbidden, "profile.salute_denied")),
+    ("Profile salute: unauthorized without replay", () => ProfileSaluteTests.Error(HttpStatusCode.Unauthorized, "account.reauthorization_required")),
+    ("Profile salute: unavailable", () => ProfileSaluteTests.Error(HttpStatusCode.ServiceUnavailable, "profile.visitor_unavailable")),
+    ("Profile salute: timeout", () => ProfileSaluteTests.TransportFailure(new TaskCanceledException())),
+    ("Profile salute: network failure", () => ProfileSaluteTests.TransportFailure(new HttpRequestException())),
+    ("Profile salute: signed out", ProfileSaluteTests.SignedOut),
+    ("Profile salute: account and generation guards", ProfileSaluteTests.ContextGuards),
+    ("Profile salute: stale replies", ProfileSaluteTests.StaleReplies),
+    ("Profile salute: caller cancellation", ProfileSaluteTests.CallerCancellation),
+    ("Profile salute: invalid targets", ProfileSaluteTests.InvalidTargets),
+    ("Profile salute: malformed success", ProfileSaluteTests.InvalidResult),
     ("Account preference action crosses the real runtime gate", AccountPreferenceRuntimeRoute),
     ("Account profile cache action crosses the real runtime gate", AccountProfileCacheRuntimeRoute),
     ("Account preference write confirms without replacing the login", AccountPreferenceActionTests.SaveConfirmsWithoutReplacingLogin),
@@ -3794,10 +4124,14 @@ tests = tests.Concat(LocalDetailedRecordsFixTests.Cases).Concat(FirstUseBusiness
     .Concat(OfficialChatAuthorDiagnosticTests.Cases()).Concat(new (string, Func<Task>)[] { ("CX-CLOCK-SKEW ten-second identity grace and bounded fields", OfficialFleetServerClockTests.Run), ("CX-CLOCK-SKEW Host display text parsing", OfficialFleetRealtimeTextParsingTests.Run) }).ToArray();
 
 tests = tests.Concat(DailySignBridgeTests.Cases).ToArray();
+tests = tests.Concat(HangarSharingUnavailableCodeTests.Cases).ToArray();
 tests = tests.Concat(PointsShopTabStoreTests.Cases).ToArray();
 tests = tests.Append(("First-use installed activities reach Hong Kong and recover writes", FirstUseBusinessOwnerTests.ActivitiesInstalled)).ToArray();
 tests = tests.Concat(GameLogRuntimeTests.OwnerGraceCases).ToArray();
 tests = tests.Concat(OwnerUnavailableCodeTests.Cases).ToArray();
+tests = args is ["--auth-log-rotate-only"]
+    ? ScmAuthLogRotationTests.Cases
+    : tests.Concat(ScmAuthLogRotationTests.Cases).ToArray();
 
 var failures = new List<string>();
 var executed = 0;
@@ -4041,6 +4375,24 @@ static async Task PresenceChangeWakesFriendPublication()
     } finally { Directory.Delete(root, true); }
 }
 
+static Task OfficialFleetDiagnosticOperationNames()
+{
+    static void Check(HttpMethod method, string path, string expected)
+    {
+        using var request = new HttpRequestMessage(method, "https://privacy.invalid/api/official-fleets/" + path);
+        AssertEqual(expected, StarBridge.HostRuntime.Privacy.PrivacyRelayWriter.DiagnosticOperation(request), $"{method} {path}");
+    }
+
+    Check(HttpMethod.Post, "realtime/read", "official-read");
+    Check(HttpMethod.Post, "realtime/activity", "official-activity");
+    Check(HttpMethod.Get, "realtime/context", "official-context");
+    Check(HttpMethod.Get, "realtime/consent", "official-consent-read");
+    Check(HttpMethod.Put, "realtime/consent", "official-consent-save");
+    Check(HttpMethod.Post, "realtime/publish", "official-publish");
+    Check(HttpMethod.Get, "x", "official-other");
+    return Task.CompletedTask;
+}
+
 static async Task LocalPrivacyRuntimeScope()
 {
     var directory = CreateIsolatedDataRoot();
@@ -4277,7 +4629,6 @@ static Task UnconfiguredHostUsesProductionDefaults()
         "STARBRIDGE_ENVIRONMENT",
         "STARBRIDGE_SCM_REGION_DISCOVERY_ENABLED",
         "STARBRIDGE_SCM_REGION_API_URL",
-        "STARBRIDGE_SCM_REGION_FALLBACK_API_URL",
         "STARBRIDGE_SCM_WS_BASE_URL",
         "STARBRIDGE_SCM_WEB_BASE_URL",
         "STARBRIDGE_SCM_API_BASE_URL",
@@ -4300,11 +4651,22 @@ static Task UnconfiguredHostUsesProductionDefaults()
         var settings = ScmEnvironmentSettings.Load();
         AssertEqual("production", settings.EnvironmentName, "default environment");
         AssertEqual(true, settings.AccountAccessEnabled, "production account access");
-        AssertEqual(true, settings.RegionDiscoveryEnabled, "region discovery defaults on with guarded domestic routing");
+        AssertEqual(true, settings.RegionDiscoveryEnabled, "region discovery defaults on with domestic fallback");
         AssertEqual("scms.flowcld.com", settings.RegionApiUri?.Host, "region endpoint");
-        AssertEqual(new Uri("https://flowcld.xyz/app-api/region"), settings.RegionFallbackApiUri, "built-in secondary region endpoint");
+        AssertEqual(1, typeof(ScmEnvironmentSettings).GetProperties().Count(p => p.PropertyType == typeof(Uri) &&
+            p.Name.StartsWith("Region", StringComparison.Ordinal)), "single region endpoint");
         AssertEqual("scm.flowcld.com", settings.EffectiveWebSocketBaseUri.Host, "default WS host");
-        AssertEqual(true, settings.TrustedRegionHosts.Contains("ws.flowcld.xyz"), "approved domestic WS trusted by default");
+        AssertEqual(false, settings.TrustedRegionHosts.Contains("ws.flowcld.xyz"), "retired WS excluded by default");
+        AssertEqual(true, settings.TrustedRegionHosts.Contains("flowcld.xyz"), "domestic root trusted by default");
+        Environment.SetEnvironmentVariable("STARBRIDGE_SCM_TRUSTED_REGION_HOSTS", "scm.flowcld.com");
+        Environment.SetEnvironmentVariable("STARBRIDGE_SCM_WS_BASE_URL", "https://ws.flowcld.xyz/");
+        var normalized = ScmEnvironmentSettings.Load();
+        AssertEqual(new Uri("https://flowcld.xyz/"), normalized.WebSocketBaseUri, "normalized environment WS base");
+        AssertEqual(true, normalized.TrustedRegionHosts.Contains("flowcld.xyz"), "normalized host trusted");
+        AssertEqual(false, normalized.TrustedRegionHosts.Contains("ws.flowcld.xyz"), "retired WS not added");
+        CheckScmSockets(RelayTestOptions.From(normalized), "flowcld.xyz");
+        Environment.SetEnvironmentVariable("STARBRIDGE_SCM_WS_BASE_URL", null);
+        Environment.SetEnvironmentVariable("STARBRIDGE_SCM_TRUSTED_REGION_HOSTS", null);
         AssertEqual("scm.flowcld.com", settings.WebBaseUri.Host, "SCM web endpoint");
         AssertEqual("scm.flowcld.com", settings.ApiBaseUri.Host, "SCM API fallback endpoint");
         AssertEqual("scm.flowcld.com", settings.ResourceBaseUri.Host, "SCM resource fallback endpoint");
@@ -4312,7 +4674,7 @@ static Task UnconfiguredHostUsesProductionDefaults()
         Environment.SetEnvironmentVariable("STARBRIDGE_ENVIRONMENT", "development");
         var development = ScmEnvironmentSettings.Load();
         AssertEqual(false, development.RegionDiscoveryEnabled, "development discovery remains disabled by default");
-        AssertEqual<Uri?>(null, development.RegionFallbackApiUri, "development secondary discovery default");
+        AssertEqual<Uri?>(null, development.RegionApiUri, "development has no default classifier");
         AssertEqual("127.0.0.1", development.EffectiveWebSocketBaseUri.Host, "development WS host");
         AssertEqual(18081, development.EffectiveWebSocketBaseUri.Port, "development WS port");
         AssertEqual("ws", RelayTestOptions.From(development).WebSocketEndpoint.Scheme, "development WS scheme");
@@ -4332,7 +4694,7 @@ static Task ProductionHostRejectsLoopbackRoutes()
 {
     var routes = new[] { "STARBRIDGE_RELAY_BASE_URL", "STARBRIDGE_SCM_WEB_BASE_URL",
         "STARBRIDGE_SCM_API_BASE_URL", "STARBRIDGE_SCM_RESOURCE_BASE_URL", "STARBRIDGE_SCM_REGION_API_URL",
-        "STARBRIDGE_SCM_REGION_FALLBACK_API_URL", "STARBRIDGE_SCM_WS_BASE_URL" };
+        "STARBRIDGE_SCM_WS_BASE_URL" };
     var names = routes.Append("STARBRIDGE_ENVIRONMENT").ToArray();
     var previous = names.ToDictionary(name => name, Environment.GetEnvironmentVariable, StringComparer.Ordinal);
     try
@@ -4510,14 +4872,14 @@ static async Task ScmRegionalRoutePreservesStableEnvironment()
             regionalApi,
             "region-api",
             DateTimeOffset.UtcNow,
-            new Uri("https://ws.flowcld.xyz/"))),
+            new Uri("https://flowcld.xyz/"))),
         CancellationToken.None);
 
     AssertEqual("production", configuration.EnvironmentId, "stable environment identity");
     AssertEqual("scm-production", configuration.OAuthOptions.AuthorityId, "stable authority identity");
     AssertEqual(regionalApi, configuration.OAuthOptions.ResourceServerBaseUri,
         "resolved resource endpoint");
-    AssertEqual("ws.flowcld.xyz", configuration.OAuthOptions.WebSocketEndpoint.Host,
+    AssertEqual("flowcld.xyz", configuration.OAuthOptions.WebSocketEndpoint.Host,
         "headless Host regional WS endpoint");
     AssertEqual("wss", configuration.OAuthOptions.WebSocketEndpoint.Scheme, "headless Host WS scheme");
     AssertEqual("scm.flowcld.com", configuration.OAuthOptions.WebSocketTicketEndpoint.Host,
@@ -4525,6 +4887,24 @@ static async Task ScmRegionalRoutePreservesStableEnvironment()
     AssertEqual(settings.WebBaseUri, configuration.OAuthOptions.WebBaseUri, "stable web UI endpoint");
     AssertEqual(settings.RelayBaseUri, configuration.LegacyRelayBaseUri, "stable legacy relay endpoint");
     AssertEqual("region-api", configuration.RouteSource, "route source");
+
+    var forced = ScmRegionRouter.ForcedDomestic();
+    AssertEqual(new Uri("https://flowcld.xyz/"), forced.WebSocketBaseUri, "forced domestic WS base");
+    CheckScmSockets(ScmOAuthOptions.Create(settings, forced), "flowcld.xyz");
+    CheckScmSockets(configuration.OAuthOptions, "flowcld.xyz");
+    // Public options can also be constructed without going through the route factory.
+    var retired = new Uri("https://ws.flowcld.xyz/");
+    CheckScmSockets(configuration.OAuthOptions with { WebSocketServerBaseUri = retired }, "flowcld.xyz");
+    CheckScmSockets(configuration.OAuthOptions with { WebSocketServerBaseUri = null, ResourceServerBaseUri = retired }, "flowcld.xyz");
+}
+
+static void CheckScmSockets(ScmOAuthOptions options, string host)
+{
+    using var handler = new ScriptedHttpMessageHandler(_ => throw new InvalidOperationException("Unexpected HTTP"));
+    var client = new OAuthPkceClient(new ScmHttpClient(handler), new MemoryTokenVault(), options);
+    AssertEqual($"wss://{host}/infra/ws/starbridge", options.WebSocketEndpoint.AbsoluteUri, "StarBridge socket");
+    AssertEqual($"wss://{host}/infra/ws/chat", client.ChatEndpoint.AbsoluteUri, "chat socket");
+    AssertEqual($"wss://{host}/infra/ws/realtime", client.HallRealtimeEndpoint.AbsoluteUri, "hall socket");
 }
 
 static ScmEnvironmentSettings CreateEnvironmentSettings(string environment) => new(
@@ -4549,8 +4929,7 @@ static ScmEnvironmentSettings CreateEnvironmentSettings(string environment) => n
         environment == "production" ? "flowcld.xyz" : "127.0.0.1",
         "scm.flowcld.com"
     },
-    RegionRequestTimeout: TimeSpan.FromSeconds(1),
-    RegionCacheDuration: TimeSpan.FromHours(1));
+    RegionRequestTimeout: TimeSpan.FromSeconds(1));
 
 static AccountBridgeRuntime CreateAccountRuntime(ScmRuntimeConfiguration configuration)
 {
@@ -4627,11 +5006,13 @@ static async Task AccountLifecycleIsEnabled()
                 "personalProfile.read",
                 "personalProfile.accountFacts.read.v1",
                 "personalProfile.visitorAccountFacts.v1",
+                "personalProfile.salute",
                 "personalProfile.write",
                 "personalProfile.presentation.write.v1",
                 "officialFleet.read",
                 "officialFleet.deferredProfile",
                 "officialFleet.ships",
+                "officialFleet.social",
                 "officialFleet.shipImage",
                 "officialFleet.reportShipImage",
                 "officialFleet.shipImageReportStatus",
@@ -4795,6 +5176,8 @@ static async Task AccountLifecycleIsEnabled()
                 "localRecords.setEnabled",
                 "localRecords.noticeShown",
                 "localRecords.summary",
+                "localRecords.journal.month",
+                "localRecords.journal.history",
                 "localRecords.import",
                 "gameLog.local",
                 "achievements.read",

@@ -7,6 +7,7 @@ internal static class LocalGameIdentityLineTests
     private static readonly DateTimeOffset Now = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
     internal static void RunAll()
     {
+        LocalGameTrustedIdentityTests.RunAll();
         foreach (var value in new[] { " 100", "=100", "=\"100\"", " \"100\"", "=000100" })
         {
             var line = $"<2026-01-01T11:59:00.000Z> [Client] nickname=\"Pilot-Example\" playerGEID{value}, [Tag]";

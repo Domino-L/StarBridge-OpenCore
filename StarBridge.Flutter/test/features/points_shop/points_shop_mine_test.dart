@@ -114,12 +114,12 @@ void main() {
 
     final mine = find.byKey(const ValueKey('points-tab-mine'));
     final all = find.byKey(const ValueKey('points-tab-all'));
-    expect(tester.getTopLeft(mine).dx, lessThan(tester.getTopLeft(all).dx));
+    expect(tester.getTopLeft(mine).dy, lessThan(tester.getTopLeft(all).dy));
     await tester.tap(mine);
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('points-mine')), findsOneWidget);
-    expect(find.byKey(const Key('points-hero-visor.verdict-v2')), findsNothing);
+    expect(find.byKey(const Key('points-card-visor.verdict-v2')), findsNothing);
     for (final id in ['visor.default', 'visor.verdict-v2']) {
       expect(find.byKey(ValueKey('points-mine-visor-$id')), findsOneWidget);
     }
@@ -239,7 +239,9 @@ void main() {
     );
   });
 
-  testWithVisorArt('Verdict card shows Visor without private media', (tester) async {
+  testWithVisorArt('Verdict card shows Visor without private media', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       DefaultAssetBundle(
         bundle: PrivateMediaBundle(present: false),
@@ -281,7 +283,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWithShowcaseArt('D415 strips open where the item is set up', (tester) async {
+  testWithShowcaseArt('D415 strips open where the item is set up', (
+    tester,
+  ) async {
     final used = <PointsCatalogItem>[];
     final controller = PointsShopController(_port())..lastTab = 'mine';
     addTearDown(controller.dispose);

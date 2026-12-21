@@ -4,8 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/settings/event_scope_editor.dart';
 import 'package:starbridge_flutter/features/settings/event_sharing_controller.dart';
-import 'package:starbridge_flutter/features/settings/event_sharing_page.dart';
-import 'package:starbridge_flutter/features/settings/privacy_page_drafts.dart';
+
+import 'event_sharing_workspace_fixture.dart';
+
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_connection.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
@@ -18,7 +19,7 @@ const _on = EventSharingChoice(enabled: true, selectedTypes: 47);
 void main() {
   for (final revisionChanges in [false, true]) {
     testWidgets(
-      'CONSENT-STATE #26: second refresh rejects old A=43 draft after '
+      'CONSENT-STATE #26: second refresh rejects queued A=43 change after '
       'remote A=32 and B departure (revisionChanges=$revisionChanges)',
       (tester) async {
         await _exercise(
@@ -47,18 +48,15 @@ void main() {
             };
             h.codes.remove('B');
           },
-          verify: (h, drafts, saved) {
+          verify: (h, errorKey, saved) {
             expect(saved, isFalse);
-            expect(h.writes, hasLength(1), reason: 'No stale draft write.');
+            expect(h.writes, hasLength(1), reason: 'No stale change write.');
             final rows = (h.snapshot['settings'] as Map)['communities'] as List;
             expect(
               (rows.first as Map)['choice'],
               _on.copyWith(selectedTypes: 32).toJson(),
             );
-            expect(
-              drafts.conflict('event-choices'),
-              PrivacyDraftConflict.savedElsewhere,
-            );
+            expect(errorKey, 'settings.privacy.events.settlementConflict');
           },
         );
       },
@@ -82,13 +80,10 @@ void main() {
               h.codes.remove('B');
             }
           },
-          verify: (h, drafts, saved) {
+          verify: (h, errorKey, saved) {
             expect(saved, isFalse);
             expect(h.writes, hasLength(1), reason: 'Expansion must not write.');
-            expect(
-              drafts.conflict('event-choices'),
-              PrivacyDraftConflict.membershipsChanged,
-            );
+            expect(errorKey, 'settings.privacy.events.settlementConflict');
           },
         );
       },
@@ -106,9 +101,9 @@ void main() {
         edit: (choice) => choice.copyWith(enabled: false),
         duringRead: (h) => h.codes.remove('B'),
         pruneClosedRows: true,
-        verify: (h, drafts, saved) {
+        verify: (h, errorKey, saved) {
           expect(saved, isTrue);
-          expect(drafts.dirty, isFalse);
+          expect(errorKey, isNull);
           expect(h.writes, hasLength(2));
           expect(h.snapshot['publicationEnabled'], isFalse);
           expect(
@@ -128,32 +123,19 @@ Future<void> _exercise(
   required String scope,
   required EventSharingChoiceEdit edit,
   required void Function(_RefreshHarness) duringRead,
-  required void Function(_RefreshHarness, PrivacyPageDrafts, bool) verify,
+  required void Function(_RefreshHarness, String?, bool) verify,
   bool pruneClosedRows = false,
 }) async {
   viewport(tester, const Size(1280, 900));
   final h = _RefreshHarness();
-  final drafts = PrivacyPageDrafts();
+
   var wrapped = false;
   var refreshed = false;
   try {
     await h.controller.refresh();
     expect(await h.controller.saveChoices(initial), isTrue);
-    await tester.pumpWidget(
-      app(
-        PrivacyDraftScope(
-          drafts: drafts,
-          child: EventSharingPage(session: h.session),
-        ),
-      ),
-    );
+    await tester.pumpWidget(app(EventSharingTestWorkspace(session: h.session)));
     await tester.pumpAndSettle();
-    tester
-        .widgetList<EventScopeEditor>(find.byType(EventScopeEditor))
-        .singleWhere((editor) => editor.scopeKey == 'event-$scope')
-        .onChanged(edit);
-    await tester.pumpAndSettle();
-    expect(drafts.dirty, isTrue);
     eventExplicitSave[h.session] = (_, choices, save) async {
       wrapped = true;
       // The page has passed its baseline checks. Mutate only when the
@@ -165,16 +147,25 @@ Future<void> _exercise(
       h.pruneClosedRows = pruneClosedRows;
       return save((_) {}, () => true);
     };
-    final saving = drafts.save();
+    tester
+        .widgetList<EventScopeEditor>(find.byType(EventScopeEditor))
+        .singleWhere((editor) => editor.scopeKey == 'event-$scope')
+        .onChanged(edit);
+    final dynamic workspace = tester.state(
+      find.byType(EventSharingTestWorkspace),
+    );
+    final c = workspace.controller as EventSharingController;
+    final saving = c.changes.settled;
     await tester.pumpAndSettle();
-    final saved = await saving;
+    await saving;
+    final saved = c.changes.errorKey == null;
     expect(wrapped, isTrue);
     expect(refreshed, isTrue);
-    verify(h, drafts, saved);
+    verify(h, c.changes.errorKey, saved);
   } finally {
     eventExplicitSave[h.session] = null;
     await tester.pumpWidget(const SizedBox.shrink());
-    drafts.dispose();
+
     await tester.runAsync(h.close);
   }
 }

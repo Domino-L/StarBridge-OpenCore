@@ -39,7 +39,7 @@ void main() {
       final scmOnly = state == AccountCompatibilityIdentityState.unlinked;
       expect(h.controller.value.scmOnly, scmOnly);
       expect(find.text(scmOnlyText), scmOnly ? findsOneWidget : findsNothing);
-      expect(find.text('账号累计暂时读不到'), scmOnly ? findsNothing : findsOneWidget);
+      expect(find.text('暂时读不到'), scmOnly ? findsNothing : findsOneWidget);
       expect(
         find.byKey(const Key('gameplay-reset-open')),
         scmOnly ? findsNothing : findsOneWidget,
@@ -111,7 +111,7 @@ void main() {
       support.app(GameplayTimePanel(controller: h.controller)),
     );
     await tester.pumpAndSettle();
-    expect(find.text('账号累计 2 小时'), findsOneWidget);
+    expect(find.text('2 小时'), findsOneWidget);
     expect(find.text(scmOnlyText), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await h.close(tester);

@@ -197,7 +197,7 @@ void main() {
       action = 'a2';
       state.value = fixture(failed: true);
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(TextButton).first);
+      await tester.tap(find.byKey(const Key('announcement-detail-retry')));
       await tester.pump();
       expect(calls, ['a1', 'a2']);
       state.value = fixture(key: 'd2');

@@ -310,6 +310,11 @@ internal static class AchievementRarityRecordTests
         remote.Response = new(1, earned, ["contract-tsg-veteran"]) { ContractProgress = new() { ["contract-tsg-veteran"] = 4 } };
         await runtime.TickAsync(true);
         Require(steps.Count == 1, "the finishing run gets only the normal card");
+        Queue(Guid.NewGuid().ToString("D"), Observation with { Contract = ContractAchievementPolicy.Orison, Owner = false });
+        remote.Response = new(1, Snapshot.EarnedAt, []) { ContractProgress = new() { ["contract-orison-veteran"] = 3 } };
+        await runtime.TickAsync(true);
+        Require(steps.Count == 2 && steps[1] is ("contract-orison-veteran", { Done: 3, Total: 5 }),
+            "only the siege veteran step appears for an Orison run");
         // HK sends run counts in contractProgress (0.7.3.x rejects unknown progress keys); it merges on read.
         var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         var wire = JsonSerializer.Deserialize<ContractAchievementReceipt>(

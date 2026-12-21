@@ -301,7 +301,7 @@ void main() {
       expect(find.textContaining('等 5 人'), findsOneWidget);
       expect(find.text('投给它'), findsNothing);
       expect(find.text('提前结束'), findsNothing);
-      final delete = find.widgetWithText(TextButton, '删除');
+      final delete = find.widgetWithText(OutlinedButton, '删除');
       expect(delete, findsOneWidget);
       expect(
         tester.getTopLeft(delete).dy,
@@ -327,7 +327,7 @@ void main() {
       await tester.ensureVisible(delete);
       await tester.tap(delete);
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, '删除投票').last);
+      await tester.tap(find.widgetWithText(OutlinedButton, '删除投票').last);
       await tester.pumpAndSettle();
       expect(
         wire.requests.where((request) => request.name == activityPollDelete),

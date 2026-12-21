@@ -87,7 +87,7 @@ class LocalGameRecognitionDialog extends StatelessWidget {
                     child: Text(copy.refresh),
                   ),
                   StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     controlKey: const Key('settings-entry-close'),
                     onActivate: (source) =>
                         dismissStarBridgeDialog(context, source: source),

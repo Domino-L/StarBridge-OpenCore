@@ -6,6 +6,32 @@ namespace StarBridge.HostRuntime.Auth;
 internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = null)
 {
     private readonly object _gate = new();
+    private readonly CancellationTokenSource _lifetime = new();
+    private Task<(ScmRegionRoute Route, ScmOAuthOptions Options)>? _startup;
+    internal bool Stopped => _lifetime.IsCancellationRequested;
+    internal bool HasStartup => _startup is not null;
+    internal bool Checking => _startup is { IsCompleted: false };
+    internal (ScmRegionRoute Route, ScmOAuthOptions Options) Resolved =>
+        _startup is { IsCompletedSuccessfully: true } ready ? ready.Result : throw new InvalidOperationException("Route unavailable.");
+    internal Task WaitAsync(CancellationToken token) => _startup?.WaitAsync(token) ?? Task.CompletedTask;
+    internal void Stop() { lock (_gate) _ = _lifetime.CancelAsync(); }
+
+    internal void Start(Func<CancellationToken, Task<(ScmRegionRoute Route, ScmOAuthOptions Options)>> select)
+    {
+        var token = _lifetime.Token;
+        _startup = Task.Run(async () =>
+        {
+            var result = await select(token).WaitAsync(token).ConfigureAwait(false);
+            lock (_gate)
+            {
+                token.ThrowIfCancellationRequested();
+                SetActive(result.Route);
+                ScmWebsiteRouting.SetActive(result.Route);
+            }
+            return result;
+        }, token);
+    }
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private DateTimeOffset Now => (clock ?? (() => DateTimeOffset.UtcNow))();
     private string _startupMode = "auto";
@@ -13,22 +39,35 @@ internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = n
     private bool _overseas;
     private string? _reason;
     private bool _forcedDomestic;
+    private bool _automatic;
+    private bool _usingLoginFallback;
+    private bool _pendingRestart;
     private bool? _redetectedDomestic;
     internal bool IsDomestic { get { lock (_gate) return _domestic; } }
     internal bool IsOverseas { get { lock (_gate) return _overseas; } }
     internal bool IsForcedDomestic { get { lock (_gate) return _forcedDomestic; } }
-    internal bool ForcedDomesticUnavailable { get { lock (_gate) return _reason == "forcedDomesticUnavailable"; } }
+    internal bool AutomaticLoginRouting { get { lock (_gate) return _automatic; } }
     internal Func<string, CancellationToken, Task<ScmRegionRoute>>? DetectRoute { get; init; }
-    internal Func<ScmRegionRoute, CancellationToken, Task<ScmRegionRoute>>? PreflightDomestic { get; init; }
-    internal string? RegionCachePath { get; init; }
+    private bool? _classification;
+    internal bool? Classification { get { lock (_gate) return _classification; } }
+    private static bool? Classify(ScmRegionRoute route) =>
+        route.Source is "region-api" or "environment" ? route.IsCN : null;
 
-    private sealed record State(string ScmRouteMode = "auto", DateTimeOffset? DomesticLoginFailedAt = null);
+    private sealed record State(string ScmRouteMode = "auto", DateTimeOffset? DomesticLoginFailedAt = null,
+        DateTimeOffset? OverseasLoginFailedAt = null)
+    {
+        internal State ClearFailures() => new(ScmRouteMode);
+    }
     internal sealed record Projection(string Mode, string Active,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
         string? Reason, bool RestartRequired);
     internal sealed record Redetection(Projection Status,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
-        bool? IsDomestic, bool DomesticPreflightFailed);
+        bool? IsDomestic)
+    {
+        // Retained for older bridge clients.
+        public bool DomesticPreflightFailed => false;
+    }
 
     // The state file and the folder that holds it must be ordinary: a junction, symlink or mount point
     // on either is never followed (read as default, write refused).
@@ -71,21 +110,30 @@ internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = n
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
+    internal void CaptureLocalStartupMode()
+    {
+        lock (_gate) _startupMode = Read().ScmRouteMode;
+    }
+
     internal string? StartupFallback(bool automaticRouting)
     {
         lock (_gate)
         {
             var state = Read();
             _startupMode = state.ScmRouteMode;
-            if (automaticRouting && state.ScmRouteMode == "domestic") return "user-domestic";
-            if (state.DomesticLoginFailedAt is { } failed && (failed > Now || Now - failed >= TimeSpan.FromHours(24)))
-            {
-                state = state with { DomesticLoginFailedAt = null };
-                TryWrite(state);
-            }
+            _automatic = automaticRouting && _startupMode == "auto";
             if (!automaticRouting) return null;
-            if (state.ScmRouteMode == "overseas") return "user-overseas";
-            return state.DomesticLoginFailedAt is not null ? "fallback-login" : null;
+            if (_startupMode == "domestic") return "user-domestic";
+            if (_startupMode == "overseas") return "user-overseas";
+            var now = Now;
+            if ((state.DomesticLoginFailedAt ?? state.OverseasLoginFailedAt) is not { } failed) return null;
+            if (failed > now || now - failed >= TimeSpan.FromHours(24) ||
+                state.DomesticLoginFailedAt is not null && state.OverseasLoginFailedAt is not null)
+            {
+                TryWrite(state.ClearFailures());
+                return null;
+            }
+            return state.DomesticLoginFailedAt is not null ? "fallback-login" : "fallback-login-domestic";
         }
     }
 
@@ -93,15 +141,20 @@ internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = n
     {
         lock (_gate)
         {
+            _classification = Classify(route);
             _domestic = IsDomesticRoute(route);
-            _overseas = route.ApiBaseUri.Host.Equals("scmk.flowcld.com", StringComparison.OrdinalIgnoreCase);
-            _forcedDomestic = route.Source is "user-domestic" or "user-domestic-unavailable";
+            _overseas = route.ApiBaseUri.Host.Equals("scmk.flowcld.com", StringComparison.OrdinalIgnoreCase) ||
+                route.ApiBaseUri.Host.Equals("scm.flowcld.com", StringComparison.OrdinalIgnoreCase);
+            _forcedDomestic = route.Source == "user-domestic";
+            _usingLoginFallback = route.Source is "fallback-login" or "fallback-login-domestic";
+            // Consume only once the online endpoints are selected. Keep the attempt in
+            // memory so a second outage cannot schedule a return trip on every restart.
+            if (_usingLoginFallback) TryWrite(Read().ClearFailures());
+            _pendingRestart = false;
             _reason = route.Source switch
             {
-                "fallback-preflight" => "domesticUnavailable",
                 "fallback-login" => "domesticLoginFailed",
                 "user-overseas" => "userOverseas",
-                "user-domestic-unavailable" => "forcedDomesticUnavailable",
                 _ => null
             };
         }
@@ -112,7 +165,7 @@ internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = n
         lock (_gate)
         {
             var mode = Read().ScmRouteMode;
-            var restartRequired = mode != _startupMode ||
+            var restartRequired = _pendingRestart || mode != _startupMode ||
                 (mode == "auto" && _redetectedDomestic is { } detected && detected != _domestic);
             return new(mode, _domestic ? "domestic" : "overseas", _reason, restartRequired);
         }
@@ -121,24 +174,32 @@ internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = n
     internal Projection SaveMode(string mode)
     {
         if (mode is not ("auto" or "domestic" or "overseas")) throw new ArgumentException("Invalid route mode.");
-        lock (_gate) { Write(Read() with { ScmRouteMode = mode }); return Inspect(); }
+        lock (_gate)
+        {
+            var state = Read();
+            if (state.ScmRouteMode != mode)
+            {
+                Write(new State(mode));
+                _pendingRestart = false;
+            }
+            return Inspect();
+        }
     }
 
     internal async Task<Redetection> RedetectAsync(CancellationToken token)
     {
+        await WaitAsync(token).ConfigureAwait(false);
         var detect = DetectRoute ?? throw new InvalidOperationException("SCM route detection is unavailable.");
-        var cachePath = RegionCachePath ?? throw new InvalidOperationException("SCM region cache is unavailable.");
         string mode;
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
             RequirePlainPath(path);
-            RequirePlainPath(cachePath);
             var state = Read(requireAccessible: true);
-            if (File.Exists(cachePath)) File.Delete(cachePath);
-            if (state.DomesticLoginFailedAt is not null)
-                Write(state with { DomesticLoginFailedAt = null });
+            if (state != state.ClearFailures()) Write(state.ClearFailures());
+            _pendingRestart = false;
             mode = state.ScmRouteMode;
+            _classification = null;
             _redetectedDomestic = null;
         }
 
@@ -146,32 +207,44 @@ internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = n
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
+            _classification = Classify(route);
             if (mode != "domestic") _redetectedDomestic = IsDomesticRoute(route);
-            return new(Inspect(), route.IsCN, route.Source == "fallback-preflight");
+            return new(Inspect(), route.IsCN);
         }
-    }
-
-    internal async Task<bool> RecheckForcedDomesticAsync(CancellationToken token)
-    {
-        if (PreflightDomestic is not { } preflight) return false;
-        var route = await preflight(ScmRegionRouter.ForcedDomestic(), token).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        if (route.Source == "user-domestic-unavailable") return false;
-        lock (_gate) _reason = null;
-        return true;
     }
 
     private static bool IsDomesticRoute(ScmRegionRoute route) =>
         route.ApiBaseUri.Host.Equals("flowcld.xyz", StringComparison.OrdinalIgnoreCase);
 
-    internal void LoginNetworkFailed()
+    internal bool LoginNetworkFailed()
     {
-        lock (_gate) { if (_domestic && !_forcedDomestic) TryWrite(Read() with { DomesticLoginFailedAt = Now }); }
+        lock (_gate)
+        {
+            if (!_automatic || _usingLoginFallback || (!_domestic && !_overseas)) return false;
+            try
+            {
+                if (Read(requireAccessible: true).ScmRouteMode != "auto") return false;
+                Write(_domestic ? new State(DomesticLoginFailedAt: Now) : new State(OverseasLoginFailedAt: Now));
+                _pendingRestart = true;
+                return true;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                ScmRegionDiagnostics.Write("failure=route-state-write");
+                return false;
+            }
+        }
     }
 
     internal void LoginSucceeded()
     {
-        lock (_gate) { if (!_domestic) TryWrite(Read() with { DomesticLoginFailedAt = null }); }
+        lock (_gate)
+        {
+            var state = Read();
+            if (state != state.ClearFailures()) TryWrite(state.ClearFailures());
+            _pendingRestart = false;
+            _usingLoginFallback = false;
+        }
     }
 
     private void TryWrite(State state)

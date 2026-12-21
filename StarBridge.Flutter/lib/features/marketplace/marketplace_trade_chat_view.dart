@@ -34,11 +34,13 @@ class MarketplaceTradeChatView extends StatefulWidget {
     this.c, {
     required this.header,
     this.recentOrders,
+    this.avatar,
     this.contextMenu = true,
     super.key,
   });
   final MarketplaceChatController c;
   final Widget header;
+  final String? avatar;
 
   /// False inside the in-game menu overlay (no right-click menu there).
   final bool contextMenu;
@@ -57,6 +59,7 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
     current: () => mounted && (ModalRoute.of(context)?.isCurrent ?? true),
   );
   int? _lastTail;
+  (String, String)? _lastOutgoing;
   String? _lastRef;
   bool _rereading = false;
   late final _accountAccess = TradeChatAccountAccess(c.updateAccountPhase);
@@ -108,7 +111,12 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
   /// Keep the newest message in view when one arrives at the bottom.
   void _follow() {
     final tail = c.thread.lastOrNull?['id'] as int?;
-    final changed = tail != _lastTail || c.openRef != _lastRef;
+    // A pending bubble can grow when the failure actions appear, even
+    // though the last server message is unchanged.
+    final pending = c.outgoing.lastOrNull;
+    final outgoing = pending == null ? null : (pending.clientMessageId, pending.status);
+    final changed = tail != _lastTail || c.openRef != _lastRef || outgoing != _lastOutgoing;
+    _lastOutgoing = outgoing;
     _lastTail = tail;
     _lastRef = c.openRef;
     if (!changed ||
@@ -257,7 +265,7 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
         actions: [
           marketButtonAction(
             key: const Key('trade-chat-unblock-cancel'),
-            TextButton(
+            OutlinedButton(
               autofocus: true,
               onPressed: () => dismissStarBridgeDialog<bool>(
                 dialog,
@@ -558,6 +566,7 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
                       padding: const EdgeInsets.only(bottom: 10),
                       child: TradeChatOutgoingBubble(
                         pending,
+                        avatar: widget.avatar,
                         refresh: () => unawaited(c.open(c.openRef!)),
                         resend: () => unawaited(c.resend(pending)),
                         remove: () => c.dismiss(pending),

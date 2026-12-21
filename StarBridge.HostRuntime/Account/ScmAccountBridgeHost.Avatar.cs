@@ -30,7 +30,7 @@ internal sealed partial class ScmAccountBridgeHost
             ? profile.Identity.AvatarAssetId
             : RoomAvatarProjection.Normalize(profile.Identity.AvatarAssetId, 512 * 1024);
         var callSign = ValidDisplayCallSign(profile.Identity.Callsign);
-        if (_session is not null) { _scmAvatarImageData = image; _scmDisplayCallSign = callSign; }
+        if (_session is not null) { _scmAvatarImageData = image; _scmDisplayCallSign = callSign; _scmAvatarShown = true; _scmAvatarShownImage = image; }
         AvatarProfileObserved?.Invoke(context, generation, profile, token);
         return new { schemaVersion = 1, imageData = image, callSign, revision = profile.Revision };
     }
@@ -69,8 +69,31 @@ internal sealed partial class ScmAccountBridgeHost
     // keeps the last image.
     private async Task<StarBridge.Core.Profiles.PersonalProfileDocumentContract> WithRsiAvatarAsync(
         StarBridge.Core.Profiles.PersonalProfileDocumentContract profile, BridgeAccountContext context,
-        long generation, CancellationToken token) =>
-        profile with { Identity = profile.Identity with { AvatarAssetId = await ReadRsiAvatarAsync(context, generation, token) } };
+        long generation, CancellationToken token)
+    {
+        var image = await ReadRsiAvatarAsync(context, generation, token);
+        ObserveScmAvatar(context, generation, image);
+        return profile with { Identity = profile.Identity with { AvatarAssetId = image } };
+    }
+
+    // The top bar reads the avatar once per sign-in (account.readAvatar). A later
+    // read that finds a different RSI image (profile page, editor, a retry after a
+    // failed download) updates it and announces account.avatarChanged, so the top
+    // bar and the profile page never keep two pictures of one account. Before the
+    // first account.readAvatar nothing is shown yet, so nothing is announced.
+    internal event Action<long>? ScmAvatarChanged;
+    // Compared with what the top bar was last given, not with _scmAvatarImageData:
+    // a confirmed "no avatar" clears that field before this check runs.
+    private bool _scmAvatarShown;
+    private string? _scmAvatarShownImage;
+    private void ObserveScmAvatar(BridgeAccountContext context, long generation, string? image)
+    {
+        if (!_scmAvatarShown || _session is null || _disposed || generation != Generation ||
+            CurrentContext != context || image == _scmAvatarShownImage) return;
+        _scmAvatarImageData = image;
+        _scmAvatarShownImage = image;
+        ScmAvatarChanged?.Invoke(generation);
+    }
 
     // SCM avatars come from RSI (SCM /me avatarUrl). Failed downloads are not
     // cached, so a later read retries; the old StarBridge upload is never used.

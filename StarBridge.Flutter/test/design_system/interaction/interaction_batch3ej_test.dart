@@ -27,8 +27,22 @@ FocusNode _switchOwner(WidgetTester t, Finder row) {
     of: row,
     matching: find.byType(SuitePressable),
   );
-  expect(pressable, findsOneWidget);
-  final focus = t.widget<SuitePressable>(pressable).focusNode!;
+  // Settings v2 rows use the plain switch: focus is on the switch itself.
+  final FocusNode focus;
+  if (pressable.evaluate().isEmpty) {
+    final control = find.descendant(
+      of: row,
+      matching: find.byWidgetPredicate((w) => w is Switch || w is SuiteSwitch),
+    );
+    expect(control, findsOneWidget);
+    final widget = t.widget(control);
+    focus = widget is Switch
+        ? widget.focusNode!
+        : (widget as SuiteSwitch).focusNode!;
+  } else {
+    expect(pressable, findsOneWidget);
+    focus = t.widget<SuitePressable>(pressable).focusNode!;
+  }
   expect(focus.canRequestFocus, isTrue);
   return focus;
 }

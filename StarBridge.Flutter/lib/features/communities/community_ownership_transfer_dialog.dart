@@ -161,7 +161,7 @@ class _CommunityOwnershipTransferDialogState
             StarBridgeDialogAction(
               label: t('reload'),
               controlKey: const Key('member-transfer-reload'),
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: model.loading || model.submitting
                   ? null
                   : (_) => model.load(),

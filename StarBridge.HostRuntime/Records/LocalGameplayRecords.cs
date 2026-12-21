@@ -12,6 +12,28 @@ internal sealed record GameplayRecordChange(DateTimeOffset At, string Position, 
 
 internal sealed record GameplayVisit(DateOnly First, long Visits);
 
+internal sealed class GameplayShipDay
+{
+    public long SecondsEstimate { get; set; }
+    public long OthersSecondsEstimate { get; set; }
+    public long Boardings { get; set; }
+    public long OwnDestroyed { get; set; }
+}
+
+internal sealed class GameplayShipBreakdown
+{
+    // Complete means all accepted events for this retained day have model detail.
+    // It does not assert that the source log observed every real-world voyage.
+    public bool Complete { get; set; }
+    public Dictionary<string, GameplayShipDay> Models { get; init; } = new(StringComparer.Ordinal);
+
+    internal GameplayShipDay Ship(string model)
+    {
+        if (!Models.TryGetValue(model, out var row)) Models.Add(model, row = new());
+        return row;
+    }
+}
+
 internal sealed class GameplayRecordDay(DateOnly date)
 {
     public int SchemaVersion { get; init; } = 1;
@@ -20,6 +42,10 @@ internal sealed class GameplayRecordDay(DateOnly date)
     public Dictionary<string, GameplayVisit> Places { get; init; } = new(StringComparer.Ordinal);
     public HashSet<string> Ships { get; init; } = new(StringComparer.Ordinal);
     public int LoginStreak { get; set; }
+    // Null is unavailable, never a zero-filled pre-upgrade day. Old writers drop
+    // this entire extension, so re-upgrading cannot silently certify a gap.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public GameplayShipBreakdown? ShipBreakdown { get; set; }
 
     internal void Count(string key, long amount = 1) => Counts[key] = Counts.GetValueOrDefault(key) + amount;
 }
@@ -43,6 +69,7 @@ internal sealed partial class LocalShipRecords
         var receipt = store.Digest("gameplay-position", position + "\n" + change.Kind);
         if (!GameplayReceipts.TryAdd(receipt, day)) return false;
         var daily = Day(day);
+        daily.ShipBreakdown ??= new(); // Existing legacy day: partial forever until explicit backfill.
         LocalShipRecord? record = null;
         string? reference = null;
         if (change.Ship is { } ship)
@@ -76,6 +103,9 @@ internal sealed partial class LocalShipRecords
                 break;
             case "board":
                 daily.Count(change.Ship?.Own == false ? "othersShipBoardings" : "ownShipBoardings");
+                if (change.Ship is { Model.Length: > 0 } boarded)
+                    daily.ShipBreakdown.Ship(boarded.Model).Boardings++;
+                else daily.ShipBreakdown.Complete = false;
                 if (record is not null) record.Boardings++;
                 break;
             case "board-instance":
@@ -87,7 +117,18 @@ internal sealed partial class LocalShipRecords
             case "time":
                 if (change.Since is { } since)
                     foreach (var part in LocalRecordsRuntime.Split(since, change.At, change.Seconds, zone))
-                        Day(part.Date).Count("shipSecondsEstimate", part.Seconds);
+                    {
+                        var target = Day(part.Date);
+                        target.Count("shipSecondsEstimate", part.Seconds);
+                        target.ShipBreakdown ??= new();
+                        if (change.Ship is { Model.Length: > 0 } timed)
+                        {
+                            var detail = target.ShipBreakdown.Ship(timed.Model);
+                            detail.SecondsEstimate += part.Seconds;
+                            if (timed.Own == false) detail.OthersSecondsEstimate += part.Seconds;
+                        }
+                        else target.ShipBreakdown.Complete = false;
+                    }
                 if (record is not null) record.SecondsEstimate += change.Seconds;
                 break;
             case "quantum":
@@ -115,6 +156,11 @@ internal sealed partial class LocalShipRecords
             default:
                 daily.Count(change.Kind);
                 break;
+        }
+        if (change.Kind == "destroy" && change.Ship?.Own == true)
+        {
+            if (change.Ship.Model.Length > 0) daily.ShipBreakdown.Ship(change.Ship.Model).OwnDestroyed++;
+            else daily.ShipBreakdown.Complete = false;
         }
         return true;
     }
@@ -191,7 +237,8 @@ internal sealed partial class LocalShipRecords
 
     private GameplayRecordDay Day(DateOnly date)
     {
-        if (!GameplayDays.TryGetValue(date, out var row)) GameplayDays.Add(date, row = new(date));
+        if (!GameplayDays.TryGetValue(date, out var row))
+            GameplayDays.Add(date, row = new(date) { ShipBreakdown = new() { Complete = true } });
         return row;
     }
 

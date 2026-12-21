@@ -72,6 +72,10 @@ void main() {
           DailySignPhase.ready,
         );
         final card = find.byKey(_card);
+        expect(
+          find.descendant(of: homeKey('home-shelf-social'), matching: card),
+          findsOneWidget,
+        );
         _expectSize(tester, card, 420, 300);
         tester.view.physicalSize = const Size(1280, 900);
         await tester.pumpAndSettle();
@@ -369,6 +373,8 @@ Future<void> mountSignHome(
     actual: () => '${_phase(data)}',
   );
   await tester.tap(homeKey('home-scroll-hint'));
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.byKey(_card));
   await tester.pumpAndSettle();
 }
 

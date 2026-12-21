@@ -40,7 +40,7 @@ int? fleetRsiMemberCount(
 ) {
   final overview = module.overview.projection.value;
   return overview.availability == OfficialFleetOverviewAvailability.available
-      ? overview.metrics?.officialMemberCount ?? fleet.profile?.memberCount
+      ? overview.metrics?.rsiMemberCount ?? fleet.profile?.memberCount
       : fleet.profile?.memberCount;
 }
 
@@ -263,7 +263,7 @@ abstract final class OfficialFleetRailPreviews {
     } else {
       shipCount.left();
     }
-    final ships = shipCount.count ?? metrics?.sharedRequestableShipCount;
+    final ships = shipCount.count ?? metrics?.requestableShipCount;
     return [
       OfficialFleetRailItem(
         section: OfficialFleetWorkspaceSection.members,

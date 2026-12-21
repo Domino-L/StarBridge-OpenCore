@@ -215,7 +215,7 @@ Map<String, Object?> _layout(
     final rail = find.byType(SuiteSideNav);
     expect(rail, findsOneWidget);
     final railBounds = t.getRect(rail);
-    expect(railBounds.width, closeTo(viewport.width < 960 ? 196 : 276, 0.01));
+    expect(railBounds.width, closeTo(viewport.width < 960 ? 196 : 232, 0.01));
     boxes['rail'] = _rect(railBounds);
     for (final section in visibleSettingsSections) {
       final item = t.getRect(_section(section));

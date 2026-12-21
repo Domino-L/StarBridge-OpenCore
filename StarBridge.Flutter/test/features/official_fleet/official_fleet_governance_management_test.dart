@@ -334,7 +334,7 @@ void main() {
         onAuthorityRead: () async {},
       ),
     );
-    expect(find.text('星级权限与召集授权尚未开放。'), findsOneWidget);
+    expect(find.text('星级权限与召集授权暂未开放。'), findsOneWidget);
     expect(
       tester
           .widget<StarBridgeCheckboxTile>(

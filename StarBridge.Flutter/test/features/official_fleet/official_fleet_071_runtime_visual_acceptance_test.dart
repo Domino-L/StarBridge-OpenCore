@@ -101,7 +101,7 @@ void main() {
           sid: 'FIXTURE071',
           name: '合成主舰队',
           officialRankName: 'Officer',
-          officialRankValue: 4,
+          officialRankValue: 2, // D786: Officer, 4★ (stars = 6 - value)
           profile: OfficialFleetProfileDetails(
             memberCount: 3,
             rsiDescription: '仅用于当前客户端完整主舰队页面截图的合成资料。',

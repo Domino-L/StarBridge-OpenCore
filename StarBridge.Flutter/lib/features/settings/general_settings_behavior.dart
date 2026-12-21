@@ -3,10 +3,10 @@ import 'package:flutter/material.dart';
 import '../../app/localization/app_strings.dart';
 import '../../app/preferences/app_preferences.dart';
 import '../../app/routing/exit_application_intent.dart';
-import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_segmented_control.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
+import 'v2/settings_layout.dart';
 
 class GeneralSettingsBehavior extends StatelessWidget {
   const GeneralSettingsBehavior({
@@ -27,13 +27,13 @@ class GeneralSettingsBehavior extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
-    final tokens = context.tokens;
     final normalized = value.normalize();
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    return SettingsGroup(
+      title: strings.text('settings.general.behavior.title'),
+      rows: [
         _BehaviorRow(
+          id: 'general-launch-at-startup',
           title: strings.text('settings.general.behavior.launch.title'),
           description: strings.text(
             'settings.general.behavior.launch.description',
@@ -57,8 +57,8 @@ class GeneralSettingsBehavior extends StatelessWidget {
                 : null,
           ),
         ),
-        Divider(height: tokens.space.lg),
         _BehaviorRow(
+          id: 'general-close-behavior',
           title: strings.text('settings.general.behavior.close.title'),
           description: strings.text(
             'settings.general.behavior.close.description',
@@ -86,8 +86,9 @@ class GeneralSettingsBehavior extends StatelessWidget {
                 : null,
           ),
         ),
-        Divider(height: tokens.space.lg),
         _BehaviorRow(
+          id: 'general-startup-behavior',
+          enabled: enabled && normalized.launchAtStartup,
           title: strings.text('settings.general.behavior.startup.title'),
           description: strings.text(
             'settings.general.behavior.startup.description',
@@ -117,8 +118,8 @@ class GeneralSettingsBehavior extends StatelessWidget {
                 : null,
           ),
         ),
-        Divider(height: tokens.space.lg),
         _BehaviorRow(
+          id: 'general-tray-left-click',
           title: strings.text('settings.general.behavior.trayLeftClick.title'),
           control: StarBridgeSegmentedControl<TrayLeftClick>(
             controlKey: const Key('general-tray-left-click'),
@@ -140,10 +141,10 @@ class GeneralSettingsBehavior extends StatelessWidget {
             onChanged: enabled ? onTrayLeftClickChanged : null,
           ),
         ),
-        SizedBox(height: tokens.space.sm),
-        Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: StarBridgeActionButton(
+        _BehaviorRow(
+          id: 'general-exit-application',
+          title: strings.text('settings.general.behavior.exitNow'),
+          control: StarBridgeActionButton(
             controlKey: const Key('general-exit-application'),
             onActivate:
                 Actions.maybeFind<ExitApplicationIntent>(context) == null
@@ -162,50 +163,25 @@ class GeneralSettingsBehavior extends StatelessWidget {
 
 class _BehaviorRow extends StatelessWidget {
   const _BehaviorRow({
+    required this.id,
     required this.title,
     this.description,
     required this.control,
+    this.enabled = true,
   });
 
+  final String id;
   final String title;
   final String? description;
   final Widget control;
+  final bool enabled;
 
   @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact = constraints.maxWidth < 680;
-        final copy = Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
-            if (description case final text?) ...[
-              SizedBox(height: tokens.space.xxs),
-              Text(text, style: Theme.of(context).textTheme.bodySmall),
-            ],
-          ],
-        );
-        if (compact) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              copy,
-              SizedBox(height: tokens.space.sm),
-              Align(alignment: AlignmentDirectional.centerEnd, child: control),
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(child: copy),
-            SizedBox(width: tokens.space.lg),
-            control,
-          ],
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => SettingsRow(
+    id: id,
+    title: title,
+    hint: description,
+    enabled: enabled,
+    trailing: control,
+  );
 }

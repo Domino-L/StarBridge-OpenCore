@@ -1,6 +1,7 @@
 import 'direct_send_strings.dart';
 
 const directZhCn = <String, String>{
+  'chat.senderLocalTime': '对方当地 {time}',
   'direct.search': '搜索会话',
   'direct.noSearchResults': '没有匹配的会话',
   'direct.presence.online': '在线',
@@ -17,7 +18,7 @@ const directZhCn = <String, String>{
   'direct.tradeConversation': '临时交易会话',
   'direct.temporaryConversation': '临时对话',
   'direct.attachment.trade_unavailable': '交易内容不可用',
-  'direct.readOnly': '目前可查看会话与历史；发送和已读同步尚未开放，查看不会清除未读。',
+  'direct.readOnly': '目前可查看会话与历史；发送消息需要更新星海舰桥后使用。',
   'direct.refresh': '刷新会话',
   'direct.requests': '消息请求',
   'direct.filter.all': '全部',
@@ -80,6 +81,7 @@ const directZhCn = <String, String>{
   'direct.error.limit': '已达到本次历史浏览上限，请回到最新消息。',
 };
 const directZhTw = <String, String>{
+  'chat.senderLocalTime': '對方當地 {time}',
   'direct.search': '搜尋對話',
   'direct.noSearchResults': '沒有符合的對話',
   'direct.presence.online': '在線',
@@ -96,7 +98,7 @@ const directZhTw = <String, String>{
   'direct.tradeConversation': '臨時交易對話',
   'direct.temporaryConversation': '臨時對話',
   'direct.attachment.trade_unavailable': '交易內容無法顯示',
-  'direct.readOnly': '目前可查看對話與歷史；傳送和已讀同步尚未開放，查看不會清除未讀。',
+  'direct.readOnly': '目前可查看對話與歷史；傳送訊息需要更新星海艦橋後使用。',
   'direct.refresh': '重新整理對話',
   'direct.requests': '訊息請求',
   'direct.filter.all': '全部',
@@ -159,6 +161,7 @@ const directZhTw = <String, String>{
   'direct.error.limit': '已達到本次歷史瀏覽上限，請回到最新訊息。',
 };
 const directEn = <String, String>{
+  'chat.senderLocalTime': 'Their local time {time}',
   'direct.search': 'Search conversations',
   'direct.noSearchResults': 'No matching conversations',
   'direct.presence.online': 'Online',
@@ -176,7 +179,7 @@ const directEn = <String, String>{
   'direct.tradeConversation': 'Temporary trade conversation',
   'direct.temporaryConversation': 'Temporary conversation',
   'direct.attachment.trade_unavailable': 'Trade content unavailable',
-  'direct.readOnly': 'Read-only for now. Sending and read receipts are not available; viewing keeps messages unread.',
+  'direct.readOnly': 'You can view conversations and history. Update StarBridge to send messages.',
   'direct.refresh': 'Refresh conversations',
   'direct.requests': 'Message requests',
   'direct.filter.all': 'All',

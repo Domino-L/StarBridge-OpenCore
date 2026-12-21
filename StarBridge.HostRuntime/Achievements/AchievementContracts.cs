@@ -22,8 +22,12 @@ public sealed record AchievementSnapshot(int SchemaVersion, Dictionary<string, D
     // Never written when empty: 0.7.3.x local stores reject unknown members on rollback.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, int>? ContractProgress { get; init; }
+    // Online only. OfflineAccountStore copies the legacy fields and omits this null member.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? CompletedContracts { get; init; }
     internal AchievementSnapshot WithContractProgress() =>
-        ContractProgress is not { Count: > 0 } ? this : new(SchemaVersion, EarnedAt, MergeProgress(Progress, ContractProgress));
+        ContractProgress is not { Count: > 0 } ? this :
+            this with { Progress = MergeProgress(Progress, ContractProgress), ContractProgress = null };
     internal static Dictionary<string, int>? MergeProgress(Dictionary<string, int>? progress, Dictionary<string, int>? counts)
     {
         if (counts is not { Count: > 0 }) return progress;
@@ -31,7 +35,7 @@ public sealed record AchievementSnapshot(int SchemaVersion, Dictionary<string, D
         foreach (var (key, value) in counts) merged[key] = value;
         return merged;
     }
-    internal AchievementSnapshot MergeConfirmed(AchievementSnapshot next)
+    internal AchievementSnapshot MergeConfirmed(AchievementSnapshot next, bool completeRead = false)
     {
         var earned = new Dictionary<string, DateTimeOffset>(next.EarnedAt);
         foreach (var entry in EarnedAt) earned[entry.Key] = entry.Value;
@@ -39,18 +43,24 @@ public sealed record AchievementSnapshot(int SchemaVersion, Dictionary<string, D
         if (next.Progress is not null)
             foreach (var entry in next.Progress)
                 progress![entry.Key] = Math.Max(progress.GetValueOrDefault(entry.Key), entry.Value);
-        var merged = new AchievementSnapshot(1, earned, progress);
+        // A complete read can return to unknown. Within this refresh a partial or replayed
+        // receipt must not erase a count already confirmed by the server.
+        var merged = new AchievementSnapshot(1, earned, progress)
+        {
+            CompletedContracts = completeRead || CompletedContracts is null ? next.CompletedContracts
+                : Math.Max(CompletedContracts.Value, next.CompletedContracts ?? 0)
+        };
         merged.Validate();
         return merged;
     }
 
     public void Validate()
     {
-        if (SchemaVersion != 1 || EarnedAt is null || EarnedAt.Count > 256 || EarnedAt.Any(p =>
+        if (SchemaVersion != 1 || CompletedContracts < 0 || EarnedAt is null || EarnedAt.Count > 256 || EarnedAt.Any(p =>
             p.Key.Length is < 1 or > 64 || p.Key.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-')) ||
             p.Value <= DateTimeOffset.UnixEpoch || p.Value > DateTimeOffset.UtcNow.AddMinutes(5)))
             throw new InvalidDataException("Invalid achievement response.");
-        if (Progress is not null && (Progress.Count > 6 || Progress.Any(p =>
+        if (Progress is not null && (Progress.Count > 7 || Progress.Any(p =>
             (!Core.Achievements.HangarAchievementPolicy.Ids.Contains(p.Key) && p.Key != Core.Achievements.JourneyAchievementPolicy.StantonId &&
                 !Core.Achievements.ContractAchievementPolicy.HasProgress(p.Key)) ||
             p.Value is < 0 or > 10000 || p.Key == Core.Achievements.JourneyAchievementPolicy.StantonId && p.Value > 4 ||
@@ -69,11 +79,17 @@ public sealed record AchievementSnapshot(int SchemaVersion, Dictionary<string, D
     }
 }
 public sealed record AchievementReceipt(int SchemaVersion, Dictionary<string, DateTimeOffset> EarnedAt, bool NewlyEarned,
-    Dictionary<string, int>? Progress = null);
+    Dictionary<string, int>? Progress = null)
+{
+    public int? CompletedContracts { get; init; }
+    [JsonIgnore]
+    public AchievementSnapshot Snapshot => new(SchemaVersion, EarnedAt, Progress) { CompletedContracts = CompletedContracts };
+}
 public sealed record HangarAchievementReceipt(int SchemaVersion, Dictionary<string, DateTimeOffset> EarnedAt,
     Dictionary<string, int> Progress, string[] NewlyEarned)
 {
-    public AchievementSnapshot Snapshot => new(SchemaVersion, EarnedAt, Progress);
+    public int? CompletedContracts { get; init; }
+    public AchievementSnapshot Snapshot => new(SchemaVersion, EarnedAt, Progress) { CompletedContracts = CompletedContracts };
     public void Validate()
     {
         Snapshot.Validate();

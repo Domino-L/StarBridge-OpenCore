@@ -1,5 +1,11 @@
 // Shared keys for the three supported languages.
 const profileWallpaperCopy = <String, (String, String, String)>{
+  'profile.wallpaper.reset': (
+    '你正在用的背景现在按套在点数商店出售，已换回默认背景。',
+    '你正在用的背景現在按套在點數商店出售，已換回預設背景。',
+    'Your background is now sold as a full set in the points shop, so it has been switched back to the default.',
+  ),
+  'profile.wallpaper.openShop': ('去商店', '去商店', 'Open shop'),
   'profile.wallpaper.settings': ('背景下载', '背景下載', 'Wallpaper downloads'),
   'profile.wallpaper.settingsHint': ('自动模式会选择较快的下载线路。', '自動模式會選擇較快的下載線路。', 'Automatic mode selects the faster download route.'),
   'profile.wallpaper.route': ('下载线路', '下載線路', 'Download route'),

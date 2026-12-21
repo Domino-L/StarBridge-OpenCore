@@ -144,12 +144,13 @@ internal sealed partial class AchievementRuntime : IDisposable
                 // A successful collection read is complete. The published view
                 // can also incorporate older cache entries and grant responses.
                 _reconcileCelebrations?.Invoke(owner.Context, snapshot, Current);
-                if (published is not null) snapshot = published.Snapshot.MergeConfirmed(snapshot);
+                if (published is not null) snapshot = published.Snapshot.MergeConfirmed(snapshot, completeRead: true);
                 if (pending is not null && !snapshot.EarnedAt.ContainsKey(Core.Achievements.FirstEntryAchievementPolicy.Id))
                 {
                     var receipt = await _remote.ObserveFirstEntryAsync(owner.Context, owner.Generation, pending, budget.Token).ConfigureAwait(false);
                     budget.Token.ThrowIfCancellationRequested(); if (!Current()) return;
-                    snapshot = new(receipt.SchemaVersion, receipt.EarnedAt, receipt.Progress ?? snapshot.Progress); snapshot.Validate();
+                    receipt.Snapshot.Validate();
+                    snapshot = snapshot.MergeConfirmed(receipt.Snapshot);
                     newlyEarned = receipt.NewlyEarned;
                     if (!snapshot.EarnedAt.ContainsKey(Core.Achievements.FirstEntryAchievementPolicy.Id)) throw new InvalidDataException();
                 }
@@ -165,7 +166,7 @@ internal sealed partial class AchievementRuntime : IDisposable
                 snapshot = await UpdateHangarAsync(owner.Context, owner.Generation, snapshot, Current, budget.Token).ConfigureAwait(false);
                 if (!Current()) return;
                 var previous = ReadPublished(owner);
-                if (previous is not null) snapshot = previous.Snapshot.MergeConfirmed(snapshot);
+                if (previous is not null) snapshot = previous.Snapshot.MergeConfirmed(snapshot, completeRead: true);
                 _confirmed?.Invoke(owner.Context, snapshot, Current);
                 if (!Current()) return;
                 var next = new Published(owner.Context, owner.Generation, snapshot, _time.GetUtcNow());
@@ -177,6 +178,7 @@ internal sealed partial class AchievementRuntime : IDisposable
                     Interlocked.Exchange(ref _nextAttempt, Math.Min(Interlocked.Read(ref _nextAttempt), cityAttempt));
                 if (previous is null || previous.Owner != next.Owner || previous.Generation != next.Generation ||
                     previous.RefreshFailed || previous.FromCache ||
+                    previous.Snapshot.CompletedContracts != snapshot.CompletedContracts ||
                     previous.Snapshot.EarnedAt.Count != snapshot.EarnedAt.Count ||
                     snapshot.EarnedAt.Any(p => !previous.Snapshot.EarnedAt.TryGetValue(p.Key, out var at) || at != p.Value) ||
                     !SameProgress(previous.Snapshot.Progress, snapshot.Progress)) _changed(owner.Generation);
@@ -224,6 +226,7 @@ internal sealed partial class AchievementRuntime : IDisposable
             return value is not null && value.Owner == owner.Context && value.Generation == owner.Generation
                 ? new(BridgeEnvelope.Response(request, new { schemaVersion = value.Snapshot.SchemaVersion,
                     earnedAt = value.Snapshot.EarnedAt, progress = value.Snapshot.Progress,
+                    completedContracts = value.Snapshot.CompletedContracts,
                     rarity = rarity?.Value, rarityState = RarityState(rarity), contractRecords = records,
                     synchronizedAtUtc = value.ConfirmedAt, refreshFailed = value.RefreshFailed }), []) : Error(request, "achievements.unavailable");
         }

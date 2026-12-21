@@ -1,4 +1,5 @@
 import '../../features/common/last_online_days.dart';
+import '../../features/common/message_utc_offset.dart';
 import '../../features/direct_messages/direct_messages_module.dart';
 import '../../features/common/chat_room_invitation.dart';
 import '../../features/communities/community_invitation_attachment.dart';
@@ -49,6 +50,7 @@ Map<String, Object?> encodeMessage(DirectMessage m) => {
   'attachment': m.attachment,
   'kind': m.kind,
   'clientMessageId': m.clientMessageId,
+  'senderUtcOffsetMinutes': ?m.senderUtcOffsetMinutes,
   if (m.tradeContext case final order?)
     'tradeContext': {
       'kind': 'ORDER',
@@ -80,6 +82,9 @@ DirectMessage decodeMessage(Map m) => DirectMessage(
   m['attachment'] as String?,
   kind: m['kind'] as String? ?? 'player',
   clientMessageId: m['clientMessageId'] as String?,
+  senderUtcOffsetMinutes: parseSenderUtcOffsetMinutes(
+    m['senderUtcOffsetMinutes'],
+  ),
   tradeContext: DirectOrderContext.parse(m['tradeContext']),
   replyTo: DirectMessageReplyTo.parse(m['replyTo']),
   communityInvitation: m['invite'] is Map

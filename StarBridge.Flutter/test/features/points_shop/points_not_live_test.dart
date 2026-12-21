@@ -40,10 +40,11 @@ class _Balance implements PointsBalanceSource {
 Finder _button(Key key) => find.byWidgetPredicate(
   (w) => w is StarBridgeActionButton && w.controlKey == key,
 );
-final _redeem = _button(const Key('points-redeem-visor.verdict-v2'));
+final _redeem = find.byKey(const Key('points-card-visor.verdict-v2'));
 final _confirm = _button(const Key('points-redeem-confirm-action'));
-bool _enabled(WidgetTester t, Finder f) =>
-    t.widget<StarBridgeActionButton>(f).onActivate != null;
+bool _enabled(WidgetTester t, Finder f) => f == _redeem
+    ? t.widget<GestureDetector>(f).onTap != null
+    : t.widget<StarBridgeActionButton>(f).onActivate != null;
 
 class _Shop {
   _Shop({this.source, this.inbox});
@@ -239,59 +240,60 @@ void main() {
     'account.changed',
     'resumed',
   ]) {
-    testWithShowcaseArt('redeem notLive survives successful summary until $recovery', (
-      t,
-    ) async {
-      var summaryAvailable = true;
-      final host = DailySignTestHost(
-        (_) => summaryAvailable
-            ? {'schemaVersion': 1, 'balance': 8450}
-            : {'schemaVersion': 1},
-      );
-      host.session.acceptHostCapabilities(['points.readSummary']);
-      final source = BridgePointsBalanceSource(
-        bridge.BridgePointsClient(host.session),
-      );
-      addTearDown(host.close);
-      addTearDown(source.dispose);
-      final shop = _Shop(source: source);
-      await shop.mount(t);
-      shop.port.redeemAnswers.add(
-        const PointsRedeemUnreachable(retryable: false, notLive: true),
-      );
-      await shop.controller.redeem(verdict, 7000);
-      await t.pumpAndSettle();
-      expect(source.state.value, isA<PointsBalanceHidden>());
-      await source.refresh();
-      await shop.controller.refresh();
-      await t.pumpAndSettle();
-      expect(source.state.value, isA<PointsBalanceHidden>());
-      expect(pointsShopAvailable(t.element(_redeem)), isFalse);
-      shop.expectUnavailable(t);
-      // A failed read must also preserve Hidden instead of making the entry
-      // available via PointsBalanceUnreadable.
-      summaryAvailable = false;
-      await source.refresh();
-      expect(source.state.value, isA<PointsBalanceHidden>());
-      summaryAvailable = true;
-      switch (recovery) {
-        case 'capabilitiesChanged':
-          host.session.acceptHostCapabilities([
-            'points.readSummary',
-            'points.redeem',
-          ]);
-        case 'generation':
-          host.session.advanceGeneration(2);
-        case 'account.changed':
-          await host.accountChanged(host.session.activeGeneration);
-        case 'resumed':
-          source.didChangeAppLifecycleState(AppLifecycleState.resumed);
-      }
-      await t.pumpAndSettle();
-      expect(source.state.value, const PointsBalanceKnown(8450));
-      expect(pointsShopAvailable(t.element(_redeem)), isTrue);
-      expect(_enabled(t, _redeem), isTrue);
-    });
+    testWithShowcaseArt(
+      'redeem notLive survives successful summary until $recovery',
+      (t) async {
+        var summaryAvailable = true;
+        final host = DailySignTestHost(
+          (_) => summaryAvailable
+              ? {'schemaVersion': 1, 'balance': 8450}
+              : {'schemaVersion': 1},
+        );
+        host.session.acceptHostCapabilities(['points.readSummary']);
+        final source = BridgePointsBalanceSource(
+          bridge.BridgePointsClient(host.session),
+        );
+        addTearDown(host.close);
+        addTearDown(source.dispose);
+        final shop = _Shop(source: source);
+        await shop.mount(t);
+        shop.port.redeemAnswers.add(
+          const PointsRedeemUnreachable(retryable: false, notLive: true),
+        );
+        await shop.controller.redeem(verdict, 7000);
+        await t.pumpAndSettle();
+        expect(source.state.value, isA<PointsBalanceHidden>());
+        await source.refresh();
+        await shop.controller.refresh();
+        await t.pumpAndSettle();
+        expect(source.state.value, isA<PointsBalanceHidden>());
+        expect(pointsShopAvailable(t.element(_redeem)), isFalse);
+        shop.expectUnavailable(t);
+        // A failed read must also preserve Hidden instead of making the entry
+        // available via PointsBalanceUnreadable.
+        summaryAvailable = false;
+        await source.refresh();
+        expect(source.state.value, isA<PointsBalanceHidden>());
+        summaryAvailable = true;
+        switch (recovery) {
+          case 'capabilitiesChanged':
+            host.session.acceptHostCapabilities([
+              'points.readSummary',
+              'points.redeem',
+            ]);
+          case 'generation':
+            host.session.advanceGeneration(2);
+          case 'account.changed':
+            await host.accountChanged(host.session.activeGeneration);
+          case 'resumed':
+            source.didChangeAppLifecycleState(AppLifecycleState.resumed);
+        }
+        await t.pumpAndSettle();
+        expect(source.state.value, const PointsBalanceKnown(8450));
+        expect(pointsShopAvailable(t.element(_redeem)), isTrue);
+        expect(_enabled(t, _redeem), isTrue);
+      },
+    );
   }
 
   for (final change in ['generation', 'capability', 'signedOut']) {
@@ -424,7 +426,9 @@ void main() {
     );
   });
 
-  testWithShowcaseArt('open shelf disables on Hidden and restores on Known', (t) async {
+  testWithShowcaseArt('open shelf disables on Hidden and restores on Known', (
+    t,
+  ) async {
     final shop = _Shop();
     await shop.mount(t);
     shop.balance.state.value = const PointsBalanceHidden();
@@ -456,27 +460,28 @@ void main() {
     },
   );
 
-  testWithShowcaseArt('redeem notLive disables all shelf buttons and does not retry', (
-    t,
-  ) async {
-    final shop = _Shop();
-    shop.port.redeemAnswers.add(
-      const PointsRedeemUnreachable(retryable: false, notLive: true),
-    );
-    await shop.mount(t);
-    await t.tap(_redeem);
-    await t.pumpAndSettle();
-    await t.tap(_confirm);
-    await t.pumpAndSettle();
-    shop.expectUnavailable(t);
-    expect(shop.port.redeemCalls, hasLength(1));
-    shop.balance.state.value = const PointsBalanceKnown(8450, stale: true);
-    await t.pumpAndSettle();
-    shop.expectUnavailable(t);
-    await shop.controller.refresh();
-    await t.pumpAndSettle();
-    expect(_enabled(t, _redeem), isTrue);
-  });
+  testWithShowcaseArt(
+    'redeem notLive disables all shelf buttons and does not retry',
+    (t) async {
+      final shop = _Shop();
+      shop.port.redeemAnswers.add(
+        const PointsRedeemUnreachable(retryable: false, notLive: true),
+      );
+      await shop.mount(t);
+      await t.tap(_redeem);
+      await t.pumpAndSettle();
+      await t.tap(_confirm);
+      await t.pumpAndSettle();
+      shop.expectUnavailable(t);
+      expect(shop.port.redeemCalls, hasLength(1));
+      shop.balance.state.value = const PointsBalanceKnown(8450, stale: true);
+      await t.pumpAndSettle();
+      shop.expectUnavailable(t);
+      await shop.controller.refresh();
+      await t.pumpAndSettle();
+      expect(_enabled(t, _redeem), isTrue);
+    },
+  );
 
   testWithShowcaseArt(
     'confirmation follows availability and rechecks immediately before submit',
@@ -494,10 +499,10 @@ void main() {
       expect(_enabled(t, _confirm), isFalse);
       expect(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byKey(const Key("points-shop-detail")),
           matching: find.text(shopText(t.element(_confirm), 'notLive')),
         ),
-        findsOneWidget,
+        findsWidgets,
       );
       expect(shop.port.redeemCalls, isEmpty);
       shop.balance.state.value = const PointsBalanceKnown(8450);

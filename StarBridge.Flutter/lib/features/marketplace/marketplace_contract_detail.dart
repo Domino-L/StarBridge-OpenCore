@@ -391,7 +391,7 @@ class _Detail extends StatelessWidget {
                   market.tradeChat != null)
                 marketButtonAction(
                   key: const Key('market-contract-message'),
-                  TextButton(
+                  OutlinedButton(
                     onPressed: () =>
                         _message(context, '${contract['creatorChat']}'),
                     child: Text(
@@ -461,7 +461,7 @@ class _Detail extends StatelessWidget {
                 'market-contract-remove',
                 '${p['reference']}',
               )),
-              TextButton(
+              OutlinedButton(
                 onPressed: c.acting != null || c.needsReconcile
                     ? null
                     : () => _remove(context, p),
@@ -475,7 +475,7 @@ class _Detail extends StatelessWidget {
             const SizedBox(width: 6),
             marketButtonAction(
               key: ValueKey(('market-contract-review', '${p['reference']}')),
-              TextButton(
+              OutlinedButton(
                 onPressed: c.acting != null || c.needsReconcile
                     ? null
                     : () => _review(context, p['reference'] as String),

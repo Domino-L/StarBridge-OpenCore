@@ -4,7 +4,7 @@ import 'package:starbridge_flutter/features/settings/bridge_notification_sources
 import 'package:starbridge_flutter/features/settings/notification_organization_controls.dart';
 import 'package:starbridge_flutter/features/settings/notification_organization_options.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_models.dart';
-import 'package:starbridge_flutter/features/settings/notification_settings_sources.dart';
+import 'package:starbridge_flutter/features/settings/notification_organization_preset.dart';
 import 'package:starbridge_flutter/features/settings/notification_editor_frame.dart';
 import 'package:starbridge_flutter/features/settings/organization_notification_leave_guard.dart';
 import 'package:starbridge_flutter/features/settings/organization_notification_pane.dart';
@@ -13,6 +13,7 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 import '../friends/social_layout_test.dart' show app, loadFonts, size;
+import 'organization_notification_finders.dart';
 
 class _Port implements OrganizationNotificationSourcesPort {
   final initial = NotificationSourcesValue(0, [
@@ -72,6 +73,21 @@ class _Port implements OrganizationNotificationSourcesPort {
   void dispose() {}
 }
 
+Future<void> _editAndSave(
+  WidgetTester tester,
+  String ref, {
+  required bool preset,
+}) async {
+  await tapOrganizationControl(
+    tester,
+    preset ? organizationSegment(ref, '免打扰') : organizationSwitch(ref, 'chat'),
+  );
+  await tapOrganizationControl(
+    tester,
+    find.byKey(const Key('organization-notification-save-options')),
+  );
+}
+
 void main() {
   setUpAll(loadFonts);
   for (final modeSave in [false, true]) {
@@ -93,31 +109,37 @@ void main() {
       await tester.pumpAndSettle();
       NotificationOrganizationControls controls() =>
           tester.widget(find.byType(NotificationOrganizationControls));
-      NotificationSourceRuleRow row() =>
-          tester.widget(find.byType(NotificationSourceRuleRow));
-      const draft = NotificationOrganizationOptions(
-        chat: NotificationChatMode.enabled,
-      );
+      NotificationOrganizationPresetSelector selector() =>
+          tester.widget(find.byType(NotificationOrganizationPresetSelector));
       final staleEdit = controls().onChanged;
-      final staleMode = row().onChanged;
-      staleEdit(draft);
-      await tester.pumpAndSettle();
-      if (modeSave) {
-        await staleMode(NotificationSourceMode.importantOnly);
-      } else {
-        await tester.tap(
-          find.byKey(const Key('organization-notification-save-options')),
-        );
-      }
-      await tester.pumpAndSettle();
+      final stalePreset = selector().onChanged!;
+      await _editAndSave(tester, 'A', preset: modeSave);
+      final mode = modeSave
+          ? NotificationSourceMode.doNotDisturb
+          : NotificationSourceMode.normal;
+      final draft = modeSave
+          ? const NotificationOrganizationOptions()
+          : const NotificationOrganizationOptions(
+              chat: NotificationChatMode.disabled,
+              announcement: NotificationChatMode.enabled,
+            );
+      // A preset saves itself, so an unconfirmed one is never shown as chosen.
       expect(controls().enabled, isFalse);
-      expect(row().enabled, isFalse);
+      expect(selector().onChanged, isNull);
+      expect(controls().mode, NotificationSourceMode.normal);
+      expect(controls().value, draft);
       expect(port.writes, hasLength(1));
-      staleEdit(draft.copyWith(endMinute: 456));
-      await staleMode(NotificationSourceMode.doNotDisturb);
+      staleEdit((mode: mode, options: draft.copyWith(endMinute: 456)));
+      stalePreset((
+        mode: modeSave
+            ? NotificationSourceMode.normal
+            : NotificationSourceMode.doNotDisturb,
+        options: draft,
+      ));
       await tester.pumpAndSettle();
       expect(port.writes, hasLength(1));
       expect(controls().value, draft);
+      expect(controls().mode, NotificationSourceMode.normal);
       port.failure = null;
       await tester.tap(
         find.byKey(const Key('organization-notification-retry-write')),
@@ -128,7 +150,12 @@ void main() {
       expect(port.writes.last.$2, port.writes.first.$2);
       expect(port.writes.last.$3, port.writes.first.$3);
       expect(port.writes.last.$2['B'], NotificationSourceMode.normal);
-      expect(port.writes.last.$3.keys, modeSave ? isEmpty : ['A']);
+      expect(port.writes.last.$2['A'], mode);
+      expect(port.writes.last.$3, modeSave ? isEmpty : {'A': draft});
+      expect(
+        selectedPreset(tester, 'A'),
+        modeSave ? OrganizationPreset.off : OrganizationPreset.custom,
+      );
       expect(port.reads, 1);
       expect(controls().enabled, isTrue);
       expect(tester.takeException(), isNull);
@@ -152,12 +179,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          await tester
-              .widget<NotificationSourceRuleRow>(
-                find.byType(NotificationSourceRuleRow),
-              )
-              .onChanged(NotificationSourceMode.importantOnly);
-          await tester.pumpAndSettle();
+          await _editAndSave(tester, 'A', preset: true);
           Future<bool> leave() => closing
               ? confirmNotificationLeave(Object())
               : confirmOrganizationNotificationLeave();
@@ -280,28 +302,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        if (modeSave) {
-          await tester
-              .widget<NotificationSourceRuleRow>(
-                find.byType(NotificationSourceRuleRow),
-              )
-              .onChanged(NotificationSourceMode.importantOnly);
-        } else {
-          tester
-              .widget<NotificationOrganizationControls>(
-                find.byType(NotificationOrganizationControls),
-              )
-              .onChanged(
-                const NotificationOrganizationOptions(
-                  chat: NotificationChatMode.enabled,
-                ),
-              );
-          await tester.pumpAndSettle();
-          await tester.tap(
-            find.byKey(const Key('organization-notification-save-options')),
-          );
-        }
-        await tester.pumpAndSettle();
+        await _editAndSave(tester, sourceRef, preset: modeSave);
         expect(requests, hasLength(1));
         await tester.tap(
           find.byKey(const Key('organization-notification-retry-write')),
@@ -312,11 +313,15 @@ void main() {
         expect(requests.first.payload['operationId'], isNotEmpty);
         expect(
           tester
-              .widget<NotificationSourceRuleRow>(
-                find.byType(NotificationSourceRuleRow),
+              .widget<NotificationOrganizationPresetSelector>(
+                find.byType(NotificationOrganizationPresetSelector),
               )
-              .enabled,
-          isTrue,
+              .onChanged,
+          isNotNull,
+        );
+        expect(
+          selectedPreset(tester, sourceRef),
+          modeSave ? OrganizationPreset.off : OrganizationPreset.custom,
         );
         expect(tester.takeException(), isNull);
       },

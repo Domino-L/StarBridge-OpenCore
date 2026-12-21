@@ -15,7 +15,7 @@ internal static class MarketplaceTests
         var endpoint = new Uri("https://fixture.invalid/");
         var settings = new ScmEnvironmentSettings("fixture", true, false, null,
             endpoint, endpoint, endpoint, endpoint, new HashSet<string>(),
-            TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(1));
+            TimeSpan.FromSeconds(1));
         var options = RelayTestOptions.From(settings);
         var oauth = new OAuthPkceClient(new ScmHttpClient(new Handler()), new EmptyVault(), options);
         var query = oauth.BuildAuthorizeUri(new Uri("http://127.0.0.1:12345/oauth/callback"),

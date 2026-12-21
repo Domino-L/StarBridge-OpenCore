@@ -6,6 +6,21 @@ import 'package:starbridge_flutter/app/localization/app_strings_zh_cn.dart';
 import 'package:starbridge_flutter/app/localization/app_strings_zh_tw.dart';
 
 void main() {
+  test('login handoff failures resolve in every supported language', () {
+    for (final catalog in [
+      simplifiedAppStrings,
+      traditionalAppStrings,
+      englishAppStrings,
+    ]) {
+      for (final key in [
+        'account.error.onlineSetupFailed',
+        'account.error.loginContextChanged',
+      ]) {
+        expect(catalog[key], isNotNull, reason: key);
+        expect(catalog[key], isNotEmpty, reason: key);
+      }
+    }
+  });
   test('identity-link conflict and new-challenge retry are localized in every supported language', () {
     for (final locale in AppStrings.supportedLocales) {
       final strings = AppStrings.resolve(locale);

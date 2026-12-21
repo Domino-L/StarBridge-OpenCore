@@ -1982,12 +1982,16 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         OverlayEventNotificationTypes eventTypes,
         bool zh)
     {
+        void QueueMemberEvent(OverlayEventNotificationTypes type, string title, string detail, Brush accent, bool important = false) =>
+            QueueEventNotification(type, title, detail, accent, important,
+                nameLength: OverlayEventDetail.PrefixLength(detail, next.DisplayName));
+
         if (previous.SyncPaused != next.SyncPaused &&
             AllowsSharedEvent(next, PlayerSharedEventTypes.Presence) &&
             ShouldNotifyEvent(eventTypes, OverlayEventNotificationTypes.MemberPresence))
         {
             var notice = FormatMemberPresenceNotification(next.DisplayName, next.Online, next.SyncPaused, zh);
-            QueueEventNotification(
+            QueueMemberEvent(
                 OverlayEventNotificationTypes.MemberPresence,
                 notice.Title,
                 notice.Detail,
@@ -2002,7 +2006,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             ShouldNotifyEvent(eventTypes, OverlayEventNotificationTypes.MemberPresence))
         {
             var notice = FormatMemberPresenceNotification(next.DisplayName, next.Online, next.SyncPaused, zh);
-            QueueEventNotification(
+            QueueMemberEvent(
                 OverlayEventNotificationTypes.MemberPresence,
                 notice.Title,
                 notice.Detail,
@@ -2021,7 +2025,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             AllowsSharedEvent(next, PlayerSharedEventTypes.Server) &&
             ShouldNotifyEvent(eventTypes, OverlayEventNotificationTypes.MemberServer))
         {
-            QueueEventNotification(
+            QueueMemberEvent(
                 OverlayEventNotificationTypes.MemberServer,
                 zh ? "成员进入服务器" : "Member entered server",
                 zh ? $"{next.DisplayName} 进入 {GameServerRegionPresentation.ResolveRegion(next.ServerRegion, zh)}" : $"{next.DisplayName} entered {GameServerRegionPresentation.ResolveRegion(next.ServerRegion, zh)}",
@@ -2034,7 +2038,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             AllowsSharedEvent(next, PlayerSharedEventTypes.Server) &&
             ShouldNotifyEvent(eventTypes, OverlayEventNotificationTypes.MemberServer))
         {
-            QueueEventNotification(
+            QueueMemberEvent(
                 OverlayEventNotificationTypes.MemberServer,
                 zh ? "成员离开服务器" : "Member left server",
                 zh ? $"{next.DisplayName} 已离开服务器" : $"{next.DisplayName} left server",
@@ -2058,7 +2062,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             var detail = zh ? $"{next.DisplayName} 换到 {label}" : $"{next.DisplayName} moved to {label}";
             if (!TryQueueMemberChange(next, OverlayEventNotificationTypes.MemberServer, OverlayMemberChangeKind.Server,
                     zh ? $"换服 {label}" : $"server {label}", detail, zh))
-                QueueEventNotification(
+                QueueMemberEvent(
                     OverlayEventNotificationTypes.MemberServer,
                     zh ? "换服" : "Changed server",
                     detail,
@@ -2072,7 +2076,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             AllowsSharedEvent(next, PlayerSharedEventTypes.Server) &&
             ShouldNotifyEvent(eventTypes, OverlayEventNotificationTypes.SameServer))
         {
-            QueueEventNotification(
+            QueueMemberEvent(
                 OverlayEventNotificationTypes.SameServer,
                 zh ? "同服成员" : "Same server member",
                 zh ? $"{next.DisplayName} 进入与你相同服务器" : $"{next.DisplayName} joined your server",
@@ -2085,7 +2089,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
                  AllowsSharedEvent(next, PlayerSharedEventTypes.Server) &&
                  ShouldNotifyEvent(eventTypes, OverlayEventNotificationTypes.SameServer))
         {
-            QueueEventNotification(
+            QueueMemberEvent(
                 OverlayEventNotificationTypes.SameServer,
                 zh ? "同服成员离开" : "Same server left",
                 zh ? $"{next.DisplayName} 已离开你的服务器" : $"{next.DisplayName} left your server",
@@ -2103,7 +2107,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             var shipDetail = OverlayEventShipPresentation.FormatShipChange(next.DisplayName, next.Ship, zh);
             if (!TryQueueMemberChange(next, OverlayEventNotificationTypes.ShipChange, OverlayMemberChangeKind.Ship,
                     zh ? $"换船 {OverlayEventShipPresentation.ShipName(next.Ship, zh)}" : $"ship {OverlayEventShipPresentation.ShipName(next.Ship, zh)}", shipDetail, zh))
-                QueueEventNotification(
+                QueueMemberEvent(
                     OverlayEventNotificationTypes.ShipChange,
                     zh ? "飞船变化" : "Ship changed",
                     shipDetail,
@@ -2140,7 +2144,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             if (next.LocationUnconfirmed)
             {
                 QueueMergeableLocationEventNotification(
-                    next.Key,
+                    next,
                     OverlayLocationMergePhase.Provisional,
                     zh ? "量子抵达" : "Quantum arrival",
                     string.IsNullOrWhiteSpace(next.Location)
@@ -2152,7 +2156,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             else if (previous.LocationUnconfirmed)
             {
                 QueueMergeableLocationEventNotification(
-                    next.Key,
+                    next,
                     OverlayLocationMergePhase.Confirmed,
                     zh ? "地点已确认" : "Location confirmed",
                     zh
@@ -2165,7 +2169,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
                 var placeDetail = zh ? $"{next.DisplayName} 位置：{displayLocation}" : $"{next.DisplayName} location: {displayLocation}";
                 if (!TryQueueMemberChange(next, OverlayEventNotificationTypes.LocationChange, OverlayMemberChangeKind.Place,
                         zh ? $"到达 {displayLocation}" : $"at {displayLocation}", placeDetail, zh))
-                    QueueEventNotification(
+                    QueueMemberEvent(
                         OverlayEventNotificationTypes.LocationChange,
                         zh ? "地点变化" : "Location changed",
                         placeDetail,
@@ -2359,9 +2363,10 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         Brush accent,
         bool important = false,
         Func<bool>? isCurrent = null,
-        Func<IReadOnlyList<PlayerRow>, string>? currentDetail = null,
+        Func<IReadOnlyList<PlayerRow>, OverlayEventDetail>? currentDetail = null,
         bool isDeviceLocal = false,
-        bool negative = false)
+        bool negative = false,
+        int nameLength = 0)
     {
         QueueOrShowEventNotification(new PendingOverlayEventNotification(
             title,
@@ -2372,11 +2377,12 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             important,
             MergeKey: null,
             OverlayLocationMergePhase.None,
-            DateTimeOffset.Now, isCurrent, currentDetail, isDeviceLocal, negative));
+            DateTimeOffset.Now, isCurrent, currentDetail,
+            isDeviceLocal, negative, NameLength: nameLength));
     }
 
     private void QueueMergeableLocationEventNotification(
-        string playerKey,
+        OverlayGameEventPlayerState player,
         OverlayLocationMergePhase mergePhase,
         string title,
         string detail,
@@ -2389,9 +2395,9 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             accent,
             OverlayEventNotificationTypes.LocationChange,
             Important: false,
-            MergeKey: $"location:{playerKey}",
+            MergeKey: $"location:{player.Key}",
             mergePhase,
-            DateTimeOffset.Now));
+            DateTimeOffset.Now, NameLength: OverlayEventDetail.PrefixLength(detail, player.DisplayName)));
     }
 
     public void QueueGameEventNotification(
@@ -2402,14 +2408,12 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         bool positive,
         Func<bool>? isCurrent = null,
         Func<IReadOnlyList<PlayerRow>, string>? currentDetail = null,
-        bool isDeviceLocal = false)
+        bool isDeviceLocal = false,
+        string? displayName = null)
     {
-        QueueEventNotification(
-            eventType,
-            title,
-            detail,
-            positive ? OnlineBrush : AlertBrush,
-            important, isCurrent, currentDetail, isDeviceLocal, negative: !positive);
+        // Existing shared activity puts its callsign in the title, including on refresh.
+        QueueGameEventNotification(eventType, title, new OverlayEventDetail(detail, displayName), important, positive, isCurrent,
+            currentDetail is null ? null : players => new OverlayEventDetail(currentDetail(players), displayName), isDeviceLocal);
     }
 
     /// <summary>
@@ -2438,7 +2442,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             Important: false,
             MergeKey: line.Key,
             OverlayLocationMergePhase.None,
-            now));
+            now, NameLength: line.NameLength));
         return true;
     }
 
@@ -2450,7 +2454,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         if (visible is not null)
         {
             visible.MergeContent(line.Title, line.Detail, timestamp, TitleBrush, OverlayLocationMergePhase.None, now,
-                now.AddSeconds(ResolveEventNotificationDuration(eventType)));
+                now.AddSeconds(ResolveEventNotificationDuration(eventType)), line.NameLength);
             EventNotificationPulse++;
             OnChanged(nameof(EventNotificationVisibility));
             RefreshEventNotificationTimer();
@@ -2459,7 +2463,10 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         var pending = _pendingEventNotifications.ToArray();
         var index = Array.FindLastIndex(pending, row => line.Key.Equals(row.MergeKey, StringComparison.OrdinalIgnoreCase));
         if (index < 0) return false;
-        pending[index] = pending[index] with { Title = line.Title, Detail = line.Detail, Timestamp = timestamp };
+        pending[index] = pending[index] with
+        {
+            Title = line.Title, Detail = line.Detail, NameLength = line.NameLength, Timestamp = timestamp
+        };
         _pendingEventNotifications.Clear();
         foreach (var row in pending) _pendingEventNotifications.Enqueue(row);
         return true;
@@ -2502,13 +2509,17 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         var expiresAt = notification.Important && _eventNotificationPinImportant
             ? DateTimeOffset.MaxValue
             : now.AddSeconds(durationSeconds);
+        var current = notification.CurrentDetail?.Invoke(_authorizedRoster.EventMembers);
         var row = new OverlayEventNotificationRow(
             notification.Title,
-            notification.CurrentDetail?.Invoke(_authorizedRoster.EventMembers) ?? notification.Detail,
+            current?.Text ?? notification.Detail,
             notification.Timestamp,
             notification.Accent,
             expiresAt,
-            notification.EventType);
+            notification.EventType)
+        {
+            NameLength = current?.NameLength ?? notification.NameLength
+        };
         row.ConfigureMerge(notification.MergeKey, notification.MergePhase, notification.CreatedAt);
         row.CurrentDetail = notification.CurrentDetail;
         row.IsDeviceLocal = notification.IsDeviceLocal;
@@ -2566,7 +2577,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
                 notification.Accent,
                 notification.MergePhase,
                 now,
-                now.AddSeconds(ResolveEventNotificationDuration(notification.EventType)));
+                now.AddSeconds(ResolveEventNotificationDuration(notification.EventType)), notification.NameLength);
             EventNotificationPulse++;
             OnChanged(nameof(EventNotificationVisibility));
             RefreshEventNotificationTimer();
@@ -2892,6 +2903,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         }
     }
 
+    // NameLength counts UTF-16 code units of the complete member name at the start of Detail, or zero if absent.
     private sealed record PendingOverlayEventNotification(
         string Title,
         string Detail,
@@ -2903,9 +2915,10 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         OverlayLocationMergePhase MergePhase,
         DateTimeOffset CreatedAt,
         Func<bool>? IsCurrent = null,
-        Func<IReadOnlyList<PlayerRow>, string>? CurrentDetail = null,
+        Func<IReadOnlyList<PlayerRow>, OverlayEventDetail>? CurrentDetail = null,
         bool IsDeviceLocal = false,
-        bool Negative = false);
+        bool Negative = false,
+        int NameLength = 0);
 
     // ShownKey/Receipt mark an announcement; it counts as shown only once it reaches the slot.
     private sealed record PendingCommunicationEvent(string Title, string Detail, OverlayAppearanceActivity AppearanceActivity,
@@ -3621,14 +3634,16 @@ public sealed class OverlayEventNotificationRow : System.ComponentModel.INotifyP
 
     public string Detail => _detail;
 
-    internal Func<IReadOnlyList<PlayerRow>, string>? CurrentDetail { get; set; }
+    internal int NameLength { get; set; }
+    internal Func<IReadOnlyList<PlayerRow>, OverlayEventDetail>? CurrentDetail { get; set; }
 
     internal bool RefreshCurrentDetail(IReadOnlyList<PlayerRow> authorizedPlayers)
     {
         if (CurrentDetail is null) return false;
         var detail = CurrentDetail(authorizedPlayers);
-        if (detail == _detail) return false;
-        _detail = detail;
+        if (detail.Text == _detail && detail.NameLength == NameLength) return false;
+        _detail = detail.Text;
+        NameLength = detail.NameLength;
         OnChanged(nameof(Detail));
         return true;
     }
@@ -3669,10 +3684,12 @@ public sealed class OverlayEventNotificationRow : System.ComponentModel.INotifyP
         System.Windows.Media.Brush accentBrush,
         OverlayLocationMergePhase mergePhase,
         DateTimeOffset updatedAt,
-        DateTimeOffset expiresAt)
+        DateTimeOffset expiresAt,
+        int nameLength = 0)
     {
         _title = title;
         _detail = detail;
+        NameLength = nameLength;
         _timestamp = timestamp;
         _accentBrush = accentBrush;
         MergePhase = mergePhase;

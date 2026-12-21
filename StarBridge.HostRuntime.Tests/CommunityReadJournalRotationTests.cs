@@ -72,7 +72,7 @@ internal static class CommunityReadJournalRotationTests
         finally { Directory.Delete(parentLink); }
         return Task.CompletedTask;
     }
-    private static bool CreateLink(string link, string file, string directory)
+    internal static bool CreateLink(string link, string file, string directory)
     {
         try { File.CreateSymbolicLink(link, file); return true; }
         catch (Exception error) when (error is UnauthorizedAccessException or PlatformNotSupportedException or IOException)
@@ -82,7 +82,7 @@ internal static class CommunityReadJournalRotationTests
             return false;
         }
     }
-    private static void CreateJunction(string link, string target)
+    internal static void CreateJunction(string link, string target)
     {
         var start = new ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden, RedirectStandardOutput = true, RedirectStandardError = true };

@@ -46,7 +46,8 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
     private bool _legacyRestoreUnavailable;
     private CancellationTokenSource? _loginCancellation;
     private CancellationTokenSource? _compatibilityCancellation;
-    private bool _restoreAttempted;
+    private volatile bool _restoreAttempted;
+    private Task? _startupRestore;
     private bool _freshSignInPending;
     private readonly bool _freshSignInOnly;
     private readonly bool _retainedFirstUseOnly;
@@ -181,7 +182,7 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
 
     public StarBridge.HostRuntime.Hangar.HangarAccountIdentity? HangarIdentity {
         get {
-            if (_disposed) return null;
+            if (_disposed || !_restoreAttempted) return null;
             var session = _session;
             if (session is null && LegacyContext is { } legacy && !_legacyRestoreUnavailable)
                 return new(legacy, Generation, _legacyIdentity ?? new(ScmGameIdentityStatus.Unknown, null, null));
@@ -192,7 +193,7 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
 
     public BridgeAccountContext? CurrentContext
     {
-        get { var session = _session; return session is null ? LegacyContext : ToContext(session); }
+        get { if (!_restoreAttempted) return null; var session = _session; return session is null ? LegacyContext : ToContext(session); }
     }
 
     private BridgeAccountContext? LegacyContext => _legacySession is { } legacy && _legacyPasswordLogin is not null
@@ -235,18 +236,38 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
     internal async Task<AccountBridgeSessionProjection> GetCurrentAsync(
         CancellationToken cancellationToken,
         Func<Task, Task>? waitOutsideDispatch,
-        Action? beginPublication)
+        Action? beginPublication, bool acceptsRestoring = false)
     {
         using (var restore = AccountReadTiming.Measure(AccountReadPhase.Restore))
         {
-            await EnsureRestoredAsync(cancellationToken, waitOutsideDispatch, beginPublication);
+            Task? startup;
+            lock (_realtimeGate)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (acceptsRestoring && !_restoreAttempted && _startupRestore is null && !_disposed && !_localModeSessionLoopsStopped)
+                {
+                    // The instance owns this waiter. No request lease, display receipt or dispatch callback escapes.
+                    using (ExecutionContext.SuppressFlow())
+                        _startupRestore = Task.Run(() => EnsureRestoredAsync(_activityLifetime.Token));
+                    _ = _startupRestore.ContinueWith(t => _ = t.Exception, CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                }
+                startup = _startupRestore;
+                if (acceptsRestoring && startup is { IsCompleted: false } && !_restoreAttempted)
+                    return new("restoring", Generation, null, null, null);
+            }
+            if (startup is null)
+                await EnsureRestoredAsync(cancellationToken, waitOutsideDispatch, beginPublication);
+            else
+            {
+                var wait = startup.WaitAsync(cancellationToken);
+                if (!wait.IsCompleted && waitOutsideDispatch is not null) await waitOutsideDispatch(wait);
+                try { await wait; }
+                finally { if (startup.IsCompleted) _ = Interlocked.CompareExchange(ref _startupRestore, null, startup); }
+            }
             restore?.Returned();
         }
         beginPublication?.Invoke();
-        // A consumed installation may temporarily lose its binding. Repair it
-        // before the effective business gate, without admitting auth-only work.
-        if (IsBusinessStartupDeferred && _firstUseBusinessAdmission?.CanRenewLocalDataOwner == true)
-            await EnsureRequestedLocalDataOwnerAsync(cancellationToken).ConfigureAwait(false);
         Support.IdentityGateJournal.Changed("account-current", $"code=startup-state deferred={IsBusinessStartupDeferred} startupDeferredFlag={_businessStartupDeferred} loopEnabled={Volatile.Read(ref _participantLoopEnabled)} loopRunning={_participantLoopCancellation is not null}");
         if (IsBusinessStartupDeferred)
         {
@@ -319,11 +340,9 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
         var routeState = _oauth.RouteState;
         try
         {
+            await _oauth.WaitForRouteAsync(loginCancellation.Token).ConfigureAwait(false);
             loginCancellation.Token.ThrowIfCancellationRequested();
             using var selection = BeginSignInAuthority();
-            if (routeState?.ForcedDomesticUnavailable == true &&
-                !await routeState.RecheckForcedDomesticAsync(loginCancellation.Token))
-                throw new AccountBridgeHostException(AccountBridgeStableErrors.DomesticRouteUnreachable, true);
             var session = await _oauth.SignInWithRouteClassificationAsync(loginCancellation.Token, () => routeFailed = true,
                 uri => LoginBrowserFallbackChanged?.Invoke(Generation, attemptId, uri?.AbsoluteUri),
                 () => selection?.CredentialStored());
@@ -343,6 +362,13 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
         catch (OperationCanceledException) when (loginCancellation.IsCancellationRequested)
         {
             throw;
+        }
+        catch (Exception) when (routeFailed && !loginCancellation.IsCancellationRequested &&
+            routeState?.AutomaticLoginRouting == true)
+        {
+            throw new AccountBridgeHostException(routeState.LoginNetworkFailed()
+                ? AccountBridgeStableErrors.LoginRouteSwitchedRestart
+                : AccountBridgeStableErrors.LoginNetworkInterrupted, true);
         }
         catch (Exception) when (routeFailed && !loginCancellation.IsCancellationRequested &&
             routeState is not null && (routeState.IsOverseas || routeState.IsForcedDomestic))
@@ -371,6 +397,23 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
         catch (TimeoutException)
         {
             throw new AccountBridgeHostException(AccountBridgeStableErrors.LoginTimeout, true);
+        }
+        catch (Exception error) when (!loginCancellation.IsCancellationRequested && OAuthPkceClient.IsLoginTransportTimeout(error))
+        {
+            throw new AccountBridgeHostException(AccountBridgeStableErrors.LoginTimeout, true);
+        }
+        // Bridge results already decided above and local credential-store
+        // failures keep their own meaning; only transport failures are
+        // reported as an interrupted connection.
+        catch (Exception error) when (!loginCancellation.IsCancellationRequested &&
+            error is not AccountBridgeHostException && !AuthorityStorageFailure(error) &&
+            (routeFailed || error is HttpRequestException
+            {
+                StatusCode: System.Net.HttpStatusCode.ProxyAuthenticationRequired or
+                    System.Net.HttpStatusCode.BadGateway or System.Net.HttpStatusCode.GatewayTimeout
+            }))
+        {
+            throw new AccountBridgeHostException(AccountBridgeStableErrors.LoginNetworkInterrupted, true);
         }
         catch (Exception error) when (AuthorityStorageFailure(error))
         {
@@ -979,7 +1022,7 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
         await _mutationGate.WaitAsync(cancellationToken);
         try
         {
-            if (_disposed || _localModeSessionLoopsStopped ||
+            if (_disposed || _localModeSessionLoopsStopped || _oauth.RouteState?.Stopped == true ||
                 (_restoreAttempted && !_credentialTemporarilyUnavailable && !_legacyRestoreUnavailable))
                 return;
 
@@ -1009,6 +1052,7 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
                 {
                     var legacy = await _legacyPasswordLogin.RestoreAsync(cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (_disposed || _localModeSessionLoopsStopped || _oauth.RouteState?.Stopped == true) return;
                     if (legacy.Result.Outcome != "absent")
                     {
                         beginPublication?.Invoke();
@@ -1079,7 +1123,7 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
                     if (!ReferenceEquals(_hostRestoreFlight, flight)) return;
                     _hostRestoreFlight = null;
                     var outcome = _oauth.LastSessionRestoreOutcome;
-                    if (_disposed || _localModeSessionLoopsStopped || flight.Generation != Generation ||
+                    if (_disposed || _localModeSessionLoopsStopped || _oauth.RouteState?.Stopped == true || flight.Generation != Generation ||
                         !ReferenceEquals(flight.Transport, _oauth.PendingRestoreFlight))
                         return;
 
@@ -1354,6 +1398,8 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
             _legacyIdentity = legacyIdentity;
             _legacyAvatarImageData = legacyAvatarImageData;
             _scmAvatarImageData = null;
+            _scmAvatarShown = false;
+            _scmAvatarShownImage = null;
             _rsiAvatarCache = null;
             _avatarClearedOwner = null;
             Volatile.Write(ref _keptAvatarImage, null);
@@ -1371,6 +1417,7 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
             _friendIdentities.Clear();
             _friends?.ClearSearchAvatars();
             _othersChatBubbles.Clear();
+            _coreSpaceAvatars.Clear();
             _communities?.ClearOfficialChatAuthorDisplay();
             LocalRecords?.StartOverlaySegment();
         }

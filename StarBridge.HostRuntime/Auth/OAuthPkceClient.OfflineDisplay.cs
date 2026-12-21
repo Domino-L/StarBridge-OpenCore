@@ -30,12 +30,12 @@ public sealed partial class OAuthPkceClient
         CancellationToken displayOwnerCancellation, Action<ScmRestoreDisplayRead>? observe)
     {
         Volatile.Write(ref _offlineDisplayOwner, null);
-        if (credential is null || !credential.AccountKey.StartsWith(options.AuthorityId + ":", StringComparison.Ordinal)) return;
-        var subject = credential.AccountKey[(options.AuthorityId.Length + 1)..];
+        if (credential is null || !credential.AccountKey.StartsWith(localOptions.AuthorityId + ":", StringComparison.Ordinal)) return;
+        var subject = credential.AccountKey[(localOptions.AuthorityId.Length + 1)..];
         if (string.IsNullOrWhiteSpace(subject) || subject.Any(char.IsControl)) return;
         // Share the original atomic capture used by refresh, not a later read
         // that could adopt a replacement credential even with the same secret.
-        var selected = new ScmOfflineDisplayOwner(options.AuthorityId, subject, credential.Version);
+        var selected = new ScmOfflineDisplayOwner(localOptions.AuthorityId, subject, credential.Version);
         Volatile.Write(ref _offlineDisplayOwner, selected);
         if (tokenVault is WindowsTokenVault windows && observe is not null && !displayOwnerCancellation.IsCancellationRequested)
         {

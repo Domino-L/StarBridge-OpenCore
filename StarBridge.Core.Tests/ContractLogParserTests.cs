@@ -22,6 +22,30 @@ internal static class ContractLogParserTests
                 e.Contract.Text == (text.StartsWith("Contract", StringComparison.Ordinal) ? "Tactical Strike Group" : "需要战术打击群") && e.Timestamp == DateTimeOffset.Parse("2026-10-18T04:17:34.311Z"), $"local acceptance and log clock ({text}; {e?.Type}; {e?.Contract?.MissionId}; {e?.Timestamp})");
         }
         cases++;
+        Require(parser.TryParse(Hud("新的任务：抵达索兰奇平台"))?.Contract is
+            { OrisonStart: true, ObjectiveId: null, MissionId: M }, "verified siege HUD with no objective ID");
+        Require(parser.TryParse(Hud("已接受合约：从九尾手中夺回平台 <Synthetic>")) is
+            { Type: FleetEventType.ContractAccepted, Contract: { OrisonStart: false, MissionId: M } },
+            "markup in the accepted title never identifies the siege");
+        Require(parser.TryParse(Stamp + $"<EndMission> Ending mission for player. MissionId[{M}] Player[Pilot_A] PlayerId[12345] CompletionType[Abandon] Reason[Player left]")?.Contract is
+            { PlayerEnd: true, State: "ABANDONED", MissionId: M }, "local abandon provenance");
+        cases++;
+        var at = DateTimeOffset.Parse("2026-10-18T04:17:34.311Z");
+        const string entry = "<Instance> Player[Pilot_A] entered instance StreamingSOC_siege_instance_main[123]";
+        Require(RegexLogEventParser.OrisonEvidence(Stamp + entry, "pilot_a", at) is
+            { Type: FleetEventType.OrisonInstanceEntered, SourceLine: null } local && local.Timestamp == at,
+            "exact siege instance and local actor");
+        foreach (var other in new[] { entry.Replace("Pilot_A", "Pilot_B"), entry.Replace("entered", "exited"),
+            entry.Replace("main", "main_extra"), entry.Replace("[123]", "[x]") })
+            Require(RegexLogEventParser.OrisonEvidence(Stamp + other, "Pilot_A", at) is null,
+                "unrelated entry cannot shorten a disconnect");
+        const string down = "<SHUDEvent_OnNotification> Added notification \"丧失行动能力: \" [6] to queue.";
+        Require(RegexLogEventParser.OrisonEvidence(Stamp + down, "Pilot_A", at)?.Type == FleetEventType.PlayerDowned &&
+            new RegexLogEventParser().TryParse(Stamp + down) is null, "private incapacitation fact leaves general parser unchanged");
+        cases++;
+        foreach (var other in new[] { "任务完成：抵达索兰奇平台", "新的任务：抵达索兰奇平台附近", "New Objective: 抵达索兰奇平台" })
+            Require(parser.TryParse(Hud(other, O))?.Contract is { OrisonStart: false }, "unverified notice cannot supply arrival");
+        cases++;
         var shared = parser.TryParse(Stamp + $"<MissionShared> Received share push message: ownerId[X] - missionId[{M}] [Team_GameServices][Missions]");
         Require(shared?.Type == FleetEventType.ContractShared && shared.Contract?.MissionId == M, "real shared MissionId"); cases++;
         var joinedLine = Stamp + $"<PlayerJoined> Received PlayerJoined push message for: mission_id {M} - player_id 67890 [Team_GameServices][Missions]";

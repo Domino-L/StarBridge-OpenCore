@@ -41,12 +41,24 @@ internal static class AchievementQualityPolicyTests
             $"series={AchievementQualityPolicy.Series.Count}, SCM={AchievementQualityPolicy.Scm.Sum(group => group.Value.Count)} / {AchievementQualityPolicy.Scm.Count} groups)");
         CheckPrerequisites(directory.FullName);
 
+        Check("contract-total-10", 0, null, AchievementQuality.Steel, 250);
+        Check("contract-total-50", 0, null, AchievementQuality.Cyan, 600);
+        Check("contract-total-100", 0, null, AchievementQuality.Gold, 1500);
+        Check("contract-total-500", 0, null, AchievementQuality.Gold, 1500);
+        if (ContractAchievementPolicy.IsAward("contract-total-11") ||
+            new[] { 10, 50, 100, 500 }.Any(n => !ContractAchievementPolicy.IsAward($"contract-total-{n}") ||
+                ContractAchievementPolicy.HasProgress($"contract-total-{n}")))
+            throw new InvalidOperationException("Contract totals are awards with a separate counter.");
         Check("contract-tsg-veteran", 0, null, AchievementQuality.Gold, 1500);
         Check("contract-hyperion-open", 0, null, AchievementQuality.Cyan, 600);
         Check("contract-hyperion-lead", 0, null, AchievementQuality.Cyan, 600);
         Check("contract-hyperion-deathless", 0, null, AchievementQuality.Gold, 1500);
         Check("contract-hyperion-swift", 0, null, AchievementQuality.Gold, 1500);
         Check("contract-hyperion-veteran", 0, null, AchievementQuality.Gold, 1500);
+        Check("contract-orison-complete", 0, null, AchievementQuality.Cyan, 600);
+        Check("contract-orison-deathless", 0, null, AchievementQuality.Gold, 1500);
+        Check("contract-orison-swift", 0, null, AchievementQuality.Gold, 1500);
+        Check("contract-orison-veteran", 0, null, AchievementQuality.Gold, 1500);
         Check("contract-gauntlet-1", 0, null, AchievementQuality.Steel, 250);
         Check("contract-gauntlet-2", 0, null, AchievementQuality.Steel, 250);
         Check("contract-gauntlet-3", 0, null, AchievementQuality.Steel, 250);

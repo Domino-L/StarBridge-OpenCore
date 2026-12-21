@@ -1,4 +1,5 @@
 import 'menu_overlay_locale.dart';
+import '../../design_system/components/starbridge_avatar.dart';
 import '../../shared/auxiliary_window_memory.dart';
 
 import 'package:flutter/material.dart';
@@ -478,7 +479,16 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
         child: Row(
           children: [
-            CircleAvatar(radius: 12, backgroundColor: ink.line),
+            // D791: rounded square like every avatar, not a circle.
+            SizedBox.square(
+              dimension: 24,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: ink.line,
+                  borderRadius: BorderRadius.circular(starBridgeAvatarRadius),
+                ),
+              ),
+            ),
             const SizedBox(width: 8),
             Flexible(
               child: BridgeCaption(

@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 
-import '../../design_system/surfaces/slanted_border.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import 'points_shop_filter_bar.dart';
 import 'points_shop_models.dart';
 import 'points_shop_presentation.dart';
 
-/// Section tabs above the shelves: 我的 / 全部 / 面罩外观 / 展柜格子 / 庆祝外观 /
-/// 小件, each with its count. `null` means 全部. 我的 (D415) comes first.
+/// The narrow strip uses the same selection and counts as the left rail.
 class PointsShopTabs extends StatelessWidget {
   const PointsShopTabs({
     required this.selected,
@@ -15,154 +14,128 @@ class PointsShopTabs extends StatelessWidget {
     required this.discountSelected,
     required this.discountCount,
     required this.onSelectDiscount,
-    this.mineCount,
-    this.mineSelected = false,
-    this.onSelectMine,
+    required this.mineCount,
+    required this.mineSelected,
+    required this.onSelectMine,
+    required this.ownership,
+    required this.ownedCount,
+    required this.onOwnership,
+    required this.horizontal,
     super.key,
   });
-
   final PointsItemKind? selected;
   final Map<PointsItemKind, int> counts;
   final ValueChanged<PointsItemKind?> onSelect;
-  final bool discountSelected;
-  final int discountCount;
-  final VoidCallback onSelectDiscount;
-
-  /// Owned looks; null hides 我的 (shop not loaded).
-  final int? mineCount;
-  final bool mineSelected;
-  final VoidCallback? onSelectMine;
-
-  @override
-  Widget build(BuildContext context) {
-    final total = counts.values.fold(0, (a, b) => a + b);
-    return Wrap(
-      spacing: context.tokens.space.xs,
-      runSpacing: context.tokens.space.xs,
-      children: [
-        if (mineCount case final mine? when onSelectMine != null)
-          _Tab(
-            label: shopText(context, 'mine'),
-            count: mine,
-            selected: mineSelected,
-            onTap: onSelectMine!,
-            tabKey: const ValueKey('points-tab-mine'),
-          ),
-        _Tab(
-          label: shopText(context, 'all'),
-          count: total,
-          selected: selected == null && !discountSelected && !mineSelected,
-          onTap: () => onSelect(null),
-          tabKey: const ValueKey('points-tab-all'),
-        ),
-        if (discountCount > 0)
-          _Tab(
-            label: shopText(context, 'discountLimited'),
-            count: discountCount,
-            selected: discountSelected && !mineSelected,
-            onTap: onSelectDiscount,
-            tabKey: const ValueKey('points-tab-discount'),
-          ),
-        for (final kind in pointsShelfOrder)
-          if (kind != PointsItemKind.chatBubble || (counts[kind] ?? 0) > 0)
-            _Tab(
-              label: pointsShelfTitle(context, kind),
-              count: counts[kind] ?? 0,
-              selected: selected == kind && !mineSelected,
-              onTap: () => onSelect(kind),
-              tabKey: ValueKey('points-tab-${kind.name}'),
-              // D489: an empty shelf stays visible, greyed, saying why.
-              empty: (counts[kind] ?? 0) == 0,
-            ),
-      ],
-    );
-  }
-}
-
-class _Tab extends StatefulWidget {
-  const _Tab({
-    required this.label,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-    required this.tabKey,
-    this.empty = false,
-  });
-
-  final String label;
-  final int count;
-  final bool selected;
-  final VoidCallback onTap;
-  final Key tabKey;
-  final bool empty;
-
-  @override
-  State<_Tab> createState() => _TabState();
-}
-
-class _TabState extends State<_Tab> {
-  var _hover = false;
+  final bool discountSelected, mineSelected, horizontal;
+  final int discountCount, mineCount, ownedCount;
+  final VoidCallback onSelectDiscount, onSelectMine;
+  final ShopOwnership ownership;
+  final ValueChanged<ShopOwnership> onOwnership;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final accent = tokens.colors.accent;
-    final selected = widget.selected;
-    final text = Theme.of(context).textTheme.labelLarge;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        key: widget.tabKey,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          padding: EdgeInsets.symmetric(
-            horizontal: tokens.space.md,
-            vertical: tokens.space.xs + 2,
-          ),
-          decoration: ShapeDecoration(
-            color: selected
-                ? accent.withValues(alpha: 0.16)
-                : _hover
-                ? tokens.colors.textPrimary.withValues(alpha: 0.06)
-                : Colors.transparent,
-            shape: SlantedBorder(
-              side: BorderSide(
-                color: selected
-                    ? accent.withValues(alpha: 0.7)
-                    : tokens.colors.textPrimary.withValues(alpha: 0.12),
-                width: tokens.stroke.hairline,
+    final total = counts.values.fold(0, (a, b) => a + b);
+    final browsing = !mineSelected && !discountSelected;
+    Widget entry(
+      String id,
+      int count,
+      bool active,
+      VoidCallback onTap, {
+      String? label,
+    }) {
+      final name = Text(
+        shopText(context, label ?? id),
+        style: TextStyle(
+          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+        ),
+      );
+      return Semantics(
+        selected: active,
+        button: true,
+        child: Material(
+          color: active
+              ? tokens.colors.accent.withValues(alpha: 0.16)
+              : Colors.transparent,
+          child: InkWell(
+            key: ValueKey('points-tab-$id'),
+            onTap: onTap,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 40),
+              padding: EdgeInsets.symmetric(horizontal: tokens.space.md),
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(
+                    width: 3,
+                    color: active ? tokens.colors.accent : Colors.transparent,
+                  ),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: horizontal ? MainAxisSize.min : MainAxisSize.max,
+                spacing: tokens.space.xs,
+                children: [
+                  if (horizontal) name else Expanded(child: name),
+                  Text(
+                    '$count',
+                    style: TextStyle(color: tokens.colors.textSecondary),
+                  ),
+                ],
               ),
             ),
           ),
-          child: Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(text: widget.label),
-                TextSpan(
-                  text: widget.empty
-                      ? '  ${shopText(context, 'coming')}'
-                      : '  ${widget.count}',
-                  style: TextStyle(
-                    color: selected ? accent : tokens.colors.textDisabled,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-            style: text?.copyWith(
-              color: selected
-                  ? tokens.colors.textPrimary
-                  : widget.empty
-                  ? tokens.colors.textDisabled
-                  : tokens.colors.textSecondary,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            ),
+        ),
+      );
+    }
+
+    final entries = [
+      entry('mine', mineCount, mineSelected, onSelectMine),
+      entry('all', total, browsing && selected == null, () => onSelect(null)),
+      for (final kind in pointsShelfOrder)
+        if (counts[kind]! > 0 ||
+            ![
+              PointsItemKind.small,
+              PointsItemKind.background,
+              PointsItemKind.chatBubble,
+            ].contains(kind))
+          entry(
+            kind.name,
+            counts[kind]!,
+            browsing && selected == kind,
+            () => onSelect(kind),
+          ),
+      if (!horizontal) ...[
+        SizedBox(height: tokens.space.lg),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: tokens.space.md),
+          child: Text(
+            shopText(context, 'ownership'),
+            style: Theme.of(context).textTheme.labelMedium,
           ),
         ),
-      ),
-    );
+      ],
+      for (final option in [ShopOwnership.unowned, ShopOwnership.owned])
+        entry(
+          option.name,
+          option == ShopOwnership.owned ? ownedCount : total - ownedCount,
+          ownership == option,
+          () => onOwnership(ownership == option ? ShopOwnership.all : option),
+        ),
+      if (discountCount > 0)
+        entry(
+          'discount',
+          discountCount,
+          discountSelected,
+          onSelectDiscount,
+          label: 'discountLimited',
+        ),
+    ];
+    return horizontal
+        ? Row(mainAxisSize: MainAxisSize.min, children: entries)
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 2,
+            children: entries,
+          );
   }
 }

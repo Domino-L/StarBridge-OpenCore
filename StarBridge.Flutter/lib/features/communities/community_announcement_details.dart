@@ -422,7 +422,7 @@ class CommunityAnnouncementDetailsBody extends StatelessWidget {
         if (onRetry != null || onRetryActivate != null)
           StarBridgeActionButton(
             controlKey: const Key('announcement-detail-retry'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: !retryEnabled
                 ? null
                 : (source) {

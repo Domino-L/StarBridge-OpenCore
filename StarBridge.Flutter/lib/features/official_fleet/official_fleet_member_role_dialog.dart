@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import 'official_fleet_governance_management.dart';
 import 'official_fleet_governance_copy.dart';
 import 'official_fleet_governance_writer.dart';
@@ -178,8 +179,9 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
         return AlertDialog(
           content: Text(t('identityUnavailable')),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
+            StarBridgeActionButton(
+              kind: StarBridgeActionKind.secondary,
+              onActivate: (_) => Navigator.of(context).pop(),
               child: Text(t('discard')),
             ),
           ],
@@ -213,11 +215,12 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
                         subtitle: _stale(grant)
                             ? Text(t('roleNeedsConfirmation'))
                             : null,
-                        trailing: TextButton(
-                          onPressed:
+                        trailing: StarBridgeActionButton(
+                          kind: StarBridgeActionKind.secondary,
+                          onActivate:
                               locked || !widget.port.supports('revokeRole')
                               ? null
-                              : () => _writer.submit('revokeRole', {
+                              : (_) => _writer.submit('revokeRole', {
                                   'expectedPolicyRevision':
                                       page['policyRevision'],
                                   'grantId': grant['grantId'],
@@ -276,10 +279,11 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
             ),
           ),
           actions: [
-            TextButton(
-              onPressed: _writer.busy
+            StarBridgeActionButton(
+              kind: StarBridgeActionKind.secondary,
+              onActivate: _writer.busy
                   ? null
-                  : () => Navigator.of(context).pop(),
+                  : (_) => Navigator.of(context).pop(),
               child: Text(t('discard')),
             ),
           ],

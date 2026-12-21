@@ -7,7 +7,7 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import 'account_models.dart';
 
 /// One label/value cell of the strip under the account header.
-class AccountHeaderCell extends StatelessWidget {
+class AccountHeaderCell extends StatefulWidget {
   const AccountHeaderCell({
     required this.label,
     required this.value,
@@ -22,7 +22,16 @@ class AccountHeaderCell extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
+  State<AccountHeaderCell> createState() => _AccountHeaderCellState();
+}
+
+class _AccountHeaderCellState extends State<AccountHeaderCell> {
+  var _focused = false;
+
+  @override
   Widget build(BuildContext context) {
+    final label = widget.label, value = widget.value, color = widget.color;
+    final onTap = widget.onTap;
     final t = context.tokens;
     final theme = Theme.of(context).textTheme;
     final content = Padding(
@@ -52,7 +61,28 @@ class AccountHeaderCell extends StatelessWidget {
         ],
       ),
     );
-    return onTap == null ? content : InkWell(onTap: onTap, child: content);
+    if (onTap == null) return content;
+    // Keyboard focus draws the shared focus ring over the cell, without
+    // moving its text; pointer use never shows it.
+    final ring =
+        _focused &&
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    return InkWell(
+      onTap: onTap,
+      focusColor: Colors.transparent,
+      onFocusChange: (value) => setState(() => _focused = value),
+      child: Container(
+        foregroundDecoration: ring
+            ? BoxDecoration(
+                border: Border.all(
+                  color: t.colors.focusRing,
+                  width: t.stroke.focusWidth,
+                ),
+              )
+            : null,
+        child: content,
+      ),
+    );
   }
 }
 
@@ -167,20 +197,37 @@ class AccountHeroFrame extends StatelessWidget {
               start: BorderSide(color: t.colors.accent, width: t.stroke.strong),
             ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding:
-                    padding ??
-                    EdgeInsets.symmetric(
-                      horizontal: t.space.lg,
-                      vertical: t.space.md + t.space.xxs,
-                    ),
-                child: child,
+          // D839 banner (user 12-12 "横幅可以加上点光"): a soft light behind
+          // the avatar, under the content.
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const AlignmentDirectional(
+                  -0.92,
+                  -0.35,
+                ).resolve(Directionality.of(context)),
+                radius: 1.1,
+                colors: [
+                  t.colors.accent.withValues(alpha: t.isDark ? 0.22 : 0.14),
+                  t.colors.accent.withValues(alpha: 0),
+                ],
               ),
-              ?strip,
-            ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding:
+                      padding ??
+                      EdgeInsets.symmetric(
+                        horizontal: t.space.xl,
+                        vertical: t.space.xl,
+                      ),
+                  child: child,
+                ),
+                ?strip,
+              ],
+            ),
           ),
         ),
       ),

@@ -43,13 +43,14 @@ void main() {
       );
       for (final section in <SettingsSection>[
         SettingsSection.accountIdentity,
-        SettingsSection.generalData,
+        SettingsSection.dataRecords,
         SettingsSection.diagnostics,
+        SettingsSection.aboutLegal,
       ]) {
         expect(SettingsCapabilityCatalog.plannedFor(section), isNotEmpty);
       }
       expect(
-        SettingsCapabilityCatalog.plannedFor(SettingsSection.aboutLegal),
+        SettingsCapabilityCatalog.plannedFor(SettingsSection.generalData),
         isEmpty,
       );
       expect(

@@ -2,6 +2,7 @@ import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 import 'achievement_collection_port.dart';
 import 'achievement_catalog.dart';
+import 'achievement_checklist_data.dart';
 import 'achievement_extras.dart';
 import 'scm_achievement_wire.dart';
 import '../onboarding/connection_mode_port.dart';
@@ -321,18 +322,22 @@ final class BridgeAchievementCollection
       }
       earned[entry.key as String] = at;
     }
+    final completedContracts = payload['completedContracts'];
+    if (completedContracts != null &&
+        (completedContracts is! int || completedContracts < 0)) {
+      return unavailable();
+    }
     final rawProgress = payload['progress'];
     Map<String, int>? progress;
     if (rawProgress != null) {
-      if (rawProgress is! Map || rawProgress.length > 6) return unavailable();
+      if (rawProgress is! Map || rawProgress.length > 4 + contractVeteranIds.length) return unavailable();
       progress = <String, int>{};
       for (final entry in rawProgress.entries) {
         if (!const [
               'hangar-home',
               'hangar-collection',
               'hangar-paths',
-              'contract-tsg-veteran',
-              'contract-hyperion-veteran',
+              ...contractVeteranIds,
               'journey-stanton',
             ].contains(entry.key) ||
             entry.value is! int ||
@@ -362,6 +367,7 @@ final class BridgeAchievementCollection
       generation: generation,
       status: AchievementCollectionStatus.ready,
       earnedAt: earned,
+      completedContracts: completedContracts as int?,
       progress: progress,
       rarityState: switch (payload['rarityState']) {
         'pending' => AchievementRarityState.pending,

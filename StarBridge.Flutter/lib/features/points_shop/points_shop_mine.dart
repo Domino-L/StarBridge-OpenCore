@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
@@ -13,8 +14,13 @@ import 'points_shop_card.dart';
 import 'points_shop_controller.dart';
 import 'points_shop_deep_space.dart';
 import 'points_shop_models.dart';
-import 'points_shop_page.dart' show PointsItemAction;
 import 'points_shop_presentation.dart';
+
+typedef PointsItemAction = void Function(
+  BuildContext context,
+  PointsCatalogItem item,
+  InteractionSource source,
+);
 
 /// The visor the user wears, switched from 我的 (D415). The app wires it to
 /// the overlay settings, the same switch as the appearance page and
@@ -462,14 +468,14 @@ class _Header extends StatelessWidget {
         ),
         if (link != null && target != null && onUse != null)
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (source) => onUse!(context, target, source),
             child: Text('$link ›'),
           ),
         if (onRetry case final retry?)
           StarBridgeActionButton(
             controlKey: const ValueKey('points-mine-bubble-retry'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (_) => retry(),
             child: Text(shopText(context, 'mineBubbleRetry')),
           ),
@@ -578,7 +584,7 @@ class _EmptyStrip extends StatelessWidget {
           ),
           StarBridgeActionButton(
             controlKey: ValueKey('points-mine-browse-${kind.name}'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (_) => onBrowse(kind),
             child: Text('${shopText(context, 'mineBrowse')} ›'),
           ),

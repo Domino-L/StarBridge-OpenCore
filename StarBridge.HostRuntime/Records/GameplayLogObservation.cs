@@ -19,6 +19,10 @@ internal sealed class GameplayLogObservation(Action<GameplayRecordChange> emit, 
         @"<Actor Death>.*?\b(?:CActor::Kill:\s*'(?<victim>[^']+)'|victim\s*\[(?<victim>[^\]]+)\])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
+    internal static readonly Regex LogShipClass = new(
+        @"^(AEGS|ANVL|ARGO|BANU|CNOU|CRUS|DRAK|ESPR|GAMA|GRIN|KRIG|MISC|MRAI|ORIG|RSI|TMBL|XIAN|XNAA)_[A-Za-z0-9_]{2,60}$",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
     private string? _source;
     private GameplayShip? _ship;
     private GameplayPlace? _place;
@@ -26,6 +30,8 @@ internal sealed class GameplayLogObservation(Action<GameplayRecordChange> emit, 
     private readonly List<(DateTimeOffset At, string Position, GameplayPlace Place)> _pendingPlaces = [];
     private (DateTimeOffset At, GameplayPlace Origin, GameplayShip Ship, int Jumps)? _journey;
     private readonly HashSet<DateOnly> _loggedDays = [];
+    private readonly HashSet<(DateOnly Day, string Instance)> _routedShips = [];
+    private readonly Dictionary<string, DateTimeOffset> _routes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, bool> _knownOwners = new(StringComparer.Ordinal);
     private bool _driver;
     private bool _confirmedDriver;
@@ -43,6 +49,8 @@ internal sealed class GameplayLogObservation(Action<GameplayRecordChange> emit, 
     internal void DropOccupancy()
     {
         _loggedDays.Clear();
+        _routedShips.Clear();
+        _routes.Clear();
         _knownOwners.Clear();
         _ship = null;
         _boarding = null;
@@ -54,6 +62,10 @@ internal sealed class GameplayLogObservation(Action<GameplayRecordChange> emit, 
         _dead = false;
         _place = _lastVisit = null;
     }
+
+    internal bool SelectedRoute(string instance, DateTimeOffset? at) =>
+        at is { } arrival && _routes.TryGetValue(instance, out var selected) && arrival >= selected &&
+        arrival - selected <= TimeSpan.FromHours(2);
 
     internal void SourceLine(ReadOnlySpan<byte> line)
     {
@@ -145,9 +157,12 @@ internal sealed class GameplayLogObservation(Action<GameplayRecordChange> emit, 
         }
         if (e is null) return;
 
-        var model = LocalShipRecords.Model(e.Ship);
         var instance = e.ShipInstanceId is { Length: > 0 and <= 20 } idValue && idValue.All(char.IsAsciiDigit)
             ? idValue : null;
+        // A ship newer than the catalog is still the ship that was flown: keep
+        // the log's own class name rather than losing the drive and the jumps.
+        var model = LocalShipRecords.Model(e.Ship) ??
+            (instance is not null && e.Ship is { } raw && LogShipClass.IsMatch(raw) ? raw : null);
         var bound = model is not null && _ship?.Model == model ? _ship : null;
         bool? own = e.ShipOwner is { } owner ? Same(owner, handle) :
             instance is not null && _knownOwners.TryGetValue(instance, out var known) ? known : bound?.Instance is null || bound.Instance == instance ? bound?.Own : null;
@@ -173,6 +188,15 @@ internal sealed class GameplayLogObservation(Action<GameplayRecordChange> emit, 
                     instance is not null && active.Instance is not null && active.Instance != instance))
                     EndShip();
                 if (identified is not null) Bind(identified);
+                // Choosing a quantum target is something the pilot does, so the
+                // ship was flown even when the log never says who left the seat
+                // (destroyed, or the game closed while seated).
+                if (e.Type != FleetEventType.PlayerControllingShip && identified is not null && at.Year >= 2026 &&
+                    line.Contains("<Player Selected Quantum Target - Local>", StringComparison.OrdinalIgnoreCase))
+                {
+                    _routes[identified.Instance!] = at;
+                    if (_routedShips.Add((localDay, identified.Instance!))) Add("drive", identified, category: model);
+                }
                 if (e.Type == FleetEventType.PlayerControllingShip && identified is not null)
                 {
                     _driver = true;

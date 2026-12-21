@@ -389,8 +389,9 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
         }, visible ? DispatcherPriority.Render : DispatcherPriority.Send);
     }
 
-    public void QueueGameEventNotification(OverlayEventNotificationTypes eventType, string title, string detail,
-        bool important, bool positive) => QueueGameEventNotification(eventType, title, detail, important, positive, null);
+    void IOverlayHost.QueueGameEventNotification(OverlayEventNotificationTypes eventType, string title, string detail,
+        bool important, bool positive, string? displayName) =>
+        QueueGameEventNotification(eventType, title, detail, important, positive, displayName: displayName);
 
     public void QueueGameEventNotification(
         OverlayEventNotificationTypes eventType,
@@ -398,16 +399,17 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
         string detail,
         bool important,
         bool positive,
-        Func<bool>? isCurrent,
+        Func<bool>? isCurrent = null,
         Func<IReadOnlyList<PlayerRow>, string>? currentDetail = null,
-        bool isDeviceLocal = false)
+        bool isDeviceLocal = false,
+        string? displayName = null)
     {
         if (_disposed || !_settings.ShowEventNotifications)
         {
             return;
         }
 
-        _viewModel.QueueGameEventNotification(eventType, title, detail, important, positive, isCurrent, currentDetail, isDeviceLocal);
+        _viewModel.QueueGameEventNotification(eventType, title, detail, important, positive, isCurrent, currentDetail, isDeviceLocal, displayName);
         PublishStateToRenderer(forceEventPulse: true);
     }
 

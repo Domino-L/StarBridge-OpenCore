@@ -59,6 +59,53 @@ void main() {
         for (final combined in [false, true]) {
           final config =
               '${suite.name}-${light ? 'light' : 'dark'}-$scale-${combined ? 'combined' : 'local'}';
+          if (combined) {
+            testWidgets(
+              '$config privacy v2 has one scrolling page without a footer',
+              (t) async {
+                fixture.size(t, const Size(430, 850));
+                final port = EditorPort();
+                final local = LocalPrivacyController(port);
+                final sync = createSyncPrivacyModule(
+                  InMemorySyncPrivacyAdapter.forReview(),
+                );
+                await sync.initialize();
+                try {
+                  await t.pumpWidget(
+                    editorApp(
+                      PrivacySettingsPage(
+                        localPrivacy: local,
+                        syncPrivacy: sync,
+                      ),
+                      suite,
+                      light: light,
+                      scale: scale,
+                    ),
+                  );
+                  await editorFrames(t);
+                  expect(find.byKey(const Key('privacy-save')), findsNothing);
+                  expect(
+                    find.byKey(const Key('privacy-discard')),
+                    findsNothing,
+                  );
+                  expect(find.byType(SuiteSelectionTrack), findsNothing);
+                  visibleEditor(
+                    t,
+                    find.byKey(const Key('privacy-live-sharing')),
+                  );
+                  expect(t.takeException(), isNull);
+                } finally {
+                  await t.pumpWidget(const SizedBox.shrink());
+                  await editorFrames(t, 2);
+                  local.dispose();
+                  sync.dispose();
+                }
+              },
+              timeout: const Timeout(Duration(seconds: 45)),
+              skip: !Platform.isWindows,
+            );
+            continue;
+          }
           testWidgets(
             '$config save footer geometry and pinned pending remain visible',
             (t) async {

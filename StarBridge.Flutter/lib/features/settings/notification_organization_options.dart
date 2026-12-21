@@ -4,11 +4,10 @@ enum NotificationChatMode { inherit, enabled, disabled }
 
 @immutable
 class NotificationOrganizationOptions {
-  // 0.7.3 card defaults (user): organization chat raises no card unless
-  // turned on; announcements follow the source mode. Saved choices stay saved.
   const NotificationOrganizationOptions({
-    this.chat = NotificationChatMode.disabled,
+    this.chat = NotificationChatMode.enabled,
     this.announcement = NotificationChatMode.inherit,
+    this.tasks = true,
     this.activity = NotificationChatMode.disabled,
     this.quietEnabled = false,
     this.startMinute = 1320,
@@ -16,18 +15,21 @@ class NotificationOrganizationOptions {
   });
   final NotificationChatMode chat;
   final NotificationChatMode announcement, activity;
+  final bool tasks;
   final bool quietEnabled;
   final int startMinute, endMinute;
 
   NotificationOrganizationOptions copyWith({
     NotificationChatMode? chat,
     NotificationChatMode? announcement,
+    bool? tasks,
     bool? quietEnabled,
     int? startMinute,
     int? endMinute,
   }) => NotificationOrganizationOptions(
     chat: chat ?? this.chat,
     announcement: announcement ?? this.announcement,
+    tasks: tasks ?? this.tasks,
     activity: activity,
     quietEnabled: quietEnabled ?? this.quietEnabled,
     startMinute: startMinute ?? this.startMinute,
@@ -42,6 +44,7 @@ class NotificationOrganizationOptions {
       startMinute != endMinute;
 
   Map<String, Object?> toWire() => {
+    'tasks': tasks,
     'typeRules': [
       {'type': 'chat', 'mode': chat.name},
       {'type': 'announcement', 'mode': announcement.name},
@@ -59,6 +62,7 @@ class NotificationOrganizationOptions {
     final types = row['typeRules'], q = row['quietHours'];
     if (types is! List ||
         types.length > 3 ||
+        (row.containsKey('tasks') && row['tasks'] is! bool) ||
         q is! Map ||
         q['enabled'] is! bool ||
         q['startMinute'] is! int ||
@@ -67,9 +71,10 @@ class NotificationOrganizationOptions {
       throw const FormatException('Invalid organization notification options');
     }
     final seen = <String>{};
-    var chat = NotificationChatMode.disabled;
-    var announcement = NotificationChatMode.inherit;
-    var activity = NotificationChatMode.disabled;
+    const defaults = NotificationOrganizationOptions();
+    var chat = defaults.chat;
+    var announcement = defaults.announcement;
+    var activity = defaults.activity;
     for (final t in types) {
       if (t is! Map ||
           !['chat', 'announcement', 'activity'].contains(t['type']) ||
@@ -90,6 +95,7 @@ class NotificationOrganizationOptions {
     final result = NotificationOrganizationOptions(
       chat: chat,
       announcement: announcement,
+      tasks: row['tasks'] as bool? ?? defaults.tasks,
       activity: activity,
       quietEnabled: q['enabled'] as bool,
       startMinute: q['startMinute'] as int,
@@ -104,6 +110,7 @@ class NotificationOrganizationOptions {
       other is NotificationOrganizationOptions &&
       chat == other.chat &&
       announcement == other.announcement &&
+      tasks == other.tasks &&
       activity == other.activity &&
       quietEnabled == other.quietEnabled &&
       startMinute == other.startMinute &&
@@ -112,6 +119,7 @@ class NotificationOrganizationOptions {
   int get hashCode => Object.hash(
     chat,
     announcement,
+    tasks,
     activity,
     quietEnabled,
     startMinute,

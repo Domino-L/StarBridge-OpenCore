@@ -38,7 +38,9 @@ void main() {
         final action = find.ancestor(
           of: view,
           matching: find.byType(
-            suite == InteractionSuite.standard ? TextButton : SuitePressable,
+            suite == InteractionSuite.standard
+                ? OutlinedButton
+                : SuitePressable,
           ),
         );
         expect(
@@ -61,7 +63,7 @@ void main() {
         final closeRect = tester.getRect(
           find.byKey(const Key('market-success-close')),
         );
-        expect(viewRect.size, const Size(80, 48));
+        expect(viewRect.size, const Size(88, 48));
         expect(closeRect.size, const Size(48, 48));
         expect(closeRect.left, greaterThanOrEqualTo(viewRect.right - .5));
         expect(closeRect.center.dy, closeTo(viewRect.center.dy, .5));
@@ -130,11 +132,13 @@ void main() {
           final face = find.ancestor(
             of: find.text('查看交易单'),
             matching: find.byType(
-              suite == InteractionSuite.standard ? TextButton : SuitePressable,
+              suite == InteractionSuite.standard
+                  ? OutlinedButton
+                  : SuitePressable,
             ),
           );
           final focus = suite == InteractionSuite.standard
-              ? tester.widget<TextButton>(face).focusNode!
+              ? tester.widget<OutlinedButton>(face).focusNode!
               : tester.widget<SuitePressable>(face).focusNode!;
           focus.requestFocus();
           await tester.pump();

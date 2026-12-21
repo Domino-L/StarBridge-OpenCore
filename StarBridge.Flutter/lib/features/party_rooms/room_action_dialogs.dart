@@ -84,7 +84,7 @@ Future<void> leaveRoomDialog(
       ),
       actions: [
         StarBridgeActionButton(
-          kind: StarBridgeActionKind.quiet,
+          kind: StarBridgeActionKind.secondary,
           onActivate: (source) =>
               dismissStarBridgeDialog(context, source: source, result: false),
           child: Text(roomActionText(context, 'cancel')),
@@ -518,7 +518,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
         ),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: _submitting
                 ? null
                 : (source) => dismissStarBridgeDialog(context, source: source),
@@ -665,7 +665,7 @@ class _JoinRoomDialogState extends State<_JoinRoomDialog> {
         ),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: _working
                 ? null
                 : (source) => dismissStarBridgeDialog(context, source: source),

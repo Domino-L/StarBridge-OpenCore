@@ -19,14 +19,19 @@ import 'personal_profile_avatar.dart';
 import '../account/account_avatar_editor.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_draft.dart';
+import 'personal_profile_edit_row.dart';
 import 'personal_profile_layout.dart';
+import 'personal_profile_showcase_copy.dart';
+import 'personal_profile_showcases.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
 import 'personal_profile_playstyle_editor.dart';
 import 'personal_profile_schedule_editor.dart';
+import 'profile_auto_zone.dart';
 import 'personal_profile_wallpaper_catalog.dart';
 import 'profile_wallpaper_picker.dart';
 import 'profile_wallpaper_decoration.dart' show WallpaperPickerThumbnail;
 import 'profile_showcase_limit_notice.dart';
+import 'profile_showcase_extensions.dart';
 import '../common/callsign_rules.dart';
 
 class PersonalProfileEditorPanel extends StatefulWidget {
@@ -114,24 +119,50 @@ class PersonalProfileEditorPanelState
           isVisible: false,
           position: -1,
         );
-    final nextPosition = widget.moduleLayout
-        .where((item) => item.isVisible && item.moduleId != id)
-        .fold<int>(
-          0,
-          (end, item) => item.position >= end
-              ? (item.position ~/ PersonalProfileLayout.columnCount + 1) *
-                    PersonalProfileLayout.columnCount
-              : end,
-        );
     final updated = item.copyWith(
       isVisible: visible,
-      position: visible && item.position < 0 ? nextPosition : item.position,
+      position: visible && item.position < 0
+          ? _nextPosition(id)
+          : item.position,
     );
     return [
       for (final entry in widget.moduleLayout)
         entry.moduleId == id ? updated : entry,
       if (current == null) updated,
     ];
+  }
+
+  int _nextPosition(String id) => widget.moduleLayout
+      .where((item) => item.isVisible && item.moduleId != id)
+      .fold<int>(
+        0,
+        (end, item) => item.position >= end
+            ? (item.position ~/ PersonalProfileLayout.columnCount + 1) *
+                  PersonalProfileLayout.columnCount
+            : end,
+      );
+
+  void _toggleRail(String id, bool visible) {
+    final stored = widget.projection.moduleLayout
+        .where((item) => item.moduleId == id)
+        .firstOrNull;
+    final layout = widget.moduleLayout
+        .where((item) => item.moduleId != id)
+        .toList();
+    // Returning to the default also restores the absence of a stored entry.
+    if (visible == (stored?.isVisible ?? true)) {
+      if (stored != null) layout.add(stored);
+    } else {
+      layout.add(
+        PersonalProfileModuleLayoutItem(
+          moduleId: id,
+          size: PersonalProfileModuleSize.three,
+          isVisible: visible,
+          position: visible ? _nextPosition(id) : -1,
+        ),
+      );
+    }
+    widget.onLayoutChanged!(layout);
   }
 
   PersonalProfileSchedule get _currentSchedule =>
@@ -212,73 +243,27 @@ class PersonalProfileEditorPanelState
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
+    final showOnProfile = strings.text('profile.position.showOnProfile');
+    final autoZone = ProfileAutoZoneScope.of(context);
+    Widget visibilityRow(
+      String id,
+      String title,
+      bool value,
+      ValueChanged<bool> change,
+    ) => ProfileEditLabeledRow(
+      label: title,
+      trailing: StarBridgeSwitch(
+        controlKey: Key('profile-$id-visible'),
+        value: value,
+        label: '$title · $showOnProfile',
+        onChanged: _saving ? null : change,
+      ),
+    );
     final form = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 680),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Plan A (11-05): avatar and background share one line, and their
-          // notes are one sentence. Every control is still shown.
-          Wrap(
-            spacing: tokens.space.xl,
-            runSpacing: tokens.space.sm,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Wrap(
-                spacing: tokens.space.sm,
-                runSpacing: tokens.space.xs,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    strings.text('profile.edit.avatar'),
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                  PersonalProfileAvatar(
-                    key: const Key('profile-current-avatar'),
-                    callSign: widget.projection.callSign,
-                    styleIndex: _avatarStyle,
-                    imageData: widget.projection.avatarImageData,
-                    size: tokens.density.controlHeight,
-                  ),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 240),
-                    child: const AccountAvatarEditor(),
-                  ),
-                ],
-              ),
-              Wrap(
-                spacing: tokens.space.sm,
-                runSpacing: tokens.space.xs,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    strings.text('profile.edit.wallpaper'),
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                  _CurrentBackgroundSelection(
-                    wallpaperId: _wallpaperId,
-                    preset: PersonalProfileWallpaperCatalog.resolve(
-                      _wallpaperId,
-                    ),
-                    onChoose: _saving ? null : _chooseBackground,
-                  ),
-                  const CigFankitNoticeButton(
-                    key: Key('profile-editor-cig-fankit-notice'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          SizedBox(height: tokens.space.xs),
-          Text(
-            [
-              strings.text('profile.edit.wallpaperDescription'),
-              strings.text('profile.edit.wallpaperFankitNotice'),
-            ].join(strings.locale.languageCode == 'en' ? ' ' : ''),
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: tokens.colors.textSecondary),
-          ),
-          SizedBox(height: tokens.space.lg),
           if (widget.projection.local == null)
             Container(
               padding: EdgeInsetsDirectional.fromSTEB(
@@ -341,105 +326,178 @@ class PersonalProfileEditorPanelState
                 ],
               ),
             ),
-          SizedBox(height: tokens.space.lg),
-          StarBridgeFieldFrame(
-            enabled: !_saving,
-            builder: (_, focus) => TextField(
-              key: const Key('profile-call-sign-field'),
-              focusNode: focus,
-              controller: _callSignController,
-              maxLength: 32,
-              decoration: InputDecoration(
-                labelText: strings.text('profile.edit.callSign'),
-                // The game ID line joins the call sign note (plan A).
-                helperText: [
-                  if (widget.projection.local?.accountCallSign == true)
-                    strings.text('profile.callsign.hint'),
-                  '${strings.text('profile.edit.gameHandle')} '
-                      '@${widget.projection.gameHandle}',
-                ].join(' · '),
-                helperMaxLines: 3,
-                errorText: _callSignTooLong
-                    ? strings.text('profile.callsign.tooLong')
-                    : null,
-                // Account callsigns count with the legacy rule (CJK counts 2).
-                counterText: widget.projection.local?.accountCallSign == true
-                    ? '${CallsignRules.weight(_callSignController.text.trim())}'
-                          '/${CallsignRules.maxWeight}'
-                    : null,
+          ProfileEditSection(
+            title: profileShowcaseCopy(context, 'editBasics'),
+            children: [
+              ProfileEditLabeledRow(
+                label: strings.text('profile.edit.avatar'),
+                child: Row(
+                  children: [
+                    PersonalProfileAvatar(
+                      key: const Key('profile-current-avatar'),
+                      callSign: widget.projection.callSign,
+                      styleIndex: _avatarStyle,
+                      imageData: widget.projection.avatarImageData,
+                      size: tokens.density.controlHeight,
+                    ),
+                    SizedBox(width: tokens.space.sm),
+                    const Flexible(child: AccountAvatarEditor()),
+                  ],
+                ),
               ),
-              onChanged: (_) => setState(() {}),
-              contextMenuBuilder: starBridgeTextContextMenu,
-            ),
-          ),
-          SizedBox(height: tokens.space.sm),
-          StarBridgeFieldFrame(
-            enabled: !_saving,
-            builder: (_, focus) => TextField(
-              key: const Key('profile-about-field'),
-              focusNode: focus,
-              controller: _aboutController,
-              minLines: 2,
-              maxLines: 7,
-              maxLength: 500,
-              decoration: InputDecoration(
-                labelText: strings.text('profile.edit.about'),
-              ),
-              contextMenuBuilder: starBridgeTextContextMenu,
-            ),
-          ),
-          if (widget.projection.local case final local?) ...[
-            SizedBox(height: tokens.space.lg),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    strings.text('profile.position.title'),
-                    style: Theme.of(context).textTheme.titleSmall,
+              ProfileEditLabeledRow(
+                label: strings.text('profile.edit.wallpaper'),
+                note: strings.text('profile.edit.wallpaperDescription'),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Wrap(
+                    spacing: tokens.space.md,
+                    runSpacing: tokens.space.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _CurrentBackgroundSelection(
+                        wallpaperId: _wallpaperId,
+                        preset: PersonalProfileWallpaperCatalog.resolve(
+                          _wallpaperId,
+                        ),
+                        onChoose: _saving ? null : _chooseBackground,
+                      ),
+                      const CigFankitNoticeButton(
+                        key: Key('profile-editor-cig-fankit-notice'),
+                      ),
+                    ],
                   ),
                 ),
-                Flexible(
-                  child: Text(strings.text('profile.position.showOnProfile')),
+              ),
+              SizedBox(height: tokens.space.sm),
+              ProfileEditLabeledRow(
+                label: strings.text('profile.edit.callSign'),
+                topAligned: true,
+                child: Semantics(
+                  label: strings.text('profile.edit.callSign'),
+                  child: StarBridgeFieldFrame(
+                    enabled: !_saving,
+                    builder: (_, focus) => TextField(
+                      key: const Key('profile-call-sign-field'),
+                      focusNode: focus,
+                      controller: _callSignController,
+                      maxLength: 32,
+                      decoration: InputDecoration(
+                        // The game ID line joins the call sign note (plan A).
+                        // A sentence ends itself; no dot after its full stop.
+                        helperText:
+                            [
+                              if (widget.projection.local?.accountCallSign ==
+                                  true)
+                                strings.text('profile.callsign.hint'),
+                              '${strings.text('profile.edit.gameHandle')} '
+                                  '@${widget.projection.gameHandle}',
+                            ].join(
+                              strings.locale.languageCode == 'en' ? ' · ' : ' ',
+                            ),
+                        helperMaxLines: 3,
+                        errorText: _callSignTooLong
+                            ? strings.text('profile.callsign.tooLong')
+                            : null,
+                        // Account callsigns count with the legacy rule (CJK counts 2).
+                        counterText:
+                            widget.projection.local?.accountCallSign == true
+                            ? '${CallsignRules.weight(_callSignController.text.trim())}'
+                                  '/${CallsignRules.maxWeight}'
+                            : null,
+                      ),
+                      onChanged: (_) => setState(() {}),
+                      contextMenuBuilder: starBridgeTextContextMenu,
+                    ),
+                  ),
                 ),
-                StarBridgeSwitch(
-                  controlKey: const Key('profile-play-style-visible'),
-                  value: _playStyleVisible,
-                  label: strings.text('profile.position.showOnProfile'),
-                  onChanged: _saving
-                      ? null
-                      : (value) {
-                          setState(() => _showPlayStyle = value);
-                        },
+              ),
+              SizedBox(height: tokens.space.xs),
+              ProfileEditLabeledRow(
+                label: strings.text('profile.edit.about'),
+                topAligned: true,
+                child: Semantics(
+                  label: strings.text('profile.edit.about'),
+                  child: StarBridgeFieldFrame(
+                    enabled: !_saving,
+                    builder: (_, focus) => TextField(
+                      key: const Key('profile-about-field'),
+                      focusNode: focus,
+                      controller: _aboutController,
+                      minLines: 2,
+                      maxLines: 7,
+                      maxLength: 500,
+                      decoration: const InputDecoration(),
+                      contextMenuBuilder: starBridgeTextContextMenu,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (widget.projection.local case final local?) ...[
+            ProfileEditSection(
+              title: showOnProfile,
+              children: [
+                if (widget.onLayoutChanged != null)
+                  for (final id in PersonalProfileShowcaseIds.railSwitches)
+                    visibilityRow(
+                      id,
+                      profileShowcaseCopy(
+                        context,
+                        id == PersonalProfileShowcaseIds.salute
+                            ? 'salute'
+                            : 'progress',
+                      ),
+                      PersonalProfileShowcases.railVisible(
+                        widget.moduleLayout,
+                        id,
+                      ),
+                      (value) => _toggleRail(id, value),
+                    ),
+                visibilityRow(
+                  'play-style',
+                  strings.text('profile.position.title'),
+                  _playStyleVisible,
+                  (value) => setState(() => _showPlayStyle = value),
                 ),
               ],
             ),
-            PersonalProfilePlayStyleEditor(
-              rhythmControl: ProfileActivityRhythmField(
-                value: _currentSchedule.rhythm,
-                onChanged: _saving
-                    ? null
-                    : (rhythm) {
-                        final current = _currentSchedule;
-                        setState(
-                          () => _schedule = PersonalProfileSchedule(
-                            timeZoneId: current.timeZoneId,
-                            rhythm: rhythm,
-                            windows: current.windows,
-                          ),
-                        );
-                      },
-              ),
-              initial: _playStyle,
-              projection: widget.projection,
-              enabled: !_saving,
-              onChanged: (value) => _playStyle = value,
-            ),
-            PersonalProfileScheduleEditor(
-              initiallyChanged: _schedule != null,
-              initial: _currentSchedule,
-              timeZones: local.timeZones,
-              enabled: !_saving,
-              onChanged: (value) => _schedule = value,
+            ProfileEditSection(
+              title: strings.text('profile.position.title'),
+              children: [
+                PersonalProfilePlayStyleEditor(
+                  rhythmControl: ProfileActivityRhythmField(
+                    value: _currentSchedule.rhythm,
+                    onChanged: _saving
+                        ? null
+                        : (rhythm) {
+                            final current = _currentSchedule;
+                            setState(
+                              () => _schedule = PersonalProfileSchedule(
+                                timeZoneId: current.timeZoneId,
+                                rhythm: rhythm,
+                                windows: current.windows,
+                              ),
+                            );
+                          },
+                  ),
+                  initial: _playStyle,
+                  projection: widget.projection,
+                  enabled: !_saving,
+                  onChanged: (value) => _playStyle = value,
+                ),
+                PersonalProfileScheduleEditor(
+                  autoZone: autoZone?.enabled,
+                  autoZoneInherited: autoZone?.inherited ?? false,
+                  onAutoZoneChanged: autoZone?.onChanged,
+                  initiallyChanged: _schedule != null,
+                  initial: _currentSchedule,
+                  timeZones: local.timeZones,
+                  enabled: !_saving,
+                  onChanged: (value) => _schedule = value,
+                ),
+              ],
             ),
           ],
         ],
@@ -572,6 +630,9 @@ class PersonalProfileEditorPanelState
   Widget _saveFailureNotice(String failure) {
     if (failure == 'profile.ships.showcaseFull') {
       return ProfileShowcaseLimitNotice(
+        achievement:
+            ProfileAchievementSlots.count(widget.moduleLayout) >
+            ProfileAchievementSlots.count(widget.projection.moduleLayout),
         layout: widget.moduleLayout,
         saved:
             widget.projection.local?.confirmedModuleLayout ??
@@ -677,15 +738,16 @@ class _CurrentBackgroundSelection extends StatelessWidget {
       runSpacing: tokens.space.xs,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        SizedBox(
-          width: 72,
-          child: preset.id == wallpaperId
-              ? ProfileWallpaperPickerPreview(preset: preset)
-              : AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: WallpaperPickerThumbnail(id: wallpaperId),
-                ),
-        ),
+        if (preset.hasImage || preset.id != wallpaperId)
+          SizedBox(
+            width: 72,
+            child: preset.id == wallpaperId
+                ? ProfileWallpaperPickerPreview(preset: preset)
+                : AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: WallpaperPickerThumbnail(id: wallpaperId),
+                  ),
+          ),
         Text(
           preset.hasImage
               ? preset.displayNumber

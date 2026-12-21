@@ -177,9 +177,8 @@ final class PersonalProfilePublicFacts {
   }
 }
 
-/// Parses a restricted visitor payload: only the always-public header arrives
-/// (callsign, avatar, trade window); everything else stays empty, never
-/// guessed. [avatar] is the adapter's inline-image validation.
+/// Only the public header arrives for a restricted visitor.
+/// [avatar] is the adapter's inline-image validation.
 PersonalProfileSnapshot parseRestrictedProfile(
   Map<String, Object?> payload, {
   required String? Function(String? value) avatar,
@@ -215,10 +214,12 @@ PersonalProfileSnapshot parseRestrictedProfile(
   return PersonalProfileSnapshot.available(
     callSign: text(header, 'callSign'),
     gameHandle: '',
-    about: '',
+    about: header['introduction'] == null ? '' : text(header, 'introduction'),
     avatarStyle: 0,
     avatarImageData: avatar(image as String?),
-    wallpaperId: 'none',
+    wallpaperId: header['wallpaperId'] == null
+        ? 'none'
+        : text(header, 'wallpaperId'),
     visibility: PersonalProfileVisibility.fromBridgeValue(
       text(payload, 'visibility'),
     ),

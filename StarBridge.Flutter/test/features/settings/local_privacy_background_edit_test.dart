@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/features/settings/community_sharing.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
@@ -87,15 +88,21 @@ void main() {
           isNotNull,
         );
         final room = find.byKey(const Key('privacy-scope-room'));
-        final fields = tester.widgetList<Switch>(
-          find.descendant(of: room, matching: find.byType(Switch)),
+        final fields = tester.widgetList<StarBridgeCheckboxTile>(
+          find.descendant(
+            of: room,
+            matching: find.byType(StarBridgeCheckboxTile),
+          ),
         );
         expect(fields, hasLength(4));
         expect(fields.every((field) => field.onChanged != null), true);
         expect(
           tester
-              .widget<Checkbox>(
-                find.descendant(of: room, matching: find.byType(Checkbox)),
+              .widget<StarBridgeSwitch>(
+                find.descendant(
+                  of: room,
+                  matching: find.byType(StarBridgeSwitch),
+                ),
               )
               .onChanged,
           isNotNull,
@@ -357,7 +364,7 @@ void main() {
     },
   );
 
-  testWidgets('selected field switches relinquish active color while saving', (
+  testWidgets('selected checkboxes relinquish active color while saving', (
     tester,
   ) async {
     viewport(tester, const Size(1440, 2000));
@@ -372,15 +379,16 @@ void main() {
     port.pendingSave = Completer<LocalPrivacySnapshot>();
     final saving = controller.save(refreshStatus: false);
     await tester.pump();
-    final fields = tester.widgetList<Switch>(
+    final fields = tester.widgetList<StarBridgeCheckboxTile>(
       find.descendant(
         of: find.byKey(const Key('privacy-scope-room')),
-        matching: find.byType(Switch),
+        matching: find.byType(StarBridgeCheckboxTile),
       ),
     );
     expect(fields, hasLength(4));
     expect(fields.every((field) => field.onChanged == null), true);
-    expect(fields.every((field) => field.activeTrackColor == null), true);
+    expect(fields.every((field) => field.value), isTrue);
+    expect(fields.every((field) => field.activeColor == null), isTrue);
     port.pendingSave!.complete(
       LocalPrivacySnapshot(revision: 2, settings: controller.draft),
     );

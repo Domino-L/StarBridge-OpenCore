@@ -44,6 +44,7 @@ class OrganizationIdentityCard extends StatelessWidget {
     final info = identity;
     final position = info?.position;
     final updated = value?.membershipUpdatedAt;
+    final stale = value?.evidenceStale == true;
     return OrganizationSettingsSurface(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -66,30 +67,53 @@ class OrganizationIdentityCard extends StatelessWidget {
             roles
           else if (info != null)
             OrganizationIdentityRoleTags(roles: info.roles),
-          if (info?.stars != null || updated != null || refresh != null) ...[
-            const Divider(height: 24),
+          if (info?.stars != null ||
+              updated != null ||
+              refresh != null ||
+              stale) ...[
+            if (info != null || extraRoles != null) const Divider(height: 24),
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
-                  child: Text(
-                    updated != null
-                        ? text('rankUpdated')
-                              .replaceAll('{time}', _age(updated))
-                        : info?.stars != null
-                        ? text('rankSource')
-                        : '',
-                    style: TextStyle(
-                      color: context.tokens.colors.textSecondary,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (stale)
+                        Text(
+                          text('stale'),
+                          key: const Key('governance-stale'),
+                          style: TextStyle(
+                            color: context.tokens.colors.warning,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      if (updated != null || info?.stars != null)
+                        Text(
+                          updated != null
+                              ? text('rankUpdated')
+                                    .replaceAll('{time}', _age(updated))
+                              : text('rankSource'),
+                          style: TextStyle(
+                            color: context.tokens.colors.textSecondary,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-                if (refresh != null) Flexible(child: refresh!),
+                if (refresh != null) ...[
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: refresh!,
+                    ),
+                  ),
+                ],
               ],
             ),
           ],
-          if (value?.evidenceStale == true)
-            Text(text('stale'), key: const Key('governance-stale')),
         ],
       ),
     );

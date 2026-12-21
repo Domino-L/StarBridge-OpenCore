@@ -1,6 +1,53 @@
 import 'holiday_halloween_theme.dart';
 import 'holiday_newyear_theme.dart';
+import 'holiday_spring_theme.dart';
 import 'holiday_theme.dart';
+
+typedef HolidayCountdown = ({String id, int days});
+
+extension HolidayCountdownCalendar on HolidayCalendar {
+  HolidayCountdown? countdown(DateTime localNow) {
+    // Use civil dates so a DST transition never adds or removes a day.
+    final today = DateTime.utc(localNow.year, localNow.month, localNow.day);
+    HolidayCountdown? nearest;
+    for (final theme in themes) {
+      final target = _nextDay(theme, today);
+      if (target == null) continue;
+      if (target == today) return null;
+      final days = target.difference(today).inDays;
+      if (days <= 30 && (nearest == null || days < nearest.days)) {
+        nearest = (id: theme.id, days: days);
+      }
+    }
+    return nearest;
+  }
+
+  DateTime nextCountdownChange(DateTime now) {
+    var next = nextChangeAfter(now);
+    final today = DateTime.utc(now.year, now.month, now.day);
+    for (final theme in themes) {
+      final target = _nextDay(theme, today);
+      if (target == null) continue;
+      final start = DateTime(target.year, target.month, target.day - 30);
+      final change = start.isAfter(now)
+          ? start
+          : DateTime(now.year, now.month, now.day + 1);
+      if (change.isBefore(next)) next = change;
+    }
+    return next;
+  }
+
+  /// The first holiday day on or after [today], as a UTC civil date.
+  static DateTime? _nextDay(HolidayTheme theme, DateTime today) {
+    for (final year in [today.year, today.year + 1]) {
+      final day = theme.dayIn(year);
+      if (day == null) continue;
+      final civil = DateTime.utc(day.year, day.month, day.day);
+      if (!civil.isBefore(today)) return civil;
+    }
+    return null;
+  }
+}
 
 /// 节日日历：告诉外观层"现在是哪个节日"，以及"下次什么时候会变"。
 ///
@@ -24,7 +71,12 @@ final class BuiltInHolidayCalendar implements HolidayCalendar {
   BuiltInHolidayCalendar([List<HolidayTheme>? themes])
     : themes =
           themes ??
-          [xmasHolidayTheme, newyearHolidayTheme, halloweenHolidayTheme];
+          [
+            xmasHolidayTheme,
+            newyearHolidayTheme,
+            springHolidayTheme,
+            halloweenHolidayTheme,
+          ];
 
   @override
   final List<HolidayTheme> themes;
@@ -49,9 +101,12 @@ final class BuiltInHolidayCalendar implements HolidayCalendar {
     for (final theme in themes) {
       final wallYear = localNow.year;
       for (final year in [wallYear - 1, wallYear, wallYear + 1]) {
-        consider(theme.start.at(year));
+        final window = theme.windowIn(year);
+        if (window == null) continue;
+        consider(window.first);
         // 结束日的第二天零点才改回。
-        consider(DateTime(year, theme.end.month, theme.end.day + 1));
+        final last = window.last;
+        consider(DateTime(last.year, last.month, last.day + 1));
       }
     }
     // 没有任何节日时，一天看一次也够了。

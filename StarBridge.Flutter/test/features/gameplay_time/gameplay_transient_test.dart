@@ -6,26 +6,45 @@ import 'package:starbridge_flutter/features/gameplay_time/gameplay_time_panel.da
 import 'gameplay_time_test.dart' show Harness, app;
 
 void main() {
+  testWidgets('pending owner is distinct from an identity refusal', (tester) async {
+    final h = Harness()..remoteError = 'gameplay.owner_pending';
+    await tester.pumpWidget(app(GameplayTimePanel(controller: h.controller)));
+    await tester.pumpAndSettle();
+    expect(h.controller.value.error, 'gameplay.ownerPending');
+    expect(find.text('账号还在连接，游戏时长稍后继续记录。'), findsOneWidget);
+    expect(find.byKey(const Key('gameplay-time-confirm-identity')), findsNothing);
+    h.remoteError = 'gameplay.account_changed';
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(h.controller.value.error, 'identityUnconfirmed');
+    h.remoteError = null;
+    h.error = 'gameplay.owner_pending';
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(h.controller.value.error, 'gameplay.ownerPending');
+    await h.close(tester);
+  });
+
   const languages = [
     (
       Locale('zh', 'CN'),
       '暂时连不上服务器，时长照常记录，账号累计稍后显示。',
       '连不上服务器已超过 30 分钟，时长暂停记录，连上后自动继续。已保存的时长不受影响。',
-      '游戏身份还没核对上',
+      '本机游戏日志里的 Handle 还没核对上，游戏时长暂停记录。',
       '（稍后更新）',
     ),
     (
       Locale('zh', 'TW'),
       '暫時連不上伺服器，時長照常記錄，帳號累計稍後顯示。',
       '連不上伺服器已超過 30 分鐘，時長暫停記錄，連上後自動繼續。已儲存的時長不受影響。',
-      '遊戲身分還沒核對上',
+      '本機遊戲日誌裡的 Handle 還沒核對上，遊戲時長暫停記錄。',
       '（稍後更新）',
     ),
     (
       Locale('en'),
       "Can't reach the server right now. Playtime is still being recorded; the account total will show later.",
       "Couldn't reach the server for over 30 minutes. Playtime recording is paused and resumes automatically once connected. Saved playtime is not affected.",
-      'Your game identity is not matched yet',
+      "The Handle in this PC's game log does not match the Handle verified on your RSI account yet",
       ' (updates later)',
     ),
   ];
@@ -86,7 +105,7 @@ void main() {
       ..seconds = 623 * 3600;
     await tester.pumpWidget(app(GameplayTimePanel(controller: h.controller)));
     await tester.pumpAndSettle();
-    expect(find.textContaining('账号累计暂时读不到'), findsOneWidget);
+    expect(find.textContaining('暂时读不到'), findsOneWidget);
     expect(find.textContaining('（稍后更新）'), findsNothing);
     await h.close(tester);
     await tester.pump();

@@ -1,3 +1,5 @@
+import 'package:starbridge_flutter/features/settings/notification_save_queue.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -404,7 +406,7 @@ void main() {
     );
 
     testWidgets(
-      '$suite audio partial save retries only its failed draft without replaying confirmed notifications',
+      '$suite audio retry saves only the failed change without replaying confirmed notifications',
       (t) async {
         size(t, const Size(1280, 1100));
         final notifications = NotificationMotionPort();
@@ -434,22 +436,19 @@ void main() {
           await t.pump();
           await t.tap(windows);
           await _frames(t, count: 2);
-          final drafts = _drafts(t);
-          expect(drafts.dirty, isTrue);
-          expect(port.saves, isEmpty);
-          expect(notifications.writes, isEmpty);
-          await _click(t, 'notification-save');
+          final queue = NotificationSaveScope.of(
+            t.element(find.byType(NotificationAudioPanel)),
+          )!;
           await _frames(t);
           expect(notifications.writes, hasLength(1));
           expect(module.projection.value.revision, 12);
           expect(port.saves, hasLength(1));
           expect(audio.value!.revision, 3);
           expect(audio.value!.enabled, isTrue);
-          expect(drafts.dirty, isTrue);
-          expect(drafts.failed, isTrue);
-          expect(drafts.saving, isFalse);
+          expect(queue.busy, isFalse);
+          expect(audio.error, 'conflict');
           port.saveFailure = null;
-          await _click(t, 'notification-save', source: 'keyboard');
+          await act(t, _switch(), 'keyboard', '启用提示音');
           await _frames(t);
           expect(notifications.writes, hasLength(1));
           expect(notifications.reads, hasLength(1));
@@ -458,8 +457,8 @@ void main() {
           expect(port.saves.last.$5, InteractionSource.keyboard);
           expect(audio.value!.revision, 4);
           expect(audio.value!.enabled, isFalse);
-          expect(drafts.dirty, isFalse);
-          expect(drafts.failed, isFalse);
+          expect(queue.busy, isFalse);
+          expect(audio.error, isNull);
           expect(port.previews, isEmpty);
           expect(t.takeException(), isNull);
         } finally {

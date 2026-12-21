@@ -97,7 +97,7 @@ class _RecordsDialog extends StatelessWidget {
       actions: [
         StarBridgeActionButton(
           controlKey: const ValueKey('points-records-close'),
-          kind: StarBridgeActionKind.quiet,
+          kind: StarBridgeActionKind.secondary,
           autofocus: true,
           onActivate: (source) =>
               dismissStarBridgeDialog(context, source: source),

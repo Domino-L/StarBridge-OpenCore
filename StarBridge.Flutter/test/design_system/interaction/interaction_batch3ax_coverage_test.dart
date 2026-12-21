@@ -96,10 +96,15 @@ Future<void> activate(WidgetTester t, Key key, String source) async {
   if (source == 'pointer') {
     await t.tap(target);
   } else if (source == 'keyboard') {
-    final icon = find
-        .descendant(of: target, matching: find.byType(StarBridgeIcon))
+    final face = find
+        .descendant(
+          of: target,
+          matching: key == testKey
+              ? find.byType(Text)
+              : find.byType(StarBridgeIcon),
+        )
         .first;
-    Focus.of(t.element(icon)).requestFocus();
+    Focus.of(t.element(face)).requestFocus();
     await t.pump();
     await t.sendKeyEvent(LogicalKeyboardKey.enter);
   } else {

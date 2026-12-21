@@ -8,6 +8,7 @@ using StarBridge.HostRuntime.Updates;
 if (args is ["--start-installed-client", var installedVersion]) return await InstalledStartup.Run(installedVersion);
 if (args is ["--retire-wpf", var cleanupPipe]) return await WpfCleanup.Run(cleanupPipe);
 if (args is ["--installed-plan", var installedPlan]) return await InstalledUpdate.Run(installedPlan, recovery: false);
+if (args is ["--installed-recover"]) return await InstalledUpdate.Run(null, recovery: true);
 if (args is ["--installed-recover", var installedRecovery]) return await InstalledUpdate.Run(installedRecovery, recovery: true);
 if (args is ["--inspect-wpf-migration"])
 {

@@ -40,19 +40,19 @@ internal sealed partial class ScmAccountBridgeHost
                 if (negotiatedActivities)
                 {
                     activityRevision = _activityAuthorityRevision;
-                    if (client.ActivityResourceBaseUri is null)
+                    if (!client.UsesNativeActivities)
                     {
                         Communities.CommunityClient.RequestActivitiesVersion(request);
                         Communities.CommunityClient.RequestActivityEvents(request);
                     }
                 }
-                else if (client.ActivityResourceBaseUri is not null) throw StaleActivitiesScope();
+                else if (client.UsesNativeActivities) throw StaleActivitiesScope();
             });
             var kinds = new Dictionary<string, ActivityNoticeKind>(StringComparer.Ordinal);
             async Task<NotificationInboxContract> ReadRelayInboxAsync(RelayRequestSession active, CancellationToken ct)
             {
                 try { return await client.ReadActivitiesInboxAsync(active.AccessToken, ct,
-                    CanAugment() && (client.ActivityResourceBaseUri is null || active.Scm is not null) ? activityFence : null,
+                    CanAugment() && (!client.UsesNativeActivities || active.Scm is not null) ? activityFence : null,
                     kinds, context, () => (_activitiesScopeGate, activityRevision, connection)); }
                 catch (AccountBridgeHostException error) when (negotiatedActivities && error.HttpStatus == System.Net.HttpStatusCode.Unauthorized)
                 {

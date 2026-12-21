@@ -114,26 +114,72 @@ void main() {
     }
   });
 
-  testWidgets('烟花够小、彼此隔开', (t) async {
-    var total = 0;
+  testWidgets('烟花够小、够淡、互不相叠、整朵都在画面里', (t) async {
+    // 版式是选定的（D879），不套雪花的大间距，只查不相叠、不切边。
     for (var seed = 0; seed < 60; seed++) {
-      final found = shapes(
-        (cache, onShape) => ShellFrameFireworksPainter(
-          seed: seed,
-          dark: seed.isEven,
-          cache: cache,
-          onShape: onShape,
-        ),
-      );
-      total += found.length;
-      expectLimits(found, HolidayDecorationLimits.maxBurstRadius, .7, seed);
+      for (final collapsed in [false, true]) {
+        final found = shapes(
+          (cache, onShape) => ShellFrameFireworksPainter(
+            seed: seed,
+            dark: seed.isEven,
+            collapsed: collapsed,
+            cache: cache,
+            onShape: onShape,
+          ),
+        );
+        expect(found.length, collapsed ? 4 : 5);
+        for (var i = 0; i < found.length; i++) {
+          final a = found[i];
+          final why = 'seed $seed collapsed $collapsed $a';
+          expect(
+            a.radius,
+            lessThanOrEqualTo(HolidayDecorationLimits.maxBurstRadius),
+            reason: why,
+          );
+          expect(a.opacity, lessThanOrEqualTo(.5), reason: why);
+          expect(a.x - a.radius, greaterThanOrEqualTo(0), reason: why);
+          expect(a.y - a.radius, greaterThanOrEqualTo(0), reason: why);
+          // 侧栏里的整朵在侧栏宽度内。
+          if (a.y > HolidayDecorationLimits.topBarBand) {
+            expect(
+              a.x + a.radius,
+              lessThanOrEqualTo(collapsed ? 60 : 224),
+              reason: why,
+            );
+          }
+          for (final other in found.skip(i + 1)) {
+            expect(
+              HolidaySpacing.gapBetween(a, other),
+              greaterThanOrEqualTo(12),
+              reason: why,
+            );
+          }
+        }
+      }
     }
-    expect(total, greaterThan(60 * 2));
+  });
+
+  testWidgets('彩灯灯泡画清楚，不套模糊', (t) async {
+    final canvas = _BulbAudit();
+    final cache = ShellFrameFireworksCache();
+    ShellFrameSnowPainter(
+      seed: 11,
+      dark: true,
+      cache: cache,
+    ).drawContent(canvas, const Size(1280, 720));
+    cache.dispose();
+    expect(canvas.sharp, greaterThan(20));
+    expect(canvas.blurred, 0);
   });
 
   test('装饰画笔的模糊一律走下限', () {
-    // 底衬和压暗层不是装饰图案。
-    const exempt = {'FrameBackingPainter', 'ShellFrameScrimPainter'};
+    // 底衬、压暗层和用户自己的背景图不是节日装饰图案。
+    const exempt = {
+      'FrameBackingPainter',
+      'ShellFrameScrimPainter',
+      'UserBackdropPainter',
+      '_QuietBehindText',
+    };
     final rows = File(
       'test/architecture/component_guard_baseline/decoration_painters.tsv',
     ).readAsLinesSync().map((l) => l.split('\t'));
@@ -164,4 +210,30 @@ void main() {
       ),
     );
   });
+}
+
+/// 数灯泡：半径 1.8–2.4、够实的圆点；看它外面有没有模糊层。
+class _BulbAudit implements Canvas {
+  final _layers = <bool>[];
+  int sharp = 0;
+  int blurred = 0;
+
+  @override
+  void save() => _layers.add(false);
+
+  @override
+  void saveLayer(Rect? bounds, Paint paint) =>
+      _layers.add(paint.imageFilter != null);
+
+  @override
+  void restore() => _layers.removeLast();
+
+  @override
+  void drawCircle(Offset c, double radius, Paint paint) {
+    if (radius < 1.8 || radius > 2.4 || paint.color.a < .6) return;
+    _layers.contains(true) ? blurred++ : sharp++;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }

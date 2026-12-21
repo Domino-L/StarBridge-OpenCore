@@ -68,11 +68,12 @@ class _OfficialFleetOverviewSectionState
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             SizedBox(height: tokens.space.xs),
-            Text(
-              AppStrings.of(context).text('officialFleet.overview.body'),
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(color: tokens.colors.textSecondary),
-            ),
+            if (projection.metrics?.connectedOnly != true)
+              Text(
+                AppStrings.of(context).text('officialFleet.overview.body'),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: tokens.colors.textSecondary),
+              ),
             SizedBox(height: tokens.space.lg),
             switch (projection.availability) {
               OfficialFleetOverviewAvailability.idle ||
@@ -230,6 +231,25 @@ class _OverviewContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    if (projection.metrics?.connectedOnly == true) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _FleetSnapshotPanel(
+            metrics: projection.metrics!,
+            observedAtUtc: projection.observedAtUtc,
+            onOpenSection: onOpenSection,
+          ),
+          SizedBox(height: tokens.space.xs),
+          Text(
+            AppStrings.of(context)
+                .text('officialFleet.members.connectedCoverage'),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: tokens.colors.textSecondary),
+          ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -380,13 +400,14 @@ class _FleetSnapshotPanel extends StatelessWidget {
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
     final items = <_MetricData>[
-      _MetricData(
-        labelKey: 'officialFleet.overview.metric.members',
-        value: metrics.officialMemberCount,
-        icon: StarBridgeIconSemantic.officialFleet,
-        color: tokens.domainColors.command.foreground,
-        section: OfficialFleetWorkspaceSection.members,
-      ),
+      if (!metrics.connectedOnly)
+        _MetricData(
+          labelKey: 'officialFleet.overview.metric.members',
+          value: metrics.officialMemberCount,
+          icon: StarBridgeIconSemantic.officialFleet,
+          color: tokens.domainColors.command.foreground,
+          section: OfficialFleetWorkspaceSection.members,
+        ),
       _MetricData(
         labelKey: 'officialFleet.overview.metric.online',
         value: metrics.visibleOnlineCount,
@@ -401,13 +422,14 @@ class _FleetSnapshotPanel extends StatelessWidget {
         color: tokens.domainColors.recon.foreground,
         section: OfficialFleetWorkspaceSection.members,
       ),
-      _MetricData(
-        labelKey: 'officialFleet.overview.metric.ships',
-        value: metrics.sharedRequestableShipCount,
-        icon: StarBridgeIconSemantic.hangar,
-        color: tokens.domainColors.ship.foreground,
-        section: OfficialFleetWorkspaceSection.ships,
-      ),
+      if (!metrics.connectedOnly)
+        _MetricData(
+          labelKey: 'officialFleet.overview.metric.ships',
+          value: metrics.sharedRequestableShipCount,
+          icon: StarBridgeIconSemantic.hangar,
+          color: tokens.domainColors.ship.foreground,
+          section: OfficialFleetWorkspaceSection.ships,
+        ),
     ];
     return StarBridgeSurface(
       key: const Key('official-fleet-overview-snapshot'),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'automatic_update_marketplace_trades.dart';
 
 import 'package:flutter/widgets.dart';
 
@@ -24,7 +25,6 @@ import 'marketplace_controller_preferences.dart';
 import 'marketplace_controller_watch.dart';
 export 'marketplace_controller_watch.dart' show MarketWatchEntry;
 import 'marketplace_details.dart' show marketRememberZones, marketMyOrders;
-import 'marketplace_trades_controller.dart';
 
 /// Page state and bounded snapshots only. SCM remains the authority for all market facts.
 final class MarketplaceController extends ChangeNotifier
@@ -62,7 +62,7 @@ final class MarketplaceController extends ChangeNotifier
   @override
   late final browser = MarketplaceBrowser(port, quantities: quoteQuantities);
   @override
-  late final trades = MarketplaceTradesController(port, language: () => locale == 'en' ? 'EN' : 'CN');
+  late final trades = AutomaticUpdateMarketplaceTrades(port, language: () => locale == 'en' ? 'EN' : 'CN');
   int _itemOrigin = 0;
 
   /// Where 返回 goes (user 10-29: "返回永远是返回上一页"). Each in-hall step —

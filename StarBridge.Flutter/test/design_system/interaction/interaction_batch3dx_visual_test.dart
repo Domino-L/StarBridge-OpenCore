@@ -9,9 +9,10 @@ import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/features/settings/notification_audio_controller.dart';
 import 'package:starbridge_flutter/features/settings/notification_audio_panel.dart';
-import 'package:starbridge_flutter/features/settings/notification_editor_frame.dart';
+import 'package:starbridge_flutter/features/settings/notification_save_queue.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_module.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_page.dart';
+import 'package:starbridge_flutter/features/settings/v2/settings_layout.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../_support/visual_output_dir.dart';
@@ -73,8 +74,6 @@ void _visible(WidgetTester t, Finder finder) {
 }
 
 /// Explicit pointer scrolling, not jumpTo/ensureVisible or feedback autoscroll.
-/// The local audio panel remains in its original page scroll, unlike the
-/// page's fixed transaction footer. This proves reachability, not a new layout.
 Future<void> _userReach(
   WidgetTester t,
   Finder content,
@@ -96,7 +95,10 @@ Future<void> _userReach(
       Offset(0, delta),
       const Duration(milliseconds: 400),
     );
-    await notificationMotionFrames(t, count: 4);
+    // A tap while the drag is still coasting only stops the scroll.
+    // Other animations can keep running while a save is pending.
+    await t.pump(const Duration(seconds: 2));
+    await t.pump();
   }
   final viewport = t.getRect(content);
   final rect = bounds();
@@ -152,7 +154,7 @@ void main() {
           final name =
               '${suite.name}-$locale-${light ? 'light' : 'dark'}-${scale.toInt()}';
           testWidgets(
-            '$name real scrolled audio save wait and typed failure remain user reachable with original footer',
+            '$name real scrolled audio save wait and typed failure remain user reachable without a save bar',
             (t) async {
               size(t, const Size(430, 850));
               final notifications = NotificationMotionPort();
@@ -177,10 +179,19 @@ void main() {
                 await notificationMotionFrames(t);
                 final panel = find.byType(NotificationAudioPanel);
                 final strings = AppStrings.of(t.element(panel));
-                expect(find.text(strings.text('audio.title')), findsOneWidget);
                 expect(
-                  find.text(strings.text('settings.notification.title')),
+                  find.text(strings.text('settings.notification.v2.audio')),
                   findsOneWidget,
+                );
+                // The heading is checked on the layout itself: the reminder
+                // preset below carries the same word.
+                expect(
+                  t
+                      .widget<SettingsPageLayout>(
+                        find.byKey(const Key('notification-settings-content')),
+                      )
+                      .title,
+                  strings.text('settings.notification.v2.title'),
                 );
                 final content = find.byKey(
                   const Key('notification-settings-content'),
@@ -189,8 +200,8 @@ void main() {
                   of: content,
                   matching: find.byType(Scrollable),
                 );
-                expect(scrollFinder, findsOneWidget);
-                final scroll = t.state<ScrollableState>(scrollFinder);
+                expect(scrollFinder, findsWidgets);
+                final scroll = t.state<ScrollableState>(scrollFinder.first);
                 final outer = find
                     .ancestor(
                       of: find.byKey(const Key('audio-enabled')),
@@ -199,18 +210,15 @@ void main() {
                     .first;
                 await _userReach(t, content, [outer]);
                 _visible(t, outer);
-                await t.tap(outer);
-                await notificationMotionFrames(t, count: 2);
-                final drafts = NotificationDraftScope.of(t.element(panel))!;
-                expect(drafts.dirty, isTrue);
-                expect(port.saves, isEmpty);
-                expect(audio.value, same(confirmed));
-                final save = find.byKey(const Key('notification-save'));
-                _visible(t, save);
                 final offset = scroll.position.pixels;
                 port.pendingSave = answer;
-                await t.tap(save);
+                await t.tap(outer);
                 await notificationMotionFrames(t, count: 2);
+                final queue = NotificationSaveScope.of(t.element(panel))!;
+                expect(queue.busy, isTrue);
+
+                expect(audio.value, same(confirmed));
+
                 // No forced scrolling between feedback insertion and this
                 // check. The local wait is not asserted to be a fixed footer.
                 expect(scroll.position.pixels, closeTo(offset, .01));
@@ -219,7 +227,7 @@ void main() {
                 expect(port.saves.single.$5, InteractionSource.pointer);
                 expect(audio.value, same(confirmed));
                 expect(audio.busy, isTrue);
-                expect(drafts.saving, isTrue);
+                expect(queue.busy, isTrue);
                 final wait = find.descendant(
                   of: panel,
                   matching: find.byType(SuiteBusyLabel),
@@ -228,7 +236,10 @@ void main() {
                 await _userReach(t, content, [wait]);
                 _visible(t, wait);
                 _visible(t, find.byType(SuiteBusyLabel).last);
-                _visible(t, save);
+                expect(
+                  find.byKey(const Key('notification-save')),
+                  findsNothing,
+                );
                 expect(find.byType(LinearProgressIndicator), findsNothing);
                 expect(t.takeException(), isNull);
                 await _save(t, '$name-audio-pending');
@@ -260,9 +271,11 @@ void main() {
                 await notificationMotionFrames(t);
                 expect(audio.value, same(confirmed));
                 expect(audio.error, 'output');
-                expect(drafts.failed, isTrue);
-                expect(drafts.dirty, isTrue);
-                expect(t.widget<StarBridgeSwitch>(outer).value, isTrue);
+                expect(queue.busy, isFalse);
+                expect(
+                  t.widget<StarBridgeSwitch>(outer).value,
+                  confirmed.enabled,
+                );
                 expect(
                   find.descendant(
                     of: panel,
@@ -279,8 +292,7 @@ void main() {
                 await _userReach(t, content, [error, retry]);
                 _visible(t, error);
                 _visible(t, retry);
-                _visible(t, find.text(_failedFooter(locale)));
-                _visible(t, save);
+                expect(find.text(_failedFooter(locale)), findsNothing);
                 expect(port.saves, hasLength(1));
                 expect(notifications.writes, isEmpty);
                 expect(port.previews, 0);
@@ -288,7 +300,7 @@ void main() {
                 expect(t.takeException(), isNull);
               } finally {
                 if (!answer.isCompleted) {
-                  answer.completeError(const AudioFailure('output'));
+                  answer.complete(audio.value!);
                 }
                 await notificationMotionFrames(t, count: 2);
                 await _close(t, module, audio);
@@ -326,7 +338,10 @@ void main() {
           await notificationMotionFrames(t);
           final panel = find.byType(NotificationAudioPanel);
           final strings = AppStrings.of(t.element(panel));
-          expect(find.text(strings.text('audio.title')), findsOneWidget);
+          expect(
+            find.text(strings.text('settings.notification.v2.audio')),
+            findsOneWidget,
+          );
           expect(find.text(strings.text('audio.enabled')), findsOneWidget);
           expect(find.text(strings.text('audio.automatic')), findsOneWidget);
           final content = find.byKey(
@@ -339,10 +354,8 @@ void main() {
               )
               .first;
           await _userReach(t, content, [outer]);
-          await t.tap(outer);
-          await notificationMotionFrames(t, count: 2);
           port.pendingSave = answer;
-          await t.tap(find.byKey(const Key('notification-save')));
+          await t.tap(outer);
           await notificationMotionFrames(t, count: 2);
           final wait = find.descendant(
             of: panel,

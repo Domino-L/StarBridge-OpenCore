@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../settings/v2/settings_layout.dart';
+
 import '../../app/localization/app_strings.dart';
-import '../../app/routing/local_records_entry.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -96,56 +97,76 @@ class _LocalRecordsSettingsControlState
     String text(String key) => strings.text('localRecords.$key');
     final space = context.tokens.space;
     final settings = _settings;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(height: space.sm),
-        StarBridgeSwitch.tile(
-          label: text('switch'),
-          value: settings?.enabled ?? false,
-          onChanged: settings == null || _busy ? null : _run,
-          controlKey: const Key('local-records-switch'),
-          rowBuilder: (control) => Row(
-            children: [
-              Expanded(child: Text(text('switch'))),
-              SizedBox(width: space.sm),
-              control,
-            ],
-          ),
-        ),
-        Text(text('description'), style: Theme.of(context).textTheme.bodySmall),
-        if (settings?.confirmationRequired == true) ...[
-          Text(text('confirmationRequired')),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: StarBridgeActionButton(
+    final theme = Theme.of(context);
+    final colors = context.tokens.colors;
+    // A v2 row of the 游戏时长 group: switch on the right, notices under it.
+    final notices = <Widget>[
+      if (settings?.confirmationRequired == true) ...[
+        SizedBox(height: space.xs),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                text('confirmationRequired'),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.warning,
+                ),
+              ),
+            ),
+            SizedBox(width: space.sm),
+            StarBridgeActionButton(
               controlKey: const Key('local-records-confirm-off'),
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: _busy ? null : (_) => _run(false),
               child: Text(text('confirmOff')),
             ),
-          ),
-        ],
-        if ((widget.gameplayEnabled ?? settings?.gameplayConsent) == false) ...[
-          SizedBox(height: space.xs),
-          Text(text('dailyOff'), style: Theme.of(context).textTheme.bodySmall),
-        ],
-        if (_failed) ...[
-          Text(text('saveError')),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+          ],
+        ),
+      ],
+      if ((widget.gameplayEnabled ?? settings?.gameplayConsent) == false) ...[
+        SizedBox(height: space.xs),
+        Text(text('dailyOff'), style: theme.textTheme.bodySmall),
+      ],
+      if (_failed) ...[
+        SizedBox(height: space.xs),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                text('saveError'),
+                key: const Key('local-records-error'),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.warning,
+                ),
+              ),
+            ),
+            SizedBox(width: space.sm),
+            StarBridgeActionButton(
+              controlKey: const Key('local-records-retry'),
+              kind: StarBridgeActionKind.secondary,
               onActivate: (_) => _run(),
               child: Text(text('retry')),
             ),
-          ),
-        ],
-        const Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: LocalRecordsEntry(),
+          ],
         ),
       ],
+    ];
+    return SettingsRow(
+      id: 'local-records-switch',
+      title: text('switch'),
+      hint: text('hint'),
+      trailing: StarBridgeSwitch(
+        controlKey: const Key('local-records-switch'),
+        label: text('switch'),
+        value: settings?.enabled ?? false,
+        onChanged: settings == null || _busy ? null : _run,
+      ),
+      below: notices.isEmpty
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: notices,
+            ),
     );
   }
 }

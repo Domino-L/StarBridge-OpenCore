@@ -1,70 +1,101 @@
 import 'package:flutter/material.dart';
-import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/icons/points_coin_mark.dart';
 import 'points_shop_controller.dart';
-import 'points_shop_deep_space.dart';
+import '../../design_system/interaction/starbridge_alert_dialog.dart';
+import '../../design_system/interaction/starbridge_dialog.dart';
+import 'points_shop_records_dialog.dart';
 import 'points_shop_models.dart';
 import 'points_shop_presentation.dart';
 
-const pointsRailWidth = 316.0;
-
-/// Right column on wide windows: balance, how to earn, recent records.
 class PointsShopRail extends StatelessWidget {
   const PointsShopRail({
     required this.controller,
-    required this.onAllRecords,
+    required this.tabs,
+    required this.horizontal,
     super.key,
   });
-
   final PointsShopController controller;
-  final ValueChanged<InteractionSource> onAllRecords;
+  final Widget tabs;
+  final bool horizontal;
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: tokens.space.md,
-      children: [
-        PointsDeepRailPanel(
-          first: true,
-          child: PointsBalanceBlock(controller: controller),
-        ),
-        PointsDeepRailPanel(
-          child: PointsEarnTable(catalog: controller.catalog),
-        ),
-        PointsDeepRailPanel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _PanelTitle(shopText(context, 'recent')),
-              SizedBox(height: tokens.space.xs),
-              for (final entry in controller.entries.take(5))
-                PointsEntryRow(entry: entry, compact: true),
-              if (controller.entries.isEmpty)
-                Text(
-                  shopText(context, 'noRecords'),
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: tokens.colors.textSecondary),
-                ),
-              SizedBox(height: tokens.space.sm),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: StarBridgeActionButton(
-                  controlKey: const ValueKey('points-all-records'),
-                  kind: StarBridgeActionKind.quiet,
-                  onActivate: onAllRecords,
-                  child: Text(shopText(context, 'allRecords')),
-                ),
-              ),
-            ],
+    final t = context.tokens;
+    final balance = PointsBalanceBlock(controller: controller);
+    final records = StarBridgeActionButton(
+      controlKey: ValueKey(
+        horizontal ? 'points-strip-records' : 'points-all-records',
+      ),
+      onActivate: (s) =>
+          showPointsRecordsDialog(context, controller, source: s),
+      child: Text(shopText(context, 'redemptionHistory')),
+    );
+    final earn = StarBridgeActionButton(
+      controlKey: ValueKey(horizontal ? 'points-strip-earn' : 'points-earn'),
+      onActivate: (s) => showStarBridgeDialog<void>(
+        context,
+        source: s,
+        builder: (context) => StarBridgeAlertDialog(
+          key: const ValueKey('points-earn-dialog'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: PointsEarnTable(catalog: controller.catalog),
+            ),
           ),
+          actions: [
+            StarBridgeDialogAction.close(
+              label: shopText(context, 'close'),
+              autofocus: true,
+            ),
+          ],
         ),
-      ],
+      ),
+      child: Text(shopText(context, 'earnPoints')),
+    );
+    return ColoredBox(
+      color: t.surfaces.raised.fill.withValues(alpha: 0.6),
+      child: SingleChildScrollView(
+        primary: false,
+        key: ValueKey(horizontal ? 'points-shop-strip' : 'points-shop-rail'),
+        scrollDirection: horizontal ? Axis.horizontal : Axis.vertical,
+        padding: horizontal
+            ? EdgeInsets.all(t.space.sm)
+            : EdgeInsets.symmetric(vertical: t.space.xl),
+        child: horizontal
+            ? Row(
+                spacing: t.space.sm,
+                children: [
+                  SizedBox(width: 150, child: balance),
+                  records,
+                  earn,
+                  tabs,
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      t.space.md,
+                      0,
+                      t.space.md,
+                      t.space.lg,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: t.space.sm,
+                      children: [balance, records, earn],
+                    ),
+                  ),
+                  tabs,
+                ],
+              ),
+      ),
     );
   }
 }
@@ -86,36 +117,28 @@ class PointsBalanceBlock extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _PanelTitle(shopText(context, 'citizenPoints')),
-        SizedBox(height: tokens.space.xs),
-        Row(
-          children: [
-            PointsCoinMark(
-              size: 26,
-              color: dim ? tokens.colors.textSecondary : tokens.colors.accent,
-            ),
-            SizedBox(width: tokens.space.sm),
-            Text(
-              summary == null ? '—' : formatPoints(summary.balance),
-              key: const ValueKey('points-shop-balance'),
-              style: text.displaySmall?.copyWith(
-                color: numberColor,
-                fontWeight: FontWeight.w700,
-                fontFeatures: const [FontFeature.tabularFigures()],
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PointsCoinMark(
+                size: 20,
+                color: dim ? tokens.colors.textSecondary : tokens.colors.accent,
               ),
-            ),
-          ],
-        ),
-        if (summary != null) ...[
-          SizedBox(height: tokens.space.xxs),
-          Text(
-            shopText(context, 'totals', {
-              'earned': formatPoints(summary.earnedTotal),
-              'spent': formatPoints(summary.spentTotal),
-            }),
-            style: text.bodySmall?.copyWith(color: tokens.colors.textSecondary),
+              SizedBox(width: tokens.space.sm),
+              Text(
+                summary == null ? '—' : formatPoints(summary.balance),
+                key: const ValueKey('points-shop-balance'),
+                style: text.titleLarge?.copyWith(
+                  color: numberColor,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
         if (summary?.showBackfillNotice ?? false) ...[
           SizedBox(height: tokens.space.xxs),
           Text(

@@ -415,7 +415,7 @@ void main() {
       expect(online.canCancelLogin, true);
       expect(
         tester
-            .widget<TextButton>(find.byKey(const Key('onboarding-close')))
+            .widget<OutlinedButton>(find.byKey(const Key('onboarding-close')))
             .onPressed,
         null,
       );

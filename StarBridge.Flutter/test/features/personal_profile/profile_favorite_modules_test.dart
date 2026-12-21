@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
+import 'package:starbridge_flutter/features/personal_profile/profile_picker_widgets.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
@@ -216,30 +216,30 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           tester
-              .widget<StarBridgeCheckboxTile>(
+              .widget<ProfilePickerCard>(
                 find.byWidgetPredicate(
                   (w) =>
-                      w is StarBridgeCheckboxTile &&
+                      w is ProfilePickerCard &&
                       w.controlKey == const Key('profile-favorite-$shipA'),
                 ),
               )
-              .onChanged,
-          isNull,
+              .enabled,
+          isFalse,
         );
         await tester.tap(find.byKey(const Key('profile-favorite-$shipB')));
         await tester.pumpAndSettle();
-        expect(find.textContaining('1/1'), findsOneWidget);
+        expect(find.text('1 / 1'), findsOneWidget);
         expect(
           tester
-              .widget<StarBridgeCheckboxTile>(
+              .widget<ProfilePickerCard>(
                 find.byWidgetPredicate(
                   (w) =>
-                      w is StarBridgeCheckboxTile &&
+                      w is ProfilePickerCard &&
                       w.controlKey == const Key('profile-favorite-$shipB'),
                 ),
               )
-              .value,
-          isTrue,
+              .order,
+          1,
         );
         expect(tester.takeException(), isNull);
       },

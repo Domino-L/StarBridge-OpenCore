@@ -249,7 +249,7 @@ class _CommunityInviteDialogState extends State<CommunityInviteDialog> {
                           Align(
                             alignment: Alignment.centerLeft,
                             child: StarBridgeActionButton(
-                              kind: StarBridgeActionKind.quiet,
+                              kind: StarBridgeActionKind.secondary,
                               controlKey: const Key(
                                 'community-admission-reload-privacy',
                               ),
@@ -434,7 +434,7 @@ class _CommunityInviteDialogState extends State<CommunityInviteDialog> {
                   children: [
                     if (model.busy) Text(t('working')),
                     StarBridgeActionButton(
-                      kind: StarBridgeActionKind.quiet,
+                      kind: StarBridgeActionKind.secondary,
                       controlKey: const Key('community-admission-close'),
                       onActivate: model.busy ? null : (_) => close(),
                       child: Text(t(unknown ? 'close' : 'cancel')),

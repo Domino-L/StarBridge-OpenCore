@@ -110,8 +110,18 @@ void main() {
                     : InteractionSource.keyboard,
               );
               expect(owner.view.value.delivery, 'sending');
-              expect(find.byType(SuiteBusyFrame), findsOneWidget);
-              expect(controller(t).text, ' 实际草稿 ');
+              expect(controller(t).text, isEmpty);
+              expect(
+                find.descendant(
+                  of: find.byKey(const ValueKey('menu-message-history')),
+                  matching: find.byKey(
+                    ValueKey(
+                      'chat-send-pending-menu-${owner.view.value.draftRevision}',
+                    ),
+                  ),
+                ),
+                findsOneWidget,
+              );
               final message = DirectMessage(
                 1,
                 outcome == 'mismatched' ? 'wrong-id' : write.id,
@@ -144,12 +154,19 @@ void main() {
               expect(owner.view.value.delivery, expected);
               expect(
                 controller(t).text,
-                const {'sent', 'request_sent'}.contains(expected)
-                    ? ''
-                    : ' 实际草稿 ',
+                expected == 'rejected' ? ' 实际草稿 ' : '',
               );
               expect(owner.port.sends, 1);
-              expect(find.byType(SuiteBusyFrame), findsNothing);
+              final revision = owner.view.value.draftRevision;
+              final alert = find.byKey(
+                ValueKey('chat-send-alert-menu-$revision'),
+              );
+              expect(
+                alert,
+                expected == 'rejected' || expected == 'unknown'
+                    ? findsOneWidget
+                    : findsNothing,
+              );
               if (expected == 'unknown') {
                 expect(owner.view.value.locked, isTrue);
                 await fire(
@@ -178,7 +195,7 @@ void main() {
                 await fire(
                   t,
                   source,
-                  find.byKey(const ValueKey('menu-message-send')),
+                  find.byKey(ValueKey('chat-send-retry-menu-$revision')),
                 );
                 expect(owner.port.sends, 2);
                 owner.port.writes.last.reply.complete(

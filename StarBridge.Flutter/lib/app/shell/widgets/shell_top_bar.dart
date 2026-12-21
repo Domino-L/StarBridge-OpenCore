@@ -67,6 +67,15 @@ class ShellTopBar extends StatelessWidget {
   final Widget Function(String? id)? accountWallpaperBuilder;
   final NavigationInteraction interaction;
 
+  /// Every settings entry (account, privacy, ...) opens the same settings page
+  /// with its own section rail, and the rail can move to another section
+  /// without changing the route, so the bar names the page, not the entry.
+  String get _title =>
+      titleKey ??
+      (selected.navigationParentId == 'settings'
+          ? 'navigation.settings'
+          : selected.labelKey);
+
   /// The brand at the far left. It keeps one width for the window width, so
   /// docking or collapsing the sidebar below never moves the bar.
   final Widget? brand;
@@ -122,12 +131,8 @@ class ShellTopBar extends StatelessWidget {
                                           NavigationInteraction.keyboard,
                                       // 只显示页面名；说明小字按用户要求去掉（"去掉小字"）。
                                       child: Text(
-                                        strings.text(
-                                          titleKey ?? selected.labelKey,
-                                        ),
-                                        key: ValueKey(
-                                          titleKey ?? selected.labelKey,
-                                        ),
+                                        strings.text(_title),
+                                        key: ValueKey(_title),
                                         maxLines: 1,
                                         overflow: TextOverflow.fade,
                                         softWrap: false,

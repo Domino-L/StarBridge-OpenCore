@@ -269,7 +269,7 @@ void main() {
       await tester.tap(importButton);
       await tester.pumpAndSettle();
       expect(find.textContaining('不覆盖或切换当前方案'), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.tap(find.widgetWithText(OutlinedButton, '取消'));
       await tester.pumpAndSettle();
       expect(
         (await module.presets!.readPresets()).presets,

@@ -30,7 +30,8 @@ void main() {
           .widget<Text>(find.byKey(const Key('first-privacy-fleet-summary')))
           .data!;
       expect(summary, contains('逐个确认'));
-      expect(summary, contains('主舰队功能暂未开放'));
+      expect(summary, contains('主舰队默认向全体成员共享'));
+      expect(summary, isNot(contains('暂未开放')));
       await tester.tap(find.byKey(const Key('first-privacy-adjust')));
       await h.settle(tester);
       expect(h.adjustments, 1);

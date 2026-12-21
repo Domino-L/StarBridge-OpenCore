@@ -19,6 +19,7 @@ import 'privacy_publication_monitor.dart';
 import 'local_privacy_read_helpers.dart';
 import 'coalesced_read.dart';
 import 'local_privacy_save.dart';
+import 'organization_privacy_editor.dart';
 
 enum LocalPrivacyStatus { initial, loading, ready, unavailable, signedOut }
 
@@ -65,6 +66,7 @@ final class LocalPrivacyController extends ChangeNotifier
     }
   }
   final LocalPrivacyPort _port;
+  late final organizationPrivacy = OrganizationPrivacyEditor(this, _port);
   VoidCallback? requestCommunityConfirmation;
   final communitySharingUnsaved = ValueNotifier(false);
   final communityDefaultsApplied = <String>{};
@@ -310,20 +312,20 @@ final class LocalPrivacyController extends ChangeNotifier
     try {
       final result = await _port.read();
       if (!_current(epoch)) return;
-      // Unchanged lease renewal must not invalidate an open confirmation.
-      if (silently && result.revision != _snapshot?.revision) {
-        epoch = ++_epoch;
-      }
+      // Same-revision renewal keeps an open confirmation.
+      if (silently && result.revision != _snapshot?.revision) epoch = ++_epoch;
       errorKey = null;
       needsReload = false;
       // Reading renews save authority, not authority to replace a new draft.
       final preserveDraft = silently && (draft != originalDraft || saving);
-      if (preserveDraft && result.revision != originalRevision) {
+      final same = result.revision == originalRevision;
+      if (preserveDraft && !same) {
         needsReload = true;
         errorKey = 'privacy.local.conflict';
       } else {
         _snapshot = result;
-        if (!preserveDraft) {
+        // Same-revision silent reads keep the draft: open editors compare it.
+        if (!preserveDraft && !(silently && draft != null && same)) {
           draft = result.settings ?? LocalPrivacySettings.editorDefaults;
         }
       }
@@ -336,8 +338,7 @@ final class LocalPrivacyController extends ChangeNotifier
         draft = null;
         _snapshot = null;
       } else if (silently) {
-        // Bridge reads renew the revision lease. Keep the display, but forbid
-        // writes until a subsequent successful read restores that lease.
+        // Read failed: keep the display, block writes until a good read.
         needsReload = true;
       } else {
         status = LocalPrivacyStatus.unavailable;
@@ -430,7 +431,6 @@ final class LocalPrivacyController extends ChangeNotifier
             (dirty && !ignoreDraft ||
                 needsReload ||
                 !hasSaved && action != 'applyGrantingUnasked'))) {
-      // D563 probe
       return null;
     }
     final epoch = _epoch;
@@ -783,6 +783,7 @@ final class LocalPrivacyController extends ChangeNotifier
 
   @override
   void dispose() {
+    organizationPrivacy.dispose();
     _disposed = true;
     _epoch++;
     _saveToken = null;

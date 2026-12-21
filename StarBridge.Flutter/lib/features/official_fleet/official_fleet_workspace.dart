@@ -210,7 +210,7 @@ class OfficialFleetWorkspaceState extends State<OfficialFleetWorkspace>
                   child: Text(strings.text('officialFleet.website.open')),
                 ),
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 controlKey: const Key('official-fleet-details-close'),
                 onActivate: (source) =>
                     dismissStarBridgeDialog(context, source: source),
@@ -786,7 +786,7 @@ class OfficialFleetWorkspaceState extends State<OfficialFleetWorkspace>
                   ? (widget.sharedShipsPort as OfficialFleetShipOwnerAccess)
                         .avatarAccess
                   : const CommunityShipAvatarAccess(),
-              includeSocialActions: false,
+              includeSocialActions: true,
               hangarSharingPort: widget.hangarSharingPort,
               hangarSharingSourceRef: fleet.sourceRef,
             ),

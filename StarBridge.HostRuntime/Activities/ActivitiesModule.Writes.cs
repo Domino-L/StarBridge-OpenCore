@@ -80,7 +80,7 @@ internal sealed partial class ScmAccountBridgeHost
             }
             catch (AccountBridgeHostException error)
             {
-                if (client.ActivityResourceBaseUri is not null && (error.Code == ActivityBridgeErrors.ResultUnknown ||
+                if (client.UsesNativeActivities && (error.Code == ActivityBridgeErrors.ResultUnknown ||
                     ActivityBridgeErrors.ReadDetails(error)?.NativeWriteReplayed == true) &&
                     !token.IsCancellationRequested)
                 {
@@ -122,7 +122,7 @@ internal sealed partial class ScmAccountBridgeHost
             try
             {
                 var read = await ReadActivitiesAsync(scope.Owner, scope.Generation, session, Current, token,
-                    organization: scope.Organization, afterNativeWrite: client.ActivityResourceBaseUri is not null);
+                    organization: scope.Organization, afterNativeWrite: client.UsesNativeActivities);
                 Current();
                 var rows = read.GetProperty("organizations").EnumerateArray()
                     .Where(row => ActivityOrganizationMatches(row, scope.Type, scope.Id)).ToArray();

@@ -264,6 +264,7 @@ public static class BridgeRequestPolicy
         "overlay.preview",
         "overlay.update",
         "diagnostics.getSafeSummary",
+        "diagnostics.getLoginReport",
         "diagnostics.openDataDirectory",
         "diagnostics.getDataLocation",
         "diagnostics.clearImageCache",

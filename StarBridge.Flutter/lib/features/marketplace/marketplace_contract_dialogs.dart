@@ -21,7 +21,7 @@ List<Widget> contractDialogActions<T>(
     MarketControlLabel(result() == null ? invalidReason : '', reserve: [invalidReason]),
   marketButtonAction(
     key: const Key('market-contract-dialog-cancel'),
-    TextButton(
+    OutlinedButton(
       onPressed: () => dismissStarBridgeDialog<T>(
         dialog,
         source: StarBridgeActivationOrigin.sourceOf(dialog),

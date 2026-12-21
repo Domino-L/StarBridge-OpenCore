@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/home/home_shelf_data.dart';
 import 'package:starbridge_flutter/features/home/home_shelf_preferences.dart';
@@ -11,6 +13,119 @@ void main() {
   const owner = 'account-a';
   const mine = HomeShelfLayout(hidden: {HomeShelfId.trade});
   const theirs = HomeShelfLayout(hidden: {HomeShelfId.social});
+
+  test('cardOrder round-trips and survives row moves, hide and show', () {
+    const layout = HomeShelfLayout(
+      cardOrder: {
+        'today': ['official-status', 'future', 'executive-hangar'],
+      },
+    );
+    final changed = layout
+        .swap(HomeShelfId.today, HomeShelfId.tools)
+        .hide(HomeShelfId.today)
+        .show([HomeShelfId.today]);
+    final loaded = HomeShelfLayout.decode(changed.encode());
+    expect(loaded.cardOrder, layout.cardOrder);
+    expect(loaded.order.first, HomeShelfId.tools);
+    expect(loaded.hidden, isEmpty);
+  });
+
+  test('legacy and malformed cardOrder keep usable row preferences', () {
+    for (final value in [
+      null,
+      42,
+      [],
+      {'today': 'bad'},
+      {
+        'bogus': ['x'],
+      },
+    ]) {
+      final layout = HomeShelfLayout.decode(
+        jsonEncode({
+          'order': ['social'],
+          'hidden': ['tools'],
+          'cardOrder': ?value,
+        }),
+      );
+      expect(layout.order.first, HomeShelfId.social);
+      expect(layout.hidden, {HomeShelfId.tools});
+      expect(layout.cardOrder, isEmpty);
+    }
+  });
+
+  test(
+    'cardOrder drops invalid and duplicate IDs and limits length and count',
+    () {
+      final ids = ['x' * 64, for (var i = 1; i < 36; i++) 'card-$i'];
+      final layout = HomeShelfLayout.decode(
+        jsonEncode({
+          'cardOrder': {
+            'today': [
+              null,
+              false,
+              {},
+              12,
+              '',
+              ' ',
+              'x' * 65,
+              ids.first,
+              ...ids,
+            ],
+          },
+        }),
+      );
+      expect(layout.cardOrder['today'], ids.take(32));
+    },
+  );
+
+  test('absent cards keep their slots and new cards follow saved cards', () {
+    HomeShelfCard card(String id) =>
+        HomeShelfCard(id: id, builder: (_) => const SizedBox());
+    final hangar = card('executive-hangar');
+    final status = card('official-status');
+    final rally = card('rally');
+    final pair = HomeShelfData.today(hangar: hangar, status: status);
+    final all = HomeShelfData.today(
+      hangar: hangar,
+      status: status,
+      rally: rally,
+    );
+    const layout = HomeShelfLayout(
+      cardOrder: {
+        'today': ['official-status', 'future', 'rally'],
+      },
+    );
+    expect(HomeShelfLayout.decode('{}').cardsFor(all), [hangar, status, rally]);
+    expect(layout.cardsFor(all), [status, rally, hangar]);
+    expect(layout.swapCards(all, status.id, hangar.id), same(layout));
+    expect(layout.cardsFor(pair), [status, hangar]);
+    final moved = layout.swapCards(pair, status.id, hangar.id);
+    expect(moved.cardsFor(pair), [hangar, status]);
+    expect(moved.cardOrder['today'], [
+      hangar.id,
+      'future',
+      rally.id,
+      status.id,
+    ]);
+    expect(moved.cardsFor(all), [hangar, rally, status]);
+  });
+
+  test('a full unknown list still leaves space to move visible cards', () {
+    final layout = HomeShelfLayout(
+      cardOrder: {
+        'today': [for (var i = 0; i < 32; i++) 'unknown-$i'],
+      },
+    );
+    final shelf = HomeShelfData.today(
+      hangar: HomeShelfCard(id: 'a', builder: (_) => const SizedBox()),
+      status: HomeShelfCard(id: 'b', builder: (_) => const SizedBox()),
+    );
+    final moved = HomeShelfLayout.decode(
+      layout.swapCards(shelf, 'a', 'b').encode(),
+    );
+    expect(moved.cardOrder['today'], hasLength(32));
+    expect(moved.cardsFor(shelf).map((card) => card.id), ['b', 'a']);
+  });
 
   test('home shelves carry the owner file and preserve conflict checks in the data root', () async {
     final f = DataRootFixture();
@@ -37,6 +152,23 @@ void main() {
   });
 
   File only() => root.listSync().whereType<File>().single;
+
+  test('oversize UTF-8 card orders cannot replace the saved layout', () async {
+    final store = FileHomeShelfStore(root);
+    await store.write(owner, mine);
+    final huge = HomeShelfLayout(
+      cardOrder: {
+        'today': [for (var i = 0; i < 32; i++) '${'星' * 60}$i'],
+      },
+    );
+    await expectLater(
+      store.write(owner, huge),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(only().readAsStringSync(), mine.encode());
+    only().writeAsStringSync('${theirs.encode()}${' ' * 4096}');
+    expect((await store.read(owner)).hidden, isEmpty);
+  });
 
   test('a write is refused when another copy saved after our read', () async {
     final first = FileHomeShelfStore(root);

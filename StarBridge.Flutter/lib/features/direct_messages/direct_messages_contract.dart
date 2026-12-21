@@ -63,6 +63,7 @@ final class DirectMessage {
     this.roomInvitation,
     this.replyTo,
     this.clientMessageId,
+    this.senderUtcOffsetMinutes,
     this.tradeContext,
     this.kind = 'player',
   });
@@ -71,6 +72,7 @@ final class DirectMessage {
   final String kind;
   final bool incoming;
   final DateTime time;
+  final int? senderUtcOffsetMinutes;
   final String? attachment;
   final CommunityInvitationAttachment? communityInvitation;
   final ChatRoomInvitation? roomInvitation;

@@ -4,20 +4,24 @@ namespace StarBridge.HostRuntime.Presence;
 
 public sealed partial class GameLogIdentityReader
 {
+    private bool _contractNotificationHasMiddle;
+
     private bool ObserveContractNotification(string line, GameProcessSession? process, DateTimeOffset now)
     {
         try
         {
             if (_contractNotification is not null)
             {
-                if (!TryContractContinuation(_contractNotification, line, out var body))
+                var continuation = ClassifyContinuation(_contractNotification, _contractNotificationHasMiddle, line, out var body);
+                if (continuation == Continuation.Interrupted)
                 { _contractNotification = null; InterruptContracts(); }
                 else
                 {
                     _contractNotification += " " + body;
                     if (_contractNotification.Length > MaximumLength)
                     { _contractNotification = null; InterruptContracts(); return true; }
-                    if (CompleteContractNotification(_contractNotification))
+                    if (continuation == Continuation.Middle) _contractNotificationHasMiddle = true;
+                    else
                     {
                         var combined = _contractNotification; _contractNotification = null;
                         Observe(combined, process, now, _contractNotificationLive);
@@ -28,6 +32,7 @@ public sealed partial class GameLogIdentityReader
             if (IsIncompleteContractNotification(line))
             {
                 _contractNotification = line;
+                _contractNotificationHasMiddle = false;
                 _contractNotificationLive = process is not null && _following && _lineStart >= _liveFrom;
                 return true;
             }

@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 
+import 'chat_bubble_sender_offset.dart';
 import 'chat_bubble_skin.dart';
 import 'chat_bubble_visibility.dart';
+import 'user_interaction.dart';
 
 typedef ChatBubbleSkinLookup =
     Future<Map<String, ChatBubbleSelection>> Function(List<String> senderRefs);
@@ -33,6 +35,8 @@ class ChatBubbleSkinSource {
   final ChatBubbleSkinLookup _lookup;
   final ChatBubbleSkinResolver? resolve;
   final _authors = <String, ValueNotifier<String?>>{};
+  final _offsets = <String, ValueNotifier<ChatBubbleOffsets>>{};
+  final _offsetReads = <String>{};
   final _visible = <String, int>{};
   final _requested = <String, _Version?>{};
   final _versions = <String, _Version>{};
@@ -48,6 +52,38 @@ class ChatBubbleSkinSource {
 
   ValueListenable<String?> itemFor(String senderRef) =>
       _authors.putIfAbsent(senderRef, () => ValueNotifier(null));
+
+  ValueNotifier<ChatBubbleOffsets> _offsetFor(String ref) =>
+      _offsets.putIfAbsent(ref, () => ValueNotifier((zone: null, sky: null)));
+
+  Future<void> _readOffset(
+    String ref,
+    UserInteractionPort port,
+    UserTarget target,
+  ) async {
+    if (_disposed || !_visible.containsKey(ref) || !_offsetReads.add(ref)) {
+      return;
+    }
+    final epoch = _epoch;
+    try {
+      final profile = await port.profile(target);
+      if (_disposed || epoch != _epoch) return;
+      _offsetFor(ref).value = (
+        zone: chatBubbleSenderOffset(profile),
+        sky: chatBubbleSkyOffset(profile),
+      );
+    } on Object {
+      // The attempt stays recorded, including a denied or failed read.
+    }
+  }
+
+  void _clearOffsets() {
+    _offsetReads.clear();
+    for (final offset in _offsets.values) {
+      offset.dispose();
+    }
+    _offsets.clear();
+  }
 
   void enter(String senderRef) {
     if (_disposed || senderRef.isEmpty) return;
@@ -110,6 +146,7 @@ class ChatBubbleSkinSource {
     if (_disposed || account == _account) return;
     _account = account;
     _epoch++;
+    _clearOffsets();
     _requested.clear();
     _versions.clear();
     _cachedVersions.clear();
@@ -211,6 +248,7 @@ class ChatBubbleSkinSource {
 
   void dispose() {
     _disposed = true;
+    _clearOffsets();
     for (final item in _authors.values) {
       item.dispose();
     }
@@ -259,11 +297,17 @@ class ChatBubbleSkinSourceScope extends InheritedWidget {
 class ChatBubbleSkinBinding extends StatelessWidget {
   const ChatBubbleSkinBinding({
     required this.senderRef,
+    this.senderUtcOffsetMinutes,
+    this.profileTarget,
     required this.builder,
     super.key,
   });
 
   final String? senderRef;
+  final int? senderUtcOffsetMinutes;
+
+  /// The same authorized visitor target used by this incoming row's avatar.
+  final UserTarget? profileTarget;
   final Widget Function(BuildContext context, ChatBubbleSkin? skin) builder;
 
   @override
@@ -274,16 +318,42 @@ class ChatBubbleSkinBinding extends StatelessWidget {
       return builder(context, null);
     }
     final source = scope.source;
-    return ChatBubbleVisibility(
+    return ValueListenableBuilder(
       key: ValueKey((source, scope.account, ref)),
-      onChanged: (visible) => visible ? source.enter(ref) : source.leave(ref),
-      child: ValueListenableBuilder(
-        valueListenable: source.itemFor(ref),
-        builder: (context, itemId, _) => builder(
-          context,
-          itemId == null ? null : source.resolve?.call(itemId, context),
-        ),
-      ),
+      valueListenable: source.itemFor(ref),
+      builder: (context, itemId, _) {
+        final skin = itemId == null
+            ? null
+            : source.resolve?.call(itemId, context);
+        final target = profileTarget;
+        VoidCallback? read;
+        Widget child = builder(context, skin);
+        final peer = ref != scope.selfRef;
+        final minutes = senderUtcOffsetMinutes;
+        ValueNotifier<ChatBubbleOffsets>? offsets;
+        if (peer && target != null && target.reference.isNotEmpty) {
+          final port = UserInteractionScope.maybeOf(context)?.port;
+          if (port != null) {
+            if (!source._offsetReads.contains(ref)) {
+              read = () => unawaited(source._readOffset(ref, port, target));
+            }
+            offsets = source._offsetFor(ref);
+          }
+        }
+        if (peer && (offsets != null || minutes != null)) {
+          child = ChatBubbleSenderOffset(
+            notifier: offsets,
+            messageOffset: minutes == null ? null : Duration(minutes: minutes),
+            child: child,
+          );
+        }
+        return ChatBubbleVisibility(
+          onChanged: (visible) =>
+              visible ? source.enter(ref) : source.leave(ref),
+          onVisible: read,
+          child: child,
+        );
+      },
     );
   }
 }

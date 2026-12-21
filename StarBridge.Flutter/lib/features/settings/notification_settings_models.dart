@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
 
 import 'notification_organization_options.dart';
+import 'player_activity_targets.dart';
+
+export 'player_activity_targets.dart';
 
 enum NotificationSettingsAvailability {
   loading,
@@ -76,6 +79,9 @@ final class NotificationChannelSettings {
     this.rallyAlertsEnabled = true,
     this.tradeWindowsEnabled = true,
     this.eventRemindersEnabled = true,
+    this.achievementCard = true,
+    this.achievementSound = true,
+    this.achievementPosition = DesktopNotificationPosition.bottomRight,
   });
 
   factory NotificationChannelSettings.newDevice() =>
@@ -99,6 +105,10 @@ final class NotificationChannelSettings {
   // 交易提醒 (user 10-28): under the Windows switch, on by default.
   final bool tradeWindowsEnabled;
   final bool eventRemindersEnabled;
+  final bool achievementCard;
+  // Retain this preference while the card is disabled.
+  final bool achievementSound;
+  final DesktopNotificationPosition achievementPosition;
 
   NotificationChannelSettings copyWith({
     bool? inAppEnabled,
@@ -110,6 +120,9 @@ final class NotificationChannelSettings {
     bool? rallyAlertsEnabled,
     bool? tradeWindowsEnabled,
     bool? eventRemindersEnabled,
+    bool? achievementCard,
+    bool? achievementSound,
+    DesktopNotificationPosition? achievementPosition,
   }) => NotificationChannelSettings(
     inAppEnabled: inAppEnabled ?? this.inAppEnabled,
     windowsDesktopEnabled: windowsDesktopEnabled ?? this.windowsDesktopEnabled,
@@ -121,7 +134,33 @@ final class NotificationChannelSettings {
     rallyAlertsEnabled: rallyAlertsEnabled ?? this.rallyAlertsEnabled,
     tradeWindowsEnabled: tradeWindowsEnabled ?? this.tradeWindowsEnabled,
     eventRemindersEnabled: eventRemindersEnabled ?? this.eventRemindersEnabled,
+    achievementCard: achievementCard ?? this.achievementCard,
+    achievementSound: achievementSound ?? this.achievementSound,
+    achievementPosition: achievementPosition ?? this.achievementPosition,
   );
+
+  Object get _key => (
+    inAppEnabled,
+    windowsDesktopEnabled,
+    directMessageWindowsEnabled,
+    overlayEnabled,
+    desktopPosition,
+    sound.availability,
+    sound.enabled,
+    rallyAlertsEnabled,
+    tradeWindowsEnabled,
+    eventRemindersEnabled,
+    achievementCard,
+    achievementSound,
+    achievementPosition,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is NotificationChannelSettings && _key == other._key;
+
+  @override
+  int get hashCode => _key.hashCode;
 }
 
 @immutable
@@ -177,6 +216,8 @@ final class PlayerActivityNotificationSettings {
     required this.notifyGameStopped,
     required this.backgroundOnly,
     required this.reduceInGame,
+    this.targetRules,
+    this.directory = const ActivityDirectory(),
   });
 
   factory PlayerActivityNotificationSettings.migratedDefault() =>
@@ -204,6 +245,43 @@ final class PlayerActivityNotificationSettings {
   final bool notifyGameStopped;
   final bool backgroundOnly;
   final bool reduceInGame;
+  final List<ActivityTargetRule>? targetRules;
+  final ActivityDirectory directory;
+
+  Set<ActivityEvent> get legacyEvents => Set.unmodifiable({
+    if (notifyOnline) ActivityEvent.online,
+    if (notifyOffline) ActivityEvent.offline,
+    if (notifyGameStarted) ActivityEvent.startedGame,
+    if (notifyGameStopped) ActivityEvent.stoppedGame,
+  });
+
+  List<ActivityTargetRule> get rows {
+    ActivityTargetRule row(ActivityTargetKind kind, bool on) =>
+        ActivityTargetRule(kind, enabled: on, events: legacyEvents);
+    return targetRules ??
+        [
+          row(ActivityTargetKind.allFriends, includeFriends),
+          row(ActivityTargetKind.allOrganizations, includeOrganization),
+          if (includeOfficialFleet case final fleet?)
+            row(ActivityTargetKind.officialFleet, fleet),
+          if (includeCurrentRoom) row(ActivityTargetKind.currentRoom, true),
+        ];
+  }
+
+  PlayerActivityNotificationSettings withRows(List<ActivityTargetRule> next) {
+    bool on(ActivityTargetKind kind) =>
+        next.any((r) => r.kind == kind && r.enabled);
+    // Legacy events stay global. Individual overrides cannot broaden a legacy audience.
+    return copyWith(
+      targetRules: List.unmodifiable(next),
+      includeFriends: on(ActivityTargetKind.allFriends),
+      includeOrganization: on(ActivityTargetKind.allOrganizations),
+      includeOfficialFleet: includeOfficialFleet == null
+          ? null
+          : on(ActivityTargetKind.officialFleet),
+      includeCurrentRoom: on(ActivityTargetKind.currentRoom),
+    );
+  }
 
   int get audienceCount => [
     includeOrganization,
@@ -231,6 +309,7 @@ final class PlayerActivityNotificationSettings {
     bool? notifyGameStopped,
     bool? backgroundOnly,
     bool? reduceInGame,
+    List<ActivityTargetRule>? targetRules,
   }) => PlayerActivityNotificationSettings(
     enabled: enabled ?? this.enabled,
     includeOrganization: includeOrganization ?? this.includeOrganization,
@@ -243,6 +322,8 @@ final class PlayerActivityNotificationSettings {
     notifyGameStopped: notifyGameStopped ?? this.notifyGameStopped,
     backgroundOnly: backgroundOnly ?? this.backgroundOnly,
     reduceInGame: reduceInGame ?? this.reduceInGame,
+    targetRules: targetRules ?? this.targetRules,
+    directory: directory,
   );
 }
 
@@ -303,6 +384,7 @@ final class NotificationSettingsValue {
     this.rallyHotkeys,
     this.rallyHotkeysInUse,
     this.tradeDeliveryAvailable = false,
+    this.achievementRemindersAvailable = true,
     required this.channels,
     required List<NotificationSourceRule> sourceRules,
     required this.previewMode,
@@ -329,6 +411,7 @@ final class NotificationSettingsValue {
   final RallyHotkeys? rallyHotkeys;
   final RallyHotkeysInUse? rallyHotkeysInUse;
   final bool tradeDeliveryAvailable;
+  final bool achievementRemindersAvailable;
   final List<NotificationSourceRule> sourceRules;
   final NotificationPreviewMode previewMode;
   final PlayerActivityNotificationSettings playerActivity;
@@ -350,6 +433,7 @@ final class NotificationSettingsValue {
     rallyHotkeys: rallyHotkeys ?? this.rallyHotkeys,
     rallyHotkeysInUse: rallyHotkeys == null ? rallyHotkeysInUse : null,
     tradeDeliveryAvailable: tradeDeliveryAvailable,
+    achievementRemindersAvailable: achievementRemindersAvailable,
     channels: channels ?? this.channels,
     sourceRules: sourceRules ?? this.sourceRules,
     previewMode: previewMode ?? this.previewMode,

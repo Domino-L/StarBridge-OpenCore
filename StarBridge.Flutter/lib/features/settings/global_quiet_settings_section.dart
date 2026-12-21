@@ -11,7 +11,9 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../app/global_quiet/global_quiet_custom_dialog.dart';
 import '../../app/global_quiet/global_quiet_source.dart';
 import '../../app/global_quiet/global_quiet_ui.dart';
-import 'notification_settings_common.dart';
+import 'notification_save_queue.dart';
+import 'v2/settings_layout.dart';
+import '../../design_system/interaction/starbridge_switch.dart';
 import '../../shared/time_picker_dialog.dart';
 
 typedef _ScheduleTimeDraft = ({
@@ -34,6 +36,8 @@ class GlobalQuietSettingsSection extends StatefulWidget {
 class _GlobalQuietSettingsState extends State<GlobalQuietSettingsSection> {
   GlobalQuietSource get source => widget.source;
   bool _busy = false;
+  bool? _active, _rally;
+  String? _preset;
   bool _failed = false;
   _ScheduleTimeDraft? _timeDraft;
   String? _timeError;
@@ -47,18 +51,44 @@ class _GlobalQuietSettingsState extends State<GlobalQuietSettingsSection> {
     }
   }
 
-  Future<void> _run(Future<void> Function() command) async {
+  Future<void> _run(
+    Future<void> Function() command, {
+    bool? active,
+    bool? rally,
+    String? preset,
+  }) async {
     if (_busy) return;
     setState(() {
       _busy = true;
+      _active = active;
+      _rally = rally;
+      _preset = preset;
       _failed = false;
     });
     try {
-      await command();
+      final queue = NotificationSaveScope.of(context);
+      final owner = source;
+      if (queue == null) {
+        await command();
+      } else {
+        final ok = await queue.submit(owner, true, () async {
+          if (!mounted || !identical(owner, source)) return false;
+          await command();
+          return true;
+        });
+        if (!ok && mounted) setState(() => _failed = true);
+      }
     } on Object {
       if (mounted) setState(() => _failed = true);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _active = null;
+          _rally = null;
+          _preset = null;
+        });
+      }
     }
   }
 
@@ -113,7 +143,27 @@ class _GlobalQuietSettingsState extends State<GlobalQuietSettingsSection> {
       context,
       initial: initial,
       defaultOnly: true,
-      onSave: (selection) => _saveDraft(owner, duration: selection.duration),
+      onSave: (selection) async {
+        if (!mounted || !identical(owner, source)) {
+          throw StateError('Unavailable');
+        }
+        final queue = NotificationSaveScope.of(context);
+        Future<void> save() => _saveDraft(owner, duration: selection.duration);
+        if (queue == null) return save();
+        // Keep the dialog's existing conflict/retry feedback. Only the actual
+        // write participates in the leave guard, never the time spent editing.
+        Object? failure;
+        final ok = await queue.submit(owner, selection.duration, () async {
+          try {
+            await save();
+            return true;
+          } catch (error) {
+            failure = error;
+            return false;
+          }
+        });
+        if (!ok) throw failure ?? StateError('Unavailable');
+      },
     );
   }
 
@@ -215,204 +265,203 @@ class _GlobalQuietSettingsState extends State<GlobalQuietSettingsSection> {
       final custom = !globalQuietPresets.contains(state.defaultDuration.kind);
       final theme = Theme.of(context);
       final tokens = context.tokens;
-      Widget heading(String title, [String? intro]) => Padding(
-        padding: EdgeInsets.only(top: tokens.space.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: theme.textTheme.labelLarge),
-            if (intro != null) ...[
-              SizedBox(height: tokens.space.xxs),
-              Text(
-                intro,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: tokens.colors.textSecondary,
-                ),
-              ),
-            ],
-            SizedBox(height: tokens.space.sm),
-          ],
-        ),
-      );
-      // Same anatomy as the other cards on this page (user 11-26).
-      return Padding(
-        padding: EdgeInsets.only(bottom: tokens.space.md),
-        child: NotificationSettingsPanel(
-          key: const Key('global-quiet-settings'),
-          icon: StarBridgeIconSemantic.quiet,
-          title: copy.text('title'),
-          description: copy.text('intro'),
-          accentColor: tokens.colors.info,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              NotificationToggleRow(
-                settingKey: const Key('quiet-toggle'),
-                title: copy.text('now'),
-                description: copy.text('nowIntro'),
-                value: state.active,
-                enabled: enabled,
-                onChanged: (active) async {
-                  _run(active ? () => source.turnOn() : source.turnOff);
-                  return true;
-                },
-              ),
-              heading(copy.text('default')),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  const minimum = 520.0;
-                  return SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: SizedBox(
-                      width: constraints.maxWidth > minimum
-                          ? constraints.maxWidth
-                          : minimum,
-                      child: StarBridgeSegmentedControl<String>(
-                        controlKey: const Key('quiet-default'),
-                        segments: [
-                          for (final preset in globalQuietPresets)
+
+      return SettingsGroup(
+        key: const Key('global-quiet-settings'),
+        title: copy.text('title'),
+        footnote: copy.text('intro'),
+        rows: [
+          SettingsRow(
+            title: copy.text('now'),
+            hint: copy.text('nowIntro'),
+            enabled: enabled,
+            trailing: StarBridgeSwitch(
+              controlKey: const Key('quiet-toggle'),
+              label: copy.text('now'),
+              value: _active ?? state.active,
+              onChanged: enabled
+                  ? (active) => _run(
+                      active ? () => source.turnOn() : source.turnOff,
+                      active: active,
+                    )
+                  : null,
+            ),
+          ),
+          SettingsRow(
+            title: copy.text('default'),
+            below: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    const minimum = 520.0;
+                    return SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: constraints.maxWidth > minimum
+                            ? constraints.maxWidth
+                            : minimum,
+                        child: StarBridgeSegmentedControl<String>(
+                          controlKey: const Key('quiet-default'),
+                          segments: [
+                            for (final preset in globalQuietPresets)
+                              StarBridgeSegment(
+                                value: preset,
+                                label: copy.text(preset),
+                              ),
                             StarBridgeSegment(
-                              value: preset,
-                              label: copy.text(preset),
+                              value: 'custom',
+                              label: copy.text('custom'),
                             ),
-                          StarBridgeSegment(
-                            value: 'custom',
-                            label: copy.text('custom'),
-                          ),
-                        ],
-                        value: custom ? 'custom' : state.defaultDuration.kind,
-                        onChanged: enabled
-                            ? (value) => _run(
-                                () => value == 'custom'
+                          ],
+                          value:
+                              _preset ??
+                              (custom ? 'custom' : state.defaultDuration.kind),
+                          onChanged: enabled
+                              ? (value) => value == 'custom'
                                     ? _custom(null)
-                                    : saveGlobalQuiet(
-                                        source,
-                                        duration: GlobalQuietDuration.preset(
-                                          value,
+                                    : _run(
+                                        () => saveGlobalQuiet(
+                                          source,
+                                          duration: GlobalQuietDuration.preset(
+                                            value,
+                                          ),
                                         ),
-                                      ),
-                              )
-                            : null,
-                      ),
-                    ),
-                  );
-                },
-              ),
-              if (custom)
-                Padding(
-                  padding: EdgeInsets.only(top: tokens.space.xs),
-                  child: Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          _customLabel(copy, state.defaultDuration),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: tokens.colors.textSecondary,
-                          ),
+                                        preset: value,
+                                      )
+                              : null,
                         ),
                       ),
-                      SizedBox(width: tokens.space.xs),
-                      StarBridgeActionButton(
-                        controlKey: const Key('quiet-custom-edit'),
-                        kind: StarBridgeActionKind.quiet,
-                        onActivate: enabled
-                            ? (_) => _run(() => _custom(state.defaultDuration))
-                            : null,
-                        child: Text(copy.text('customEdit')),
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
-              heading(copy.text('schedules'), copy.text('scheduleIntro')),
-              for (final schedule in state.schedules)
-                _ScheduleRow(
-                  key: ValueKey(schedule.id),
-                  schedule: schedule,
-                  enabled: enabled,
-                  onTime: _timeDraft == null
-                      ? (start) => _pickTime(schedule, start)
-                      : null,
-                  onDays: (days) => _edit(schedule, days: days),
-                  onRemove: () => _run(
-                    () => saveGlobalQuiet(
-                      source,
-                      schedules: source.value.schedules.where(
-                        (item) => item.id != schedule.id,
-                      ),
+                if (custom)
+                  Padding(
+                    padding: EdgeInsets.only(top: tokens.space.xs),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            _customLabel(copy, state.defaultDuration),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: tokens.colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                        SizedBox(width: tokens.space.xs),
+                        StarBridgeActionButton(
+                          controlKey: const Key('quiet-custom-edit'),
+
+                          onActivate: enabled
+                              ? (_) => _custom(state.defaultDuration)
+                              : null,
+                          child: Text(copy.text('customEdit')),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              if ((_timeDraft, _timeError) case (
-                final draft?,
-                final error?,
-              )) ...[
-                Text(
-                  copy.text('unsavedTime', draft.time),
-                  style: theme.textTheme.bodySmall,
-                ),
-                Text(
-                  copy.text(error),
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
-                Wrap(
-                  spacing: tokens.space.xs,
-                  children: [
-                    StarBridgeActionButton(
-                      kind: StarBridgeActionKind.quiet,
-                      onActivate: enabled ? (_) => _saveTime(draft) : null,
-                      child: Text(copy.text('retry')),
-                    ),
-                    StarBridgeActionButton(
-                      kind: StarBridgeActionKind.quiet,
-                      onActivate: enabled ? (_) => _discardTimeDraft() : null,
-                      child: Text(copy.text('cancel')),
-                    ),
-                  ],
-                ),
               ],
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: StarBridgeActionButton(
-                  controlKey: const Key('quiet-add'),
-                  kind: StarBridgeActionKind.quiet,
-                  onActivate: enabled && state.schedules.length < 8
-                      ? (_) => _add()
-                      : null,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const StarBridgeIcon(
-                        StarBridgeIconSemantic.add,
-                        size: 16,
+            ),
+          ),
+          SettingsRow(
+            title: copy.text('schedules'),
+            hint: copy.text('scheduleIntro'),
+            below: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final schedule in state.schedules)
+                  _ScheduleRow(
+                    key: ValueKey(schedule.id),
+                    schedule: schedule,
+                    enabled: enabled,
+                    onTime: _timeDraft == null
+                        ? (start) => _pickTime(schedule, start)
+                        : null,
+                    onDays: (days) => _edit(schedule, days: days),
+                    onRemove: () => _run(
+                      () => saveGlobalQuiet(
+                        source,
+                        schedules: source.value.schedules.where(
+                          (item) => item.id != schedule.id,
+                        ),
                       ),
-                      SizedBox(width: tokens.space.xs),
-                      Text(copy.text('add')),
+                    ),
+                  ),
+                if ((_timeDraft, _timeError) case (
+                  final draft?,
+                  final error?,
+                )) ...[
+                  Text(
+                    copy.text('unsavedTime', draft.time),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  Text(
+                    copy.text(error),
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                  Wrap(
+                    spacing: tokens.space.xs,
+                    children: [
+                      StarBridgeActionButton(
+                        onActivate: enabled ? (_) => _saveTime(draft) : null,
+                        child: Text(copy.text('retry')),
+                      ),
+                      StarBridgeActionButton(
+                        onActivate: enabled ? (_) => _discardTimeDraft() : null,
+                        child: Text(copy.text('cancel')),
+                      ),
                     ],
                   ),
+                ],
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: StarBridgeActionButton(
+                    controlKey: const Key('quiet-add'),
+
+                    onActivate: enabled && state.schedules.length < 8
+                        ? (_) => _add()
+                        : null,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const StarBridgeIcon(
+                          StarBridgeIconSemantic.add,
+                          size: 16,
+                        ),
+                        SizedBox(width: tokens.space.xs),
+                        Text(copy.text('add')),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-              SizedBox(height: tokens.space.xs),
-              NotificationToggleRow(
-                settingKey: const Key('quiet-rally'),
-                title: copy.text('rally'),
-                description: copy.text('rallyIntro'),
-                value: state.rallyException,
-                enabled: enabled,
-                showDivider: false,
-                onChanged: (value) async {
-                  _run(() => saveGlobalQuiet(source, rallyException: value));
-                  return true;
-                },
-              ),
-              if (_failed)
-                Text(
-                  copy.text('failed'),
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
-            ],
+                SizedBox(height: tokens.space.xs),
+              ],
+            ),
           ),
-        ),
+          SettingsRow(
+            title: copy.text('rally'),
+            hint: copy.text('rallyIntro'),
+            enabled: enabled,
+            trailing: StarBridgeSwitch(
+              controlKey: const Key('quiet-rally'),
+              label: copy.text('rally'),
+              value: _rally ?? state.rallyException,
+              onChanged: enabled
+                  ? (v) => _run(
+                      () => saveGlobalQuiet(source, rallyException: v),
+                      rally: v,
+                    )
+                  : null,
+            ),
+          ),
+          if (_failed)
+            SettingsGroupNote(
+              child: Text(
+                copy.text('failed'),
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ),
+        ],
       );
     },
   );

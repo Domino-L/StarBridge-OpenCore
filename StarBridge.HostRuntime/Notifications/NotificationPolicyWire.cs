@@ -8,7 +8,7 @@ internal static class NotificationPolicyWire
     {
         var fields = row.EnumerateObject().Select(p => p.Name).ToArray();
         if (!fields.Contains("sourceRef") || !fields.Contains("mode") || fields.Any(f =>
-            f is not ("sourceRef" or "mode") && (!extended || f is not ("typeRules" or "quietHours")))) throw new JsonException();
+            f is not ("sourceRef" or "mode") && (!extended || f is not ("typeRules" or "quietHours" or "tasks")))) throw new JsonException();
     }
     internal static NotificationTypeRule[]? Types(JsonElement row)
     {
@@ -34,14 +34,12 @@ internal static class NotificationPolicyWire
             result.StartMinute == result.EndMinute) throw new JsonException();
         return result;
     }
-    // An unconfigured row is shown as what delivery does (NotificationOrganizationPolicy):
-    // chat raises no card, announcements follow the source mode. The settings page saves
-    // these values back, so showing anything else would change behavior on any save
-    // (main fleet settings audit D1, 11-25; present since 0.7.3).
+    // The editor can save these defaults back, so keep them aligned with delivery.
     internal static object[] TypeOutput(NotificationPolicyRule rule) =>
         new[] { "chat", "announcement", "activity" }.Select(type => (object)new { type,
             mode = rule.TypeRules?.FirstOrDefault(t => t.Type == type)?.Mode ?? type switch
             {
+                "chat" => "enabled",
                 "announcement" => "inherit",
                 _ => "disabled",
             } }).ToArray();

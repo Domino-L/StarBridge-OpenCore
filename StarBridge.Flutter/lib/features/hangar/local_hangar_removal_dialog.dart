@@ -169,7 +169,7 @@ class _LocalHangarRemovalDialogState extends State<LocalHangarRemovalDialog> {
                 children: [
                   StarBridgeActionButton(
                     controlKey: const Key('hangar-removal-cancel'),
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     onActivate: (source) =>
                         dismissStarBridgeDialog<Set<String>>(
                           context,

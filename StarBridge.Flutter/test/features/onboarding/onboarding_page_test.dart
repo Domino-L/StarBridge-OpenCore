@@ -137,6 +137,10 @@ void main() {
     await tester.tap(find.byKey(const Key('onboarding-next')));
     await tester.pumpAndSettle();
     final signIn = find.byKey(const Key('onboarding-sign-in'));
+    expect(
+      find.descendant(of: signIn, matching: find.text('使用 SCM 账号登录')),
+      findsOneWidget,
+    );
     await tester.tap(signIn);
     await tester.pumpAndSettle();
     expect(find.textContaining('firstUse.identity_mismatch'), findsOneWidget);
@@ -166,14 +170,32 @@ void main() {
         twoStepSetup: true,
       );
       expect(find.text('第 1 步，共 2 步'), findsOneWidget);
+      expect(
+        tester.getBottomLeft(find.text('第 1 步，共 2 步')).dy,
+        lessThan(tester.getTopLeft(find.text('连接你的游戏日志')).dy),
+      );
       final next = find.byKey(const Key('onboarding-next'));
-      final logAction = hasLog
-          ? next
-          : find.byKey(const Key('onboarding-skip-log'));
+      final skip = find.byKey(const Key('onboarding-skip-log'));
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('onboarding-scroll')),
+          matching: skip,
+        ),
+        findsNothing,
+      );
+      expect(tester.getRect(next).top, lessThan(tester.getRect(skip).bottom));
+      expect(tester.getRect(skip).top, lessThan(tester.getRect(next).bottom));
+      expect(tester.getCenter(skip).dx, lessThan(tester.getCenter(next).dx));
+      final logAction = hasLog ? next : skip;
       await tester.ensureVisible(logAction);
       await tester.tap(logAction);
       await tester.pumpAndSettle();
       expect(find.text('第 2 步，共 2 步'), findsOneWidget);
+      expect(
+        tester.getBottomLeft(find.text('第 2 步，共 2 步')).dy,
+        lessThan(tester.getTopLeft(find.text('登录账号')).dy),
+      );
+      expect(skip, findsNothing);
       await tester.tap(next);
       await tester.pumpAndSettle();
       expect(port.finishes, 1);
@@ -315,6 +337,7 @@ void main() {
       port: port,
       onClose: () => closes++,
     );
+    expect(find.byKey(const Key('onboarding-close')), findsOneWidget);
     await tester.tap(find.byKey(const Key('onboarding-close')));
     await tester.pumpAndSettle();
     expect(port.saves, 1);

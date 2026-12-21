@@ -189,7 +189,7 @@ class _PresetDialogState extends State<_PresetDialog> {
         content: Text(t('contextChanged')),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (source) =>
                 dismissStarBridgeDialog(context, source: source),
             child: Text(t('cancel')),
@@ -256,7 +256,7 @@ class _PresetDialogState extends State<_PresetDialog> {
         ),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: _busy
                 ? null
                 : (source) => dismissStarBridgeDialog(context, source: source),

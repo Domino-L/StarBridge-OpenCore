@@ -175,6 +175,8 @@ void main() {
         'blueprints',
         'sharing-settings',
         'settings',
+        'settings-personalization',
+        'settings-data',
         'notification-settings',
         'screen-reading-settings',
         'account-and-identity',

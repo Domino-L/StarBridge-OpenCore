@@ -18,6 +18,7 @@ import 'personal_profile_models.dart';
 import 'personal_profile_favorite_modules.dart';
 import 'personal_profile_showcase_copy.dart';
 import 'personal_profile_showcases.dart';
+import 'profile_showcase_extensions.dart';
 
 String personalProfileModuleTitleKey(String moduleId) =>
     switch (PersonalProfileModuleIds.typeOf(moduleId)) {
@@ -27,7 +28,7 @@ String personalProfileModuleTitleKey(String moduleId) =>
       PersonalProfileModuleIds.favoriteShips => 'profile.ships.title',
       PersonalProfileModuleIds.hangarSummary => 'profile.hangar.title',
       PersonalProfileModuleIds.skilledRoles => 'profile.position.title',
-      PersonalProfileShowcaseIds.achievements =>
+      final id when ProfileAchievementSlots.ids.contains(id) =>
         'profile.showcase.achievements',
       PersonalProfileShowcaseIds.tradeCard => 'profile.showcase.tradeCard',
       _ => 'profile.module.unavailable',
@@ -68,7 +69,7 @@ class PersonalProfileModuleControls extends StatelessWidget {
               padding: EdgeInsets.all(tokens.space.xs),
               onActivate: (_) => onEditShips!(),
               label: strings.text(
-                item.moduleId == PersonalProfileShowcaseIds.achievements
+                ProfileAchievementSlots.ids.contains(item.moduleId)
                     ? 'profile.achievements.pick'
                     : 'profile.favorites.edit',
               ),

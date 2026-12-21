@@ -73,7 +73,7 @@ void main() {
     );
     expect(
       simplifiedGeneralSettingsStrings['settings.general.ownHealth.background.what'],
-      contains('游戏最小化后没有画面，读不到，圆环会隐藏'),
+      contains('游戏最小化时读不到画面，圆环会隐藏'),
     );
     expect(
       simplifiedGeneralSettingsStrings['settings.general.ownHealth.what'],

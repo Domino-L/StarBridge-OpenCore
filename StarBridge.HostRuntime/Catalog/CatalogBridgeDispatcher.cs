@@ -7,9 +7,9 @@ namespace StarBridge.HostRuntime.Catalog;
 public sealed class CatalogBridgeDispatcher(
     Uri apiBase, DeviceNetworkAdmission network, Func<long> generation,
     HttpMessageHandler? handler = null, TimeProvider? time = null,
-    Action<Uri>? openWebsite = null, Func<bool>? offline = null) : IBridgeRequestDispatcher
+    Action<Uri>? openWebsite = null, Func<bool>? offline = null, Func<Uri?>? domesticBase = null) : IBridgeRequestDispatcher
 {
-    private readonly ScmCatalogReader _reader = new(apiBase, handler, time);
+    private readonly ScmCatalogReader _reader = new(apiBase, handler, time, domesticBase: domesticBase);
     public static IReadOnlyList<string> Capabilities { get; } = ["catalog.read", "catalog.openScm"];
     public event Action<BridgeEnvelope>? EventReady { add { } remove { } }
     internal static bool Handles(string name) => ScmCatalogReader.Operations.Contains(name) || name == "catalog.openScm";

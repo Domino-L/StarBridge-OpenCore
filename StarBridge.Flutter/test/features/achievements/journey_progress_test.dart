@@ -25,8 +25,8 @@ void main() {
     strings,
   );
 
-  test('only the exact 23 stations and three major stations count', () {
-    expect(pyroStationMarkers, hasLength(23));
+  test('only the exact 11 operating stations and three major stations count', () {
+    expect(pyroStationMarkers, hasLength(11));
     expect(pyroMajorStationMarkers, {
       'journey-station-rr-p2-l4',
       'journey-station-rr-p3-leo',
@@ -35,7 +35,10 @@ void main() {
     final awards = [
       'journey-station-rr-p2-l4',
       'journey-station-rr-p6-leo',
+      'journey-station-rr-p3-l1',
+      // Closed or absent in the game: recorded by the server, never counted.
       'journey-station-rr-p1-l2',
+      'journey-station-rr-p1-l4',
       'journey-station-rr-p1-l1',
       'journey-station-rr-p3-l4',
       'journey-station-rr-p4-leo',
@@ -48,12 +51,12 @@ void main() {
     expect(majors.fraction, closeTo(2 / 3, 0.00001));
     expect(majors.earned, isFalse);
     expect(majors.status, '尚未收藏');
-    expect(present('journey-pyro-all', awards).progressText, '3 / 23');
+    expect(present('journey-pyro-all', awards).progressText, '3 / 11');
     // Catalog order, Chinese names; non-Pyro and unknown rows never appear.
     expect(present('journey-pyro-all', awards).reachedStations, [
       '死局空间站',
       '废墟空间站',
-      '焰联-远程站-1-2',
+      '星光服务站',
     ]);
     expect(majors.reachedStations, ['死局空间站', '废墟空间站']);
   });
@@ -61,7 +64,7 @@ void main() {
   test('all markers fill progress without granting either collection', () {
     for (final (id, target) in [
       ('journey-pyro-majors', 3),
-      ('journey-pyro-all', 23),
+      ('journey-pyro-all', 11),
     ]) {
       final p = present(id, pyroStationMarkers);
       expect(p.progressText, '$target / $target');
@@ -74,7 +77,7 @@ void main() {
   test('server collection IDs unlock; progress still counts only markers', () {
     for (final (id, target, markers) in [
       ('journey-pyro-majors', 3, pyroMajorStationMarkers),
-      ('journey-pyro-all', 23, pyroStationMarkers),
+      ('journey-pyro-all', 11, pyroStationMarkers),
     ]) {
       final bare = present(id, [id]);
       expect(bare.earned, isTrue);
@@ -95,7 +98,7 @@ void main() {
   test('no station yet shows an empty bar and 0 / N, never "not synced"', () {
     for (final (id, target) in [
       ('journey-pyro-majors', 3),
-      ('journey-pyro-all', 23),
+      ('journey-pyro-all', 11),
     ]) {
       expect(present(id, []).peak, 0);
       expect(present(id, []).progressText, '0 / $target');

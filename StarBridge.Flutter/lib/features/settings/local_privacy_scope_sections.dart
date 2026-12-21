@@ -21,6 +21,7 @@ import 'local_privacy_settings.dart';
 import 'official_runtime_privacy_port.dart';
 import '../official_fleet/official_fleet_audience_picker.dart';
 import 'privacy_scope_editor.dart';
+import 'v2/settings_layout.dart';
 
 class LocalPrivacyRoomSection extends StatelessWidget {
   const LocalPrivacyRoomSection({required this.controller, super.key});
@@ -161,8 +162,13 @@ class LocalPrivacyOrganizationsSection extends StatefulWidget {
   const LocalPrivacyOrganizationsSection({
     required this.controller,
     this.onlyCode,
+    this.inGroup = false,
     super.key,
   });
+
+  /// Inside a settings v2 group that already has the heading: no title,
+  /// and each state is one row.
+  final bool inGroup;
 
   final LocalPrivacyController controller;
 
@@ -215,7 +221,7 @@ class _LocalPrivacyOrganizationsSectionState
       key: const Key('privacy-organizations-section'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.onlyCode == null) ...[
+        if (widget.onlyCode == null && !widget.inGroup) ...[
           Text(
             strings.text('privacy.scope.organizations.title'),
             style: Theme.of(context).textTheme.titleLarge,
@@ -239,8 +245,9 @@ class _LocalPrivacyOrganizationsSectionState
     final owner = controller, epoch = controller.scopeEpoch;
     if (!controller.communitySharingSupported) {
       return [
-        const _OrganizationStatePanel(
-          key: Key('privacy-organizations-unsupported'),
+        _OrganizationStatePanel(
+          row: widget.inGroup,
+          key: const Key('privacy-organizations-unsupported'),
           titleKey: 'privacy.scope.organizations.unsupported.title',
           bodyKey: 'privacy.scope.organizations.unsupported.body',
         ),
@@ -252,6 +259,7 @@ class _LocalPrivacyOrganizationsSectionState
           CommunityTargetsFailure.serviceUnavailable;
       return [
         _OrganizationStatePanel(
+          row: widget.inGroup,
           key: const Key('privacy-organizations-failed'),
           titleKey: serviceUnavailable
               ? 'privacy.scope.organizations.serviceUnavailable.title'
@@ -313,7 +321,12 @@ class _LocalPrivacyOrganizationsSectionState
       ];
     }
     if (controller.draft!.communities == null) {
-      return [_LegacyOrganizationMigration(controller: controller)];
+      return [
+        _LegacyOrganizationMigration(
+          controller: controller,
+          row: widget.inGroup,
+        ),
+      ];
     }
     final only = widget.onlyCode?.toLowerCase();
     final shown = only == null
@@ -323,8 +336,9 @@ class _LocalPrivacyOrganizationsSectionState
               .toList();
     if (shown.isEmpty) {
       return [
-        const _OrganizationStatePanel(
-          key: Key('privacy-organizations-empty'),
+        _OrganizationStatePanel(
+          row: widget.inGroup,
+          key: const Key('privacy-organizations-empty'),
           titleKey: 'privacy.scope.organizations.empty',
         ),
       ];
@@ -471,7 +485,7 @@ class _OrganizationScopeEditor extends StatelessWidget {
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               controlKey: Key('privacy-scope-${target.code}-confirm-none'),
               onActivate: editable
                   ? (_) => controller.editCommunity(target.choice())
@@ -488,7 +502,11 @@ class _OrganizationScopeEditor extends StatelessWidget {
 }
 
 class _LegacyOrganizationMigration extends StatefulWidget {
-  const _LegacyOrganizationMigration({required this.controller});
+  const _LegacyOrganizationMigration({
+    required this.controller,
+    this.row = false,
+  });
+  final bool row;
 
   final LocalPrivacyController controller;
 
@@ -568,7 +586,7 @@ class _LegacyOrganizationMigrationState
           // The route can still be visible while retirement is pending.
           StarBridgeDialogAction(
             label: strings.text('privacy.scope.cancel'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             controlKey: const Key('privacy-organizations-migrate-cancel'),
             onActivate: (source) {
               if (_route != owned || !_current) return;
@@ -607,6 +625,7 @@ class _LegacyOrganizationMigrationState
     final strings = AppStrings.of(context);
     final owner = widget.controller, epoch = widget.controller.scopeEpoch;
     return _OrganizationStatePanel(
+      row: widget.row,
       key: const Key('privacy-organizations-migration'),
       titleKey: 'privacy.scope.organizations.migrate.title',
       bodyKey: 'privacy.scope.organizations.migrate.body',
@@ -651,9 +670,11 @@ class _OrganizationStatePanel extends StatelessWidget {
     this.bodyKey,
     this.warning = false,
     this.action,
+    this.row = false,
     super.key,
   });
 
+  final bool row;
   final String titleKey;
   final String? bodyKey;
   final bool warning;
@@ -664,6 +685,14 @@ class _OrganizationStatePanel extends StatelessWidget {
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
     final color = warning ? tokens.colors.warning : tokens.colors.textSecondary;
+    if (row) {
+      return SettingsRow(
+        title: strings.text(titleKey),
+        hint: bodyKey == null ? null : strings.text(bodyKey!),
+        hintColor: warning ? color : null,
+        trailing: action,
+      );
+    }
     return StarBridgeSurface(
       role: SurfaceRole.panel,
       child: Column(

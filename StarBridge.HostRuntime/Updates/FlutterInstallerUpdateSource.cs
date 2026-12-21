@@ -45,7 +45,10 @@ public sealed partial class FlutterInstallerUpdateSource : IApplicationUpdateSou
     public async Task<ApplicationUpdateCheck> CheckForUpdateAsync(CancellationToken cancellation = default)
     {
         if (!await _operation.WaitAsync(0, cancellation)) throw new InvalidOperationException("Update operation is in progress.");
-        try { return _manifestMirrors.Length == 0 ? await CheckCoreAsync(cancellation) : await CheckMirrorsAsync(cancellation); }
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(UpdateTimeBudget.Check);
+        cancellation = deadline.Token;
+        try { return await CheckV3Async(cancellation) ?? (_manifestMirrors.Length == 0 ? await CheckCoreAsync(cancellation) : await CheckMirrorsAsync(cancellation)); }
         catch { SetAvailable(null); throw; }
         finally { _operation.Release(); }
     }
@@ -54,7 +57,7 @@ public sealed partial class FlutterInstallerUpdateSource : IApplicationUpdateSou
     {
         var completed = false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        timeout.CancelAfter(UpdateTimeBudget.ManifestAttempt);
         try
         {
             using var response = await _http.GetAsync(_uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);

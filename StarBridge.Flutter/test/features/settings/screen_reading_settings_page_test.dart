@@ -272,7 +272,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('游戏在后台时也读取'), findsOneWidget);
-      expect(find.textContaining('游戏最小化后没有画面，读不到，圆环会隐藏'), findsOneWidget);
+      expect(find.textContaining('游戏最小化时读不到画面，圆环会隐藏'), findsOneWidget);
       expect(
         preferences.projection.value.effective.readOwnHealthInBackground,
         isFalse,

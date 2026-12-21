@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../../app/localization/app_strings.dart';
+import '../../app/appearance/holiday_boundary_clock.dart';
 import '../../app/presence/manual_presence.dart';
 import '../../app/presence/manual_presence_widgets.dart';
 import '../../app/shell/chrome/presence_label.dart';
@@ -19,6 +20,7 @@ import '../tools/mission_records_controller.dart';
 import '../../platform/window/native_viewport_visibility.dart';
 import 'home_live_data.dart';
 import 'home_live_session.dart';
+import 'home_official_status.dart';
 import 'home_today_shelf.dart';
 import 'home_scroll_cues.dart';
 import 'home_shelf_data.dart';
@@ -188,6 +190,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               MissionRecordsController? records,
               VoidCallback? retryHangar,
               ValueListenable<bool>? live,
+              HomeStatusController? status,
             ]) => Stack(
               fit: StackFit.expand,
               children: [
@@ -275,7 +278,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               widget.dailySign,
                             ]),
                             builder: (context) {
-                              final kind = data?.accountKind();
                               final hangar = homeHangarStatus(data?.hangar);
                               return HomeShelfMotion(
                                 still: still,
@@ -299,19 +301,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   shelves: [
                                     ...widget.additionalShelves,
                                     ...?widget.shelfContributions?.value,
-                                    if (data != null &&
-                                        kind != HomeAccountKind.local)
-                                      homeTodayShelf(
-                                        context,
-                                        data: data,
-                                        dailySign: widget.dailySign?.value,
-                                        room: widget.rooms.currentRoom,
-                                        hangar: hangar,
-                                        retryHangar: data.hangar == null
-                                            ? null
-                                            : retryHangar,
-                                        compact: compact,
-                                      ),
+                                    homeTodayShelf(
+                                      context,
+                                      data: data,
+                                      status: status,
+                                      hangar: hangar,
+                                      retryHangar: data?.hangar == null
+                                          ? null
+                                          : retryHangar,
+                                      compact: compact,
+                                    ),
                                     homeToolsShelf(
                                       context,
                                       widget.rooms,
@@ -327,6 +326,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         data: data,
                                         rooms: widget.rooms,
                                         compact: compact,
+                                        dailySign: widget.dailySign?.value,
                                       ),
                                       ?homeTradeShelf(
                                         context,
@@ -422,6 +422,7 @@ class _Hero extends StatelessWidget {
     // A holiday boundary can rebuild just this inherited-scope consumer.
     // Read the current civil date here instead of retaining the parent's date.
     final now = this.now ?? DateTime.now();
+    final countdown = HolidayCountdownScope.of(context, this.now);
     final account = chrome.accountSignedIn ? chrome.accountLabel.trim() : '';
     final greeting = strings.text(_greetingKey(now.hour));
     final title = strings.text(_titleKey(account, now));
@@ -430,6 +431,13 @@ class _Hero extends StatelessWidget {
         ? strings
               .text(layers.holiday!.blessingKey)
               .replaceAll('{year}', '${now.year}')
+              // 生肖按这次春节所在的年份；下半年预览时指下一个春节。
+              .replaceAll(
+                '{zodiac}',
+                strings.text(
+                  'home.zodiac.${(now.year + (now.month > 6 ? 1 : 0) - 2020) % 12}',
+                ),
+              )
         : null;
     final english = Localizations.localeOf(context).languageCode == 'en';
     final opening = english
@@ -548,6 +556,23 @@ class _Hero extends StatelessWidget {
                     key: const Key('home-hero-location'),
                     text: strings.text(sceneLocationKey),
                   ),
+                  if (countdown != null) ...[
+                    const _HeroDivider(key: Key('home-hero-holiday-divider')),
+                    _HeroMeta(
+                      key: const Key('home-hero-holiday'),
+                      text: strings
+                          .text(
+                            countdown.days == 1
+                                ? 'home.countdown.one'
+                                : 'home.countdown.days',
+                          )
+                          .replaceFirst(
+                            '{holiday}',
+                            strings.text('home.countdown.${countdown.id}'),
+                          )
+                          .replaceFirst('{n}', '${countdown.days}'),
+                    ),
+                  ],
                 ],
               ),
             ],
@@ -563,7 +588,9 @@ class _HeroMeta extends StatelessWidget {
   final String? text;
   final Widget? child;
   @override
-  Widget build(BuildContext context) => DefaultTextStyle(
+  // merge, not replace: a bare DefaultTextStyle drops the app font and its
+  // CJK fallback, so this line fell back to the system font (tofu in tests).
+  Widget build(BuildContext context) => DefaultTextStyle.merge(
     style: TextStyle(
       color: Colors.white.withValues(alpha: .84),
       fontSize: context.tokens.typography.body,

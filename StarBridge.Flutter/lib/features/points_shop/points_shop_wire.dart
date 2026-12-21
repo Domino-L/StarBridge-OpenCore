@@ -73,6 +73,27 @@ PointsCatalog parsePointsCatalog(Map<String, Object?> json) {
         id: id,
         kind: parsedKind,
         price: _int(raw['price']),
+        wallpapers: [
+          if (raw['wallpapers'] case final List ids)
+            ...ids.whereType<String>().where((id) => id.isNotEmpty),
+        ],
+        owned: raw['owned'] is bool ? raw['owned'] as bool : null,
+        discountCondition: switch (raw['discountCondition']) {
+          {
+            'kind': final String kind,
+            'ids': final List ids,
+            'rate': final int rate,
+            'met': final bool met,
+          }
+              when rate > 0 && rate <= 100 =>
+            (
+              kind: kind,
+              ids: ids.whereType<String>().toList(),
+              rate: rate,
+              met: met,
+            ),
+          _ => null,
+        },
         regularPrice: _int(raw['regularPrice']),
         motion: switch (raw['motion']) {
           'static' => 'static',

@@ -317,7 +317,7 @@ class _PublishState extends State<_PublishDialog> {
       actions: [
         marketButtonAction(
           key: const Key('market-contract-publish-cancel'),
-          TextButton(
+          OutlinedButton(
             onPressed: () => dismissStarBridgeDialog<void>(
               context,
               source: StarBridgeActivationOrigin.sourceOf(context),

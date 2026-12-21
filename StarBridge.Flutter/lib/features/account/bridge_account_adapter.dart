@@ -37,15 +37,22 @@ final class BridgeAccountAdapter
         PasswordRecoveryPort,
         AccountStalledReadPort,
         ScmRouteRedetectionProvider,
+        ScmRouteCheckingProvider,
         LegacyPasswordLoginPort {
-  BridgeAccountAdapter(this._session) {
+  BridgeAccountAdapter(this._session, {this._startup = false}) {
     _eventSubscription = _session.events.listen(_onBridgeEvent);
   }
   @override
   ValueListenable<String?> get loginBrowserLink => _loginBrowserLink;
   final AccountLoginBrowserLink _loginBrowserLink = AccountLoginBrowserLink();
   final BridgeClientSession _session;
+  bool _startup;
   late final _scmRoute = BridgeScmRoute(_session);
+  @override
+  ValueListenable<bool> get routeChecking {
+    unawaited(_scmRoute.startupRoot);
+    return _scmRoute.checking;
+  }
   @override
   ScmRouteRedetectionPort? get routeRedetection =>
       _scmRoute.supportsRedetection ? _scmRoute : null;
@@ -334,8 +341,13 @@ final class BridgeAccountAdapter
   Future<AccountPortResult> _read({required bool retryGenerationChange}) async {
     final generation = _session.activeGeneration;
     try {
-      final accountEnvelope = await _restoreDisplay.read(_snapshotReadTimeout);
-      final snapshot = await _readSnapshot(accountEnvelope);
+      final startup = _startup;
+      _startup = false;
+      final root = startup
+          ? _restoreDisplay.readStartup(_snapshotReadTimeout)
+          : _restoreDisplay.read(_snapshotReadTimeout);
+      if (startup) unawaited(_scmRoute.startupRoot);
+      final snapshot = await _readSnapshot(await root);
       _restoreDisplay.confirmSnapshot(snapshot);
       _lastSnapshot = snapshot;
       if (snapshot.sessionState != AccountSessionState.signedIn) {

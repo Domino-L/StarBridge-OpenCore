@@ -20,7 +20,7 @@ internal sealed record OverlayVisorMember(string Name, string Ship, string Place
 /// <param name="Leave">How far it has gone while leaving (0..1, 0 until it leaves).</param>
 /// <param name="LeaveFrom">How far it had opened when it began to leave (an event can leave before it has fully opened).</param>
 internal sealed record OverlayVisorEvent(string Title, string Detail, string Time, float Reveal, float Opacity, float Leave = 0, float LeaveFrom = 1,
-    OverlayVisorEventTone Tone = OverlayVisorEventTone.None, bool ControlsGroupVisibility = true);
+    OverlayVisorEventTone Tone = OverlayVisorEventTone.None, bool ControlsGroupVisibility = true, int NameLength = 0);
 
 /// <summary>
 /// What kind of event a line is, for its title colour (user, 11-12: "根据事件不同定不一样的状态色"): arrivals and moves, ship
@@ -233,6 +233,8 @@ internal sealed record OverlayVisorScene(
     public float EventsWidth { get; init; } = (float)StarBridge.Core.Overlay.OverlayDisplaySettings.DefaultVisorMembersWidth;
     public float ChatWidth { get; init; } = (float)StarBridge.Core.Overlay.OverlayDisplaySettings.DefaultVisorMembersWidth;
     public int EventsCount { get; init; } = 3;
+    /// <summary>Every event member's display name, on any page: an appearance that cuts a long detail keeps the name whole (D837).</summary>
+    public IReadOnlyList<string> EventNames { get; init; } = [];
     public int ChatCount { get; init; } = 4;
     /// <summary>The chat group keeps its faint plate and outline (the "聊天底框" setting, on by default).</summary>
     public bool ChatPlate { get; init; } = true;

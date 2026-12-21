@@ -28,7 +28,9 @@ final class LocalRecordsEntryScope extends InheritedWidget {
 }
 
 final class LocalRecordsEntry extends StatelessWidget {
-  const LocalRecordsEntry({super.key});
+  const LocalRecordsEntry({this.kind = StarBridgeActionKind.quiet, super.key});
+
+  final StarBridgeActionKind kind;
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +39,7 @@ final class LocalRecordsEntry extends StatelessWidget {
     }
     return StarBridgeActionButton(
       controlKey: const Key('open-local-records'),
-      kind: StarBridgeActionKind.quiet,
+      kind: kind,
       onActivate: (_) =>
           openLocalRecordsDestination(context, localRecordsRoute),
       child: Text(AppStrings.of(context).text('localRecords.view')),

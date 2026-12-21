@@ -121,7 +121,7 @@ internal sealed partial class CommunityClient
     private async Task<CommunityCommand> ClearOfficialImages(string bearer, string reference, OfficialHangarEdit edit,
         Action current, Action sent, CancellationToken token)
     {
-        if (edit.Images?.Reduce != true || edit.Revision is null) return new("rejected", "upgradeRequired");
+        if (edit.Images?.Reduce != true || edit.Revision is null) return new("rejected", "imageSharingUnavailable");
         current(); token.ThrowIfCancellationRequested();
         if (!_officialHangarEdits.TryRemove(reference, out _)) return new("rejected", "refreshRequired");
         using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(_origin, OfficialHangarPath + "/reduce"))
@@ -155,7 +155,7 @@ internal sealed partial class CommunityClient
         HttpStatusCode.Forbidden => new("rejected", "notAllowed"),
         HttpStatusCode.Unauthorized => new("rejected", "identityUnavailable"),
         HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge => new("rejected", "invalidDraft"),
-        HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed => new("rejected", "upgradeRequired"),
+        HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed => new("rejected", "imageSharingUnavailable"),
         _ => new("unknown", "outcomeUnknown")
     };
 

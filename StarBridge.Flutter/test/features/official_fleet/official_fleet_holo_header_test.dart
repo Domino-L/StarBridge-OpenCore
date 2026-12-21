@@ -99,7 +99,8 @@ OfficialFleetSnapshot _fleet({required bool banner}) =>
         sid: banner ? 'TEST' : 'DMNPZ',
         name: banner ? 'Test Squadron' : 'Domino Pizza',
         officialRankName: 'Master',
-        officialRankValue: 5,
+        // D786: SCM rank value 1 is the leader; stars = 6 - value.
+        officialRankValue: 1,
         // DMNPZ mirrors production: no membership logo, only the public one.
         logoUrl: banner ? '$_base/logo.png' : null,
         profile: OfficialFleetProfileDetails(

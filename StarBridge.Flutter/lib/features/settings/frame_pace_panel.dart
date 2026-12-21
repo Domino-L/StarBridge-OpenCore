@@ -5,8 +5,6 @@ import 'package:flutter/material.dart';
 import '../../app/diagnostics/frame_pace_recorder.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
-import '../../design_system/surfaces/starbridge_surface.dart';
-import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 
 /// The opt-in switch for "记录界面流畅度（排查卡顿用）".
@@ -57,47 +55,44 @@ class _FramePacePanelState extends State<FramePacePanel> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return StarBridgeSurface(
-      role: SurfaceRole.panel,
-      child: ValueListenableBuilder<bool>(
-        valueListenable: widget.recorder.enabled,
-        builder: (context, enabled, _) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            StarBridgeSwitch.tile(
-              controlKey: const Key('frame-pace-switch'),
-              label: framePaceText(context, 'switch'),
-              subtitle: framePaceText(context, 'what'),
-              value: enabled,
-              onChanged: _saving ? null : _set,
+    return ValueListenableBuilder<bool>(
+      valueListenable: widget.recorder.enabled,
+      builder: (context, enabled, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          StarBridgeSwitch.tile(
+            controlKey: const Key('frame-pace-switch'),
+            label: framePaceText(context, 'switch'),
+            subtitle: framePaceText(context, 'what'),
+            value: enabled,
+            onChanged: _saving ? null : _set,
+          ),
+          SizedBox(height: tokens.space.sm),
+          Text(framePaceText(context, 'where')),
+          if (_failed)
+            Padding(
+              padding: EdgeInsets.only(top: tokens.space.sm),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  framePaceText(context, 'failed'),
+                  style: TextStyle(color: tokens.colors.warning),
+                ),
+              ),
             ),
-            SizedBox(height: tokens.space.sm),
-            Text(framePaceText(context, 'where')),
-            if (_failed)
-              Padding(
-                padding: EdgeInsets.only(top: tokens.space.sm),
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    framePaceText(context, 'failed'),
-                    style: TextStyle(color: tokens.colors.warning),
-                  ),
-                ),
+          if (enabled) ...[
+            SizedBox(height: tokens.space.md),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: StarBridgeActionButton(
+                kind: StarBridgeActionKind.secondary,
+                controlKey: const Key('frame-pace-open-folder'),
+                onActivate: (_) => _open(),
+                child: Text(framePaceText(context, 'folder')),
               ),
-            if (enabled) ...[
-              SizedBox(height: tokens.space.md),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: StarBridgeActionButton(
-                  kind: StarBridgeActionKind.secondary,
-                  controlKey: const Key('frame-pace-open-folder'),
-                  onActivate: (_) => _open(),
-                  child: Text(framePaceText(context, 'folder')),
-                ),
-              ),
-            ],
+            ),
           ],
-        ),
+        ],
       ),
     );
   }

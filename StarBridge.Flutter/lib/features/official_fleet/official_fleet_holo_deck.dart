@@ -22,6 +22,8 @@ OrganizationHoloDeck officialFleetHoloDeck(
   final available =
       overview.availability == OfficialFleetOverviewAvailability.available;
   final metrics = available ? overview.metrics : null;
+  final heldPresence =
+      members?.presenceHeld == true || members?.hasExpiredPresence == true;
   return OrganizationHoloDeck(
     name: fleet.name,
     code: fleet.sid,
@@ -30,7 +32,7 @@ OrganizationHoloDeck officialFleetHoloDeck(
     tag:
         '${strings.text('officialFleet.myOfficialPosition')} · '
         '${fleet.officialRankName ?? strings.text('officialFleet.rank.unknown')} · '
-        '${fleet.officialRankValue == null ? '—' : '${fleet.officialRankValue}★'}',
+        '${fleet.officialRankValue == null ? '—' : '${6 - fleet.officialRankValue!}★'}',
     // Before fleet reads are enabled there is no announcement source: the
     // line is left out rather than reading "unavailable" under the name.
     line: announcementEntry != null
@@ -48,18 +50,21 @@ OrganizationHoloDeck officialFleetHoloDeck(
           ),
     stats: [
       for (final (key, value) in [
-        ('members', metrics?.officialMemberCount ?? fleet.profile?.memberCount),
+        ('members', metrics?.rsiMemberCount ?? fleet.profile?.memberCount),
+        // The member page's own counts win once it has read them; until then
+        // the overview's r54 counts fill in. Held or expired presence stays
+        // blank rather than showing an older overview number.
         (
           'online',
-          members == null
-              ? metrics?.visibleOnlineCount
-              : members.visibleOnlineCount,
+          heldPresence
+              ? null
+              : members?.visibleOnlineCount ?? metrics?.visibleOnlineCount,
         ),
         (
           'inGame',
-          members == null
-              ? metrics?.visibleInGameCount
-              : members.visibleInGameCount,
+          heldPresence
+              ? null
+              : members?.visibleInGameCount ?? metrics?.visibleInGameCount,
         ),
       ])
         if (value != null ||

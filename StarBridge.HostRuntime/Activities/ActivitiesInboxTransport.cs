@@ -23,6 +23,7 @@ internal sealed partial class AccountSafetyClient
         BridgeAccountContext? owner = null,
         Func<(object Attachment, long Revision, long Connection)>? activityAuthority = null)
     {
+        if (ActivityRoute is not null) await ActivityRoute.WaitAsync(token).ConfigureAwait(false);
         kinds?.Clear();
         var bytes = await GetActivitiesInboxAsync("/api/notifications", bearer, token,
             ActivityResourceBaseUri is null ? activityFence : null);
@@ -68,6 +69,7 @@ internal sealed partial class AccountSafetyClient
         (object Attachment, long Revision, long Connection)? activityAuthority = null,
         Action? confirmOwner = null)
     {
+        if (ActivityRoute is not null) await ActivityRoute.WaitAsync(token).ConfigureAwait(false);
         if (ActivityResourceBaseUri is not null)
         {
             if (owner is null) throw new AccountBridgeHostException("notificationInbox.write_unavailable");

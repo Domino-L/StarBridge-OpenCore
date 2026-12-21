@@ -176,7 +176,7 @@ void main() {
           expect(port.writes, 0);
           expect(tester.takeException(), isNull);
           await tester.tap(
-            find.widgetWithText(TextButton, text(tester, 'cancel')),
+            find.widgetWithText(OutlinedButton, text(tester, 'cancel')),
           );
           await tester.pumpAndSettle();
           expect(port.writes, 0);
@@ -207,7 +207,9 @@ void main() {
         isNull,
       );
       expect(find.text(text(tester, 'retry')), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, text(tester, 'reload')));
+      await tester.tap(
+        find.widgetWithText(OutlinedButton, text(tester, 'reload')),
+      );
       await tester.pumpAndSettle();
       port.outcome = const CommunityMemberRemovalOutcome('accepted');
       await tester.tap(find.byType(FilledButton));

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_halloween_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_newyear_theme.dart';
+import 'package:starbridge_flutter/design_system/appearance/holiday_spring_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_theme.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 
@@ -17,6 +18,7 @@ void main() {
     ('万圣节', halloweenHolidayTheme),
     ('圣诞', xmasHolidayTheme),
     ('元旦', newyearHolidayTheme),
+    ('春节', springHolidayTheme),
   ]) {
     for (final mode in AppearanceMode.values) {
       test('$name ${mode.name}：主色上的文字对比度不低于 4.5:1', () {

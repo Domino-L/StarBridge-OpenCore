@@ -13,9 +13,8 @@ import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/account/account_port.dart';
 
 import '../../features/friends/social_layout_test.dart' show loadFonts;
-import 'interaction_batch3bg_test.dart' show activate;
 import 'interaction_batch3bq_test.dart' show clean;
-import 'interaction_batch3br_test.dart' show PreferencesPort;
+import 'interaction_batch3br_test.dart' show PreferencesPort, choose, field;
 import 'interaction_batch3i_test.dart' show scopedApp;
 
 void main() {
@@ -23,7 +22,7 @@ void main() {
   for (final suite in InteractionSuite.values) {
     for (final width in [430.0, 1100.0]) {
       testWidgets(
-        '$suite width=$width preferences draft waiting refusal review',
+        '$suite width=$width preferences baseline waiting refusal review',
         (t) async {
           await loadFonts();
           t.view.physicalSize = Size(width, 900);
@@ -47,20 +46,14 @@ void main() {
             );
             await t.runAsync(ScmSuccessMotion.verifyArtwork);
             await t.pumpAndSettle();
-            m.preferencesDraft.setLocale('en-US');
-            await t.pumpAndSettle();
             await t.ensureVisible(
-              find.byKey(const Key('account-save-preferences')),
+              find.byKey(const Key('account-locale-control')),
             );
-            for (final phase in ['draft', 'waiting', 'refused']) {
+            for (final phase in ['baseline', 'waiting', 'refused']) {
               if (phase == 'waiting') {
                 p.heldType = SaveAccountPreferences;
                 p.held = Completer<AccountPortResult>();
-                await activate(
-                  t,
-                  'pointer',
-                  const Key('account-save-preferences'),
-                );
+                await choose(t, 'pointer');
               } else if (phase == 'refused') {
                 p.held!.complete(
                   const AccountPortResult.failed(
@@ -73,7 +66,8 @@ void main() {
                 );
                 p.held = null;
                 await t.pumpAndSettle();
-                expect(m.preferencesDraft.hasChanges, isTrue);
+                expect(m.preferencesDraft.hasChanges, isFalse);
+                expect(field(t).value, 'zh-CN');
               }
               t.binding.scheduleFrame();
               await t.pump(const Duration(milliseconds: 16));
@@ -89,7 +83,7 @@ void main() {
                   () => image.toByteData(format: ui.ImageByteFormat.png),
                 ))!;
                 final file = File(
-                  'build/reviews/interaction-batch3br/${suite.name}-${width.toInt()}-$phase.png',
+                  '${Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'] ?? 'build/reviews'}/interaction-batch3br/${suite.name}-${width.toInt()}-$phase.png',
                 );
                 file.parent.createSync(recursive: true);
                 file.writeAsBytesSync(

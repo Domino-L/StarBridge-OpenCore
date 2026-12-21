@@ -57,6 +57,12 @@ typedef ProfileTradeStripBuilder = Widget Function(
   ProfileTradeStripView view,
 );
 
+/// Lets the preview choose its shield text from the same asynchronous read
+/// as the strip. A null strip means unknown, a null data field means unset.
+abstract interface class ProfileTradePreviewSource {
+  Widget withRestrictedPreview(Widget Function(ProfileTradeStrip?) builder);
+}
+
 /// Supplies the owner's trade strip to the profile page from the composition
 /// layer, so the page itself only decides where it goes and for whom.
 class ProfileTradeStripScope extends InheritedWidget {

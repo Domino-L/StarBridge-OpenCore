@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../app/localization/app_strings.dart';
 import '../../shared/diagnostics/loading_content_probe.dart';
 import '../../shared/diagnostics/loading_metrics.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 import '../common/user_interaction.dart';
 import '../common/organization_member_board.dart';
 import '../common/organization_governance_port.dart';
@@ -315,6 +316,16 @@ class _OfficialFleetMembersSectionState
                   onRetry: () => unawaited(widget.module.refresh()),
                   initialScrollOffset: widget.module.scrollOffset,
                   onScroll: widget.module.rememberScrollOffset,
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.only(top: context.tokens.space.xs),
+                child: Text(
+                  strings.text('officialFleet.members.connectedCoverage'),
+                  key: const Key('official-fleet-members-connected-coverage'),
+                  textAlign: TextAlign.end,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: context.tokens.colors.textSecondary),
                 ),
               ),
             ],

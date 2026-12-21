@@ -44,6 +44,8 @@ if (args.Length == 0)
     StarBridge.Core.Tests.AchievementQualityPolicyTests.RunAll();
     StarBridge.Core.Tests.ScmAchievementNamesTests.RunAll();
 }
+if (args is ["--profile-background-reset-only"]) { StarBridge.Core.Tests.ProfileBackgroundResetTests.RunAll(); return; }
+if (args.Length == 0) StarBridge.Core.Tests.ProfileBackgroundResetTests.RunAll();
 if (args is ["--affiliation-logo-only"]) { StarBridge.Core.Tests.PersonalProfileAffiliationContractTests.RunAll(); return; }
 if (args.Length == 0) StarBridge.Core.Tests.PersonalProfileAffiliationContractTests.RunAll();
 

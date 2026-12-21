@@ -41,7 +41,7 @@ void main() {
         expect(chrome.commands, contains('setIconVariant:newyear'));
         async.elapse(const Duration(days: 3));
         expect(controller.layers.value.holidayActive, isFalse);
-        expect(controller.nextCheck, DateTime(2027, 10, 24));
+        expect(controller.nextCheck, DateTime(2027, 2, 5));
         expect(async.pendingTimers.length, 1);
         expect(chrome.commands.last, 'setIconVariant:default');
         controller.dispose();

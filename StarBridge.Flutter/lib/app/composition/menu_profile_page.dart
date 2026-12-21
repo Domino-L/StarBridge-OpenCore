@@ -7,6 +7,7 @@ import '../../features/personal_profile/personal_profile_module.dart';
 import '../../features/personal_profile/personal_profile_models.dart';
 import '../../features/personal_profile/personal_profile_page.dart';
 import '../../features/personal_profile/profile_wallpaper_packs.dart';
+import '../../features/personal_profile/profile_background_reset_notice.dart';
 import '../menu_overlay/menu_profile_view.dart';
 import '../menu_overlay/menu_profile_visitor_actions.dart';
 import '../localization/app_strings.dart';
@@ -57,7 +58,29 @@ class _MenuProfileWindowPageState extends State<MenuProfileWindowPage> {
   }
 
   @override
-  Widget build(BuildContext context) => InlineImageCacheScope(
+  Widget build(BuildContext context) {
+    final page = _page();
+    final reset = widget.view.ownerReset;
+    if (reset == null) return page;
+    // This read-only renderer also serves visitors. Only encodeSelf supplies
+    // the notice. A later image update can republish the same owner read.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ProfileBackgroundResetNotice(
+          key: ValueKey((
+            widget.window,
+            reset.previousWallpaperId,
+            reset.setId,
+          )),
+          reset: reset,
+        ),
+        Expanded(child: page),
+      ],
+    );
+  }
+
+  Widget _page() => InlineImageCacheScope(
     cache: _images,
     child: PersonalProfilePage(
       module: module,
@@ -65,16 +88,17 @@ class _MenuProfileWindowPageState extends State<MenuProfileWindowPage> {
       wallpaperLookup: widget.wallpaperLookup,
       readOnlyOwnerImportPending: widget.view.autoImportPending,
       visitorActions: switch ((widget.view.social, widget.onFriendCommand)) {
-        (final social?, final command?) => (profile) => MenuProfileVisitorActions(
-          window: widget.window,
-          social: social,
-          callsign: profile.callSign,
-          gameHandle: profile.gameHandle,
-          onCommand: command,
-          onMessage: widget.onMessage,
-          onOpenRsi: widget.onOpenRsi,
-          onRefresh: widget.onRefresh,
-        ),
+        (final social?, final command?) =>
+          (profile) => MenuProfileVisitorActions(
+            window: widget.window,
+            social: social,
+            callsign: profile.callSign,
+            gameHandle: profile.gameHandle,
+            onCommand: command,
+            onMessage: widget.onMessage,
+            onOpenRsi: widget.onOpenRsi,
+            onRefresh: widget.onRefresh,
+          ),
         _ => null,
       },
       pageToolbar: StarBridgeActionButton(

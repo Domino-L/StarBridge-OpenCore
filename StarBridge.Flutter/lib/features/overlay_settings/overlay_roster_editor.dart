@@ -319,13 +319,13 @@ class _RosterDialogState extends State<_RosterDialog> {
 
   List<Widget> _actions(BuildContext context) => [
     StarBridgeActionButton(
-      kind: StarBridgeActionKind.quiet,
+      kind: StarBridgeActionKind.secondary,
       controlKey: const Key('overlay-roster-refresh'),
       onActivate: busy ? null : (source) => unawaited(load(source: source)),
       child: Text(_copy(context, '刷新', '重新整理', 'Refresh')),
     ),
     StarBridgeActionButton(
-      kind: StarBridgeActionKind.quiet,
+      kind: StarBridgeActionKind.secondary,
       controlKey: const Key('overlay-roster-close'),
       onActivate: (source) => dismissStarBridgeDialog(context, source: source),
       child: Text(_copy(context, '关闭', '關閉', 'Close')),

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/friends_window/friends_window_app.dart';
@@ -64,6 +65,77 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadFonts);
   const channel = MethodChannel('starbridge/friends-surface');
+  for (final locale in {'zh-CN': '管理', 'en': 'Manage'}.entries) {
+    for (final scale in [1.0, 1.2]) {
+      testWidgets(
+        'manage label fits the outline and header ${locale.key} $scale',
+        (tester) async {
+          final messenger = tester.binding.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(
+            channel,
+            (call) async => call.method == 'ready'
+                ? {
+                    ...snapshot(),
+                    'presentation': {'locale': locale.key},
+                  }
+                : true,
+          );
+          addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+          size(tester, const Size(392, 640));
+          final dispatcher = tester.platformDispatcher;
+          dispatcher.textScaleFactorTestValue = scale;
+          addTearDown(dispatcher.clearTextScaleFactorTestValue);
+          await tester.pumpWidget(const FriendsWindowApp());
+          await tester.pumpAndSettle();
+
+          final manage = find.byKey(const Key('friends-manage'));
+          final label = find.descendant(
+            of: manage,
+            matching: find.text(locale.value),
+          );
+          final outline = find.descendant(
+            of: manage,
+            matching: find.byWidgetPredicate((w) {
+              if (w is! DecoratedBox || w.decoration is! BoxDecoration) {
+                return false;
+              }
+              // Ignore the action's transparent top/bottom focus borders.
+              final border = (w.decoration as BoxDecoration).border;
+              return border is Border &&
+                  border.isUniform &&
+                  border.top.color.a > 0;
+            }),
+          );
+          final header = find.ancestor(
+            of: manage,
+            matching: find.byWidgetPredicate(
+              (w) => w is SizedBox && w.height == 30 && w.child is Row,
+            ),
+          );
+          final text = tester.getRect(label);
+          final paragraph = tester.renderObject<RenderParagraph>(label);
+          expect(paragraph.textScaler.scale(12), closeTo(12 * scale, 0.01));
+          expect(paragraph.didExceedMaxLines, isFalse);
+          // A clipped paragraph can still have a rect inside both parents.
+          expect(
+            text.height,
+            greaterThanOrEqualTo(paragraph.getMinIntrinsicHeight(text.width)),
+          );
+          expect(tester.getSize(header).height, 30);
+          for (final parent in [outline, header]) {
+            final bounds = tester.getRect(parent);
+            expect(
+              bounds.intersect(text),
+              text,
+              reason: '$parent bounds $bounds',
+            );
+          }
+          await tester.pumpWidget(const SizedBox());
+        },
+      );
+    }
+  }
+
   testWidgets('filter survives crossing the pinned layout height threshold', (
     tester,
   ) async {

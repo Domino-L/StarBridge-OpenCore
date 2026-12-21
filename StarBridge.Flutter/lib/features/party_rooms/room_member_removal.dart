@@ -50,7 +50,7 @@ Future<void> removeRoomMember(
       ),
       actions: [
         StarBridgeActionButton(
-          kind: StarBridgeActionKind.quiet,
+          kind: StarBridgeActionKind.secondary,
           onActivate: (source) =>
               dismissStarBridgeDialog(context, source: source, result: false),
           child: Text(roomActionText(context, 'cancel')),

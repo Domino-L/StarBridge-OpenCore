@@ -20,7 +20,6 @@ import 'offline_community_reader.dart';
 import '../personal_profile/bridge_personal_profile_adapter.dart';
 import '../personal_profile/bridge_personal_profile_account_facts.dart';
 import '../personal_profile/personal_profile_models.dart';
-import '../common/bridge_public_visitor_profile.dart';
 
 import 'community_bridge_transport.dart';
 import 'community_bridge_communication.dart';
@@ -36,7 +35,6 @@ final class BridgeCommunities extends CommunityBridgeTransport
     implements
         DownloadableImageCache,
         CommunityVisitorProfilePort,
-        CommunityPublicOrganizationPort,
         CommunityCreationPort,
         CommunityLogoPort,
         CommunityWideImagePort,
@@ -147,30 +145,6 @@ final class BridgeCommunities extends CommunityBridgeTransport
   bool get visitorProfilesAvailable =>
       !isClosed &&
       session.hostCapabilities.contains('communities.memberPersonalProfile');
-
-  @override
-  bool get publicOrganizationsAvailable =>
-      !isClosed &&
-      session.hostCapabilities.contains('officialFleet.publicOrganization');
-
-  @override
-  Future<Map<String, Object?>?> readPublicOrganizationBySid(String sid) async {
-    if (!publicOrganizationsAvailable || session.connectionModeChanging) {
-      return null;
-    }
-    final generation = session.activeGeneration;
-    final current = requestEpoch;
-    final profile = await readPublicOrganization(
-      sid,
-      (name, payload) => session.request(name, payload: payload),
-    );
-    return publicOrganizationsAvailable &&
-            !session.connectionModeChanging &&
-            generation == session.activeGeneration &&
-            current == requestEpoch
-        ? profile
-        : null;
-  }
 
   @override
   Future<PersonalProfileSnapshot> readMemberPersonalProfile(
@@ -412,6 +386,7 @@ final class BridgeCommunities extends CommunityBridgeTransport
       throw CommunityFailure(switch (e.code) {
         'account.local_mode' => 'onlinePaused',
         'communities.upgradeRequired' => 'upgradeRequired',
+        'communities.hangarSharingUnavailable' => 'hangarSharingUnavailable',
         'communities.refreshRequired' => 'refreshRequired',
         'communities.identityUnavailable' ||
         'account.reauthorization_required' => 'identityUnavailable',

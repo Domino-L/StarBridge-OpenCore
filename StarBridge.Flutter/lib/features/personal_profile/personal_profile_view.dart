@@ -15,6 +15,7 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import 'personal_profile_editor.dart';
+import 'profile_background_reset_notice.dart';
 import '../gameplay_time/gameplay_time_controller.dart';
 import '../gameplay_time/gameplay_account_total.dart';
 import 'personal_profile_models.dart';
@@ -97,11 +98,46 @@ class PersonalProfileView extends StatelessWidget {
   final List<String>? achievementPicks;
   final ValueChanged<List<String>>? onAchievementPicksChanged;
 
-  Widget? get _visitorTradeStrip {
-    final window = projection.publicTradeWindow;
-    return window == null
-        ? null
-        : ProfileTradeStrip(data: window.toStripData(), isSelf: false);
+  // No public window: the rail keeps its trade block with a quiet "not set
+  // yet" line instead of an empty column (user 12-12, replaces 10-21).
+  Widget get _visitorTradeStrip => ProfileTradeStrip(
+    data: projection.publicTradeWindow?.toStripData(),
+    isSelf: false,
+  );
+
+  Widget _restrictedColumn(BuildContext context) {
+    Widget column(Widget? trade) => PersonalProfileSteamColumn(
+      header: PersonalProfileSteamHeader(
+        projection: projection,
+        isSelf: !isVisitor,
+        publicOnly: true,
+        actions: isVisitor ? visitorActions?.call(projection) : null,
+      ),
+      main: PersonalProfileShield(
+        visibility: projection.visibility,
+        showScope: !projection.defaultedPage,
+        tradePublic: trade is! ProfileTradeStrip || trade.data != null,
+      ),
+      rail: PersonalProfileSideRail(
+        projection: projection,
+        isSelf: false,
+        publicOnly: true,
+        ownerFacts: visitorPreview && projection.defaultedPage
+            ? ownerFacts
+            : null,
+        trade: trade,
+      ),
+    );
+
+    if (projection.restricted) return column(_visitorTradeStrip);
+    final preview = ProfileTradeStripScope.build(
+      context,
+      ProfileTradeStripView.restrictedVisitor,
+    );
+    if (preview case ProfileTradePreviewSource source) {
+      return source.withRestrictedPreview(column);
+    }
+    return column(preview);
   }
 
   @override
@@ -110,6 +146,9 @@ class PersonalProfileView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!isVisitor && !visitorPreview && !offline)
+          if (projection.backgroundReset case final reset?)
+            ProfileBackgroundResetNotice(key: ObjectKey(reset), reset: reset),
         if (visitorPreview) ...[
           PersonalProfileVisitorPreviewBanner(onExit: onExitPreview),
           SizedBox(height: tokens.space.md),
@@ -161,42 +200,9 @@ class PersonalProfileView extends StatelessWidget {
           ),
           SizedBox(height: tokens.space.sm),
         ],
-        // Outside the visibility the page no longer goes blank: the
-        // always-public header (avatar, name, trade days and window) stays
-        // and only the content below is shielded (user rule, 2026-10-20).
+        // Visitors and owner previews share the same public header and shield.
         if (projection.restricted || visitorPreview && !projection.isPublic)
-          PersonalProfileSteamColumn(
-            header: PersonalProfileSteamHeader(
-              projection: projection,
-              isSelf: !isVisitor,
-              publicOnly: true,
-              actions: isVisitor ? visitorActions?.call(projection) : null,
-            ),
-            main: PersonalProfileShield(
-              visibility: projection.visibility,
-              // Nobody chose this scope: naming one would say they had.
-              showScope: !projection.defaultedPage,
-            ),
-            rail: PersonalProfileSideRail(
-              projection: projection,
-              isSelf: false,
-              publicOnly: true,
-              ownerFacts: visitorPreview && projection.defaultedPage
-                  ? ownerFacts
-                  : null,
-              // A real visitor gets the window from the profile service; the
-              // owner's preview reads it from the trading hall as usual.
-              // No synced window may only mean the owner never opened
-              // StarBridge since setting it on SCM: show nothing rather than
-              // claim "not set" (user decision 2026-10-21, conservative).
-              trade: projection.restricted
-                  ? _visitorTradeStrip
-                  : ProfileTradeStripScope.build(
-                      context,
-                      ProfileTradeStripView.restrictedVisitor,
-                    ),
-            ),
-          )
+          _restrictedColumn(context)
         else ...[
           if (editing) ...[
             PersonalProfileEditorPanel(
@@ -216,6 +222,7 @@ class PersonalProfileView extends StatelessWidget {
           ],
           ..._notices(context),
           PersonalProfileSteamColumn(
+            key: const Key("profile-content-column"),
             header: _withOwnerHours(
               (hours) => PersonalProfileSteamHeader(
                 projection: projection,
@@ -256,9 +263,8 @@ class PersonalProfileView extends StatelessWidget {
                   includeLocalTime: !visitorPreview && !isVisitor,
                   gameplayTime: isVisitor ? null : gameplayTime,
                   achievementPicks: achievementPicks,
-                  onAchievementPicksChanged: editing
-                      ? onAchievementPicksChanged
-                      : null,
+                  onBeginEdit: offline || !projection.canEdit ? null : onEdit,
+                  onAchievementPicksChanged: onAchievementPicksChanged,
                 ),
               ),
             ),
@@ -266,6 +272,7 @@ class PersonalProfileView extends StatelessWidget {
               (hours) => PersonalProfileSideRail(
                 projection: projection,
                 isSelf: !isVisitor && !visitorPreview,
+                preview: visitorPreview,
                 ownerFacts: !isVisitor && !offline ? ownerFacts : null,
                 tradeIncludesSummary: !isVisitor && !offline,
                 presence: visitorPreview || isVisitor ? null : presence,
@@ -408,37 +415,52 @@ String _copy(BuildContext context, String key) {
       'The rest of this profile is not public',
     ],
     'shieldBody': [
-      '可见范围：{scope}。头像、名字和交易时段始终公开。',
-      '可見範圍：{scope}。頭像、名字和交易時段始終公開。',
-      'Visible to: {scope}. Avatar, name and trading hours are always public.',
+      '可见范围：{scope}。头像、名字、简介、背景和交易时段始终公开。',
+      '可見範圍：{scope}。頭像、名字、簡介、背景和交易時段始終公開。',
+      'Visible to: {scope}. The avatar, name, About section, background and trading hours are always public.',
+    ],
+    'shieldBodyNoTrade': [
+      '可见范围：{scope}。头像、名字、简介和背景始终公开。',
+      '可見範圍：{scope}。頭像、名字、簡介和背景始終公開。',
+      'Visible to: {scope}. The avatar, name, About section and background are always public.',
     ],
     'note': [
-      '访客始终能看到你的头像、名字和交易时段；其余内容按可见范围（{scope}）显示。',
-      '訪客始終能看到你的頭像、名字和交易時段；其餘內容按可見範圍（{scope}）顯示。',
-      'Visitors always see your avatar, name and trading hours; the rest follows your visibility ({scope}).',
+      '访客始终能看到你的头像、名字、简介、背景和交易时段；其余内容按可见范围（{scope}）显示。',
+      '訪客始終能看到你的頭像、名字、簡介、背景和交易時段；其餘內容按可見範圍（{scope}）顯示。',
+      'Visitors can always see your avatar, name, About section, background and trading hours. Your visibility setting ({scope}) applies to the rest.',
     ],
   }[key]![i];
 }
 
 /// Replaces the content below the identity card for a visitor outside the
-/// profile's visibility. The card above stays (avatar, name, trade strip).
+/// profile's visibility. The public header stays visible.
 class PersonalProfileShield extends StatelessWidget {
   const PersonalProfileShield({
     required this.visibility,
     this.showScope = true,
+    this.tradePublic = true,
     super.key,
   });
   final PersonalProfileVisibility visibility;
   final bool showScope;
 
+  /// False when there is no trade window to show: the line then names only
+  /// what the visitor can actually see.
+  final bool tradePublic;
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final scope = AppStrings.of(context).text(visibility.labelKey);
+    // Centred at its original size (user 12-12: "不要压小"); only the extra
+    // vertical padding is gone so it sits level with the trade block.
     return StarBridgeSurface(
       key: const Key('profile-private-visitor-view'),
       role: SurfaceRole.raised,
-      padding: EdgeInsets.all(tokens.space.xxl),
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.space.xxl,
+        vertical: tokens.space.lg,
+      ),
       child: Column(
         children: [
           StarBridgeIcon(
@@ -455,7 +477,10 @@ class PersonalProfileShield extends StatelessWidget {
           if (showScope) ...[
             SizedBox(height: tokens.space.xs),
             Text(
-              _copy(context, 'shieldBody').replaceAll('{scope}', scope),
+              _copy(
+                context,
+                tradePublic ? 'shieldBody' : 'shieldBodyNoTrade',
+              ).replaceAll('{scope}', scope),
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium
                   ?.copyWith(color: tokens.colors.textSecondary),

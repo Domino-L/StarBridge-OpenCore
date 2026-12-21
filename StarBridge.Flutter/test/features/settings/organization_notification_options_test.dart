@@ -4,20 +4,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/icons/standard_icon.dart';
+import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/common/organization_settings_layout.dart';
 import 'package:starbridge_flutter/features/settings/bridge_notification_sources.dart';
 import 'package:starbridge_flutter/features/settings/notification_editor_frame.dart';
 import 'package:starbridge_flutter/features/settings/notification_organization_controls.dart';
 import 'package:starbridge_flutter/features/settings/notification_organization_options.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_models.dart';
-import 'package:starbridge_flutter/features/settings/notification_settings_sources.dart';
+import 'package:starbridge_flutter/features/settings/notification_organization_preset.dart';
 import 'package:starbridge_flutter/features/settings/notification_sources_connected_panel.dart';
+import 'package:starbridge_flutter/features/settings/organization_notification_leave_guard.dart';
 import 'package:starbridge_flutter/features/settings/organization_notification_pane.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 import '../friends/social_layout_test.dart' show app, loadFonts, size;
+
+import 'organization_notification_finders.dart';
+
+part 'organization_notification_bridge_cases.dart';
+part 'organization_notification_preset_cases.dart';
 
 final _community = 'organization:${'a' * 64}';
 final _official = 'officialFleet:${'b' * 64}';
@@ -77,127 +84,65 @@ class _Port implements OrganizationNotificationSourcesPort {
   void dispose() {}
 }
 
-Map<String, Object?> _wire(
-  int version, {
-  NotificationChatMode chat = NotificationChatMode.inherit,
-  NotificationChatMode announcement = NotificationChatMode.disabled,
-}) => {
-  'schemaVersion': version,
-  'revision': 0,
-  'roomMode': 'normal',
-  'friendMode': 'normal',
-  'directMessageMode': 'normal',
-  'sources': [
-    {
-      'sourceRef': _community,
-      'kind': 'community',
-      'displayName': 'Synthetic',
-      'organizationCode': 'SYNTHETIC',
-      'mode': 'normal',
-      if (version == 3)
-        ...NotificationOrganizationOptions(
-          chat: chat,
-          announcement: announcement,
-          quietEnabled: true,
-        ).toWire(),
-    },
-  ],
-};
-
 void main() {
   setUpAll(loadFonts);
-  test('announcement guidance explains startup summary and quiet suppression in three locales', () {
-    const key = 'settings.notification.organization.announcementHint';
-    final cn = AppStrings.resolve(const Locale('zh', 'CN')).text(key);
-    final tw = AppStrings.resolve(const Locale('zh', 'TW')).text(key);
-    final en = AppStrings.resolve(const Locale('en', 'US')).text(key);
-    expect(cn, startsWith('默认跟随上方提醒模式。'));
-    expect(tw, startsWith('預設跟隨上方提醒模式。'));
-    expect(en, startsWith('Follows the alert mode above by default.'));
-    expect(cn, contains('按组织汇总为一条提醒'));
-    expect(cn, contains('首次使用不汇总'));
-    expect(cn, contains('跳过的提醒不补发'));
-    expect(tw, contains('依組織彙總為一則提醒'));
-    expect(tw, contains('首次使用不彙總'));
-    expect(tw, contains('略過的提醒不補發'));
-    expect(en, contains('one alert per organization'));
-    expect(en, contains('except on first use'));
-    expect(en, contains('not replayed'));
-    expect(cn, contains('仍受来源模式和设备渠道限制'));
-    expect(tw, contains('仍受來源模式和裝置管道限制'));
-    expect(en, contains('Source mode and device channels still apply'));
-    for (final hint in [cn, tw, en]) {
-      expect(hint, isNot(contains('默认不提醒')));
-      expect(hint, isNot(contains('預設不提醒')));
-      expect(hint, isNot(contains('Off by default')));
+  _notificationBridgeTests();
+  _notificationPresetTests();
+  test('preset labels are localized in three languages', () {
+    for (final (locale, labels) in [
+      (const Locale('zh', 'CN'), ['提醒', '免打扰', '自定义']),
+      (const Locale('zh', 'TW'), ['提醒', '勿擾', '自訂']),
+      (const Locale('en', 'US'), ['Notify', 'Do not disturb', 'Custom']),
+    ]) {
+      final strings = AppStrings.resolve(locale);
+      expect([
+        for (final preset in OrganizationPreset.values)
+          strings.text('settings.notification.preset.${preset.name}'),
+      ], labels);
     }
   });
-  testWidgets(
-    'announcement selector updates its draft through the real control',
-    (tester) async {
-      size(tester, const Size(1100, 1500));
-      var draft = const NotificationOrganizationOptions();
-      await tester.pumpWidget(
-        app(
-          StatefulBuilder(
-            builder: (context, setState) => SingleChildScrollView(
-              child: NotificationOrganizationControls(
-                sourceRef: _community,
-                official: false,
-                value: draft,
-                enabled: true,
-                onChanged: (next) => setState(() => draft = next),
-              ),
-            ),
+  testWidgets('announcement switch edits the draft and round trips', (
+    tester,
+  ) async {
+    size(tester, const Size(1100, 1500));
+    OrganizationChoice draft = (
+      mode: NotificationSourceMode.normal,
+      options: const NotificationOrganizationOptions(),
+    );
+    await tester.pumpWidget(
+      app(
+        StatefulBuilder(
+          builder: (context, setState) => NotificationOrganizationControls(
+            sourceRef: _community,
+            official: false,
+            mode: draft.mode,
+            value: draft.options,
+            enabled: true,
+            onChanged: (next) => setState(() => draft = next),
           ),
         ),
-      );
-      await tester.pumpAndSettle();
-      final selector = find.byKey(
-        ValueKey('organization-announcement-$_community'),
-      );
-      await tester.ensureVisible(selector);
-      await tester.tap(selector);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('提醒').last);
-      await tester.pumpAndSettle();
-      expect(draft.announcement, NotificationChatMode.enabled);
-      expect(
-        NotificationOrganizationOptions.parse(draft.toWire()).announcement,
-        NotificationChatMode.enabled,
-      );
-      expect(find.textContaining('当前没有独立活动提醒'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-  test('announcement missing follows source mode and all explicit choices round trip', () {
-    final defaults = const NotificationOrganizationOptions();
-    expect(defaults.announcement, NotificationChatMode.inherit);
-    expect(defaults.chat, NotificationChatMode.disabled);
-    expect(defaults.activity, NotificationChatMode.disabled);
-    final missing = NotificationOrganizationOptions.parse({
-      ...defaults.toWire(),
-      'typeRules': <Object>[],
-    });
-    expect(missing.announcement, NotificationChatMode.inherit);
-    expect(
-      (missing.toWire()['typeRules'] as List)
-          .where((t) => t['type'] == 'announcement')
-          .single['mode'],
-      'inherit',
+      ),
     );
-    for (final mode in NotificationChatMode.values) {
-      final draft = defaults.copyWith(announcement: mode);
-      expect(NotificationOrganizationOptions.parse(draft.toWire()), draft);
-      expect(draft == defaults, mode == NotificationChatMode.inherit);
+    await tester.pumpAndSettle();
+    final selector = organizationSwitch(_community, 'announcement');
+    expect(switchValue(tester, _community, 'announcement'), isTrue);
+    for (final mode in [
+      NotificationChatMode.disabled,
+      NotificationChatMode.enabled,
+    ]) {
+      await tapOrganizationControl(tester, selector);
+      expect(draft.mode, NotificationSourceMode.normal);
+      expect(draft.options.announcement, mode);
       expect(
-        BridgeNotificationSources.parse(
-          _wire(3, announcement: mode),
-          schemaVersion: 3,
-        ).sources.last.organizationOptions.announcement,
-        mode,
+        NotificationOrganizationOptions.parse(draft.options.toWire()),
+        draft.options,
+      );
+      expect(
+        switchValue(tester, _community, 'announcement'),
+        mode == NotificationChatMode.enabled,
       );
     }
+    expect(tester.takeException(), isNull);
   });
   testWidgets('global read failure offers reload without editable sources', (
     tester,
@@ -229,129 +174,145 @@ void main() {
     expect(tester.takeException(), isNull);
   });
   for (final official in [false, true]) {
-    for (final modeSave in [false, true]) {
-      testWidgets(
-        'save failure retains editable organization draft official=$official mode=$modeSave',
-        (tester) async {
-          size(tester, const Size(1100, 1500));
-          final port = _Port();
-          addTearDown(port.events.close);
-          await tester.pumpWidget(
-            app(
-              SingleChildScrollView(
-                child: OrganizationNotificationPane(
-                  create: () => port,
-                  communityCode: official ? null : 'SYNTHETIC',
-                ),
+    testWidgets(
+      'save failure retains editable organization draft official=$official',
+      (tester) async {
+        size(tester, const Size(1100, 1500));
+        final port = _Port();
+        addTearDown(port.events.close);
+        await tester.pumpWidget(
+          app(
+            SingleChildScrollView(
+              child: OrganizationNotificationPane(
+                create: () => port,
+                communityCode: official ? null : 'SYNTHETIC',
               ),
             ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final source = official ? _official : _community;
+        const draft = NotificationOrganizationOptions(
+          chat: NotificationChatMode.enabled,
+          announcement: NotificationChatMode.disabled,
+          quietEnabled: true,
+          startMinute: 123,
+          endMinute: 456,
+        );
+        await tapOrganizationControl(
+          tester,
+          organizationSwitch(source, 'announcement'),
+        );
+        await tapOrganizationControl(
+          tester,
+          organizationSwitch(source, 'quiet'),
+        );
+        for (final (field, text) in [('start', '02:03'), ('end', '07:36')]) {
+          await tester.enterText(
+            find.byKey(Key('organization-quiet-$field-$source')),
+            text,
           );
           await tester.pumpAndSettle();
-          final source = official ? _official : _community;
-          const draft = NotificationOrganizationOptions(
-            chat: NotificationChatMode.enabled,
-            announcement: NotificationChatMode.disabled,
-            quietEnabled: true,
-            startMinute: 123,
-            endMinute: 456,
-          );
-          tester
-              .widget<NotificationOrganizationControls>(
-                find.byType(NotificationOrganizationControls),
-              )
-              .onChanged(draft);
-          await tester.pumpAndSettle();
-          Future<void> save() async {
-            if (modeSave) {
-              await tester
-                  .widget<NotificationSourceRuleRow>(
-                    find.byType(NotificationSourceRuleRow),
-                  )
-                  .onChanged(NotificationSourceMode.importantOnly);
-            } else {
-              final button = find.byKey(
-                const Key('organization-notification-save-options'),
-              );
-              await tester.ensureVisible(button);
-              await tester.tap(button);
-            }
-            await tester.pumpAndSettle();
-          }
+        }
+        expect(port.writes, isEmpty);
+        const mode = NotificationSourceMode.normal;
+        Future<void> save() => tapOrganizationControl(
+          tester,
+          find.byKey(const Key('organization-notification-save-options')),
+        );
 
-          for (final error in [
-            const BridgeRemoteException('notificationPolicies.save_failed'),
-          ]) {
-            port.saveFailure = error;
-            await save();
-            expect(
-              find.byKey(const Key('organization-notification-pane')),
-              findsOneWidget,
-            );
-            expect(
-              find.byKey(const Key('organization-notification-retry')),
-              findsNothing,
-            );
-            expect(
-              find.text(
-                AppStrings.resolve(const Locale('zh', 'CN'))
-                    .text('settings.notification.error.writeFailed'),
-              ),
-              findsOneWidget,
-            );
-            final controls = tester.widget<NotificationOrganizationControls>(
-              find.byType(NotificationOrganizationControls),
-            );
-            expect(controls.enabled, isTrue);
-            expect(controls.value, draft);
-            expect(
-              tester
-                  .widget<TextField>(
-                    find.byKey(ValueKey('organization-quiet-start-$source')),
-                  )
-                  .controller!
-                  .text,
-              '02:03',
-            );
-            expect(
-              tester
-                  .widget<TextField>(
-                    find.byKey(ValueKey('organization-quiet-end-$source')),
-                  )
-                  .controller!
-                  .text,
-              '07:36',
-            );
-          }
-          port.saveFailure = null;
+        for (final error in [
+          const BridgeRemoteException('notificationPolicies.save_failed'),
+        ]) {
+          port.saveFailure = error;
           await save();
+          expect(
+            find.byKey(const Key('organization-notification-pane')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('organization-notification-retry')),
+            findsNothing,
+          );
           expect(
             find.text(
               AppStrings.resolve(const Locale('zh', 'CN'))
                   .text('settings.notification.error.writeFailed'),
             ),
-            findsNothing,
+            findsOneWidget,
           );
-          expect(port.reads, 1);
-          expect(
-            tester
-                .widget<NotificationOrganizationControls>(
-                  find.byType(NotificationOrganizationControls),
-                )
-                .value,
-            draft,
+          final controls = tester.widget<NotificationOrganizationControls>(
+            find.byType(NotificationOrganizationControls),
           );
-          if (modeSave) {
-            expect(
-              port.value.modes[source],
-              NotificationSourceMode.importantOnly,
-            );
-          } else {
-            expect(port.writes.last[source], draft);
+          expect(controls.enabled, isTrue);
+          expect(controls.value, draft);
+          expect(controls.mode, mode);
+          for (final (field, time) in [('start', '02:03'), ('end', '07:36')]) {
+            final input = find.byKey(Key('organization-quiet-$field-$source'));
+            expect(tester.widget<TextField>(input).controller!.text, time);
           }
-          expect(tester.takeException(), isNull);
-        },
+        }
+        port.saveFailure = null;
+        await save();
+        expect(
+          find.text(
+            AppStrings.resolve(const Locale('zh', 'CN'))
+                .text('settings.notification.error.writeFailed'),
+          ),
+          findsNothing,
+        );
+        expect(port.reads, 1);
+        final saved = tester.widget<NotificationOrganizationControls>(
+          find.byType(NotificationOrganizationControls),
+        );
+        expect(saved.value, draft);
+        expect(saved.mode, mode);
+        expect(port.value.modes[source], mode);
+        expect(port.writes, hasLength(2));
+        expect(port.writes.last, port.writes.first);
+        expect(port.writes.last[source], draft);
+        expect(tester.takeException(), isNull);
+      },
+    );
+    testWidgets('a failed preset stays unsaved official=$official', (
+      tester,
+    ) async {
+      size(tester, const Size(1100, 1500));
+      final port = _Port();
+      addTearDown(port.events.close);
+      await tester.pumpWidget(
+        app(
+          SingleChildScrollView(
+            child: OrganizationNotificationPane(
+              create: () => port,
+              communityCode: official ? null : 'SYNTHETIC',
+            ),
+          ),
+        ),
       );
-    }
+      await tester.pumpAndSettle();
+      final source = official ? _official : _community;
+      final failed = find.text(
+        AppStrings.resolve(const Locale('zh', 'CN'))
+            .text('settings.notification.error.writeFailed'),
+      );
+      Future<void> mute() =>
+          tapOrganizationControl(tester, organizationSegment(source, '免打扰'));
+      port.saveFailure = const BridgeRemoteException(
+        'notificationPolicies.save_failed',
+      );
+      await mute();
+      expect(failed, findsOneWidget);
+      expect(selectedPreset(tester, source), OrganizationPreset.all);
+      expect(port.value.modes[source], NotificationSourceMode.normal);
+      expect(await confirmOrganizationNotificationLeave(), isTrue);
+      port.saveFailure = null;
+      await mute();
+      expect(failed, findsNothing);
+      expect(selectedPreset(tester, source), OrganizationPreset.off);
+      expect(port.value.modes[source], NotificationSourceMode.doNotDisturb);
+      expect(tester.takeException(), isNull);
+    });
     testWidgets('read failure offers retry official=$official', (tester) async {
       size(tester, const Size(1100, 1500));
       final port = _Port()..readFailure = StateError('synthetic read failure');
@@ -415,7 +376,7 @@ void main() {
         quietEnabled: true,
         startMinute: 123,
       );
-      controls.onChanged(draft);
+      controls.onChanged((mode: controls.mode, options: draft));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('notification-save')));
       await tester.pumpAndSettle();
@@ -435,7 +396,10 @@ void main() {
         find.byKey(const Key('notification-sources-reload')),
         findsNothing,
       );
-      controls.onChanged(draft.copyWith(endMinute: 456));
+      controls.onChanged((
+        mode: controls.mode,
+        options: draft.copyWith(endMinute: 456),
+      ));
       await tester.pumpAndSettle();
       port.saveFailure = null;
       await tester.tap(find.byKey(const Key('notification-save')));
@@ -484,14 +448,17 @@ void main() {
         quietEnabled: true,
         startMinute: 123,
       );
-      staleChange(draft);
+      staleChange((mode: NotificationSourceMode.normal, options: draft));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('notification-save')));
       await tester.pumpAndSettle();
       expect(controls().enabled, isFalse);
       expect(controls().value, draft);
       expect(port.writes, hasLength(1));
-      staleChange(draft.copyWith(endMinute: 456));
+      staleChange((
+        mode: NotificationSourceMode.normal,
+        options: draft.copyWith(endMinute: 456),
+      ));
       await tester.pumpAndSettle();
       expect(controls().value, draft);
       expect(port.writes, hasLength(1));
@@ -511,67 +478,6 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-  for (final mode in NotificationChatMode.values) {
-    test('v3 reads and writes chat option ${mode.name}', () {
-      final options = BridgeNotificationSources.parse(
-        _wire(3, chat: mode),
-        schemaVersion: 3,
-      ).sources.last.organizationOptions;
-      expect(options.chat, mode);
-      expect(options.quietEnabled, isTrue);
-      expect(NotificationOrganizationOptions.parse(options.toWire()), options);
-      expect(options.copyWith(chat: mode), options);
-    });
-  }
-  for (final version in [1, 2]) {
-    test(
-      'old bridge v$version retains inherit and disabled schedule defaults',
-      () {
-        final value = BridgeNotificationSources.parse(
-          _wire(version),
-          schemaVersion: version,
-        );
-        expect(value.supportsOrganizationOptions, isFalse);
-        expect(
-          value.sources.last.organizationOptions,
-          const NotificationOrganizationOptions(),
-        );
-      },
-    );
-  }
-  test('invalid time and duplicate or unknown types fail closed', () {
-    for (final options in [
-      const NotificationOrganizationOptions(startMinute: 480, endMinute: 480),
-      const NotificationOrganizationOptions(startMinute: -1),
-      const NotificationOrganizationOptions(endMinute: 1440),
-    ]) {
-      expect(options.valid, isFalse);
-      expect(
-        () => NotificationOrganizationOptions.parse(options.toWire()),
-        throwsFormatException,
-      );
-    }
-    for (final types in [
-      [
-        {'type': 'chat', 'mode': 'inherit'},
-        {'type': 'chat', 'mode': 'disabled'},
-      ],
-      [
-        {'type': 'unknown', 'mode': 'disabled'},
-      ],
-      [
-        {'type': 'chat', 'mode': 'unknown'},
-      ],
-    ]) {
-      expect(
-        () => NotificationOrganizationOptions.parse({
-          ...const NotificationOrganizationOptions().toWire(),
-          'typeRules': types,
-        }),
-        throwsFormatException,
-      );
-    }
-  });
   test(
     'all new copy is present in three languages with correct activity source',
     () {
@@ -581,21 +487,15 @@ void main() {
           'summary',
           'chat',
           'announcement',
-          'announcementHint',
-          'inheritFleet',
-          'inheritOrganization',
-          'enabled',
-          'disabled',
+          'tasks',
           'quiet',
           'start',
           'end',
-          'localClock',
           'quietHint',
           'invalidTime',
           'rallyIndependent',
           'upgrade',
           'save',
-          'unavailableEvents',
         ]) {
           final full = 'settings.notification.organization.$key';
           expect(strings.text(full), isNot(full));
@@ -636,49 +536,30 @@ void main() {
           find.byType(NotificationOrganizationControls),
         );
         expect(controls.official, official);
-        expect(find.byType(TextField), findsNWidgets(2));
-        expect(find.text('每天定时免打扰'), findsOneWidget);
-        expect(
-          find.byKey(
-            ValueKey('organization-announcement-${controls.sourceRef}'),
-          ),
-          findsOneWidget,
-        );
+        final ref = controls.sourceRef;
+        expect(find.byType(TextField), findsNothing);
+        expect(find.text('每天定时不提醒'), findsOneWidget);
         expect(controls.value.announcement, NotificationChatMode.inherit);
-        final announcementField = find.byKey(
-          ValueKey((
-            'announcement',
-            controls.sourceRef,
-            NotificationChatMode.inherit,
-          )),
-        );
+        expect(switchValue(tester, ref, 'announcement'), isTrue);
+        expect(switchValue(tester, ref, 'chat'), isTrue);
         expect(
-          tester
-              .state<FormFieldState<NotificationChatMode>>(announcementField)
-              .value,
-          NotificationChatMode.inherit,
+          organizationSwitch(ref, 'tasks'),
+          official ? findsNothing : findsOneWidget,
         );
-        expect(
-          find.descendant(
-            of: announcementField,
-            matching: find.text('跟随上方提醒模式'),
-          ),
-          findsOneWidget,
-        );
-        expect(find.textContaining('当前没有独立活动提醒'), findsOneWidget);
+        expect(selectedPreset(tester, ref), OrganizationPreset.all);
         expect(
           find.textContaining('Alt+8'),
           official ? findsOneWidget : findsNothing,
         );
         expect(find.byType(ExpansionTile), findsNothing);
-        controls.onChanged(
-          controls.value.copyWith(
-            chat: NotificationChatMode.enabled,
-            announcement: NotificationChatMode.disabled,
-            quietEnabled: true,
-          ),
+        await tapOrganizationControl(
+          tester,
+          organizationSwitch(ref, 'announcement'),
         );
-        await tester.pumpAndSettle();
+        expect(selectedPreset(tester, ref), OrganizationPreset.custom);
+        await tapOrganizationControl(tester, organizationSwitch(ref, 'quiet'));
+        expect(find.byType(TextField), findsNWidgets(2));
+        expect(port.writes, isEmpty);
         await tester.ensureVisible(
           find.byKey(const Key('organization-notification-save-options')),
         );
@@ -720,31 +601,21 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      var controls = tester
-          .widgetList<NotificationOrganizationControls>(
-            find.byType(NotificationOrganizationControls),
-          )
-          .first;
-      controls.onChanged(
-        controls.value.copyWith(
-          chat: NotificationChatMode.enabled,
-          announcement: NotificationChatMode.inherit,
-        ),
+      await tapOrganizationControl(
+        tester,
+        organizationSegment(_community, '免打扰'),
       );
-      await tester.pumpAndSettle();
-      controls = tester
-          .widgetList<NotificationOrganizationControls>(
-            find.byType(NotificationOrganizationControls),
-          )
-          .last;
-      controls.onChanged(
-        controls.value.copyWith(
-          quietEnabled: true,
-          startMinute: 120,
-          endMinute: 240,
-        ),
+      await tapOrganizationControl(
+        tester,
+        organizationSwitch(_official, 'quiet'),
       );
-      await tester.pumpAndSettle();
+      for (final (field, time) in [('start', '02:00'), ('end', '04:00')]) {
+        await tester.enterText(
+          find.byKey(Key('organization-quiet-$field-$_official')),
+          time,
+        );
+        await tester.pumpAndSettle();
+      }
       expect(port.writes, isEmpty);
       final element = tester.element(
         find.byType(NotificationOrganizationControls).first,
@@ -756,7 +627,10 @@ void main() {
         port.writes.single[_community]!.chat,
         NotificationChatMode.enabled,
       );
+      expect(port.value.modes[_community], NotificationSourceMode.doNotDisturb);
+      expect(port.value.modes[_official], NotificationSourceMode.normal);
       expect(port.writes.single[_official]!.startMinute, 120);
+      expect(port.writes.single[_official]!.endMinute, 240);
       expect(
         port.writes.single[_community]!.announcement,
         NotificationChatMode.inherit,
@@ -781,6 +655,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tapOrganizationControl(
+      tester,
+      organizationSwitch(_community, 'quiet'),
+    );
     await tester.enterText(
       find.byKey(ValueKey('organization-quiet-start-$_community')),
       '25:00',
@@ -826,7 +704,10 @@ void main() {
           find.byType(NotificationOrganizationControls),
         )
         .first;
-    controls.onChanged(controls.value.copyWith(startMinute: -1));
+    controls.onChanged((
+      mode: controls.mode,
+      options: controls.value.copyWith(startMinute: -1),
+    ));
     await tester.pumpAndSettle();
     final scope = NotificationDraftScope.of(
       tester.element(find.byType(NotificationOrganizationControls).first),
@@ -840,129 +721,47 @@ void main() {
         )
         .first;
     expect(controls.enabled, isTrue);
-    controls.onChanged(controls.value.copyWith(startMinute: 120));
+    controls.onChanged((
+      mode: controls.mode,
+      options: controls.value.copyWith(startMinute: 120),
+    ));
     await tester.pumpAndSettle();
     expect(await scope.save(), isTrue);
     await tester.pumpAndSettle();
     expect(port.writes, hasLength(1));
     expect(tester.takeException(), isNull);
   });
-  testWidgets('myself summary retains existing section navigation', (
-    tester,
-  ) async {
-    size(tester, const Size(1000, 1000));
-    await tester.pumpWidget(
-      app(
-        OrganizationSettingsLayout(
-          sections: [
-            (
-              id: 'privacy',
-              icon: StandardIconSemantic.verifiedUser,
-              group: 'mineGroup',
-            ),
-          ],
-          label: (key) => key,
-          selected: 'privacy',
-          onSelected: (_) async {},
-          content: const Text('existing-fields'),
+  for (final selected in ['privacy', 'notifications']) {
+    testWidgets('myself summary and section navigation on $selected', (
+      tester,
+    ) async {
+      size(tester, const Size(1000, 1000));
+      await tester.pumpWidget(
+        app(
+          OrganizationSettingsLayout(
+            sections: [
+              for (final id in ['privacy', 'notifications'])
+                (
+                  id: id,
+                  icon: StandardIconSemantic.verifiedUser,
+                  group: 'mineGroup',
+                ),
+            ],
+            label: (key) => key,
+            selected: selected,
+            onSelected: (_) async {},
+            content: const Text('existing-fields'),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const Key('organization-personal-result')),
-      findsOneWidget,
-    );
-    expect(find.text('existing-fields'), findsOneWidget);
-    expect(find.byKey(const ValueKey('settings-nav-privacy')), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-  test(
-    'v3 negotiates both capabilities and keeps the extended receipt',
-    () async {
-      final pair = InMemoryBridgeConnection.createPair();
-      final session = BridgeClientSession(
-        connection: pair.client,
-        sessionGeneration: 1,
       );
-      session.acceptHostCapabilities([
-        'notificationPolicies.readV3',
-        'notificationPolicies.saveV3',
-      ]);
-      const owner = BridgeAccountContext(
-        environment: 'fixture',
-        authority: 'fixture',
-        subject: 'synthetic',
-      );
-      final requests = <BridgeEnvelope>[];
-      final subscription = pair.host.incoming.listen((request) {
-        requests.add(request);
-        final saving = request.name == 'notificationPolicies.saveV3';
-        unawaited(
-          pair.host.send(
-            BridgeEnvelope(
-              protocolVersion: 1,
-              messageType: 'response',
-              name: request.name,
-              correlationId: request.correlationId,
-              sessionGeneration: 1,
-              accountContext: owner,
-              status: 'ok',
-              payload: request.name == 'account.getCurrent'
-                  ? {'schemaVersion': 1, 'state': 'signedIn'}
-                  : {
-                      ..._wire(
-                        3,
-                        chat: saving
-                            ? NotificationChatMode.disabled
-                            : NotificationChatMode.inherit,
-                        announcement: saving
-                            ? NotificationChatMode.enabled
-                            : NotificationChatMode.disabled,
-                      ),
-                      if (saving) 'revision': 1,
-                      if (saving) 'operationId': request.payload['operationId'],
-                    },
-            ),
-          ),
-        );
-      });
-      final port = BridgeNotificationSources(session);
-      addTearDown(() async {
-        port.dispose();
-        await subscription.cancel();
-        await session.close();
-        await pair.host.close();
-      });
-      final original = await port.read();
-      expect(requests.last.name, 'notificationPolicies.readV3');
-      final next = await port.saveOrganizationOptions(
-        original,
-        original.modes,
-        {
-          _community: original.sources.last.organizationOptions.copyWith(
-            chat: NotificationChatMode.disabled,
-            announcement: NotificationChatMode.enabled,
-          ),
-        },
-      );
-      expect(requests.last.name, 'notificationPolicies.saveV3');
+      await tester.pumpAndSettle();
       expect(
-        next.sources.last.organizationOptions.chat,
-        NotificationChatMode.disabled,
+        find.byKey(const Key('organization-personal-result')),
+        selected == 'privacy' ? findsNothing : findsOneWidget,
       );
-      expect(next.supportsOrganizationOptions, isTrue);
-      expect(
-        next.sources.last.organizationOptions.announcement,
-        NotificationChatMode.enabled,
-      );
-      session.acceptHostCapabilities(['notificationPolicies.readV3']);
-      final before = requests.length;
-      await expectLater(
-        port.save(next, next.modes),
-        throwsA(isA<BridgeClientException>()),
-      );
-      expect(requests.length, before);
-    },
-  );
+      expect(find.text('existing-fields'), findsOneWidget);
+      expect(find.byKey(ValueKey('settings-nav-$selected')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

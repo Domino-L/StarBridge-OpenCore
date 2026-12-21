@@ -10,8 +10,9 @@ public sealed partial class AccountBridgeRuntime
     private LocalRecordsRuntime? _localRecords;
     internal bool LocalRecordsModuleAbsent => _localRecords is null;
 
-    private static bool HandlesLocalRecords(string name) => name is "localRecords.settings" or "localRecords.setEnabled" or
+    internal static bool HandlesLocalRecords(string name) => name is "localRecords.settings" or "localRecords.setEnabled" or
         "localRecords.noticeShown" or "localRecords.summary" or "localRecords.import" or
+        "localRecords.journal.month" or "localRecords.journal.history" or
         "localRecords.ship.read" or "localRecords.ship.assign" or "localRecords.ship.unassign";
 
     private void ConfigureLocalRecords(string root, TimeProvider time)
@@ -98,6 +99,17 @@ public sealed partial class AccountBridgeRuntime
                 case "localRecords.noticeShown" when HasOnly():
                     reply = records.Settings(account, Consent(), shown: true,
                         current: RequestCurrent);
+                    break;
+                case "localRecords.journal.month" when HasOnly("month"):
+                case "localRecords.journal.history" when HasOnly():
+                    records.CatchUp(account, Consent, Current, _gameLog?.BoundLivePathForHistory,
+                        GameRecordingIdentityReady ? GameplayHandle() : null,
+                        commit => _gameplayTime?.WithLocalRecordsConsent(commit) == true,
+                        gameRunning: Presence.SharedGameProcesses.IsRunning);
+                    reply = records.Journal(account, request.Name == "localRecords.journal.history",
+                        body.TryGetProperty("month", out var month) ? month.GetString() ?? throw new FormatException() : null,
+                        () => _localMissionRecords is { } local ? LocalMissionRecordsStoreRead(local, account) : null,
+                        RequestCurrent);
                     break;
                 case "localRecords.summary" when HasOnly("from", "to"):
                     DateOnly? Day(string name) => !body.TryGetProperty(name, out var value) ? null :

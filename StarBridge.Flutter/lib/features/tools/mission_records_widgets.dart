@@ -346,7 +346,7 @@ class _MissionScanDialogState extends State<_MissionScanDialog> {
             actions: [
               StarBridgeDialogAction(
                 label: t(c.cancelling ? 'cancelling' : 'cancel'),
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 controlKey: const Key('mission-record-cancel'),
                 onActivate: c.cancelling ? null : (_) => c.cancelImport(),
               ),

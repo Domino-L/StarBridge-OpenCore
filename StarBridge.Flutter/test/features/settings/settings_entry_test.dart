@@ -174,7 +174,7 @@ void main() {
         app(
           const SingleChildScrollView(
             child: PlannedSettingsCapabilities(
-              section: SettingsSection.generalData,
+              section: SettingsSection.aboutLegal,
             ),
           ),
           const Locale('zh', 'CN'),

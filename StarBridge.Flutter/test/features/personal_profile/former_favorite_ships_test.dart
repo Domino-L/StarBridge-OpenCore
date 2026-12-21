@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
+import 'package:starbridge_flutter/features/personal_profile/profile_picker_widgets.dart';
 import 'package:starbridge_flutter/features/hangar/local_hangar_port.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_favorite_dialog.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_favorite_ships.dart';
@@ -22,7 +22,9 @@ void main() {
     viewport(tester, const Size(800, 900));
     final snapshot = projectLocalProfile(
       const PersonalProfileSnapshot.signedOut(),
-      {'favoriteShipIds': ['log-only', 'ordinary']},
+      {
+        'favoriteShipIds': ['log-only', 'ordinary'],
+      },
       const LocalHangarSnapshot(
         revision: 1,
         ships: [],
@@ -62,17 +64,18 @@ void main() {
     expect(find.textContaining('Example Log Ship'), findsNothing);
     final ordinary = find.byKey(const Key('profile-favorite-ordinary'));
     expect(ordinary, findsOneWidget);
-    expect(find.text('Example Former Ship · 曾拥有'), findsOneWidget);
+    expect(find.text('Example Former Ship'), findsOneWidget);
+    expect(find.text('曾拥有'), findsOneWidget);
     await tester.tap(ordinary);
     await tester.pumpAndSettle();
-    final tile = tester.widget<StarBridgeCheckboxTile>(
+    final tile = tester.widget<ProfilePickerCard>(
       find.byWidgetPredicate(
         (widget) =>
-            widget is StarBridgeCheckboxTile &&
+            widget is ProfilePickerCard &&
             widget.controlKey == const Key('profile-favorite-ordinary'),
       ),
     );
-    expect(tile.value, isTrue);
+    expect(tile.order, 1);
   });
 
   testWidgets('favorite card and details identify formerly owned model', (
@@ -126,11 +129,20 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(StarBridgeCheckboxTile), findsNWidgets(2));
+      expect(find.byType(ProfilePickerCard), findsNWidgets(2));
       expect(find.byKey(const Key('profile-favorite-a')), findsOneWidget);
-      expect(find.text('克拉克 · 曾拥有'), findsNWidgets(2));
+      expect(find.text('曾拥有'), findsNWidgets(2));
+      expect(
+        find.descendant(
+          of: find.byType(ProfilePickerCard),
+          matching: find.text('克拉克'),
+        ),
+        findsNWidgets(2),
+      );
       await tester.ensureVisible(find.byKey(const Key('profile-favorite-a')));
-      await tester.tap(find.byKey(const Key('profile-favorite-a')));
+      await tester.tap(find.byKey(const Key('profile-favorite-slot-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('profile-favorite-slot-remove-0')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('profile-favorite-b')), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('profile-favorite-b')));
@@ -139,27 +151,27 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester
-            .widget<StarBridgeCheckboxTile>(
+            .widget<ProfilePickerCard>(
               find.byWidgetPredicate(
                 (w) =>
-                    w is StarBridgeCheckboxTile &&
+                    w is ProfilePickerCard &&
                     w.controlKey == const Key('profile-favorite-b'),
               ),
             )
-            .value,
-        isTrue,
+            .order,
+        1,
       );
       // User 11-07: one ship per model, so the other Carrack is now closed.
-      final other = tester.widget<StarBridgeCheckboxTile>(
+      final other = tester.widget<ProfilePickerCard>(
         find.byWidgetPredicate(
           (w) =>
-              w is StarBridgeCheckboxTile &&
+              w is ProfilePickerCard &&
               w.controlKey == const Key('profile-favorite-a'),
         ),
       );
-      expect(other.value, isFalse);
-      expect(other.onChanged, isNull);
-      expect(other.subtitle, '本模块已选同型号');
+      expect(other.order, isNull);
+      expect(other.enabled, isFalse);
+      expect(other.reason, '本模块已选同型号');
       expect(tester.takeException(), isNull);
     },
   );

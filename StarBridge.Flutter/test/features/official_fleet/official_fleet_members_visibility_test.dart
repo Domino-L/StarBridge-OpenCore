@@ -21,6 +21,7 @@ import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.d
 import 'package:starbridge_flutter/platform/window/native_viewport_visibility.dart';
 
 import 'official_fleet_runtime_members_test.dart' show query, runtimePage;
+import 'official_fleet_runtime_members_test.dart' show connectedPage;
 
 /// In-memory Host only: count real adapter requests and answer directory reads.
 class _Host {
@@ -36,6 +37,10 @@ class _Host {
         case 'account.getCurrent':
           accounts++;
           unawaited(reply(r, {'schemaVersion': 1, 'state': 'signedIn'}));
+        case 'officialFleet.getConnectedMembers':
+          unawaited(reply(r, connectedPage()));
+        case 'officialFleet.waitConnectedActivity':
+          waits.add(r);
         case 'officialFleet.getRuntimeMembers':
           reads++;
           unawaited(reply(r, runtimePage()));

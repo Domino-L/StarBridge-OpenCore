@@ -217,7 +217,7 @@ void main() {
     await tester.pumpAndSettle();
     await loadAchievementPagePreviewMaterial(tester);
     expect(find.byKey(const Key('achievement-hall-search')), findsOneWidget);
-    expect(find.text('已收藏 4 / 16'), findsOneWidget);
+    expect(find.text('已收藏 4 / 16 · 25%'), findsOneWidget);
     expect(await allHallCardIds(tester), hasLength(16));
     final earnedArt = find.descendant(
       of: hallCard('first-entry'),
@@ -225,7 +225,7 @@ void main() {
     );
     expect(
       tester.widget<AchievementArt>(earnedArt).size,
-      inInclusiveRange(178, 220),
+      inInclusiveRange(110, 156),
     );
     // Each series shows progress only on its next level: home III and
     // collection II both need 5 and both have 4.
@@ -265,7 +265,7 @@ void main() {
       sizeAchievementPageTest(tester, const Size(1200, 720));
       final account = ValueNotifier(achievementTestAccount(1));
       addTearDown(account.dispose);
-      final catalog = futureAchievementPageCatalog(20, groupCount: 1);
+      final catalog = futureAchievementPageCatalog(40, groupCount: 1);
       await tester.pumpWidget(
         achievementPageTestApp(
           account: account,
@@ -286,7 +286,7 @@ void main() {
       };
       await tester.tap(hallCard('future-0'));
       await tester.pumpAndSettle();
-      for (var i = 0; i < 19; i++) {
+      for (var i = 0; i < 39; i++) {
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
         await tester.pump();
       }
@@ -310,7 +310,7 @@ void main() {
       expect(inside, isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      final last = hallCard('future-19');
+      final last = hallCard('future-39');
       expect(hallFocus(tester, last).hasFocus, isTrue);
       expect(tester.getRect(last).top, greaterThan(720));
       expect(scroll.offset, pixels);

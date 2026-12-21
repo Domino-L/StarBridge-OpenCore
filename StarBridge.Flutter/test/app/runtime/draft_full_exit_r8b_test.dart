@@ -44,7 +44,12 @@ void main() {
     expect(exit, contains('"fullExitRequested"'));
     expect(exit, contains('kDraftExitTimer, 3000'));
     expect(source, contains('draft_exit_.Timeout()'));
-    expect(source, contains('if (saved) ConfirmExit();'));
+    // A saved draft moves on to the silent update stage, which has its own
+    // time limit and still ends in ConfirmExit.
+    expect(exit, contains('if (saved) {'));
+    expect(exit, contains('"silentUpdateRequested"'));
+    expect(exit, contains('SetTimer(window_, kSilentUpdateTimer, 18000'));
+    expect(source, contains('silent_update_exit::Revoke(); ConfirmExit();'));
     expect(source, contains('ShowDraftExitNotice(true)'));
     expect(
       source,

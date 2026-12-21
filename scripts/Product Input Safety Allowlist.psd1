@@ -61,6 +61,20 @@
             Count = 3
         }
         @{
+            File = 'StarBridge.Flutter/windows/runner/small_application_icon_cache.h'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(next))'
+            Reason = 'Application-owned window large icon (taskbar) following the Windows light/dark theme; sets only our own HICON.'
+            Count = 1
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/taskbar_icon_theme_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, message, wparam, lparam)'
+            Reason = 'Test-only helper: icon and theme messages to windows the test creates itself.'
+            Count = 1
+        }
+        @{
             File = 'StarBridge.Flutter/windows/runner/native_loading_icons.h'
             Symbol = 'SendMessageW'
             Reference = 'SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(next))'

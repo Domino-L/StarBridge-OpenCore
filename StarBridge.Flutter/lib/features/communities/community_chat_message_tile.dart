@@ -397,7 +397,17 @@ class _CommunityChatMessageTileState extends State<CommunityChatMessageTile> {
         ),
       ),
     );
+    final target =
+        !organizationMemberActionsAvailable(widget.port) ||
+            message.authorIdentity?.profileEntryAllowed == false
+        ? null
+        : UserTarget.community(
+            widget.targetRef,
+            message.senderRef,
+            query: message.gameId,
+          );
     return ChatBubbleSkinBinding(
+      profileTarget: message.isSelf || invalidated ? null : target,
       senderRef: message.isSelf
           ? ChatBubbleSkinSourceScope.selfOf(context) ?? message.senderRef
           : message.senderRef,
@@ -419,15 +429,7 @@ class _CommunityChatMessageTileState extends State<CommunityChatMessageTile> {
           name: sender,
           avatarBytes: _shownAvatar,
           isSelf: message.isSelf,
-          target:
-              !organizationMemberActionsAvailable(widget.port) ||
-                  message.authorIdentity?.profileEntryAllowed == false
-              ? null
-              : UserTarget.community(
-                  widget.targetRef,
-                  message.senderRef,
-                  query: message.gameId,
-                ),
+          target: target,
           child: SizedBox(
             width: 36,
             height: 36,

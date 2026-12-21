@@ -167,9 +167,10 @@ void main() {
             );
             expect(dialog, findsOneWidget);
             await tester.tap(
-              find
-                  .descendant(of: dialog, matching: find.byType(TextButton))
-                  .last,
+              find.descendant(
+                of: dialog,
+                matching: find.byType(OutlinedButton),
+              ).last,
             );
             await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);

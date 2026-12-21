@@ -38,6 +38,12 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
     internal Rect CitizenPointsBounds => _content.CitizenPoints.HasValue ? Badge : Rect.Empty;
     internal Rect EngravingBounds => new(TextX - 3, 0, TextWidth + 6, CardHeight);
 
+    // Left corners: the whole card is reflected. Under that reflection a second
+    // one about its own centre keeps words, artwork and the brand mark upright.
+    private bool Mirrored => _content.Mirrored;
+    private void Upright(DrawingContext dc, double centre) =>
+        dc.PushTransform(Mirrored ? new ScaleTransform(-1, 1, centre, 0) : Transform.Identity);
+
     public string Id => AppearanceId;
     public double EntryMilliseconds => _content.Reduced ? 0 : _visualTier switch { 2 => 1100, 1 => 820, _ => 760 };
     public double HoldDurationMilliseconds => HoldMilliseconds;
@@ -183,11 +189,13 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
         var total = _content.Progress!.Total;
         var gap = 4d;
         var width = (bounds.Width - gap * (total - 1)) / total;
+        Upright(dc, bounds.X + bounds.Width / 2);
         for (var i = 0; i < total; i++)
         {
             var cell = new Rect(bounds.X + i * (width + gap), bounds.Y, width, bounds.Height);
             dc.DrawRectangle(Brush(_palette.Main, i < filled ? (lit ? .85 : .5) : .16), null, cell);
         }
+        dc.Pop();
     }
 
     private void DrawNewestStep(DrawingContext dc, TextLayout text, double fill, double glow)
@@ -197,14 +205,17 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
         var gap = 4d;
         var width = (bounds.Width - gap * (progress.Total - 1)) / progress.Total;
         var cell = new Rect(bounds.X + (progress.Done - 1) * (width + gap), bounds.Y, width * fill, bounds.Height);
+        Upright(dc, bounds.X + bounds.Width / 2);
         dc.DrawRectangle(Brush(_palette.Secondary, .95), null, cell);
         if (glow > 0) dc.DrawRectangle(null, Pen(_palette.Secondary, .55 * glow, 3), Rect.Inflate(cell, 1.5, 1.5));
+        dc.Pop();
     }
 
     private void DrawEtch(DrawingContext dc, Color tint, double alpha, bool shadow)
     {
         if (Mark is not { } mark) return;
         var mask = new ImageBrush(mark) { Stretch = Stretch.Uniform };
+        if (Mirrored) mask.RelativeTransform = new ScaleTransform(-1, 1, .5, .5);
         mask.Freeze();
         if (shadow)
         {
@@ -226,12 +237,14 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
         dc.DrawRectangle(Brush(Hex(_content.Light ? 0xD2DCE4 : 0x030508)), null, art);
         var artwork = _content.Earned is null ? null : _content.Progress is not null ? _content.Locked ?? _content.Earned :
             lit ? _content.Earned : _content.Locked ?? _content.Earned;
-        if (artwork is not null) dc.DrawImage(artwork, art);
+        if (artwork is not null) { Upright(dc, art.X + art.Width / 2); dc.DrawImage(artwork, art); dc.Pop(); }
         else if (Mark is { } mark)
         {
             dc.PushOpacity(lit ? 1 : .30);
             var bounds = Rect.Inflate(art, -12, -12);
+            Upright(dc, bounds.X + bounds.Width / 2);
             dc.DrawImage(mark, FitImage(mark, bounds));
+            dc.Pop();
             dc.Pop();
         }
         var sheen = Gradient(Colors.White, _content.Light ? .36 : .17, Colors.White, 0);
@@ -248,6 +261,7 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
     private void DrawCitizenPoints(DrawingContext dc, double scale, CelebrationCardPalette palette, bool lit, string label)
     {
         var bounds = CitizenPointsBounds;
+        Upright(dc, bounds.X + bounds.Width / 2);
         var ink = Brush(palette.Main, lit ? 1 : .60);
         var fill = Hex(_content.Light ? 0xE4EBF0 : 0x0E151C);
         dc.DrawRoundedRectangle(Brush(fill, .94), Pen(palette.Main, lit ? .46 : .24, .75), bounds, 8, 8);
@@ -260,6 +274,7 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
         var textInk = _content.Light ? Brush(Hex(0x203344), lit ? 1 : .60) : ink;
         var text = MeasureCitizenPoints(label, textInk, scale);
         dc.DrawText(text, new(bounds.X + BadgeTextInset, bounds.Y + (bounds.Height - text.Height) / 2));
+        dc.Pop();
     }
 
     internal FormattedText MeasureCitizenPoints(string label, Brush brush, double scale)
@@ -305,11 +320,14 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
     {
         if (value.Length == 0) return;
         var text = Format(value, size, bold, Brush(Colors.Black, (_content.Light ? .22 : .60) * depth), scale, lines);
+        if (Mirrored) text.TextAlignment = TextAlignment.Right;
+        Upright(dc, TextX + TextWidth / 2);
         dc.DrawText(text, new(TextX, y + 1));
         text.SetForegroundBrush(Brush(Colors.White, (_content.Light ? .70 : .09) * depth));
         dc.DrawText(text, new(TextX, y - .7));
         text.SetForegroundBrush(lit ? Brush(ink) : Brush(Hex(_content.Light ? 0xAABAC6 : 0x465662), .55));
         dc.DrawText(text, new(TextX, y));
+        dc.Pop();
     }
 
     private void DrawEngravingGlow(DrawingContext dc, TextLayout text)
@@ -322,9 +340,13 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
 
     private void DrawNameGlow(DrawingContext dc, TextLayout text, string name)
     {
-        var shape = Format(name, text.NameSize, true, Brushes.White, text.Scale).BuildGeometry(new(TextX, text.NameY));
+        var glyphs = Format(name, text.NameSize, true, Brushes.White, text.Scale);
+        if (Mirrored) glyphs.TextAlignment = TextAlignment.Right;
+        var shape = glyphs.BuildGeometry(new(TextX, text.NameY));
+        Upright(dc, TextX + TextWidth / 2);
         dc.DrawGeometry(null, Pen(_palette.Main, .12 * LightStrength, 6), shape);
         dc.DrawGeometry(null, Pen(_palette.Main, .26 * LightStrength, 2.2), shape);
+        dc.Pop();
     }
 
     private FormattedText Format(string value, double size, bool bold, Brush brush, double scale, int lines = 1, double maxWidth = TextWidth)
@@ -397,6 +419,7 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
 
     public void DrawFrame(DrawingContext dc)
     {
+        if (Mirrored) dc.PushTransform(new ScaleTransform(-1, 1, (CardWidth + Bleed) / 2, 0));
         var glass = _glass!;
         var still = IsStill(_elapsed);
         var exit = Math.Max(0, _elapsed - EntryMilliseconds - HoldMilliseconds);
@@ -426,6 +449,7 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
         var hinge = still ? 1 : EaseOut(Fraction(_elapsed, 0, 140)) * (1 - Smooth(Fraction(exit, 110, 300)));
         DrawSeam(dc, _palette, hinge);
         dc.Pop();
+        if (Mirrored) dc.Pop();
     }
 
     private static double EaseSweep(double elapsed, double exit) =>
@@ -451,7 +475,7 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
         {
             var label = Format($"+{_remaining}", 10.5, false, Brush(Hex(_content.Light ? 0x536875 : 0xAABCC7)),
                 scale, maxWidth: 40);
-            drawing.DrawText(label, new(CardWidth - 12 - label.Width, 10));
+            Upright(drawing, CardWidth - 12 - label.Width / 2); drawing.DrawText(label, new(CardWidth - 12 - label.Width, 10)); drawing.Pop();
         });
         dc.PushClip(new RectangleGeometry(new Rect(split, 0, CardWidth - split, CardHeight)));
         dc.DrawDrawing(_queueLabel);
@@ -520,7 +544,9 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
         {
             var size = 30 * flash;
             dc.PushOpacity(flash * LightStrength);
+            Upright(dc, CutWidth / 2);
             dc.DrawImage(star, FitImage(star, new(CutWidth / 2 - size / 2, CutHeight / 2 - size / 2, size, size)));
+            dc.Pop();
             dc.Pop();
         }
     }

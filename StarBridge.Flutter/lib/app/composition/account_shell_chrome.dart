@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart';
 
@@ -6,6 +7,7 @@ import '../../features/account/account_models.dart';
 import '../../features/account/account_module.dart';
 import '../../features/onboarding/connection_mode_port.dart';
 import '../../features/onboarding/connection_mode_controller.dart';
+import '../../features/onboarding/onboarding_copy.dart';
 import '../../features/game_log/game_log_controller.dart';
 import '../../features/overlay_settings/overlay_scene_controller.dart';
 import '../../features/overlay_settings/overlay_scene_projection.dart';
@@ -63,6 +65,7 @@ final class AccountShellChrome implements ShellChromePort {
   void _watchSlowRead(AccountProjection account) {
     final reading =
         account.operation == AccountOperation.refreshing &&
+        !account.restoring &&
         !account.isSignedIn &&
         !account.isLegacyAccount;
     if (!reading) {
@@ -251,6 +254,9 @@ final class AccountShellChrome implements ShellChromePort {
     );
   }
 
+  static String _firstUseDetail(Locale locale, String code) =>
+      OnboardingCopy(locale).failure(code);
+
   static ConnectionIssueProjection? _accountConnectionIssue(
     AccountProjection account,
   ) {
@@ -290,6 +296,9 @@ final class AccountShellChrome implements ShellChromePort {
         domain: ConnectionStatusDomain.network,
         titleKey: 'connection.account.actionFailed.title',
         detailKey: failure.messageKey,
+        detailSource: failure.code.startsWith('firstUse.')
+            ? (code: failure.code, resolve: _firstUseDetail)
+            : null,
         state: failure.retryable
             ? ConnectionVisualState.limited
             : ConnectionVisualState.disconnected,
@@ -297,4 +306,14 @@ final class AccountShellChrome implements ShellChromePort {
     }
     return null;
   }
+}
+
+/// Account header issue action: sign in again when reauthorization is
+/// required, otherwise refresh.
+Future<AccountActionResult> resolveAccountIssueOf(AccountModule account) {
+  if (account.projection.value.sessionState ==
+      AccountSessionState.reauthorizationRequired) {
+    return account.beginLogin();
+  }
+  return account.refresh();
 }

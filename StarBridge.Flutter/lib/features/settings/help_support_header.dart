@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/brand/github_mark.dart';
-import '../../design_system/brand/starbridge_app_icon.dart';
 import '../../design_system/brand/scm_brand_mark.dart';
-import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../design_system/brand/starbridge_app_icon.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../design_system/interaction/starbridge_tooltip.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 import 'daily_support_port.dart';
 import 'help_support_action.dart';
 
@@ -34,61 +34,37 @@ class HelpSupportHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Wrap(
+      spacing: tokens.space.md,
+      runSpacing: tokens.space.sm,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Wrap(
-          spacing: tokens.space.md,
-          runSpacing: tokens.space.sm,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            StarBridgeTooltip(
-              message: '${strings.text('help.website.tooltip')} · $websiteHost',
-              waitDuration:
-                  TooltipTheme.of(context).waitDuration ?? Duration.zero,
-              child: HelpSupportAction(
-                controlKey: const Key('help-starbridge-website'),
-                onActivate: onOpenWebsite,
-                child: const StarBridgeAppIcon(size: 58),
-              ),
-            ),
-            StarBridgeTooltip(
-              message: 'SCM · $scmHost',
-              waitDuration:
-                  TooltipTheme.of(context).waitDuration ?? Duration.zero,
-              child: HelpSupportAction(
-                controlKey: const Key('help-scm-team'),
-                onActivate: onOpenScm,
-                child: const ScmBrandMark(framed: false),
-              ),
-            ),
-            StarBridgeTooltip(
-              message: 'GitHub · $gitHubPath',
-              waitDuration:
-                  TooltipTheme.of(context).waitDuration ?? Duration.zero,
-              child: HelpSupportAction(
-                controlKey: const Key('help-github'),
-                onActivate: onOpenGitHub,
-                child: const GitHubMark(),
-              ),
-            ),
-          ],
+        StarBridgeTooltip(
+          message: '${strings.text('help.website.tooltip')} · $websiteHost',
+          waitDuration: TooltipTheme.of(context).waitDuration ?? Duration.zero,
+          child: HelpSupportAction(
+            controlKey: const Key('help-starbridge-website'),
+            onActivate: onOpenWebsite,
+            child: const StarBridgeAppIcon(size: 58),
+          ),
         ),
-        SizedBox(height: tokens.space.md),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              strings.text('help.title'),
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            SizedBox(height: tokens.space.xxs),
-            Text(
-              strings.text('help.description'),
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(color: tokens.colors.textSecondary),
-            ),
-          ],
+        StarBridgeTooltip(
+          message: 'SCM · $scmHost',
+          waitDuration: TooltipTheme.of(context).waitDuration ?? Duration.zero,
+          child: HelpSupportAction(
+            controlKey: const Key('help-scm-team'),
+            onActivate: onOpenScm,
+            child: const ScmBrandMark(framed: false),
+          ),
+        ),
+        StarBridgeTooltip(
+          message: 'GitHub · $gitHubPath',
+          waitDuration: TooltipTheme.of(context).waitDuration ?? Duration.zero,
+          child: HelpSupportAction(
+            controlKey: const Key('help-github'),
+            onActivate: onOpenGitHub,
+            child: const GitHubMark(),
+          ),
         ),
       ],
     );

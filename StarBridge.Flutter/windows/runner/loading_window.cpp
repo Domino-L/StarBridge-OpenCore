@@ -503,13 +503,16 @@ class Window::Impl {
       Activate();
       return 1;
     }
-    if (IsSmallIconThemeMessage(message)) UpdateIcon();
+    const bool icon_theme_message = IsSmallIconThemeMessage(message);
+    if (icon_theme_message) RefreshSmallIconTheme();
     if (message == kHolidayBoundary || message == WM_TIMECHANGE ||
         message == WM_SETTINGCHANGE || (message == WM_SHOWWINDOW && wparam) ||
         (message == WM_ACTIVATE && LOWORD(wparam) != WA_INACTIVE)) {
       holiday_icons_.Refresh();
       UpdateIcon();
       if (holiday_alarm_) holiday_alarm_->Rearm();
+    } else if (icon_theme_message) {
+      UpdateIcon();
     }
     switch (message) {
       case WM_NCCALCSIZE: return 0;
@@ -843,7 +846,8 @@ std::optional<int> RenderRequestedPreviews() {
       {Phase::host_unavailable, L"host-failed"},
       {Phase::preferences_unavailable, L"settings-failed"}, {Phase::complete, L"complete"}};
   for (int language = 0; language < 3; ++language) {
-    for (const auto* scene : {&kScenes[0], &kScenes[1], &kScenes[2], &kScenes[3]}) {
+    for (const auto& each : kScenes) {
+      const auto* scene = &each;
       for (const auto& [phase, label] : states) {
         Progress progress;
         progress.language = static_cast<Language>(language);

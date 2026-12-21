@@ -33,7 +33,7 @@ Future<void> showContinuousPlayDialog(
             Align(
               alignment: AlignmentDirectional.centerEnd,
               child: StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 controlKey: const Key('settings-entry-close'),
                 onActivate: (source) =>
                     dismissStarBridgeDialog(context, source: source),

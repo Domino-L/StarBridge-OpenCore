@@ -110,7 +110,6 @@ class _AccountLoadingViewState extends State<AccountLoadingView> {
               runSpacing: tokens.space.sm,
               children: [
                 StarBridgeActionButton(
-                  kind: StarBridgeActionKind.primary,
                   controlKey: const Key('account-loading-login'),
                   onActivate: projection.canLogin
                       ? (source) => unawaited(
@@ -240,7 +239,6 @@ class AccountSignedOutView extends StatelessWidget {
               ),
             ] else if (credentialUnavailable)
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.primary,
                 controlKey: const Key('account-retry-session'),
                 onActivate: projection.canRetrySessionRestore
                     ? (source) => unawaited(
@@ -297,7 +295,6 @@ class AccountSignedOutView extends StatelessWidget {
               ),
             ] else
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.primary,
                 controlKey: Key(
                   reauthorization ? 'account-reauthorize' : 'account-login',
                 ),
@@ -370,7 +367,6 @@ class AccountSignedOutView extends StatelessWidget {
             if (module.passwordRecovery case final recovery?) ...[
               SizedBox(height: tokens.space.sm),
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
                 controlKey: const Key('account-password-recovery'),
                 onActivate: projection.isBusy
                     ? null
@@ -558,7 +554,6 @@ class AccountLegacySessionView extends StatelessWidget {
                 child: Text(strings.text('account.legacySession.refresh')),
               ),
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
                 controlKey: const Key('account-legacy-logout'),
                 onActivate: projection.canLogout
                     ? (source) => unawaited(

@@ -398,8 +398,8 @@ void main() {
           await tester.pump();
           expect(
             tester
-                .widget<TextButton>(
-                  find.widgetWithText(TextButton, t(tester, 'cancel')),
+                .widget<OutlinedButton>(
+                  find.widgetWithText(OutlinedButton, t(tester, 'cancel')),
                 )
                 .onPressed,
             isNull,

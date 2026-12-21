@@ -9,26 +9,28 @@ internal static class ContractNotificationLines
     internal static bool IsIncompleteContractNotification(string line) =>
         IsContractNotification(line) && line.Count(c => c == '"') == 1;
 
-    // Only an open notification quote plus a body/queue trailer can continue it; a
-    // different diagnostic record must still reach the normal identity/city/parser path.
-    internal static bool TryContractContinuation(string pending, string line, out string body)
+    // Between the open quote and the timestamped queue trailer, allow exactly
+    // one timestamped plain-text title line. Never consume a new diagnostic.
+    internal enum Continuation { Interrupted, Middle, Complete }
+    internal static Continuation ClassifyContinuation(string pending, bool hasMiddle, string line, out string body)
     {
         body = line;
-        if (pending.Count(c => c == '"') != 1) return false;
+        if (pending.Count(c => c == '"') != 1) return Continuation.Interrupted;
         if (line.StartsWith('<') && line.Length > 1 && char.IsAsciiDigit(line[1]))
         {
             var end = line.IndexOf('>');
             if (end < 0 || !DateTimeOffset.TryParse(line.AsSpan(1, end - 1),
                 System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.AssumeUniversal, out _)) return false;
+                System.Globalization.DateTimeStyles.AssumeUniversal, out _)) return Continuation.Interrupted;
             body = line[(end + 1)..].TrimStart();
-            // Both audited examples end their notification text here. Tags such as
-            // [Notice] <PlayerOnline> and other new diagnostics are never joined.
+            if (!hasMiddle && body.Length > 0 && body[0] is not ('[' or '<') && !body.Contains('"'))
+                return Continuation.Middle;
             if (!System.Text.RegularExpressions.Regex.IsMatch(body,
                 "^[^\"\\r\\n]*\" \\[[0-9]+\\] to queue\\..*MissionId:",
-                System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))) return false;
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))) return Continuation.Interrupted;
         }
-        return CompleteContractNotification(pending + " " + body);
+        else if (hasMiddle) return Continuation.Interrupted;
+        return CompleteContractNotification(pending + " " + body) ? Continuation.Complete : Continuation.Interrupted;
     }
 
     internal static bool IsContractNotification(string line) =>

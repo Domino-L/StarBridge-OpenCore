@@ -517,13 +517,14 @@ internal sealed partial class OverlayCompositionHudWindow
                 if (!_visorEventLeaveFrom.TryGetValue(key, out var from))
                     _visorEventLeaveFrom[key] = from = _visorEventReveal.TryGetValue(key, out var got) ? got : 1;
                 return new OverlayVisorEvent(row.Title, row.Detail, row.Timestamp, 1, 1,
-                    MathF.Max(OverlayVisorDraw.LeavingStarted, Math.Clamp(row.MotionProgress, 0, 1)), from, EventTone(row.EventType, row.Negative));
+                    MathF.Max(OverlayVisorDraw.LeavingStarted, Math.Clamp(row.MotionProgress, 0, 1)), from, EventTone(row.EventType, row.Negative),
+                    NameLength: row.NameLength);
             }
             var reveal = row.IsEntering ? Math.Clamp(row.MotionProgress, 0, 1) : 1;
             _visorEventReveal[key] = reveal;
             // the opening is the line from the edge, not a fade: full strength while it opens (and while it leaves)
             return new OverlayVisorEvent(row.Title, row.Detail, row.Timestamp, reveal, row.IsEntering ? 1 : Math.Clamp(row.Opacity, 0, 1),
-                Tone: EventTone(row.EventType, row.Negative));
+                Tone: EventTone(row.EventType, row.Negative), NameLength: row.NameLength);
         }).ToArray();
         // forget the events that are gone
         var present = eventRows.Select(row => row.Source ?? (row.Title, row.Detail, row.Timestamp)).ToHashSet();
@@ -606,6 +607,7 @@ internal sealed partial class OverlayCompositionHudWindow
             EventsWidth = (float)OverlayDisplaySettings.NormalizeVisorMembersWidth(_settings.VisorEventsWidth),
             ChatWidth = (float)OverlayDisplaySettings.NormalizeVisorMembersWidth(_settings.VisorChatWidth),
             EventsCount = eventsCount,
+            EventNames = state.EventMemberNames,
             ChatCount = chatCount,
             // their places are kept by their settings, so the members never move when events or chat come and go
             EventsPlaced = _settings.ShowEventNotifications,

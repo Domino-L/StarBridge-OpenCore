@@ -29,7 +29,8 @@ constexpr wchar_t kFlutterWindowOwnerProperty[] =
 void PickGameLog(
     HWND owner,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result,
-    bool overlay_background = false) {
+    bool overlay_background = false,
+    const std::wstring& title_override = std::wstring()) {
   if (!IsWindow(owner)) {
     result->Error("gameplay_log_picker_unavailable",
                   "The application window is unavailable.");
@@ -46,7 +47,10 @@ void PickGameLog(
   dialog.nFilterIndex = 1;
   dialog.lpstrFile = file_path.data();
   dialog.nMaxFile = static_cast<DWORD>(file_path.size());
-  dialog.lpstrTitle = overlay_background ? L"Select local overlay preview background" : L"Select Game.log";
+  dialog.lpstrTitle =
+      !title_override.empty() ? title_override.c_str()
+      : overlay_background    ? L"Select local overlay preview background"
+                              : L"Select Game.log";
   dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST |
                  OFN_NOCHANGEDIR | OFN_HIDEREADONLY | OFN_DONTADDTORECENT;
   if (!GetOpenFileNameW(&dialog)) {
@@ -174,7 +178,6 @@ bool FlutterWindow::OnCreate() {
           const auto variant =
               ParseSmallIconVariant(name ? *name : std::string());
           if (SetSmallIconVariant(variant)) {
-            ApplyBigIconVariant(variant);
             SendMessageW(GetHandle(), SmallIconVariantChangedMessage(), 0, 0);
           }
         } else if (method == "beginDrag") {
@@ -219,7 +222,11 @@ bool FlutterWindow::OnCreate() {
   gameplay_files_channel_->SetMethodCallHandler(
       [owner = GetHandle(), dialog_open = std::make_shared<bool>(false)](
           const auto& call, auto result) {
-        if (call.method_name() != "pickGameLog" && call.method_name() != "pickOverlayBackground") {
+        // pickAppBackground: the client background image; Dart passes the
+        // dialog title in the user's language.
+        const bool app_background = call.method_name() == "pickAppBackground";
+        if (!app_background && call.method_name() != "pickGameLog" &&
+            call.method_name() != "pickOverlayBackground") {
           result->NotImplemented();
           return;
         }
@@ -230,7 +237,23 @@ bool FlutterWindow::OnCreate() {
           return;
         }
         *dialog_open = true;
-        PickGameLog(owner, std::move(result), call.method_name() == "pickOverlayBackground");
+        std::wstring title;
+        if (app_background && call.arguments()) {
+          if (const auto* text = std::get_if<std::string>(call.arguments())) {
+            const int length =
+                MultiByteToWideChar(CP_UTF8, 0, text->c_str(), -1, nullptr, 0);
+            if (length > 1) {
+              title.resize(length);
+              MultiByteToWideChar(CP_UTF8, 0, text->c_str(), -1, title.data(),
+                                  length);
+              title.resize(length - 1);
+            }
+          }
+        }
+        PickGameLog(owner, std::move(result),
+                    app_background ||
+                        call.method_name() == "pickOverlayBackground",
+                    title);
         *dialog_open = false;
       });
   native_host_bridge_ = std::make_unique<NativeHostBridge>(
@@ -277,28 +300,7 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
-void FlutterWindow::ApplyBigIconVariant(SmallIconVariant variant) noexcept {
-  const HWND window = GetHandle();
-  if (!window) return;
-  HICON next = nullptr;
-  if (variant != SmallIconVariant::kDefault) {
-    const UINT dpi = GetDpiForWindow(window);
-    next = LoadSmallApplicationIcon(
-        GetSystemMetricsForDpi(SM_CXICON, dpi ? dpi : 96),
-        SmallIconUsesDarkForeground(), variant);
-  }
-  // nullptr restores the window-class (EXE resource) icon.
-  SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(next));
-  if (big_variant_icon_) DestroyIcon(big_variant_icon_);
-  big_variant_icon_ = next;
-}
-
 void FlutterWindow::OnDestroy() {
-  if (big_variant_icon_) {
-    SendMessageW(GetHandle(), WM_SETICON, ICON_BIG, 0);
-    DestroyIcon(big_variant_icon_);
-    big_variant_icon_ = nullptr;
-  }
   friends_window_bridge_.reset();
   messages_window_bridge_.reset();
   notifications_window_bridge_.reset();

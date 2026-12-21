@@ -24,13 +24,13 @@ internal static partial class DailySignBridgeTests
     private static DailySignShipCatalog CreateCatalog()
     {
         var tsv = string.Join('\n',
-            "英文飞船名\t中文飞船名\t规格\t定位\t隐藏标签",
-            "890 Jump\t跃动\t旗舰级\tExploration / Luxury Touring\t",
-            "350r\t竞速型\t小型\tCompetition / Racing\t",
-            "100i\t旅行型\t小型\tMulti-role / Starter / Touring\t",
-            "San'tok.yāi\t桑托奇\t中型\tCombat / Medium Fighter\t",
-            "600i Explorer\t探索型\t大型\tExploration / Expedition\t",
-            "325a\t战斗型\t小型\tCombat / Interdiction / Light Fighter\t");
+            "英文飞船名\t中文飞船名\t规格\t定位\t隐藏标签\t官网状态",
+            "890 Jump\t跃动\t旗舰级\tExploration / Luxury Touring\t\t可飞",
+            "350r\t竞速型\t小型\tCompetition / Racing\t\t可飞",
+            "100i\t旅行型\t小型\tMulti-role / Starter / Touring\t\t可飞",
+            "San'tok.yāi\t桑托奇\t中型\tCombat / Medium Fighter\t\t可飞",
+            "600i Explorer\t探索型\t大型\tExploration / Expedition\t\t可飞",
+            "325a\t战斗型\t小型\tCombat / Interdiction / Light Fighter\t\t可飞");
         var presentation = new ShipPresentationCatalog(null, tsv);
         // Rows as the client generator writes ships-v1.json: [Java key, [zh-CN, zh-TW, English], role tag].
         var table = KeyTable(("catalog-890jump", "890 Jump", "exploration"), ("catalog-350r", "350r", "competition"),

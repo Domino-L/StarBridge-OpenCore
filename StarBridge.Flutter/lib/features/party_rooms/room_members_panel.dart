@@ -229,6 +229,7 @@ class RoomMemberBanner extends StatelessWidget {
   Widget _nameLink(Widget name) => portrait != null || member.userRef == null
       ? name
       : UserAvatarMenu(
+          hoverName: true,
           key: ValueKey('room-member-name-${member.userRef}'),
           name: member.displayName,
           listPresenceKey: member.presenceKey == 'presence.unknown'

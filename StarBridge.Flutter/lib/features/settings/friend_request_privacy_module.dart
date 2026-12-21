@@ -182,7 +182,14 @@ final class FriendRequestPrivacyModule {
       snapshot: current.snapshot,
       operation: FriendRequestPrivacyOperation.saving,
     );
-    final result = await _port.save(allowFriendRequests);
+    FriendRequestPrivacyWriteResult result;
+    try {
+      result = await _port.save(allowFriendRequests);
+    } catch (_) {
+      result = const FriendRequestPrivacyWriteResult.rejected(
+        FriendRequestPrivacyFailure.writeFailed,
+      );
+    }
     if (_disposed || epoch != _epoch) return false;
     _busy = false;
     final updated = result.snapshot;

@@ -531,7 +531,7 @@ void main() {
       );
     }
     testWidgets(
-      '$suite actual notification editor stages then failed save and retry',
+      '$suite actual editor saves each choice and reverts a failed preview',
       (t) async {
         final handle = t.ensureSemantics();
         final port = CountingPort();
@@ -544,26 +544,42 @@ void main() {
             port.inner.current.settings!.channels.windowsDesktopEnabled;
         await activate(t, windows, 'reader');
         await frame(t);
-        final preview = find.byKey(
-          const Key('notification-preview-hiddenDetails'),
-        );
-        await activate(t, preview, 'reader');
-        await frame(t);
-        expect(port.writes, 0);
-        expect(port.inner.current.revision, 11);
+        expect(port.writes, 1);
+        expect(port.inner.current.revision, 12);
         expect(
           port.inner.current.settings!.channels.windowsDesktopEnabled,
-          initial,
+          !initial,
         );
+        final preview = find.byKey(const Key('notification-preview-control'));
+        Future<void> hide() async {
+          await t.ensureVisible(preview);
+          await t.pumpAndSettle();
+          await activate(t, preview, 'reader');
+          await t.pumpAndSettle();
+          await activate(
+            t,
+            find.byKey(
+              const ValueKey<Object>((
+                'notification-preview',
+                NotificationPreviewMode.hiddenDetails,
+              )),
+            ),
+            'reader',
+          );
+          await t.pumpAndSettle();
+        }
+
         port.inner.failNextUpdate = true;
-        await activate(t, find.byKey(const Key('notification-save')), 'reader');
-        await t.pumpAndSettle();
-        expect(port.writes, 1);
-        expect(port.inner.current.revision, 11);
-        await activate(t, find.byKey(const Key('notification-save')), 'reader');
-        await t.pumpAndSettle();
+        await hide();
         expect(port.writes, 2);
         expect(port.inner.current.revision, 12);
+        expect(
+          port.inner.current.settings!.previewMode,
+          NotificationPreviewMode.sourceOnly,
+        );
+        await hide();
+        expect(port.writes, 3);
+        expect(port.inner.current.revision, 13);
         expect(
           port.inner.current.settings!.channels.windowsDesktopEnabled,
           !initial,

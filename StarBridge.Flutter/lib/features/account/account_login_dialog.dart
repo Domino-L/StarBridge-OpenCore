@@ -9,7 +9,9 @@ import '../../design_system/brand/scm_success_motion.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
+import '../onboarding/onboarding_copy.dart';
 import '../settings/scm_route_port.dart';
+import '../settings/login_diagnostics_scope.dart';
 import '../settings/scm_route_settings.dart';
 import 'account_operation_motion.dart';
 import 'account_models.dart';
@@ -73,16 +75,25 @@ class _LoginDialogState extends State<_LoginDialog> {
   bool _success = false;
   bool _closing = false;
   bool _detecting = false;
+  late final _checking = switch (widget.module) {
+    final ScmRouteCheckingProvider provider => provider.routeChecking,
+    _ => null,
+  };
+  void _routeChanged() => setState(() {});
   ScmRouteRedetection? _routeDetection;
   Object? _routeDetectionError;
   void Function()? _releaseReads;
   Timer? _loadingPoll, _loadingLimit;
+  Timer? _diagnosticsFeedbackTimer;
+  bool _copyingDiagnostics = false;
+  String? _diagnosticsFeedback;
   late InteractionSource _motionSource = widget.source;
 
   @override
   void initState() {
     super.initState();
     widget.module.projection.addListener(_changed);
+    _checking?.addListener(_routeChanged);
     // Start only after the dialog is mounted, never on page entry.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_closing) {
@@ -144,6 +155,47 @@ class _LoginDialogState extends State<_LoginDialog> {
     }
   }
 
+  Future<void> _copyDiagnostics() async {
+    if (_copyingDiagnostics || _closing || !widget.route.isCurrent) return;
+    final failure = widget.module.projection.value.failure;
+    bool stillFailed() =>
+        mounted &&
+        !_closing &&
+        widget.route.isCurrent &&
+        failure != null &&
+        widget.module.projection.value.failure == failure &&
+        widget.module.projection.value.operation !=
+            AccountOperation.signingIn &&
+        widget.module.projection.value.operation !=
+            AccountOperation.cancellingLogin;
+    final reader = LoginDiagnosticsScope.maybeReader(context);
+    _diagnosticsFeedbackTimer?.cancel();
+    setState(() {
+      _copyingDiagnostics = true;
+      _diagnosticsFeedback = null;
+    });
+    var message = 'account.login.diagnosticsFailed';
+    try {
+      if (reader == null) throw StateError('Login diagnostics unavailable');
+      final text = await reader();
+      if (!stillFailed()) return;
+      await Clipboard.setData(ClipboardData(text: text));
+      message = 'account.login.diagnosticsCopied';
+    } on Object {
+      // Keep the original login failure; report only the copy action result.
+    } finally {
+      if (mounted) {
+        setState(() {
+          _copyingDiagnostics = false;
+          _diagnosticsFeedback = stillFailed() ? message : null;
+        });
+        _diagnosticsFeedbackTimer = Timer(const Duration(seconds: 4), () {
+          if (mounted) setState(() => _diagnosticsFeedback = null);
+        });
+      }
+    }
+  }
+
   Future<void> _close([
     InteractionSource source = InteractionSource.keyboard,
   ]) async {
@@ -181,10 +233,12 @@ class _LoginDialogState extends State<_LoginDialog> {
 
   @override
   void dispose() {
+    _diagnosticsFeedbackTimer?.cancel();
     _loadingPoll?.cancel();
     _loadingLimit?.cancel();
     _releaseReads?.call();
     widget.module.projection.removeListener(_changed);
+    _checking?.removeListener(_routeChanged);
     super.dispose();
   }
 
@@ -201,6 +255,21 @@ class _LoginDialogState extends State<_LoginDialog> {
     };
     final waiting = state.operation == AccountOperation.signingIn;
     final cancelling = state.operation == AccountOperation.cancellingLogin;
+    final checking = _checking?.value == true;
+    String? stageText() {
+      if (_success) return strings.text('account.login.success');
+      if (_authorized) return strings.text('account.login.loading');
+      if (cancelling) return strings.text('account.login.cancelling');
+      if (state.failure case final failure?) {
+        return failure.code.startsWith('firstUse.')
+            ? OnboardingCopy(Localizations.localeOf(context))
+                  .failure(failure.code)
+            : strings.text(failure.messageKey);
+      }
+      return null;
+    }
+
+    final stageMessage = stageText();
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -246,20 +315,18 @@ class _LoginDialogState extends State<_LoginDialog> {
                       ),
                     ),
                     const SizedBox(height: 20),
-                    Text(
-                      strings.text(
-                        _success
-                            ? 'account.login.success'
-                            : _authorized
-                            ? 'account.login.loading'
-                            : cancelling
-                            ? 'account.login.cancelling'
-                            : state.failure?.messageKey ??
-                                  (waiting
-                                      ? 'account.login.waiting'
-                                      : 'account.signedOut.body'),
+                    if (checking)
+                      Text(strings.text('settings.scmRoute.checking')),
+                    if (stageMessage != null)
+                      Text(stageMessage)
+                    else if (!checking)
+                      Text(
+                        strings.text(
+                          waiting
+                              ? 'account.login.waiting'
+                              : 'account.signedOut.body',
+                        ),
                       ),
-                    ),
                     AccountLoginBrowserFallback(
                       link: widget.module.loginBrowserLink,
                       signingIn: waiting && !_authorized,
@@ -275,6 +342,28 @@ class _LoginDialogState extends State<_LoginDialog> {
               ),
             ),
             actions: [
+              if (state.failure != null && !waiting && !cancelling)
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    StarBridgeActionButton(
+                      kind: StarBridgeActionKind.secondary,
+                      controlKey: const Key('account-login-copy-diagnostics'),
+                      onActivate: _closing || _copyingDiagnostics
+                          ? null
+                          : (_) => unawaited(_copyDiagnostics()),
+                      child: Text(
+                        strings.text('account.login.copyDiagnostics'),
+                      ),
+                    ),
+                    if (_diagnosticsFeedback != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(strings.text(_diagnosticsFeedback!)),
+                      ),
+                  ],
+                ),
               if (!_success && !_authorized && !waiting && !cancelling)
                 StarBridgeActionButton(
                   kind: StarBridgeActionKind.primary,
@@ -292,6 +381,7 @@ class _LoginDialogState extends State<_LoginDialog> {
                             _motionSource = source;
                             _routeDetection = null;
                             _routeDetectionError = null;
+                            _diagnosticsFeedback = null;
                           });
                           unawaited(
                             runAccountMotionCommand(
@@ -318,7 +408,7 @@ class _LoginDialogState extends State<_LoginDialog> {
                   child: Text(strings.text('settings.scmRoute.redetect')),
                 ),
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 controlKey: const Key('account-cancel-login'),
                 onActivate: _closing || cancelling ? null : _close,
                 child: Text(
@@ -354,22 +444,27 @@ class _LoginStages extends StatelessWidget {
           'account.login.stage.done',
         ].indexed) ...[
           if (i > 0)
-            Expanded(
+            SizedBox(
+              width: 28,
               child: Divider(
                 indent: 6,
                 endIndent: 6,
                 color: i <= stage ? colors.stateAccent : colors.textDisabled,
               ),
             ),
-          Text(
-            '${i < stage || stage == 2 ? '✓' : '${i + 1}'} ${strings.text(key)}',
-            style: style?.copyWith(
-              color: i < stage || stage == 2
-                  ? colors.success
-                  : i == stage
-                  ? colors.stateAccent
-                  : colors.textDisabled,
-              fontWeight: i == stage ? FontWeight.w600 : null,
+          Expanded(
+            child: Text(
+              '${i < stage || stage == 2 ? '✓' : '${i + 1}'} ${strings.text(key)}',
+              textAlign: TextAlign.center,
+              softWrap: true,
+              style: style?.copyWith(
+                color: i < stage || stage == 2
+                    ? colors.success
+                    : i == stage
+                    ? colors.stateAccent
+                    : colors.textDisabled,
+                fontWeight: i == stage ? FontWeight.w600 : null,
+              ),
             ),
           ),
         ],

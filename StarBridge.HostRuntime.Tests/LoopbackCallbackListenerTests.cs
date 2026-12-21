@@ -70,6 +70,48 @@ internal static class LoopbackCallbackListenerTests
         Check((await callback).Code == "loopback-test-code", "Accepted the wrong-state code.");
     }
 
+    internal static Task DisconnectedWrongState() => DisconnectedCallback(wrongState: true);
+    internal static Task DisconnectedSuccess() => DisconnectedCallback(wrongState: false);
+
+    private static async Task DisconnectedCallback(bool wrongState)
+    {
+        await using var listener = LoopbackCallbackListener.Start("/oauth/callback");
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var callback = listener.WaitForCallbackAsync(State, budget.Token);
+        using (var client = await Connect(listener, budget.Token))
+        {
+            var target = wrongState ? "/oauth/callback?state=wrong&code=unused" : Callback;
+            await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes($"GET {target} HTTP/1.1\r\n\r\n"), budget.Token);
+            client.Client.Shutdown(SocketShutdown.Send);
+        }
+        if (wrongState) await Send(listener, $"GET {Callback} HTTP/1.1\r\n\r\n", budget.Token);
+        Check((await callback).Code == "loopback-test-code", "Disconnected browser ended authorization.");
+    }
+
+    internal static async Task ResponseWriteFailures()
+    {
+        foreach (var error in new Exception[] { new IOException(), new SocketException(), new ObjectDisposedException("fixture") })
+        foreach (var success in new[] { false, true })
+        {
+            using var stream = new FailedResponseStream(error);
+            await LoopbackCallbackListener.TryWriteResponseAsync(stream, success, CancellationToken.None, null);
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            try
+            {
+                await LoopbackCallbackListener.TryWriteResponseAsync(stream, success, cancelled.Token, null);
+                throw new InvalidOperationException("Response failure swallowed caller cancellation.");
+            }
+            catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { }
+        }
+    }
+
+    private sealed class FailedResponseStream(Exception error) : MemoryStream
+    {
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken token = default) =>
+            ValueTask.FromException(error);
+    }
+
     internal static Task HeadBeforeCallback() => StrayBeforeCallback($"HEAD {Callback} HTTP/1.1\r\n\r\n");
 
     internal static Task MissingCodeBeforeCallback() => IncompleteBeforeCallback("?state=loopback-test-state");

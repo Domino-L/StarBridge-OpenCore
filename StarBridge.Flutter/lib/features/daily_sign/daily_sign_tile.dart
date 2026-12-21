@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/tokens/color_tokens.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
+
 import '../../platform/bridge/daily_sign_bridge_models.dart';
 import '../home/home_shelf_data.dart';
 
@@ -30,6 +33,20 @@ const _gap = 3.0;
 const _linkPad = 2.0;
 
 final class _DailySignTileState extends State<DailySignTile> {
+  // The card follows the app surface, so in a light app theme its text takes
+  // the theme's dark ink; the strip and the slip keep their own dark rail.
+  // Without the app's tokens (a bare host) it keeps the sign palette.
+  ColorTokens? get _ink {
+    final theme = Theme.of(context);
+    return theme.brightness == Brightness.light
+        ? theme.extension<StarBridgeTokens>()?.colors
+        : null;
+  }
+
+  Color get _text => _ink?.textPrimary ?? DailySignPalette.text;
+  Color get _muted => _ink?.textSecondary ?? DailySignPalette.muted;
+  Color get _dim => _ink?.textSecondary ?? DailySignPalette.dim;
+
   double _drag = 0;
   // The last draw the strip has finished showing. Input is accepted only when
   // it equals the controller's count: the count goes up synchronously on an
@@ -97,7 +114,7 @@ final class _DailySignTileState extends State<DailySignTile> {
         }
         return DefaultTextStyle(
           style: DefaultTextStyle.of(context).style.copyWith(
-            color: DailySignPalette.text,
+            color: _text,
             fontSize: 15.36 * scale,
             height: 1.25,
           ),
@@ -119,11 +136,11 @@ final class _DailySignTileState extends State<DailySignTile> {
                       if (headerStatus.isNotEmpty)
                         TextSpan(
                           text: '  $headerStatus',
-                          style: const TextStyle(color: DailySignPalette.muted),
+                          style: TextStyle(color: _muted),
                         ),
                       TextSpan(
                         text: copy('  仅供娱乐', '  僅供娛樂', '  For fun'),
-                        style: const TextStyle(color: DailySignPalette.dim),
+                        style: TextStyle(color: _dim),
                       ),
                     ],
                   ),
@@ -156,7 +173,7 @@ final class _DailySignTileState extends State<DailySignTile> {
           height: 7 * scale,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: failed ? DailySignPalette.failure : DailySignPalette.dim,
+            color: failed ? DailySignPalette.failure : _dim,
           ),
         ),
         Expanded(
@@ -301,7 +318,7 @@ final class _DailySignTileState extends State<DailySignTile> {
                   'The network is slow. Still waiting…',
                 )
               : copy('正在抽签…', '正在抽籤…', 'Drawing…'),
-          style: const TextStyle(color: DailySignPalette.muted),
+          style: TextStyle(color: _muted),
         ),
       );
     }
@@ -404,7 +421,7 @@ final class _DailySignTileState extends State<DailySignTile> {
                                   style: TextStyle(
                                     fontSize: 13 * scale,
                                     color: points.pending
-                                        ? DailySignPalette.muted
+                                        ? _muted
                                         : _pointsColor(points),
                                   ),
                                 ),
@@ -417,8 +434,8 @@ final class _DailySignTileState extends State<DailySignTile> {
                             children: [
                               TextSpan(
                                 text: copy('今日外号  ', '今日外號  ', 'Nickname  '),
-                                style: const TextStyle(
-                                  color: DailySignPalette.muted,
+                                style: TextStyle(
+                                  color: _muted,
                                 ),
                               ),
                               TextSpan(
@@ -438,8 +455,8 @@ final class _DailySignTileState extends State<DailySignTile> {
                               '籤上什麼也沒寫，今天沒有宜忌',
                               'The slip is blank. No dos or don’ts today.',
                             ),
-                            style: const TextStyle(
-                              color: DailySignPalette.muted,
+                            style: TextStyle(
+                              color: _muted,
                             ),
                           ),
                         if (!result.sign.blank)
@@ -519,7 +536,7 @@ final class _DailySignTileState extends State<DailySignTile> {
                               child: Text(
                                 copy('看整支签 ›', '看整支籤 ›', 'View full sign ›'),
                                 style: _linkStyle(scale)?.copyWith(
-                                  color: DailySignPalette.text,
+                                  color: _text,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -541,7 +558,7 @@ final class _DailySignTileState extends State<DailySignTile> {
 
   Color _pointsColor(DailySignPoints points) => points.highlight
       ? DailySignPalette.rarity('gold')
-      : DailySignPalette.text;
+      : _text;
 
   Widget _odds(double scale, {double pad = 5}) => _link(
     copy('稀有度概率公开 ›', '稀有度機率公開 ›', 'Rarity odds ›'),
@@ -560,7 +577,7 @@ final class _DailySignTileState extends State<DailySignTile> {
           children: [
             TextSpan(
               text: '$label  ',
-              style: const TextStyle(color: DailySignPalette.muted),
+              style: TextStyle(color: _muted),
             ),
             TextSpan(text: value),
           ],
@@ -579,7 +596,7 @@ final class _DailySignTileState extends State<DailySignTile> {
   }) => TextButton(
     style: TextButton.styleFrom(
       enableFeedback: false,
-      foregroundColor: DailySignPalette.muted,
+      foregroundColor: _muted,
       textStyle: _linkStyle(scale),
       padding: EdgeInsets.symmetric(vertical: pad * scale),
       minimumSize: Size.zero,

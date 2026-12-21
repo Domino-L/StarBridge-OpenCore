@@ -37,22 +37,19 @@ class HomeShelfData {
     this.prioritize = true,
   });
 
-  /// Fixed Today slots. A missing rally leaves the daily sign first.
+  /// Fixed Updates slots, independent of priority badges: the executive
+  /// hangar first, then official status and a live rally (user 12-12).
   factory HomeShelfData.today({
+    HomeShelfCard? status,
     HomeShelfCard? rally,
-    HomeShelfCard? dailySign,
     HomeShelfCard? hangar,
-    HomeShelfCard? room,
-    bool dailySignDrawn = false,
     VoidCallback? onOpenAll,
-    double? cardHeight,
   }) => HomeShelfData(
     id: HomeShelfId.today,
-    cards: [?rally, ?dailySign, ?hangar, ?room],
+    cards: [?hangar, ?status, ?rally],
     onOpenAll: onOpenAll,
     cardWidth: 300,
-    cardHeight:
-        cardHeight ?? (dailySign != null && !dailySignDrawn ? 300 : 252),
+    cardHeight: 252,
     prioritize: false,
   );
 

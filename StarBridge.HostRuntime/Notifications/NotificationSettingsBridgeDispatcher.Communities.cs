@@ -54,6 +54,8 @@ public sealed partial class NotificationSettingsBridgeDispatcher
                 var id = Guid.NewGuid();
                 notice = CreateDesktop(id, false, 0, 0, settings, Current) with {
                     RevalidateBeforePresent = announcement ? incoming.Revalidate : null,
+                    OfficialFleetAuthorValidUntil = official && !management && !announcement ? source.Chat?.OfficialFleetAuthorValidUntil : null,
+                    OfficialFleetAuthorNow = official && !management && !announcement ? source.Chat?.OfficialFleetAuthorNow : null,
                     Community = new(settings.Preview == "hiddenDetails" ? "" : source.Name,
                         settings.Preview == "fullContent" && !management && !announcement ? source.Chat?.Callsign ?? "" : "",
                         settings.Preview == "fullContent" && !management && !announcement ? source.Chat?.Text ?? "" : "", management, source.SourceKind, announcement,

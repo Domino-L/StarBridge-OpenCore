@@ -216,7 +216,7 @@ class _OfficialFleetRallyDialogState extends State<OfficialFleetRallyDialog> {
                             FocusTraversalOrder(
                               order: const NumericFocusOrder(8),
                               child: StarBridgeActionButton(
-                                kind: StarBridgeActionKind.quiet,
+                                kind: StarBridgeActionKind.secondary,
                                 controlKey: const Key(
                                   'official-fleet-rally-cancel',
                                 ),

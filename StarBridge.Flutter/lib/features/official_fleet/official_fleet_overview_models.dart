@@ -35,12 +35,22 @@ final class OfficialFleetOverviewMetrics {
     required this.visibleOnlineCount,
     required this.visibleInGameCount,
     required this.sharedRequestableShipCount,
+    this.connectedOnly = false,
   });
 
   final int officialMemberCount;
+  final bool connectedOnly;
   final int visibleOnlineCount;
   final int visibleInGameCount;
   final int sharedRequestableShipCount;
+
+  /// The RSI member total, or null when only the r54 connected list was read
+  /// (that list never knows the total, so 0 there means "unknown").
+  int? get rsiMemberCount => connectedOnly ? null : officialMemberCount;
+
+  /// Requestable shared ships, or null when only the connected list was read.
+  int? get requestableShipCount =>
+      connectedOnly ? null : sharedRequestableShipCount;
 }
 
 @immutable

@@ -8,6 +8,11 @@ import 'onboarding_models.dart';
 import 'onboarding_page.dart';
 import 'onboarding_port.dart';
 
+typedef RegisterOnboardingClose = VoidCallback Function(
+  Route<dynamic> route,
+  Future<bool> Function() close,
+);
+
 /// Manual or StartupPromptQueue entry. The caller must supply a real Adapter.
 /// There is deliberately no demo Adapter or installation guess in this route.
 Future<void> openFirstUseSetup(
@@ -16,6 +21,8 @@ Future<void> openFirstUseSetup(
   Future<String?> Function()? setupSignIn,
   VoidCallback? onOpening,
   bool Function()? isCurrent,
+  Widget Function(Widget header)? windowBar,
+  RegisterOnboardingClose? registerWindowClose,
 }) async {
   OnboardingReply? reply;
   try {
@@ -51,17 +58,22 @@ Future<void> openFirstUseSetup(
     twoStepSetup: true,
     openingReply: reply,
   );
+  late final MaterialPageRoute<void> route;
+  route = MaterialPageRoute<void>(
+    settings: const RouteSettings(name: '/first-use'),
+    builder: (routeContext) => OnboardingPage(
+      controller: controller,
+      setupSignIn: setupSignIn,
+      isCurrent: () => route.isCurrent,
+      registerWindowClose: registerWindowClose == null
+          ? null
+          : (close) => registerWindowClose(route, close),
+      windowBar: windowBar,
+      onClose: () => Navigator.of(routeContext).pop(),
+    ),
+  );
   try {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        settings: const RouteSettings(name: '/first-use'),
-        builder: (routeContext) => OnboardingPage(
-          controller: controller,
-          setupSignIn: setupSignIn,
-          onClose: () => Navigator.of(routeContext).pop(),
-        ),
-      ),
-    );
+    await Navigator.of(context).push<void>(route);
   } finally {
     controller.dispose();
   }

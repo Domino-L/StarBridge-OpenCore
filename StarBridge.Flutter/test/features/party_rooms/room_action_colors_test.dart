@@ -88,7 +88,7 @@ void main() {
       final decline = find
           .byWidgetPredicate(
             (widget) =>
-                widget is TextButton &&
+                widget is OutlinedButton &&
                 widget.key.toString().contains('decline-'),
           )
           .first;
@@ -101,7 +101,7 @@ void main() {
         colors.success,
       );
       expect(
-        tester.widget<TextButton>(decline).style!.foregroundColor!.resolve({}),
+        tester.widget<OutlinedButton>(decline).style!.foregroundColor!.resolve({}),
         colors.danger,
       );
       Navigator.of(tester.element(approve)).pop();
@@ -119,7 +119,7 @@ void main() {
         colors.danger,
       );
       expect(composition.partyRooms.directory!.currentRoomId, roomId);
-      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.tap(find.widgetWithText(OutlinedButton, '取消'));
       await tester.pumpAndSettle();
       expect(composition.partyRooms.directory!.currentRoomId, roomId);
       expect(tester.takeException(), isNull);

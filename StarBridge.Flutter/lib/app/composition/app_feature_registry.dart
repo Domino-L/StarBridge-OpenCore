@@ -1,7 +1,6 @@
 import '../../features/social_spaces/group_unread_ledger.dart';
 import '../../features/gameplay_time/gameplay_identity_notice.dart';
 import '../../features/onboarding/bridge_onboarding_adapter.dart';
-import '../../features/onboarding/first_use_setup_entry.dart';
 
 import '../../features/achievements/achievement_collection_session.dart';
 import '../../features/achievements/swift_leaderboard.dart';
@@ -15,6 +14,7 @@ import '../../features/marketplace/marketplace_port.dart';
 import '../../features/settings/direct_message_privacy_setting.dart';
 import '../../features/settings/bridge_notification_sources.dart';
 import '../../features/settings/help_support_settings_page.dart';
+import '../../features/settings/automatic_update_port.dart';
 import '../../features/settings/help_support_port.dart';
 import '../../features/settings/daily_support_port.dart';
 
@@ -282,7 +282,12 @@ FeatureRegistry createAppFeatureRegistry(
     friends: friends,
     onDailySignDraw: points?.onDrawCommitted,
   );
-  final records = composeLocalRecords(nativeHost?.session, account);
+  final records = composeLocalRecords(
+    nativeHost?.session,
+    account,
+    scmAchievementSession,
+    playtime: homeData.playtime,
+  );
   // One stable key so rebuilding the settings page keeps the panel's state.
   final localSetupKey = GlobalKey();
   return FeatureRegistry([
@@ -314,6 +319,8 @@ FeatureRegistry createAppFeatureRegistry(
       hangarSharingPort: officialFleetHangarSharingPort,
       privacy: localPrivacy,
       notificationSources: organizationNotificationSources,
+      eventSession: nativeHost?.session,
+      scmOnly: scmOnly,
       onPageShown: overlaySettings.scenes?.focusFleet,
     ),
     marketFeature,
@@ -325,6 +332,8 @@ FeatureRegistry createAppFeatureRegistry(
           : () => BridgeLocalPrivacy(nativeHost.session),
       privacy: localPrivacy,
       notificationSources: organizationNotificationSources,
+      eventSession: nativeHost?.session,
+      scmOnly: scmOnly,
     ),
     createHangarFeature(
       account,
@@ -392,6 +401,7 @@ FeatureRegistry createAppFeatureRegistry(
             ? BridgeScmRoute(nativeHost.session)
             : null,
         port: BridgeHelpSupport(nativeHost?.session),
+        automaticUpdates: BridgeAutomaticUpdates(nativeHost?.session),
         dailySupport: BridgeDailySupport(nativeHost?.session),
       ),
       diagnosticsBuilder: (_) => DiagnosticsSettingsPage(
@@ -524,7 +534,7 @@ FeatureRegistry createAppFeatureRegistry(
           connectionMode: connectionMode,
           gameIdentity: gameIdentity,
           migration: migration,
-          localStatus: GameSessionOverview(controller: gameLog),
+          localStatus: GameSessionOverview(controller: gameLog, grouped: true),
           headerCells: [
             if (gameLog case final log?) ...[
               GameLogHeaderCell.log(
@@ -577,20 +587,16 @@ FeatureRegistry createAppFeatureRegistry(
                                 // below; this re-reads after the person looked.
                                 onConfirmIdentity: (_) => gameplayTime.retry(),
                               ),
-                            GameLogPanel(controller: gameLog),
+                            GameLogPanel(controller: gameLog, grouped: true),
                           ],
                         ),
                 ),
           footer: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (nativeHost?.session.hostCapabilities.contains(
-                    BridgeOnboardingAdapter.capability,
-                  ) ==
-                  true)
-                const FirstUseSetupShortcut(),
               const PlannedSettingsCapabilities(
                 section: SettingsSection.accountIdentity,
+                capabilityIds: {'account-safety'},
               ),
             ],
           ),
@@ -600,6 +606,18 @@ FeatureRegistry createAppFeatureRegistry(
           ScreenReadingSettingsPage(preferences: preferences),
       generalDataBuilder: (_) => GeneralSettingsPage(
         preferences: preferences,
+        scmRoute:
+            nativeHost != null && BridgeScmRoute.supported(nativeHost.session)
+            ? BridgeScmRoute(nativeHost.session)
+            : null,
+      ),
+      personalizationBuilder: (_) => GeneralSettingsPage(
+        preferences: preferences,
+        section: SettingsSection.personalization,
+      ),
+      dataRecordsBuilder: (_) => GeneralSettingsPage(
+        preferences: preferences,
+        section: SettingsSection.dataRecords,
         gameplayTime: gameplayTime,
         localRecordsBuilder: records?.setting,
         // Playtime waits on the same identity as Account & identity: send
@@ -612,10 +630,6 @@ FeatureRegistry createAppFeatureRegistry(
                   const OpenDestinationIntent('/settings/account'),
                 );
               },
-        scmRoute:
-            nativeHost != null && BridgeScmRoute.supported(nativeHost.session)
-            ? BridgeScmRoute(nativeHost.session)
-            : null,
       ),
       syncPrivacyBuilder: (_) => localPrivacy == null
           ? SyncPrivacyPage(
@@ -629,6 +643,9 @@ FeatureRegistry createAppFeatureRegistry(
               PrivacySettingsPage(
                 localPrivacy: localPrivacy,
                 syncPrivacy: syncPrivacy,
+                shipSharing: communities.port is CommunityHangarSharingPort
+                    ? communities.port as CommunityHangarSharingPort
+                    : null,
                 directMessagePrivacy:
                     socialPrivacy?.directMessagesAvailable == true
                     ? socialPrivacy?.directMessages

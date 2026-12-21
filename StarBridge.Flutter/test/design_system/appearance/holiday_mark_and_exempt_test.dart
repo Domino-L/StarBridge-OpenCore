@@ -13,6 +13,7 @@ import 'package:starbridge_flutter/design_system/appearance/appearance_layers.da
 import 'package:starbridge_flutter/design_system/appearance/appearance_scope.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_calendar.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_newyear_theme.dart';
+import 'package:starbridge_flutter/design_system/appearance/holiday_spring_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_halloween_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/holiday_theme.dart';
 import 'package:starbridge_flutter/design_system/appearance/user_background.dart';
@@ -116,6 +117,21 @@ void main() {
       expect(off.copyWith(previewing: true).holidayActive, isTrue);
       await _pumpLockup(tester, layers: off.copyWith(previewing: true));
       expect(_markAsset(tester), theme.mark.darkSurface);
+    });
+    testWidgets('春节：深浅两张星标', (tester) async {
+      final theme = springHolidayTheme;
+      for (final (mode, asset) in [
+        (AppearanceMode.dark, theme.mark.darkSurface),
+        (AppearanceMode.light, theme.mark.lightSurface),
+      ]) {
+        expect(File(asset).existsSync(), isTrue, reason: asset);
+        await _pumpLockup(
+          tester,
+          layers: AppearanceLayers(holiday: theme),
+          mode: mode,
+        );
+        expect(_markAsset(tester), asset);
+      }
     });
     testWidgets('不在节日里，或者没有外观层：平时的星标', (tester) async {
       await _pumpLockup(tester, layers: AppearanceLayers.standard);

@@ -14,6 +14,7 @@ import '../../design_system/interaction/starbridge_choice_chip.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 
+import '../../shared/clock_field.dart';
 import 'community_creation_controller.dart';
 import 'community_creation_copy.dart';
 import 'community_creation_port.dart';
@@ -323,7 +324,7 @@ class _CommunityCreationDialogState extends State<CommunityCreationDialog> {
             ),
             if (value != null)
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 controlKey: const Key('community-create-remove-logo'),
                 onActivate: busy
                     ? null
@@ -401,7 +402,7 @@ class _CommunityCreationDialogState extends State<CommunityCreationDialog> {
                           children: [
                             Text(t('optionsUnavailable')),
                             StarBridgeActionButton(
-                              kind: StarBridgeActionKind.quiet,
+                              kind: StarBridgeActionKind.secondary,
                               controlKey: const Key('community-create-reload'),
                               onActivate: (_) => model.load(),
                               child: Text(t('retry')),
@@ -550,29 +551,24 @@ class _CommunityCreationDialogState extends State<CommunityCreationDialog> {
                                 t('activity'),
                                 style: Theme.of(context).textTheme.titleMedium,
                               ),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: field(
-                                      'activeFrom',
-                                      label: 'from',
-                                      max: 5,
-                                      required: true,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: field(
-                                      'activeTo',
-                                      label: 'to',
-                                      max: 5,
-                                      required: true,
-                                    ),
-                                  ),
-                                ],
+                              const SizedBox(height: 8),
+                              // The shared hour and minute lists, as in the
+                              // organization profile; the summary under them
+                              // marks an end on the next day.
+                              StarBridgeTimeRangeField(
+                                keyPrefix: 'create-active',
+                                start: model.draft!['activeFrom'] as String,
+                                end: model.draft!['activeTo'] as String,
+                                startLabel: t('from'),
+                                endLabel: t('to'),
+                                onChanged: busy
+                                    ? null
+                                    : (start, end) {
+                                        model.update('activeFrom', start);
+                                        model.update('activeTo', end);
+                                      },
                               ),
-                              Text(t('overnight')),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 20),
                               StarBridgeSelectFormField<String>(
                                 identity: 'community-create-zone',
                                 controlKey: const Key('community-create-zone'),
@@ -647,7 +643,7 @@ class _CommunityCreationDialogState extends State<CommunityCreationDialog> {
                 alignment: MainAxisAlignment.end,
                 children: [
                   StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     controlKey: const Key('community-create-leave'),
                     onActivate: model.submitting || choosingImage
                         ? null

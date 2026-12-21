@@ -1,4 +1,5 @@
 const simplifiedOfficialFleetStrings = <String, String>{
+  'officialFleet.members.connectedCoverage': '只统计 0.7.4 及以上版本在线的成员',
   'officialFleet.website.open': '在 RSI 官网查看舰队资料',
   'officialFleet.website.openFailed': '暂时无法打开 RSI 官网，请稍后重试。',
   'officialFleet.members.metric.matches': '匹配成员',
@@ -12,14 +13,14 @@ const simplifiedOfficialFleetStrings = <String, String>{
   'officialFleet.members.presence.unknown': '状态未知',
   'officialFleet.members.presence.expired': '暂不可确认',
   'officialFleet.members.presence.away': '暂离',
-  'officialFleet.members.connection.connected': '已接入 StarBridge',
+  'officialFleet.members.connection.connected': '已接入星海舰桥',
   'officialFleet.members.connection.unknown': '应用接入状态尚未确认',
   'officialFleet.members.details.title': '成员详情',
   'officialFleet.members.details.back': '返回成员列表',
   'officialFleet.loading': '正在读取 RSI 官网舰队归属…',
   'officialFleet.signedOut.title': '登录后查看官网舰队',
   'officialFleet.signedOut.body':
-      '连接 SCM 账号后，StarBridge 才能通过 SCM 同步你的唯一 RSI 官网舰队归属。',
+      '连接 SCM 账号后，星海舰桥才能通过 SCM 同步你的唯一 RSI 官网舰队归属。',
   'officialFleet.notMember.title': '尚未加入 RSI 官网舰队',
   'officialFleet.notMember.body':
       '暂未读取到 RSI 官网舰队归属。加入或更改官网舰队需要在 RSI 官网完成，返回后可在此刷新。',
@@ -69,7 +70,7 @@ const simplifiedOfficialFleetStrings = <String, String>{
   'officialFleet.overview.loading': '正在读取主舰队协作概览…',
   'officialFleet.overview.unavailable.title': '协作概览暂时不可用',
   'officialFleet.overview.error.contractUnavailable':
-      '公告、成员在线状态、共享舰船和待办事项即将推出。',
+      '暂时无法读取公告、成员在线状态、共享舰船和待办事项。',
   'officialFleet.overview.error.unavailable': '读取协作概览失败，请稍后重试。',
   'officialFleet.overview.retry': '重新读取概览',
   'officialFleet.overview.announcement.title': '当前公告',
@@ -112,7 +113,7 @@ const simplifiedOfficialFleetStrings = <String, String>{
   'officialFleet.members.body': '查看当前可用的舰队成员与 RSI 官网职位。',
   'officialFleet.members.loading': '正在读取当前页成员…',
   'officialFleet.members.unavailable.title': '成员目录暂时不可用',
-  'officialFleet.members.error.contractUnavailable': '成员名单与在线状态即将推出。',
+  'officialFleet.members.error.contractUnavailable': '暂时无法读取成员名单与在线状态。',
   'officialFleet.members.error.unavailable': '读取成员目录失败，请稍后重试。',
   'officialFleet.members.metric.total': '成员',
   'officialFleet.members.metric.online': '在线',
@@ -151,7 +152,7 @@ const simplifiedOfficialFleetStrings = <String, String>{
   'officialFleet.members.jump': '跳转',
   'officialFleet.section.channel.title': '舰队频道 · 即将推出',
   'officialFleet.section.channel.body':
-      '每个官网舰队只有一个 StarBridge 持久主频道，不扩展成多频道社交系统。',
+      '每个官网舰队只有一个星海舰桥持久主频道，不扩展成多频道社交系统。',
   'officialFleet.section.ships.title': '舰队共享舰船 · 即将推出',
   'officialFleet.section.ships.body': '这里将展示成员授权共享且当前可请求的舰船，并服从行动占用与隐私规则。',
   'officialFleet.profile.title': '官网舰队资料',
@@ -177,7 +178,7 @@ const simplifiedOfficialFleetStrings = <String, String>{
   'officialFleet.profile.roleplay': '角色扮演',
   'officialFleet.profile.archetype': '组织类型',
   'officialFleet.profile.myIdentity': '我在舰队中的身份',
-  'officialFleet.profile.starBridgeRole': 'StarBridge 角色',
+  'officialFleet.profile.starBridgeRole': '星海舰桥角色',
   'officialFleet.profile.syncSource': '资料来源与同步',
   'officialFleet.profile.observedAt': '最近确认',
   'officialFleet.profile.identityObservedAt': '舰队身份确认',
@@ -194,7 +195,7 @@ const simplifiedOfficialFleetStrings = <String, String>{
   'officialFleet.ships.body': '只展示成员明确共享给当前主舰队的舰船；可请求不代表管理者可以直接调度。',
   'officialFleet.ships.loading': '正在读取共享舰船…',
   'officialFleet.ships.unavailable.title': '共享舰船暂时不可用',
-  'officialFleet.ships.error.contractUnavailable': '舰队共享舰船即将推出。',
+  'officialFleet.ships.error.contractUnavailable': '暂时无法读取舰队共享舰船。',
   'officialFleet.ships.error.unavailable': '读取共享舰船失败，请稍后重试。',
   'officialFleet.ships.metric.total': '共享舰船',
   'officialFleet.ships.metric.requestable': '当前可请求',
@@ -228,6 +229,7 @@ const simplifiedOfficialFleetStrings = <String, String>{
 };
 
 const traditionalOfficialFleetStrings = <String, String>{
+  'officialFleet.members.connectedCoverage': '只統計 0.7.4 及以上版本在線的成員',
   'officialFleet.website.open': '在 RSI 官網查看艦隊資料',
   'officialFleet.website.openFailed': '暫時無法開啟 RSI 官網，請稍後重試。',
   'officialFleet.members.metric.matches': '符合條件的成員',
@@ -241,14 +243,14 @@ const traditionalOfficialFleetStrings = <String, String>{
   'officialFleet.members.presence.unknown': '狀態未知',
   'officialFleet.members.presence.expired': '暫不可確認',
   'officialFleet.members.presence.away': '暫離',
-  'officialFleet.members.connection.connected': '已接入 StarBridge',
+  'officialFleet.members.connection.connected': '已接入星海艦橋',
   'officialFleet.members.connection.unknown': '應用接入狀態尚未確認',
   'officialFleet.members.details.title': '成員詳情',
   'officialFleet.members.details.back': '返回成員列表',
   'officialFleet.loading': '正在讀取 RSI 官網艦隊歸屬…',
   'officialFleet.signedOut.title': '登入後查看官網艦隊',
   'officialFleet.signedOut.body':
-      '連接 SCM 帳號後，StarBridge 才能透過 SCM 同步你的唯一 RSI 官網艦隊歸屬。',
+      '連接 SCM 帳號後，星海艦橋才能透過 SCM 同步你的唯一 RSI 官網艦隊歸屬。',
   'officialFleet.notMember.title': '尚未加入 RSI 官網艦隊',
   'officialFleet.notMember.body':
       '暫未讀取到 RSI 官網艦隊歸屬。加入或更改官網艦隊需要在 RSI 官網完成，返回後可在此重新整理。',
@@ -298,7 +300,7 @@ const traditionalOfficialFleetStrings = <String, String>{
   'officialFleet.overview.loading': '正在讀取主艦隊協作概覽…',
   'officialFleet.overview.unavailable.title': '協作概覽暫時不可用',
   'officialFleet.overview.error.contractUnavailable':
-      '公告、成員上線狀態、共享艦船和待辦事項即將推出。',
+      '暫時無法讀取公告、成員上線狀態、共享艦船和待辦事項。',
   'officialFleet.overview.error.unavailable': '讀取協作概覽失敗，請稍後重試。',
   'officialFleet.overview.retry': '重新讀取概覽',
   'officialFleet.overview.announcement.title': '目前公告',
@@ -341,7 +343,7 @@ const traditionalOfficialFleetStrings = <String, String>{
   'officialFleet.members.body': '查看目前可用的艦隊成員與 RSI 官網職位。',
   'officialFleet.members.loading': '正在讀取目前頁面的成員…',
   'officialFleet.members.unavailable.title': '成員目錄暫時不可用',
-  'officialFleet.members.error.contractUnavailable': '成員名單與上線狀態即將推出。',
+  'officialFleet.members.error.contractUnavailable': '暫時無法讀取成員名單與上線狀態。',
   'officialFleet.members.error.unavailable': '讀取成員目錄失敗，請稍後重試。',
   'officialFleet.members.metric.total': '成員',
   'officialFleet.members.metric.online': '在線',
@@ -380,7 +382,7 @@ const traditionalOfficialFleetStrings = <String, String>{
   'officialFleet.members.jump': '跳轉',
   'officialFleet.section.channel.title': '艦隊頻道 · 即將推出',
   'officialFleet.section.channel.body':
-      '每個官網艦隊只有一個 StarBridge 持久主頻道，不擴展成多頻道社交系統。',
+      '每個官網艦隊只有一個星海艦橋持久主頻道，不擴展成多頻道社交系統。',
   'officialFleet.section.ships.title': '艦隊共享艦船 · 即將推出',
   'officialFleet.section.ships.body': '這裡將展示成員授權共享且目前可請求的艦船，並服從行動佔用與隱私規則。',
   'officialFleet.profile.title': '官網艦隊資料',
@@ -406,7 +408,7 @@ const traditionalOfficialFleetStrings = <String, String>{
   'officialFleet.profile.roleplay': '角色扮演',
   'officialFleet.profile.archetype': '組織類型',
   'officialFleet.profile.myIdentity': '我在艦隊中的身份',
-  'officialFleet.profile.starBridgeRole': 'StarBridge 角色',
+  'officialFleet.profile.starBridgeRole': '星海艦橋角色',
   'officialFleet.profile.syncSource': '資料來源與同步',
   'officialFleet.profile.observedAt': '最近確認',
   'officialFleet.profile.identityObservedAt': '艦隊身分確認',
@@ -423,7 +425,7 @@ const traditionalOfficialFleetStrings = <String, String>{
   'officialFleet.ships.body': '只展示成員明確共享給目前主艦隊的艦船；可請求不代表管理者可以直接調度。',
   'officialFleet.ships.loading': '正在讀取共享艦船…',
   'officialFleet.ships.unavailable.title': '共享艦船暫時不可用',
-  'officialFleet.ships.error.contractUnavailable': '艦隊共享艦船即將推出。',
+  'officialFleet.ships.error.contractUnavailable': '暫時無法讀取艦隊共享艦船。',
   'officialFleet.ships.error.unavailable': '讀取共享艦船失敗，請稍後重試。',
   'officialFleet.ships.metric.total': '共享艦船',
   'officialFleet.ships.metric.requestable': '目前可請求',
@@ -457,6 +459,7 @@ const traditionalOfficialFleetStrings = <String, String>{
 };
 
 const englishOfficialFleetStrings = <String, String>{
+  'officialFleet.members.connectedCoverage': 'Only members online using version 0.7.4 or later are counted',
   'officialFleet.website.open': 'View fleet on RSI',
   'officialFleet.website.openFailed':
       'Could not open the RSI website. Please try again.',
@@ -540,7 +543,7 @@ const englishOfficialFleetStrings = <String, String>{
   'officialFleet.overview.unavailable.title':
       'Collaboration overview unavailable',
   'officialFleet.overview.error.contractUnavailable':
-      'Announcements, member status, shared ships, and tasks are coming soon.',
+      "Announcements, member status, shared ships, and tasks can't be loaded right now.",
   'officialFleet.overview.error.unavailable':
       'The collaboration overview could not be loaded. Try again later.',
   'officialFleet.overview.retry': 'Reload overview',
@@ -591,7 +594,7 @@ const englishOfficialFleetStrings = <String, String>{
   'officialFleet.members.unavailable.title':
       'Member directory is temporarily unavailable',
   'officialFleet.members.error.contractUnavailable':
-      'Member lists and online status are coming soon.',
+      "Member lists and online status can't be loaded right now.",
   'officialFleet.members.error.unavailable':
       'The member directory could not be read. Try again later.',
   'officialFleet.members.metric.total': 'members',
@@ -683,7 +686,7 @@ const englishOfficialFleetStrings = <String, String>{
   'officialFleet.ships.unavailable.title':
       'Shared ships are temporarily unavailable',
   'officialFleet.ships.error.contractUnavailable':
-      'Fleet ship sharing is coming soon.',
+      "Fleet-shared ships can't be loaded right now.",
   'officialFleet.ships.error.unavailable':
       'Shared ships could not be loaded. Try again later.',
   'officialFleet.ships.metric.total': 'Shared ships',

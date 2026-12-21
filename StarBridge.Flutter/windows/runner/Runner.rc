@@ -63,6 +63,8 @@ IDI_APP_ICON_HALLOWEEN_DARK_SURFACE ICON        "resources\\app_icon_halloween_d
 IDI_APP_ICON_HALLOWEEN_LIGHT_SURFACE ICON       "resources\\app_icon_halloween_light_surface.ico"
 IDI_APP_ICON_NEWYEAR_DARK_SURFACE ICON          "resources\\app_icon_newyear_dark_surface.ico"
 IDI_APP_ICON_NEWYEAR_LIGHT_SURFACE ICON         "resources\\app_icon_newyear_light_surface.ico"
+IDI_APP_ICON_SPRING_DARK_SURFACE ICON          "resources\\app_icon_spring_dark_surface.ico"
+IDI_APP_ICON_SPRING_LIGHT_SURFACE ICON         "resources\\app_icon_spring_light_surface.ico"
 
 
 /////////////////////////////////////////////////////////////////////////////

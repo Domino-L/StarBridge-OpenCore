@@ -1,3 +1,6 @@
+import '../../platform/bridge/bridge_client_session.dart';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../platform/bridge/activity_protocol.dart';
@@ -20,6 +23,8 @@ FeatureDescriptor createOfficialFleetFeature(
   CommunityShipsPort? sharedShipsPort,
   OrganizationHangarSharingPort? hangarSharingPort,
   LocalPrivacyController? privacy,
+  BridgeClientSession? eventSession,
+  ValueListenable<bool>? scmOnly,
   NotificationSourcesPort Function()? notificationSources,
   VoidCallback? onPageShown,
 }) {
@@ -61,6 +66,8 @@ FeatureDescriptor createOfficialFleetFeature(
       child: ClassicFontScope(
         child: OrganizationPersonalSettings(
           privacy: privacy,
+          eventSession: eventSession,
+          scmOnly: scmOnly,
           notificationSources: notificationSources,
           child: OfficialFleetPage(
             module: module,

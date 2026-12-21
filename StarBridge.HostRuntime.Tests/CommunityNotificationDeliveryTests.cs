@@ -101,9 +101,9 @@ internal static class CommunityNotificationDeliveryTests
             Check(!notice.IsCurrent(), "Policy save invalidates pending cards.");
             reader.Feed = Feed(2, 3, "muted"); await runtime.TickAsync();
             Check(sink.Notices.Count == 1, "DND suppresses both kinds.");
-            // 0.7.3: chat cards only when turned on for the source (here, with unmuting).
+            // Unmuting with no chat rule allows the next fresh chat card.
             delivery.SavePolicies(account, 2, Guid.NewGuid().ToString("N"),
-                [new(key, NotificationSourceMode.Normal) { TypeRules = [new("chat", "enabled")] }], () => true, extended: true);
+                [new(key, NotificationSourceMode.Normal)], () => true, extended: true);
             reader.Feed = Feed(3, 3, "muted"); await runtime.TickAsync();
             Check(sink.Notices.Count == 1, "Unmuting does not replay consumed events.");
             await Channels(1, "hiddenDetails");

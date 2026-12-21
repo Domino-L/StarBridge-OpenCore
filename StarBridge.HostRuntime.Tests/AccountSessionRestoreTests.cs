@@ -324,8 +324,7 @@ internal static partial class AccountSessionRestoreTests
         {
             "127.0.0.1"
         },
-        RegionRequestTimeout: TimeSpan.FromSeconds(1),
-        RegionCacheDuration: TimeSpan.FromHours(1));
+        RegionRequestTimeout: TimeSpan.FromSeconds(1));
 
     private static HttpResponseMessage JsonResponse(HttpStatusCode status, string json) => new(status)
     {

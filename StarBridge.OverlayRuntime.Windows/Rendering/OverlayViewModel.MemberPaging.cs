@@ -10,6 +10,9 @@ public sealed partial class OverlayViewModel
     private int _memberFlipSequence;
     private long _memberPagingAuthorizationGeneration;
     private bool _memberPageHeld;
+
+    /// <summary>Every event member's display name, on any page: where an event's name ends in its detail (D837).</summary>
+    internal IReadOnlyList<string> EventMemberNames => [.. _gameEventPlayerStates.Values.Select(state => state.DisplayName)];
     private bool _observeMemberChanges;
     private OverlayMemberPagingFrame _memberPagingFrame = OverlayMemberPagingFrame.Single;
 

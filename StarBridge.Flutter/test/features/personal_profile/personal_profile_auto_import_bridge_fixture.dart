@@ -18,6 +18,7 @@ class AutoImportPageConnection extends LocalProfileConnection {
   int pageReads = 0;
   int style = 1;
   String wallpaper = 'none';
+  Map<String, Object?>? firstBackgroundReset;
   String pageAbout = 'Previous page';
   String? eligibleGroup = 'introduction';
   String? rejectedGroup, lossyField, explicitFavorite, readback, sourceVersion;
@@ -268,6 +269,8 @@ class AutoImportPageConnection extends LocalProfileConnection {
       'revision': pageRevision,
       'avatarStyle': style,
       'wallpaperId': wallpaper,
+      if (pageReads == 1 && firstBackgroundReset != null)
+        'backgroundReset': firstBackgroundReset,
       'visibility': 'public',
       'identity': {'callSign': 'Fixture', 'gameHandle': 'Fixture'},
       if (versioned)

@@ -116,7 +116,7 @@ class CommunityFleetStatisticsDialog extends StatelessWidget {
                 alignment: AlignmentDirectional.centerEnd,
                 child: StarBridgeActionButton(
                   controlKey: const Key('community-statistics-close'),
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   onActivate: (source) => onClose != null
                       ? onClose!()
                       : dismissStarBridgeDialog(context, source: source),

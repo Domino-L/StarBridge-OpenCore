@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/routing/local_records_entry.dart';
 import 'package:starbridge_flutter/app/shell/chrome/in_memory_shell_chrome.dart';
 import 'package:starbridge_flutter/features/home/home_live_data.dart';
 import 'package:starbridge_flutter/features/home/home_page.dart';
@@ -104,6 +105,88 @@ void main() {
     await local.show();
     expect(local.listings.reads, 0);
     await local.close();
+  });
+
+  testWidgets('personal: 航行手记 leads the row and opens the journal, with '
+      'or without other cards', (tester) async {
+    final home = _Home(tester)..journal = true;
+    await home.show();
+    expect(homeKey('home-shelf-personal'), findsOneWidget);
+    await tester.tap(homeKey('home-shelf-card-journal'));
+    expect(home.route, localRecordsRoute);
+
+    home.ships.value = [(id: 'cutlass', asset: '', name: (_) => '卡特拉斯黑')];
+    await tester.pump();
+    expect(
+      tester.getTopLeft(homeKey('home-shelf-card-journal')).dx,
+      lessThan(tester.getTopLeft(homeKey('home-shelf-card-ship-cutlass')).dx),
+    );
+    await home.close();
+  });
+
+  testWidgets('personal (D1017): with 航行手记 the game time rides inside its '
+      'card and has no card of its own; the tools card opens the journal', (
+    tester,
+  ) async {
+    final home = _Home(tester)
+      ..journal = true
+      ..playtime.value = (hours: 1284, account: true);
+    await home.show();
+    Finder inJournal(Finder finder) => find.descendant(
+      of: homeKey('home-shelf-card-journal'),
+      matching: finder,
+    );
+
+    expect(homeKey('home-shelf-card-playtime'), findsNothing);
+    expect(inJournal(find.text('1,284')), findsOneWidget);
+    expect(inJournal(find.text('小时 · 账号累计')), findsOneWidget);
+
+    home.playtime.value = (hours: 12, account: false);
+    await tester.pump();
+    expect(inJournal(find.text('小时 · 这台电脑记录的')), findsOneWidget);
+
+    home.playtime.value = null;
+    await tester.pump();
+    expect(homeKey('home-playtime-hours'), findsNothing);
+    expect(homeKey('home-playtime-empty'), findsNothing);
+    expect(inJournal(find.text('去过哪、开过哪些船、每天玩了多久')), findsOneWidget);
+
+    await tester.tap(homeKey('home-shelf-card-journal'));
+    expect(home.route, localRecordsRoute);
+
+    final tools = homeKey('home-shelf-card-records');
+    await tester.ensureVisible(tools);
+    await tester.pump();
+    expect(
+      find.descendant(of: tools, matching: find.text('航行手记（实验功能）')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: tools, matching: find.text('游戏记录')),
+      findsNothing,
+    );
+    await tester.tap(tools);
+    expect(home.route, localRecordsRoute);
+    await home.close();
+  });
+
+  testWidgets('personal (D1017): without 航行手记 the game time card and the '
+      'game records tool stay as they were', (tester) async {
+    final home = _Home(tester)..playtime.value = (hours: 1284, account: true);
+    await home.show();
+    expect(homeKey('home-shelf-card-journal'), findsNothing);
+    expect(homeKey('home-shelf-card-playtime'), findsOneWidget);
+
+    final tools = homeKey('home-shelf-card-records');
+    await tester.ensureVisible(tools);
+    await tester.pump();
+    expect(
+      find.descendant(of: tools, matching: find.text('游戏记录')),
+      findsOneWidget,
+    );
+    await tester.tap(tools);
+    expect(home.route, '/settings/account');
+    await home.close();
   });
 
   testWidgets('personal: favourite ships are 420 wide, game time says '
@@ -306,17 +389,22 @@ class _Home {
   late final HomeLiveData data;
   List<HomeShelfData> extra = const [];
   String? route;
+  // Whether this computer's records, and so the journal, are open to use.
+  bool journal = false;
 
   Future<void> show() async {
     await tester.pumpWidget(
       homeTestApp(
-        HomePage(
-          chrome: chrome,
-          rooms: rooms,
-          liveData: data,
-          gameInForeground: game,
-          scene: const ColoredBox(color: Colors.black),
-          additionalShelves: extra,
+        LocalRecordsEntryScope(
+          available: journal,
+          child: HomePage(
+            chrome: chrome,
+            rooms: rooms,
+            liveData: data,
+            gameInForeground: game,
+            scene: const ColoredBox(color: Colors.black),
+            additionalShelves: extra,
+          ),
         ),
         onOpen: (value) => route = value,
       ),

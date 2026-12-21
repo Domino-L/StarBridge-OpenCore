@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../platform/bridge/activity_protocol.dart';
 import '../../platform/bridge/bridge_client_session.dart';
@@ -213,8 +214,9 @@ class _ActivityPageState extends State<OrganizationActivityPage> {
                   activityStringOf(context, 'activity.common.unavailable'),
                 ),
                 actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(false),
+                  StarBridgeActionButton(
+                    kind: StarBridgeActionKind.secondary,
+                    onActivate: (_) => Navigator.of(context).pop(false),
                     child: Text(
                       activityStringOf(context, 'activity.common.dismiss'),
                     ),
@@ -246,8 +248,9 @@ class _ActivityPageState extends State<OrganizationActivityPage> {
                         ),
                 ),
                 actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(false),
+                  StarBridgeActionButton(
+                    kind: StarBridgeActionKind.secondary,
+                    onActivate: (_) => Navigator.of(context).pop(false),
                     child: Text(
                       activityStringOf(context, 'activity.common.back'),
                     ),

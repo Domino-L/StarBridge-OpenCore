@@ -29,7 +29,8 @@ final class _Host implements NativeHostLease {
     )..acceptHostCapabilities(capabilities);
     subscription = pair.host.incoming.listen((request) async {
       requests.add(request);
-      if (request.name == 'account.getCurrent') {
+      final account = request.name == 'account.getCurrent';
+      if (account && request.payload['acceptsRestoring'] != true) {
         if (!root.isCompleted) root.complete(request);
         return; // The complete authentication result remains physically held.
       }
@@ -42,8 +43,8 @@ final class _Host implements NativeHostLease {
           sessionGeneration: request.sessionGeneration,
           status: 'error',
           payload: const {},
-          error: const BridgeErrorBody(
-            code: 'fixture.unavailable',
+          error: BridgeErrorBody(
+            code: account ? 'bridge.invalid_envelope' : 'fixture.unavailable',
             message: 'No domain data in this startup-order fixture',
             retryable: false,
           ),
@@ -94,7 +95,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   for (final scope in ['displayOnly', 'inbox', 'scenes', 'advertised']) {
     test(
-      'connected product requests cached display before competing startup reads; $scope',
+      'connected product falls back to cached display on old Host; $scope',
       () async {
         final wire = jsonDecode(File(_path).readAsStringSync()) as Map;
         final prepared = BridgeEnvelope.fromJson(
@@ -120,6 +121,8 @@ void main() {
           preferences.dispose();
         });
         final root = await host.root.future;
+        final reads = host.requests.where((r) => r.name == 'account.getCurrent');
+        expect(reads.first.payload['acceptsRestoring'], isTrue);
         expect(
           root.payload['restoreDisplayProgress'],
           isTrue,
@@ -147,7 +150,7 @@ void main() {
         expect(display.isSignedIn, isFalse);
         expect(
           host.requests.where((r) => r.name == 'account.getCurrent'),
-          hasLength(1),
+          hasLength(2),
         );
       },
       skip: _path.isEmpty || scope == 'advertised' && _capabilitiesPath.isEmpty

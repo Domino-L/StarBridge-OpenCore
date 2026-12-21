@@ -188,7 +188,7 @@ void main() {
         find.descendant(of: confirm, matching: find.text('撤下公告')),
         findsOneWidget,
       );
-      final button = tester.widget<TextButton>(confirm);
+      final button = tester.widget<OutlinedButton>(confirm);
       expect(
         button.style!.foregroundColor!.resolve({}),
         tester.element(confirm).tokens.colors.danger,
@@ -264,7 +264,7 @@ void main() {
         find.descendant(of: confirm, matching: find.text('丢弃草稿')),
         findsOneWidget,
       );
-      final button = tester.widget<TextButton>(confirm);
+      final button = tester.widget<OutlinedButton>(confirm);
       expect(
         button.style!.foregroundColor!.resolve({}),
         tester.element(confirm).tokens.colors.danger,
@@ -579,7 +579,7 @@ void main() {
         find.descendant(of: confirm, matching: find.text('撤下公告')),
         findsOneWidget,
       );
-      final button = tester.widget<TextButton>(confirm);
+      final button = tester.widget<OutlinedButton>(confirm);
       expect(
         button.style!.foregroundColor!.resolve({}),
         tester.element(confirm).tokens.colors.danger,
@@ -624,7 +624,7 @@ void main() {
         find.descendant(of: confirm, matching: find.text('丢弃草稿')),
         findsOneWidget,
       );
-      final button = tester.widget<TextButton>(confirm);
+      final button = tester.widget<OutlinedButton>(confirm);
       expect(
         button.style!.foregroundColor!.resolve({}),
         tester.element(confirm).tokens.colors.danger,

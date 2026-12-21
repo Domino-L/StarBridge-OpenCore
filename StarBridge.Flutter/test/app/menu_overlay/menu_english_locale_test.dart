@@ -108,7 +108,8 @@ void main() {
     // D573 +1 friends.addInMain for the compact friends window.
     // 12-05: +4 reasons the window choice could not be read (relay off, timeout, refused, wrong form).
     // CX-FNUX-ROWF: the friend's named more-actions trigger.
-    expect(menuOverlayEn.length, 384);
+    // D980: the outgoing clock replaced menu.overlay.comms.sending in all locales.
+    expect(menuOverlayEn.length, 383);
     // Every phrase exists in all three languages; none falls back to its key.
     for (final table in [menuOverlayZhCn, menuOverlayZhTw, menuOverlayEn]) {
       for (final entry in table.entries) {

@@ -96,7 +96,7 @@ class OverlaySourceLimitNotice extends StatelessWidget {
                       ),
                       actions: [
                         StarBridgeActionButton(
-                          kind: StarBridgeActionKind.quiet,
+                          kind: StarBridgeActionKind.secondary,
                           onActivate: (source) => dismissStarBridgeDialog<void>(
                             context,
                             source: source,

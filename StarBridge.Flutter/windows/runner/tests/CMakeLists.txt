@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.14)
 project(small_icon_dpi_tests LANGUAGES CXX RC)
 enable_testing()
+add_executable(launch_health_test launch_health_test.cpp)
+target_include_directories(launch_health_test PRIVATE ..)
+target_compile_features(launch_health_test PRIVATE cxx_std_17)
+target_compile_definitions(launch_health_test PRIVATE NOMINMAX UNICODE _UNICODE STARBRIDGE_PRODUCT_VERSION="0.7.5")
+target_compile_options(launch_health_test PRIVATE /W4 /WX /utf-8 /EHsc)
+add_test(NAME launch_health COMMAND launch_health_test)
 add_executable(min_track_work_area_test min_track_work_area_test.cpp)
 target_include_directories(min_track_work_area_test PRIVATE ..)
 target_compile_features(min_track_work_area_test PRIVATE cxx_std_17)
@@ -270,6 +276,17 @@ target_compile_definitions(small_icon_dpi_test PRIVATE NOMINMAX UNICODE _UNICODE
 target_compile_options(small_icon_dpi_test PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/WX>)
 target_link_libraries(small_icon_dpi_test PRIVATE dwmapi user32 gdi32 advapi32)
 add_test(NAME small_icon_dpi COMMAND small_icon_dpi_test)
+
+add_executable(taskbar_icon_theme_test taskbar_icon_theme_test.cpp ../win32_window.cpp ../Runner.rc)
+target_include_directories(taskbar_icon_theme_test PRIVATE stubs ..)
+target_compile_features(taskbar_icon_theme_test PRIVATE cxx_std_17)
+target_compile_definitions(taskbar_icon_theme_test PRIVATE NOMINMAX UNICODE _UNICODE
+  STARBRIDGE_NATIVE_HOLIDAY_TEST
+  "STARBRIDGE_PRODUCT_VERSION=\"0.0.0.0\""
+  "STARBRIDGE_PRODUCT_VERSION_NUMBER=0,0,0,0")
+target_compile_options(taskbar_icon_theme_test PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/WX>)
+target_link_libraries(taskbar_icon_theme_test PRIVATE dwmapi user32 gdi32 advapi32 shell32 ole32 comctl32)
+add_test(NAME taskbar_icon_theme COMMAND taskbar_icon_theme_test)
 
 add_executable(installer_shutdown_test installer_shutdown_test.cpp ../win32_window.cpp ../Runner.rc)
 target_include_directories(installer_shutdown_test PRIVATE stubs ..)

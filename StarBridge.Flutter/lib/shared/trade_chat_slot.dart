@@ -38,7 +38,7 @@ class TradeChatSlot extends InheritedWidget {
 
   /// The trade-chat view. [header] is the 私信 / 交易消息 switch, drawn at the
   /// top of the view's own conversation list.
-  final Widget Function(BuildContext context, Widget header) build;
+  final Widget Function(BuildContext context, Widget header, String? avatar) build;
 
   static TradeChatSlot? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<TradeChatSlot>();

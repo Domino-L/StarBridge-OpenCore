@@ -6,12 +6,16 @@ import 'package:flutter/foundation.dart';
 import '../../platform/bridge/bridge_account_access.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../common/callsign_rules.dart';
+import 'privacy_editor_queue.dart';
 
 class GameIdVisibilityController extends ChangeNotifier {
   GameIdVisibilityController(this.session) {
     _events = session.events.listen((event) {
       if (event.name == 'account.changed' ||
           event.name == 'bootstrap.invalidated') {
+        changes.retire();
+        _editorRevision = null;
+        _editorStamp = null;
         _epoch++;
         _owner = null;
         snapshot = null;
@@ -24,6 +28,10 @@ class GameIdVisibilityController extends ChangeNotifier {
     _timer = Timer.periodic(const Duration(seconds: 15), (_) => refresh());
     unawaited(refresh());
   }
+  final changes = PrivacyEditorQueue<int>();
+  String? locationSaveErrorKey;
+  int? _editorRevision;
+  String? _editorStamp;
   final BridgeClientSession session;
   late final StreamSubscription _events;
   late final Timer _timer;
@@ -60,7 +68,12 @@ class GameIdVisibilityController extends ChangeNotifier {
   /// (seen on a read, not after a save here). Wording only.
   String lastSave = 'found';
 
-  static const mirrorStates = {'synced', 'pending', 'restorePending', 'unknown'};
+  static const mirrorStates = {
+    'synced',
+    'pending',
+    'restorePending',
+    'unknown',
+  };
 
   static bool validCallsign(String value) => CallsignRules.valid(value);
 
@@ -80,7 +93,8 @@ class GameIdVisibilityController extends ChangeNotifier {
         value.length == 7 &&
         value.keys.toSet().containsAll({...legacyKeys, 'callsign', 'mirror'});
     if ((!scm &&
-            (value.length != 5 || !value.keys.toSet().containsAll(legacyKeys))) ||
+            (value.length != 5 ||
+                !value.keys.toSet().containsAll(legacyKeys))) ||
         (scm &&
             ((callsign != null &&
                     (callsign is! String ||
@@ -195,17 +209,76 @@ class GameIdVisibilityController extends ChangeNotifier {
     }
   }
 
+  bool editorCanChange(int next) =>
+      canChange(next) ||
+      (changes.busy &&
+          snapshot != null &&
+          (snapshot!['canConfigure'] == true ||
+              needsCallsignToHide && (next & locations) == locations));
+
   Future<void> change(int bit, bool enabled) async {
     if (!const {1, 2, 4, 8}.contains(bit)) return;
-    final next = enabled ? locations | bit : locations & ~bit;
-    if (!canChange(next)) return;
-    await saveLocations(next);
+    int apply(int mask) => enabled ? mask | bit : mask & ~bit;
+    if (!editorCanChange(apply(changes.value(locations)))) return;
+    final owner = _owner;
+    final revision = snapshot?['revision'];
+    final stamp = snapshot?['identityStamp'];
+    changes.change(apply, () async {
+      if (_owner != owner) return 'settings.privacy.suggestion.savedElsewhere';
+      final unchanged =
+          snapshot?['identityStamp'] == stamp &&
+          snapshot?['revision'] == revision;
+      final ownReceipt =
+          snapshot?['identityStamp'] == _editorStamp &&
+          snapshot?['revision'] == _editorRevision;
+      if (!unchanged && !ownReceipt) {
+        return 'settings.privacy.gameId.callsignConflict';
+      }
+      final next = apply(locations);
+      if (!canChange(next)) return 'settings.privacy.gameId.unavailable';
+      await saveLocations(next);
+      if (_owner != owner) return 'settings.privacy.suggestion.savedElsewhere';
+      _editorRevision = locationSaveErrorKey == null
+          ? (snapshot?['revision'] as int?)
+          : null;
+      _editorStamp = locationSaveErrorKey == null
+          ? (snapshot?['identityStamp'] as String?)
+          : null;
+      return locationSaveErrorKey;
+    }, field: 'location-$bit');
+    await changes.settled;
+  }
+
+  void changeCallsign(String value) {
+    if (!hasCallsign ||
+        !validCallsign(value) ||
+        (value.trim().isEmpty && locations != 15)) {
+      return;
+    }
+    final owner = _owner;
+    changes.change((mask) => mask, () async {
+      if (_owner != owner) return 'settings.privacy.suggestion.savedElsewhere';
+      final ok = await saveCallsign(value);
+      if (_owner != owner) return 'settings.privacy.suggestion.savedElsewhere';
+      _editorRevision = ok ? (snapshot?['revision'] as int?) : null;
+      _editorStamp = ok ? (snapshot?['identityStamp'] as String?) : null;
+      return ok
+          ? null
+          : switch (callsignError) {
+              'conflict' => 'settings.privacy.gameId.callsignConflict',
+              'invalid' => 'settings.privacy.gameId.callsignInvalid',
+              'hiddenRequiresCallsign' =>
+                'settings.privacy.gameId.clearNeedsShow',
+              _ => 'settings.privacy.gameId.callsignUnavailable',
+            };
+    }, field: 'callsign');
   }
 
   Future<void> saveLocations(int next) async {
     if (next < 0 || next > 15 || !canChange(next)) return;
     // A save supersedes older background reads, including their errors.
     final epoch = ++_epoch, before = snapshot!;
+    locationSaveErrorKey = null;
     lastSave = 'settings';
     _refreshing = false;
     busy = true;
@@ -227,14 +300,18 @@ class GameIdVisibilityController extends ChangeNotifier {
         snapshot = value;
         error = null;
       }
-    } catch (_) {
+    } catch (e) {
+      locationSaveErrorKey =
+          e is BridgeClientException && e.code == 'gameId.conflict'
+          ? 'settings.privacy.gameId.callsignConflict'
+          : 'settings.privacy.gameId.unavailable';
       failed = true;
       if (!_closed && epoch == _epoch) error = 'unconfirmed';
     } finally {
       if (!_closed && epoch == _epoch) {
         busy = false;
         notifyListeners();
-        if (failed) unawaited(refresh());
+        if (failed) await refresh();
       }
     }
   }
@@ -287,7 +364,7 @@ class GameIdVisibilityController extends ChangeNotifier {
       if (!_closed && epoch == _epoch) {
         busy = false;
         notifyListeners();
-        if (!saved) unawaited(refresh());
+        if (!saved) await refresh();
       }
     }
     return saved;
@@ -322,6 +399,7 @@ class GameIdVisibilityController extends ChangeNotifier {
 
   @override
   void dispose() {
+    changes.dispose();
     _closed = true;
     _epoch++;
     _timer.cancel();

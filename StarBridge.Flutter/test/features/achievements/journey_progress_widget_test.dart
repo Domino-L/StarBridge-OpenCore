@@ -86,19 +86,19 @@ void main() {
       'journey-station-rr-p2-l4',
     ], showStations: false);
     expect(find.byKey(const Key('achievement-reached-stations')), findsNothing);
-    expect(find.text('1 / 23'), findsOne);
+    expect(find.text('1 / 11'), findsOne);
   });
 
-  testWidgets('all 23 stations fit 320px at 2x in the detail', (tester) async {
+  testWidgets('all 11 stations fit 320px at 2x in the detail', (tester) async {
     await pump(tester, const Locale('en'), pyroStationMarkers);
     expect(find.byKey(const Key('achievement-reached-stations')), findsOne);
-    expect(find.text('23 / 23'), findsOne);
+    expect(find.text('11 / 11'), findsOne);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('no station: 0 / 23 with an empty bar, no list', (tester) async {
+  testWidgets('no station: 0 / 11 with an empty bar, no list', (tester) async {
     await pump(tester, const Locale('zh', 'CN'), const []);
-    expect(find.text('0 / 23'), findsOne);
+    expect(find.text('0 / 11'), findsOne);
     expect(find.byKey(const Key('achievement-reached-stations')), findsNothing);
     expect(
       tester

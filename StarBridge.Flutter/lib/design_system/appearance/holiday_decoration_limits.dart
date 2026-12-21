@@ -6,8 +6,9 @@ import 'dart:ui' as ui;
 /// 装饰是远景，不是贴在眼前的东西。新装饰照这些写，
 /// test/design_system/appearance/holiday_decoration_limits_test.dart 检查。
 abstract final class HolidayDecorationLimits {
-  /// 任何装饰元素的高斯模糊下限。
-  static const minBlur = 1.4;
+  /// 装饰元素的高斯模糊下限。彩灯的灯泡和电线例外：太细，糊了就看不出是灯串。
+  /// 用户 12-12 选定减半：1.4 时细线和小点只剩一团。
+  static const minBlur = .7;
 
   /// 有形状的元素（六角雪花、大雪团）的半径和不透明度上限。
   static const maxFlakeRadius = 10.0;

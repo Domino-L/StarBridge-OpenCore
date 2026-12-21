@@ -20,16 +20,20 @@ public sealed class FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runt
     public const string ReadyRequestName = "applicationUpdates.firstFrameReady";
     public const string PrepareRequestName = "applicationUpdates.prepare";
     public const string HandoffRequestName = "applicationUpdates.handoff";
+    public const string SilentHandoffRequestName = "applicationUpdates.silentHandoff";
+    public const string RevokeSilentRequestName = "applicationUpdates.revokeSilentHandoff";
     public const string ProgressEventName = "applicationUpdates.progress";
     public const string AutoStateRequestName = "applicationUpdates.autoState";
     public const string AutoPreferencesRequestName = "applicationUpdates.setAutoPreferences";
     public const string AutoChangedEventName = "applicationUpdates.autoChanged";
     public static IReadOnlyList<string> AutoCapabilities { get; } =
-        [AutoStateRequestName, AutoPreferencesRequestName, AutoChangedEventName];
+        [AutoStateRequestName, AutoPreferencesRequestName, AutoChangedEventName, SilentHandoffRequestName, RevokeSilentRequestName];
     public static IReadOnlyList<string> AdvertisedCapabilities { get; } = [RequestName];
     private readonly AutoUpdateScheduler? _autoUpdate;
     private readonly Func<long, object, BridgeEnvelope>? _autoEvent;
     private volatile bool _disposed;
+    internal Func<bool>? ReadAutomaticEnabled { get; init; }
+    internal SilentUpdateNotices? SilentNotices { get; init; }
 
     public FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runtime, Func<string?> currentVersion,
         Func<long> generation, FlutterUpdateStartupReporter? startupReporter, FlutterUpdateInstallation? installation,
@@ -60,6 +64,18 @@ public sealed class FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runt
             BridgeEnvelopeValidator.ValidateWireShape(request);
             BridgeEnvelopeValidator.RequireCurrentVersion(request);
             if (_disposed || request.SessionGeneration != generation()) return Reject();
+            if (SilentUpdateNotices.Capabilities.Contains(request.Name))
+                return SilentNotices?.Dispatch(request) ?? Reject();
+            if (request.Name is SilentHandoffRequestName or RevokeSilentRequestName)
+            {
+                if (request.MessageType != BridgeMessageTypes.Request || request.AccountContext is not null ||
+                    request.Payload.ValueKind != JsonValueKind.Object || request.Payload.EnumerateObject().Count() != 1 ||
+                    !request.Payload.TryGetProperty("schemaVersion", out var silentSchema) || !silentSchema.TryGetInt32(out var silentVersion) || silentVersion != 1)
+                    return Reject();
+                if (request.Name == RevokeSilentRequestName) installation?.RevokeSilentHandoff?.Invoke();
+                else if (installation?.SilentHandoffAsync is { } silent) await silent(cancellationToken);
+                return new(BridgeEnvelope.Response(request, new { schemaVersion = 1 }, preserveRequestAccountContext: false), []);
+            }
             if (request.Name is AutoStateRequestName or AutoPreferencesRequestName)
                 return DispatchAuto(request);
             var installing = request.Name is PrepareRequestName or HandoffRequestName;
@@ -79,6 +95,14 @@ public sealed class FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runt
                 return new(BridgeEnvelope.ErrorResponse(request,
                     new BridgeError(BridgeErrorCodes.InvalidEnvelope, "Invalid update check request.")), []);
             }
+            if (request.Name == RequestName && installation?.CheckRecoveryAsync is { } recovery) {
+                var recovered = await recovery(cancellationToken);
+                // Failed/exhausted recovery must not hide normal release checks or
+                // the existing manual-download guidance. Installation guards remain.
+                if (recovered is not null && recovered.Status != "recovery-failed") return CheckResponse(request, recovered);
+            }
+            if (automatic && (ReadAutomaticEnabled?.Invoke() ?? _autoUpdate?.Snapshot.Enabled) == false)
+                return CheckResponse(request, new("auto-disabled"));
             if (request.Name is RequestName or PrepareRequestName or HeroReadRequestName)
             {
                 if (diagnostics is not null) diagnostics.Step = "admission";
@@ -208,6 +232,12 @@ public sealed class FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runt
         }
         finally { networkDeadline?.Dispose(); networkWork?.Dispose(); }
     }
+
+    private BridgeDispatchBatch CheckResponse(BridgeEnvelope request, ApplicationUpdateCheck result) => new(
+        BridgeEnvelope.Response(request, new Dictionary<string, object?> {
+            ["schemaVersion"] = 1, ["state"] = result.Status, ["currentVersion"] = currentVersion(),
+            ["availableVersion"] = result.Version, ["notes"] = result.Notes
+        }, preserveRequestAccountContext: false), []);
 
     private BridgeDispatchBatch DispatchAuto(BridgeEnvelope request)
     {

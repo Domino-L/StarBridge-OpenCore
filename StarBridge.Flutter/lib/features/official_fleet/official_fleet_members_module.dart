@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'official_fleet_members_models.dart';
+import 'official_fleet_connected_members.dart';
 import 'official_fleet_members_port.dart';
 import 'official_fleet_members_query.dart';
 import 'official_fleet_members_summary_paging.dart';
@@ -19,13 +20,24 @@ OfficialFleetMembersModule createOfficialFleetMembersModule(
 
 /// Pauses timers without discarding the retained member query or snapshot.
 void setFleetMembersVisible(OfficialFleetMembersModule module, bool visible) {
-  if (module is! _DefaultOfficialFleetMembersModule) return;
-  if (module._visible == visible) return;
+  if (module is! _DefaultOfficialFleetMembersModule || module._visible == visible) return;
   module._visible = visible;
-  if (!visible) module._clearRetry();
+  module._clearRetry();
+  if (visible && module._retryVisible && module._retryableFailure) {
+    unawaited(module.refresh(silent: true));
+  }
   module._scheduleRealtimeExpiry();
 }
 
+/// Members and chat own retries independently of fleet retention.
+void setOfficialFleetMembersRetryVisible(OfficialFleetMembersModule module, bool visible) {
+  if (module is! _DefaultOfficialFleetMembersModule || module._retryVisible == visible) return;
+  module._retryVisible = visible;
+  module._clearRetry();
+  if (visible && module._visible && module._retryableFailure) {
+    unawaited(module.refresh(silent: true));
+  }
+}
 final class _DefaultOfficialFleetMembersModule
     implements OfficialFleetMembersModule {
   _DefaultOfficialFleetMembersModule(this._port, this._now) {
@@ -76,7 +88,7 @@ final class _DefaultOfficialFleetMembersModule
     const OfficialFleetMemberDirectoryProjection.idle(),
   );
   Timer? _realtimeExpiry;
-  bool _visible = true;
+  bool _visible = true, _retryVisible = true;
   List<OfficialFleetMember> _summaryRows = const [];
   Map<String, DateTime> _summaryReadAt = const {};
 
@@ -213,7 +225,7 @@ final class _DefaultOfficialFleetMembersModule
       lastReadAtUtc: readAt,
       presenceWasShown: _presenceShown,
       projectedMembers: snapshot.members.map((member) {
-        final next = _projectTimedRow(member, runtimeReadAt, now, local);
+        final next = snapshot.connectedMembers != null ? member : _projectTimedRow(member, runtimeReadAt, now, local);
         final previous = old[next.memberRef];
         return previous != null && previous.sameValue(next) ? previous : next;
       }).toList(),
@@ -224,8 +236,7 @@ final class _DefaultOfficialFleetMembersModule
   bool _disposed = false;
   bool _presenceShown = false;
 
-  // A failed read clears the page's rows, so look again soon rather than wait
-  // for the next hint. Bounded: each read costs requests upstream.
+  // After the initial backoff, retry failed reads once per visible minute.
   static const _retryDelays = [
     Duration(seconds: 5),
     Duration(seconds: 15),
@@ -233,6 +244,11 @@ final class _DefaultOfficialFleetMembersModule
   ];
   Timer? _retry;
   int _retries = 0;
+
+  bool get _retryableFailure => const {
+    'officialFleet.members.error.transient',
+    'officialFleet.members.error.unavailable',
+  }.contains(_projection.value.failureKey ?? _summary.value.failureKey);
 
   void _clearRetry() {
     _retry?.cancel();
@@ -248,15 +264,13 @@ final class _DefaultOfficialFleetMembersModule
       _retries = 0;
       return;
     }
-    if (!_visible ||
-        _retries >= _retryDelays.length ||
-        !const {
-          'officialFleet.members.error.transient',
-          'officialFleet.members.error.unavailable',
-        }.contains(failure)) {
+    if (!_visible || !_retryVisible || !_retryableFailure) {
       return;
     }
-    _retry = Timer(_retryDelays[_retries++], () {
+    final delay = _retries < _retryDelays.length
+        ? _retryDelays[_retries++]
+        : const Duration(seconds: 60);
+    _retry = Timer(delay, () {
       _retry = null;
       unawaited(refresh(silent: true));
     });
@@ -427,6 +441,10 @@ final class _DefaultOfficialFleetMembersModule
       } else {
         _retainSummaryAfterFailure(snapshot);
       }
+    } else if (snapshot.connectedMembers != null) {
+      _summaryRows = const [];
+      _summaryReadAt = const {};
+      _summary.value = connectedFleetSummary(snapshot, _projection.value.lastReadAtUtc);
     } else if (isOfficialFleetSummaryPage(query)) {
       await _refreshSummary(
         query,
@@ -449,6 +467,11 @@ final class _DefaultOfficialFleetMembersModule
     try {
       final snapshot = await _port.read(query);
       if (!_current(revision)) return null;
+      if (snapshot.availability == OfficialFleetMemberDirectoryAvailability.unavailable &&
+          query.filter != OfficialFleetMemberFilter.all) {
+        await _replaceQuery((q) => q.copyWith(filter: OfficialFleetMemberFilter.all, pageNumber: 1));
+        return null;
+      }
       if (snapshot.query.sourceRef != query.sourceRef ||
           snapshot.query.search != query.search ||
           snapshot.query.filter != query.filter ||
@@ -672,7 +695,7 @@ final class _DefaultOfficialFleetMembersModule
     final now = _now().toUtc();
     for (final target in [_projection, _summary]) {
       final previous = target.value;
-      if (!previous.runtimeCapabilities.presence) continue;
+      if (!previous.runtimeCapabilities.presence || previous.connectedMembers != null) continue;
       final query = previous.query;
       final local = query == null
           ? null
@@ -703,7 +726,7 @@ final class _DefaultOfficialFleetMembersModule
     if (_port is! OfficialFleetMembersActivityPort) return;
     DateTime? next;
     for (final target in [_projection, _summary]) {
-      if (!target.value.runtimeCapabilities.presence) continue;
+      if (!target.value.runtimeCapabilities.presence || target.value.connectedMembers != null) continue;
       for (final row in target.value.members) {
         if (row.starBridgeConnected != true || row.runtimeExpired) continue;
         final deadline = _rowReadAt(target, row)?.add(_runtimeReadLifetime);

@@ -39,6 +39,7 @@ Future<void> showApplicationUpdateDialog(
   bool Function()? isCurrent,
   void Function(VoidCallback dismiss)? onDismissReady,
   InteractionSource? source,
+  VoidCallback? onUnavailable,
 }) async {
   BridgeRequestOperation? checking;
   BridgeRequestOperation? preparing;
@@ -47,6 +48,12 @@ Future<void> showApplicationUpdateDialog(
   var automaticHero = startupAnnouncement;
   final progress = StreamController<Map<String, dynamic>>.broadcast();
   final generation = session?.activeGeneration;
+  void requireCurrent() {
+    if (session?.activeGeneration != generation || isCurrent?.call() == false) {
+      throw const FormatException('Update session changed');
+    }
+  }
+
   final events = session?.events.listen((event) {
     if (!progress.isClosed &&
         event.name == 'applicationUpdates.progress' &&
@@ -78,28 +85,35 @@ Future<void> showApplicationUpdateDialog(
           initialStatus: initialStatus,
           startupAnnouncement: startupAnnouncement,
           onInstallSource: (source) => confirmedSource = source,
-          onAvailable: (version) {
-            if (session != null) {
-              applicationUpdateShownVersions(session).add(version);
-            }
-          },
+          onChecked: session == null
+              ? null
+              : ApplicationUpdateAvailability.forSession(session).checked,
+          onAvailable: session == null
+              ? null
+              : applicationUpdateShownVersions(session).add,
           progress: progress.stream,
+          onPreparationFailed: onUnavailable,
           read:
               session == null ||
                   !session.hostCapabilities.contains('applicationUpdates.check')
               ? null
               : () async {
-                  if (session.activeGeneration != generation ||
-                      isCurrent?.call() == false) {
-                    throw const FormatException('Update session changed');
-                  }
+                  requireCurrent();
                   checking = session.beginRequest(
                     'applicationUpdates.check',
                     payload: const {'schemaVersion': 1},
-                    timeout: const Duration(seconds: 35),
+                    timeout: const Duration(seconds: 150),
                   );
                   automaticHero = false;
-                  return (await checking!.future).payload;
+                  try {
+                    final payload = (await checking!.future).payload;
+                    requireCurrent();
+                    if (payload['state'] != 'available') onUnavailable?.call();
+                    return payload;
+                  } on Object {
+                    onUnavailable?.call();
+                    rethrow;
+                  }
                 },
           readHero:
               session == null ||
@@ -108,10 +122,7 @@ Future<void> showApplicationUpdateDialog(
                   )
               ? null
               : (version, offset) async {
-                  if (session.activeGeneration != generation ||
-                      isCurrent?.call() == false) {
-                    throw const FormatException('Update session changed');
-                  }
+                  requireCurrent();
                   readingHero = session.beginRequest(
                     'applicationUpdates.heroRead',
                     payload: {
@@ -136,18 +147,18 @@ Future<void> showApplicationUpdateDialog(
           prepare: !installable
               ? null
               : (version) async {
-                  if (session.activeGeneration != generation ||
-                      isCurrent?.call() == false) {
-                    throw const FormatException('Update session changed');
-                  }
+                  requireCurrent();
                   preparing = session.beginRequest(
                     'applicationUpdates.prepare',
                     payload: {'schemaVersion': 1, 'version': version},
-                    timeout: const Duration(minutes: 11),
+                    timeout: const Duration(minutes: 42),
                   );
                   final operation = preparing!;
                   try {
                     return (await operation.future).payload;
+                  } on Object {
+                    onUnavailable?.call();
+                    rethrow;
                   } finally {
                     if (identical(preparing, operation)) preparing = null;
                   }
@@ -186,7 +197,7 @@ Future<void> showApplicationUpdateDialog(
           final reply = (await session.request(
             'applicationUpdates.handoff',
             payload: {'schemaVersion': 1, 'ticket': ticket},
-            timeout: const Duration(seconds: 150),
+            timeout: const Duration(seconds: 330),
           )).payload;
           if (reply.length != 2 ||
               reply['schemaVersion'] != 1 ||
@@ -195,6 +206,7 @@ Future<void> showApplicationUpdateDialog(
           }
           return true;
         } on Object {
+          onUnavailable?.call();
           if (context.mounted && ScaffoldMessenger.maybeOf(context) != null) {
             final locale = AppStrings.of(context).locale;
             showStarBridgeSnackBar(
@@ -231,7 +243,9 @@ class ApplicationUpdateDialog extends StatefulWidget {
     this.initialStatus,
     this.startupAnnouncement = false,
     this.onAvailable,
+    this.onChecked,
     this.onInstallSource,
+    this.onPreparationFailed,
     super.key,
   });
   final ApplicationUpdateRead? read;
@@ -243,6 +257,8 @@ class ApplicationUpdateDialog extends StatefulWidget {
   final ApplicationUpdateStatus? initialStatus;
   final bool startupAnnouncement;
   final ValueChanged<String>? onAvailable;
+  final ValueChanged<ApplicationUpdateStatus>? onChecked;
+  final VoidCallback? onPreparationFailed;
 
   /// Presentation origin only; does not authorize installation or own exit.
   final ValueChanged<InteractionSource>? onInstallSource;
@@ -255,6 +271,7 @@ class ApplicationUpdateDialog extends StatefulWidget {
 }
 
 class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
+  bool _recovering = false;
   String _state = 'checking';
   String? _current, _available, _notes;
   String? _ticket;
@@ -326,6 +343,7 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
       });
     } on BridgeClientException catch (error) {
       if (mounted && attempt == _preparation) {
+        widget.onPreparationFailed?.call();
         setState(
           () => _state =
               error.code == 'applicationUpdates.installationVersionMismatch'
@@ -335,6 +353,7 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
       }
     } on Object {
       if (mounted && attempt == _preparation) {
+        widget.onPreparationFailed?.call();
         setState(() => _state = 'prepare-failed');
       }
     } finally {
@@ -393,9 +412,10 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
       return;
     }
     try {
-      final value = await widget.read!().timeout(const Duration(seconds: 35));
+      final value = await widget.read!().timeout(const Duration(seconds: 150));
       final status = ApplicationUpdateStatus.parse(value);
       if (!mounted) return;
+      widget.onChecked?.call(status);
       setState(() => _applyStatus(status));
     } on FormatException {
       if (mounted) setState(() => _state = 'unsupported');
@@ -414,6 +434,7 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
 
   void _applyStatus(ApplicationUpdateStatus status) {
     _state = status.state;
+    _recovering = _state == 'recovery-required';
     _current = status.payload['currentVersion'] as String?;
     _available = status.version;
     _notes = status.payload['notes'] as String?;
@@ -423,6 +444,13 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
       _ => null,
     };
     if (_available != null) widget.onAvailable?.call(_available!);
+    if (_recovering) {
+      scheduleMicrotask(() {
+        if (mounted && _state == 'recovery-required') {
+          unawaited(_prepare(InteractionSource.programmatic));
+        }
+      });
+    }
     unawaited(_loadHero());
   }
 
@@ -494,6 +522,7 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
 
   /// 下载 › 校验 › 准备好 › 安装。只在有进度可看时显示。
   Widget? _steps(BuildContext context) {
+    if (_recovering) return null;
     final current = _state == 'ready'
         ? 2
         : _state != 'downloading'
@@ -591,7 +620,13 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
     children: [
       Text(
         t(
-          _state == 'available' && widget.prepare != null
+          _recovering && _state == 'downloading'
+              ? 'recovery-preparing'
+              : _recovering && _state == 'cancelled'
+              ? 'recovery-cancelled'
+              : _recovering && _state == 'ready'
+              ? 'recovery-ready'
+              : _state == 'available' && widget.prepare != null
               ? 'available-installable'
               : _state == 'downloading' && _phase != 'downloading'
               ? 'verifying'
@@ -606,7 +641,9 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
           contextMenuBuilder: starBridgeTextContextMenu,
         ),
       ],
-      if (_state == 'downloading' && _phase == 'downloading') ...[
+      if (!_recovering &&
+          _state == 'downloading' &&
+          _phase == 'downloading') ...[
         const SizedBox(height: 12),
         // Unknown size has no invented percentage or endless animation.
         if (_total != null)
@@ -645,7 +682,7 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
 
   List<Widget> _actions(BuildContext context) => [
     StarBridgeActionButton(
-      kind: StarBridgeActionKind.quiet,
+      kind: StarBridgeActionKind.secondary,
       controlKey: const Key('update-close'),
       onActivate: (source) =>
           dismissStarBridgeDialog<String>(context, source: source),
@@ -655,12 +692,13 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
         _state == 'channel-unavailable' ||
         _state == 'verification-failed')
       StarBridgeActionButton(
-        kind: StarBridgeActionKind.quiet,
+        kind: StarBridgeActionKind.secondary,
         controlKey: const Key('update-retry'),
         onActivate: _checkAgain,
         child: Text(t('retry')),
       ),
-    if ((_state == 'available' ||
+    if ((_state == 'recovery-required' ||
+            _state == 'available' ||
             _state == 'prepare-failed' ||
             _state == 'cancelled') &&
         widget.prepare != null)
@@ -670,20 +708,24 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
         onActivate: (source) => unawaited(_prepare(source)),
         child: Text(
           t(
-            _state == 'prepare-failed'
+            _recovering
+                ? 'recover'
+                : _state == 'prepare-failed'
                 ? 'retry-download'
                 : _state == 'cancelled'
                 ? 'download-again'
+                : _recovering
+                ? 'recover'
                 : 'download',
           ),
         ),
       ),
     if (_state == 'downloading')
       StarBridgeActionButton(
-        kind: StarBridgeActionKind.quiet,
+        kind: StarBridgeActionKind.secondary,
         controlKey: const Key('update-cancel'),
         onActivate: _cancelDownload,
-        child: Text(t('cancel-download')),
+        child: Text(t(_recovering ? 'cancel-recovery' : 'cancel-download')),
       ),
     if (_state == 'ready' && _ticket != null)
       StarBridgeActionButton(
@@ -697,7 +739,7 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
             result: _ticket,
           );
         },
-        child: Text(t('install')),
+        child: Text(t(_recovering ? 'recover-restart' : 'install')),
       ),
   ];
 
@@ -723,11 +765,13 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
         : splitUpdateNotesTitle(stripUpdateHeroLine(_notes!));
     return ApplicationUpdatePanel(
       key: const Key('application-update-dialog'),
-      title: split?.title ?? t(_available == null ? 'title' : 'announcement'),
+      title: _recovering
+          ? t('recovery-title')
+          : split?.title ?? t(_available == null ? 'title' : 'announcement'),
       currentLabel: t('current'),
       current: _current,
-      version: _available,
-      banner: _available != null,
+      version: _recovering ? null : _available,
+      banner: !_recovering && _available != null,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

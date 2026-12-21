@@ -21,10 +21,12 @@ final class HolidayAppearanceController {
     required this._preferences,
     this._windowChrome,
     DateTime Function()? now,
+    bool trackCountdown = false,
     Timer Function(Duration, void Function())? schedule,
   }) : _now = now ?? DateTime.now {
     _clock = HolidayBoundaryClock(
       calendar: _calendar,
+      trackCountdown: trackCountdown,
       now: _now,
       schedule: schedule,
     );
@@ -38,6 +40,7 @@ final class HolidayAppearanceController {
   final WindowChromePort? _windowChrome;
   final DateTime Function() _now;
   late final HolidayBoundaryClock _clock;
+  HolidayBoundaryClock get clock => _clock;
   final _layers = ValueNotifier<AppearanceLayers>(AppearanceLayers.standard);
   UserBackgroundImage? _userBackground;
   HolidayTheme? _preview;

@@ -14,7 +14,7 @@ internal static class OverlayAppearanceActivityRowTests
         row.BeginEnter(at,100);
         for(var t=0;t<=600;t+=10)row.AdvanceAnimation(at.AddMilliseconds(t),1);
         row.BeginBarrage(at,1,0);row.AdvanceBarrage(at.AddMilliseconds(200));
-        row.CurrentDetail=_=>"updated current count";row.RefreshCurrentDetail([]);
+        row.CurrentDetail=_=>new("updated current count");row.RefreshCurrentDetail([]);
         Check(row.AppearanceActivity==first,"Motion or refreshed counts must not fabricate new activity");
         row.MergeContent("confirmed","content","time",Brushes.Blue,OverlayLocationMergePhase.Confirmed,at.AddSeconds(1),at.AddSeconds(21));
         Check(row.AppearanceActivity.Sequence>first.Sequence&&row.AppearanceActivity.OccurredAt==at.AddSeconds(1),"Real merged event needs its own content-free activity revision");

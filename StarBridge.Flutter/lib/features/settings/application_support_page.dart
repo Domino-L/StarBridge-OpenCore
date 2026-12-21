@@ -50,7 +50,7 @@ class _ApplicationSupportPanelState extends State<ApplicationSupportPanel> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      applicationSupportCopy(context, 'title'),
+                      applicationSupportCopy(context, 'cardTitle'),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     SizedBox(height: context.tokens.space.sm),
@@ -112,7 +112,13 @@ class _ApplicationSupportPanelState extends State<ApplicationSupportPanel> {
 }
 
 class ApplicationSupportPage extends StatefulWidget {
-  const ApplicationSupportPage({required this.module, super.key});
+  const ApplicationSupportPage({
+    required this.module,
+    this.refreshOnOpen = true,
+    super.key,
+  });
+
+  final bool refreshOnOpen;
 
   final ApplicationSupportModule module;
 
@@ -124,7 +130,7 @@ class _ApplicationSupportPageState extends State<ApplicationSupportPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(widget.module.refresh());
+    if (widget.refreshOnOpen) unawaited(widget.module.refresh());
   }
 
   @override
@@ -335,43 +341,11 @@ class _ReadyViewState extends State<_ReadyView> {
   Future<void> _copy(BuildContext context, InteractionSource source) async {
     if (_busy) return;
     setState(() => _busy = true);
-    final rows = <(String, ApplicationSupportCheck)>[
-      if (snapshot.connection case final connection?)
-        ('item.connection', connection),
-      ('item.dataDirectory', snapshot.dataDirectory),
-      ('item.gameLog', snapshot.gameLog),
-      ('item.startup', snapshot.startup),
-      ('item.installation', snapshot.installation),
-    ];
-    final summary = StringBuffer('StarBridge · ')
-      ..writeln(applicationSupportCopy(context, 'title'));
-    for (final row in rows) {
-      summary
-        ..write(applicationSupportCopy(context, row.$1))
-        ..write('：')
-        ..write(_stateText(context, row.$2.state))
-        ..write(' · ')
-        ..writeln(_detailText(context, row.$2));
-    }
-    var copied = true;
     try {
-      await Clipboard.setData(ClipboardData(text: summary.toString().trim()));
-    } on Object {
-      copied = false;
+      await copyApplicationSupportSummary(context, snapshot, source);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-    if (!context.mounted) return;
-    setState(() => _busy = false);
-    showStarBridgeSnackBar(
-      context,
-      starBridgeTimedSnackBar(
-        content: Text(
-          copied
-              ? applicationSupportCopy(context, 'copied')
-              : dataLocationCopy(context, 'copyFailed'),
-        ),
-      ),
-      source: source,
-    );
   }
 
   Future<void> _openDataDirectory(
@@ -391,7 +365,9 @@ class _ReadyViewState extends State<_ReadyView> {
     };
     showStarBridgeSnackBar(
       context,
-      starBridgeTimedSnackBar(content: Text(applicationSupportCopy(context, key))),
+      starBridgeTimedSnackBar(
+        content: Text(applicationSupportCopy(context, key)),
+      ),
       source: source,
     );
   }
@@ -498,6 +474,49 @@ class _FailureView extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> copyApplicationSupportSummary(
+  BuildContext context,
+  ApplicationSupportSnapshot snapshot,
+  InteractionSource source,
+) async {
+  final rows = <(String, ApplicationSupportCheck)>[
+    if (snapshot.connection case final connection?)
+      ('item.connection', connection),
+    ('item.dataDirectory', snapshot.dataDirectory),
+    ('item.gameLog', snapshot.gameLog),
+    ('item.startup', snapshot.startup),
+    ('item.installation', snapshot.installation),
+  ];
+  final summary = StringBuffer('StarBridge · ')
+    ..writeln(applicationSupportCopy(context, 'title'));
+  for (final row in rows) {
+    summary
+      ..write(applicationSupportCopy(context, row.$1))
+      ..write('：')
+      ..write(_stateText(context, row.$2.state))
+      ..write(' · ')
+      ..writeln(_detailText(context, row.$2));
+  }
+  var copied = true;
+  try {
+    await Clipboard.setData(ClipboardData(text: summary.toString().trim()));
+  } on Object {
+    copied = false;
+  }
+  if (!context.mounted) return;
+  showStarBridgeSnackBar(
+    context,
+    starBridgeTimedSnackBar(
+      content: Text(
+        copied
+            ? applicationSupportCopy(context, 'copied')
+            : dataLocationCopy(context, 'copyFailed'),
+      ),
+    ),
+    source: source,
+  );
 }
 
 String _stateText(BuildContext context, ApplicationSupportCheckState state) =>

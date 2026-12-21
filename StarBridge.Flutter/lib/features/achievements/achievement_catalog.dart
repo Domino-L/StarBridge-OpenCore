@@ -1,5 +1,8 @@
 import 'package:flutter/foundation.dart';
 
+import 'achievement_checklist_data.dart';
+import 'contract_orison_achievements.dart';
+import 'contract_total_achievements.dart';
 import 'scm_achievement_key.dart';
 
 enum AchievementSource { bridge, scm }
@@ -33,6 +36,7 @@ final class AchievementDefinition {
     this.unitKey,
     this.metricKey,
     this.target,
+    this.usesCompletedContracts = false,
     this.ended = false,
     this.serverName,
     this.scmKey,
@@ -74,6 +78,7 @@ final class AchievementDefinition {
   final bool hidden, ended;
   final String? hiddenLockedAsset, unitKey, metricKey;
   final num? target;
+  final bool usesCompletedContracts;
   final String? serverName, serverCondition, serverMemory, remoteImageUrl;
   final ScmAchievementKey? scmKey;
   final Map<String, String> conditionParameters;
@@ -116,6 +121,7 @@ const achievementCatalog = <AchievementDefinition>[
     lockedAsset: 'assets/achievements/contract-first-locked-192.webp',
     lockedDetailAsset: 'assets/achievements/contract-first-locked-512.webp',
   ),
+  ...contractTotalAchievements,
   AchievementDefinition(
     id: 'contract-tsg-lead',
     groupId: 'contract',
@@ -184,7 +190,7 @@ const achievementCatalog = <AchievementDefinition>[
     lockedAsset: 'assets/achievements/contract-tsg-veteran-locked-192.webp',
     lockedDetailAsset:
         'assets/achievements/contract-tsg-veteran-locked-512.webp',
-    target: 5,
+    target: contractVeteranTarget,
   ),
   AchievementDefinition(
     id: 'contract-hyperion-open',
@@ -259,8 +265,9 @@ const achievementCatalog = <AchievementDefinition>[
         'assets/achievements/contract-hyperion-veteran-locked-192.webp',
     lockedDetailAsset:
         'assets/achievements/contract-hyperion-veteran-locked-512.webp',
-    target: 5,
+    target: contractVeteranTarget,
   ),
+  ...contractOrisonAchievements,
   AchievementDefinition(
     id: 'contract-gauntlet-1',
     groupId: 'flight-school',
@@ -771,7 +778,7 @@ const achievementCatalog = <AchievementDefinition>[
     earnedDetailAsset: 'assets/achievements/journey-pyro-all-earned-512.webp',
     lockedAsset: 'assets/achievements/journey-pyro-all-locked-192.webp',
     lockedDetailAsset: 'assets/achievements/journey-pyro-all-locked-512.webp',
-    target: 23,
+    target: 11,
   ),
   AchievementDefinition(
     id: 'journey-grimhex',

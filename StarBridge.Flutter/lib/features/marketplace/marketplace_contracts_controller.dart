@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../app/runtime/automatic_update_guard.dart';
 
 import 'package:flutter/foundation.dart';
 
@@ -16,8 +17,11 @@ class MarketplaceContractsController extends ChangeNotifier {
   MarketplaceContractsController(this.port, {this.onReceipt, MarketContractPendingWrites? pendingWrites})
       : _pending = pendingWrites ?? MarketContractPendingWrites() {
     _pending.addListener(_notify);
+    _releaseUpdateGuard = AutomaticUpdateGuard.instance.register(
+      () => acting != null || _pending.inFlight.isNotEmpty || _pending.writes.isNotEmpty, changes: this);
   }
   final MarketContractPendingWrites _pending;
+  late final void Function() _releaseUpdateGuard;
   final void Function(MarketRow)? onReceipt;
   final _mutations = <int, int>{};
   final _listEdits = <MarketRecordList, Map<int, (int, MarketRow?, bool)>>{};
@@ -210,7 +214,10 @@ class MarketplaceContractsController extends ChangeNotifier {
 
   /// apply / quit / start / complete / cancel / dispute / review on the open
   /// contract, or create (with `contract`). True when SCM confirmed.
-  Future<bool> act(String operation, [MarketRow input = const {}, Duration? createDuration]) async {
+  Future<bool> act(String operation, [MarketRow input = const {}, Duration? createDuration]) =>
+      AutomaticUpdateGuard.instance.write(false, () => _act(operation, input, createDuration));
+
+  Future<bool> _act(String operation, MarketRow input, Duration? createDuration) async {
     if (_disposed || !_pending.active || acting != null) return false;
     final create = operation == 'create';
     final epoch = _epoch, target = create ? 0 : openId ?? 0;
@@ -474,6 +481,7 @@ class MarketplaceContractsController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _releaseUpdateGuard();
     _disposed = true;
     _pending.removeListener(_notify);
     super.dispose();

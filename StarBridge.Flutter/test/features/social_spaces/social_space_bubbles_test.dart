@@ -18,6 +18,7 @@ SocialSpaceMessage _message(
   bool self = false,
   String? ref,
   String? name,
+  int? offset,
   int? replyTo,
 }) => SocialSpaceMessage.fromJson({
   'id': id,
@@ -25,6 +26,7 @@ SocialSpaceMessage _message(
   'isSelf': self,
   'senderRef': ?ref,
   'senderName': ?name,
+  'senderUtcOffsetMinutes': ?offset,
   'body': body,
   'createdAt': '2026-11-26T12:0${id % 10}:00Z',
   'replyToId': ?replyTo,
@@ -46,7 +48,7 @@ void main() {
             child: SocialSpaceMessageList(
               spaceKey: 'space',
               messages: [
-                _message(1, '先集合', ref: 'peer-ref'),
+                _message(1, '先集合', ref: 'peer-ref', offset: 345),
                 _message(2, '五分钟后出发', ref: 'peer-ref'),
                 _message(3, '收到', self: true, replyTo: 1),
                 _message(4, '那条看不到了', self: true, replyTo: 99),
@@ -70,6 +72,13 @@ void main() {
       'self-settings',
       'self-settings',
     ]);
+    expect(
+      bindings
+          .map((binding) => binding.senderUtcOffsetMinutes)
+          .toList()
+          .reversed,
+      [345, null, null, null],
+    );
     final bubbles = tester
         .widgetList<ChatMessageBubble>(find.byType(ChatMessageBubble))
         .toList()

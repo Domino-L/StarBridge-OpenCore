@@ -161,6 +161,8 @@ internal sealed partial class OverlayCompositionHudWindow
         public string? OfficialFleetSameServerSummary { get; init; }
         /// <summary>Every member's realtime state is unknown (the read went stale).</summary>
         public bool RealtimeStatusUnknown { get; init; }
+        /// <summary>Every event member's display name, on any page (where an event's name ends, D837).</summary>
+        public IReadOnlyList<string> EventMemberNames { get; init; } = [];
 
 
 
@@ -201,6 +203,7 @@ internal sealed partial class OverlayCompositionHudWindow
         public object? Source { get; init; }
         /// <summary>The event kind and whether it is a loss: the visor colours the title by them (11-12).</summary>
         public StarBridge.Core.Overlay.OverlayEventNotificationTypes EventType { get; init; }
+        public int NameLength { get; init; }
         public bool Negative { get; init; }
     }
 

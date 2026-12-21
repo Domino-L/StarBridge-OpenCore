@@ -15,6 +15,10 @@ internal static class ContractAchievementCelebrationTests
             {
                 var names = new Dictionary<string, string[]> {
                     ["contract-first"] = ["开张大吉", "開張大吉", "Open for Business"],
+                    ["contract-total-10"] = ["熟门熟路", "熟門熟路", "Old Hand"],
+                    ["contract-total-50"] = ["接单能手", "接單能手", "Contract Regular"],
+                    ["contract-total-100"] = ["靠谱承包人", "靠譜承包人", "Reliable Contractor"],
+                    ["contract-total-500"] = ["金牌承包人", "金牌承包人", "Gold Contractor"],
                     ["contract-tsg-lead"] = ["打击群·领队", "打擊群·領隊", "TSG · Leader"],
                     ["contract-tsg-complete"] = ["打击群·凯旋", "打擊群·凱旋", "TSG · Triumph"],
                     ["contract-tsg-swift"] = ["打击群·闪击", "打擊群·閃擊", "TSG · Blitz"],
@@ -25,15 +29,20 @@ internal static class ContractAchievementCelebrationTests
                     ["contract-hyperion-deathless"] = ["海伯利安·无损", "海伯利安·無損", "Hyperion: Unscathed"],
                     ["contract-hyperion-swift"] = ["海伯利安·疾行", "海伯利安·疾行", "Hyperion: Swift"],
                     ["contract-hyperion-veteran"] = ["海伯利安·老手", "海伯利安·老手", "Hyperion Veteran"],
+                    ["contract-orison-complete"] = ["奥里森之围·解围", "奧里森之圍·解圍", "Siege of Orison: Relief"],
+                    ["contract-orison-deathless"] = ["奥里森之围·屹立", "奧里森之圍·屹立", "Siege of Orison: Unbroken"],
+                    ["contract-orison-swift"] = ["奥里森之围·驰援", "奧里森之圍·馳援", "Siege of Orison: Rapid Response"],
+                    ["contract-orison-veteran"] = ["奥里森之围·守望者", "奧里森之圍·守望者", "Siege of Orison: Watchkeeper"],
                 };
                 foreach (var stage in Enumerable.Range(1, 8))
                     names.Add($"contract-gauntlet-{stage}", [$"战斗试炼·{stage}", $"戰鬥試煉·{stage}", $"Combat Gauntlet · {stage}"]);
                 names.Add(ContractAchievementPolicy.GauntletGraduate, ["优秀毕业生", "優秀畢業生", "Honor Graduate"]);
                 // Offscreen tests initialize WPF resource loading without opening a window.
                 _ = Application.ResourceAssembly;
-                foreach (var id in names.Keys.Where(id => id.StartsWith("contract-gauntlet-", StringComparison.Ordinal)))
+                foreach (var id in names.Keys.Where(id => id.StartsWith("contract-gauntlet-", StringComparison.Ordinal) ||
+                    id.StartsWith("contract-orison-", StringComparison.Ordinal) || id.StartsWith("contract-total-", StringComparison.Ordinal)))
                     Require(AchievementCelebrationCard.Load(id + "-earned.png") is not null &&
-                        AchievementCelebrationCard.Load(id + "-locked.png") is not null, "paired Flight School artwork: " + id);
+                        AchievementCelebrationCard.Load(id + "-locked.png") is not null, "paired contract artwork: " + id);
                 Require(names.Keys.SequenceEqual(ContractAchievementPolicy.AwardIds), "all visible contract IDs");
                 var locales = new[] { "zh-CN", "zh-TW", "en-US" };
                 foreach (var (id, text) in names)

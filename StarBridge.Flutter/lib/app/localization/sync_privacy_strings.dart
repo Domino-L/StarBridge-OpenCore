@@ -21,6 +21,7 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.page.conflict': '部分设置有更新，请查看对应卡片。',
   'settings.privacy.suggestion.unsaved': '建议：全部开启，尚未保存',
   'settings.privacy.suggestion.adopt': '采用建议（全部开启）',
+  'settings.privacy.suggestion.confirmInstantList': '确认后将立即保存，并开启以下共享：',
   'settings.privacy.suggestion.confirmTitle': '采用共享建议？',
   'settings.privacy.suggestion.confirmList': '保存更改后，将开启以下共享：',
   'settings.privacy.suggestion.allEventTypes': '全部事件类型',
@@ -37,7 +38,7 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.page.leave': '三个标签中的更改尚未保存。保存后生效，或放弃这些更改。',
   'settings.privacy.page.failed': '部分更改未能确认保存，草稿已保留。',
   'settings.privacy.gameId.title': '游戏 ID 展示',
-  'settings.privacy.gameId.help': '选择在哪里展示你的游戏 ID。保存更改后生效，不改变身份验证和共享范围。',
+  'settings.privacy.gameId.help': '选择在哪些地方显示你的游戏 ID。',
   'settings.privacy.gameId.required': '尚无可替代的独立呼号，游戏 ID 需要在各处展示。',
   'settings.privacy.gameId.unverified':
       '游戏身份尚未确认，Handle 暂不公开。请在“账号与识别”完成验证后设置。',
@@ -47,7 +48,6 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.gameId.friends': '好友',
   'settings.privacy.gameId.profile': '个人主页',
   'settings.privacy.gameId.callsign': '显示名（呼号）',
-  'settings.privacy.gameId.callsignSave': '保存',
   'settings.privacy.gameId.callsignHint':
       '没设呼号时，别人看到的是你的游戏 ID。要隐藏游戏 ID，请先设一个呼号。',
   'settings.privacy.gameId.needCallsign': '先设一个呼号才能隐藏游戏 ID。',
@@ -66,8 +66,9 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.events.scopeHelp':
       '分别选择向房间和每个组织共享的动态。保存更改后生效；隐身或关闭实时共享时暂停发送。',
   'settings.privacy.events.settlementConflict': '部分共享因其他设备的改动没有生效，请确认后再保存',
-  'settings.privacy.events.room': '房间事件共享',
-  'settings.privacy.events.roomHelp': '只向当前房间成员共享，不沿用组织设置。',
+  'settings.privacy.events.fields': '发送哪些动态',
+  'settings.privacy.events.room': '同房间的人',
+  'settings.privacy.events.roomHelp': '只发给同房间的人，和组织设置无关。',
   'settings.privacy.events.organizationHelp': '只对当前成员关系生效，退出后重新加入需再次确认。',
   'settings.privacy.events.active': '事件共享运行中',
   'settings.privacy.friends.active': '好友状态共享运行中',
@@ -76,11 +77,12 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.friends.unavailable': '暂时无法确认好友共享设置，正在自动重新检查。',
   'settings.privacy.friends.sameServer': '同一服务器',
   'settings.privacy.friends.otherServer': '不同服务器',
-  'settings.privacy.events.savedPaused': '事件共享未运行。请确认已开启共享并完成游戏身份识别。',
+  'settings.privacy.events.savedPaused': '现在没有发送：需要开启实时共享并完成游戏身份识别。',
   'settings.privacy.events.unavailable': '暂时无法确认事件共享状态，正在自动重新检查。未确认的修改不会重复提交。',
   'settings.privacy.events.serverUpgradeRequired': '服务器升级后可用',
-  'settings.privacy.events.serverUpgradeNotice': '服务器升级后才能新增共享范围或事件类型。现在仍可以收窄或关闭已有的共享。',
-  'settings.privacy.title': '决定谁能看到什么',
+  'settings.privacy.events.serverUpgradeNotice':
+      '服务器升级后才能新增共享范围或事件类型。现在仍可以收窄或关闭已有的共享。',
+  'settings.privacy.title': '隐私',
   'settings.privacy.sections.scopes': '共享范围',
   'settings.privacy.sections.scopesDescription': '房间、主舰队与组织',
   'settings.privacy.sections.account': '好友与社交',
@@ -88,7 +90,7 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.events.off': '尚未开启事件共享。可以分别选择房间或组织。',
   'settings.privacy.sections.accountDescription': '长期默认与联系权限',
   'settings.privacy.description':
-      '长期默认、临时协作披露和活动事件彼此独立。这里显示的是账号级权威设置，不会从缺失字段猜测他人的隐私选择。',
+      '选择共享的信息和可以联系你的人。',
   'settings.privacy.loading': '正在读取同步与隐私设置…',
   'settings.privacy.signedOut.title': '登录后管理隐私',
   'settings.privacy.signedOut.body': '同步与隐私设置跟随 SCM 账号跨设备保存。登录后才能读取和修改。',
@@ -102,7 +104,7 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.directMessages.invalidResponse': '读取到的私信设置无效，请稍后重试。',
   'settings.privacy.directMessages.writeFailed': '私信接收设置未保存，请稍后重试。',
   'settings.privacy.retry': '重新读取',
-  'settings.privacy.error.hostUnavailable': '权威隐私服务尚未接入当前客户端。没有显示或保存任何模拟开关。',
+  'settings.privacy.error.hostUnavailable': '本机服务还没有连接，连接后可以在这里设置隐私。',
   'settings.privacy.error.readFailed': '读取失败，现有服务端设置没有被覆盖。',
   'settings.privacy.error.writeFailed': '保存失败，界面已保留上一次确认值。',
   'settings.privacy.error.writeConflict': '设置已在其他设备更新，请重新读取后再修改。',
@@ -123,27 +125,27 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.map.noAutomaticAccess': '不自动开放',
   'settings.privacy.realtime.title': '实时同步',
   'settings.privacy.realtime.description':
-      '控制 StarBridge 是否实时收发你的协作状态；它与隐身、暂离和免打扰不是一回事。',
+      '控制星海舰桥是否实时收发你的协作状态；它与隐身、暂离和免打扰不是一回事。',
   'settings.privacy.realtime.enabled': '启用实时同步',
   'settings.privacy.realtime.enabledDescription': '关闭后停止实时状态收发，但不会把你改成隐身或暂离。',
   'settings.privacy.realtime.activeContext': '你当前有房间或行动上下文。暂停前请确认对协作状态的影响。',
   'settings.privacy.pauseDialog.title': '暂停实时同步？',
   'settings.privacy.pauseDialog.body':
-      'StarBridge 将停止实时收发状态。此操作不会把你改成隐身，也不会自动退出行动。',
+      '星海舰桥将停止实时收发状态。此操作不会把你改成隐身，也不会自动退出行动。',
   'settings.privacy.pauseDialog.activeBody':
       '你当前有房间或行动上下文。暂停后，房间可能进入离线恢复或移除流程；行动参与与舰船占用不会自动解除。',
   'settings.privacy.pauseDialog.cancel': '继续同步',
   'settings.privacy.pauseDialog.confirm': '暂停实时同步',
-  'settings.privacy.friends.title': '好友长期默认',
+  'settings.privacy.friends.title': '好友能看到什么',
   'settings.privacy.friends.description':
-      '这些字段对所有好友生效。服务器、舰船、位置只在游戏中、识别可靠时显示；同服关系需要双方都开着共享。',
+      '对所有好友生效。服务器、舰船和位置只在游戏中且识别可靠时显示；是否同服需要双方都开启共享。',
   'settings.privacy.field.presence': '在线与游戏中',
   'settings.privacy.field.presenceDescription':
       '让好友知道你是否在线或正在运行游戏，不包含舰船和位置。关闭后，别人也看不到你上次在线是几天前。',
-  'settings.privacy.field.serverRelation': '最小服务器关系',
+  'settings.privacy.field.serverRelation': '是否同服',
   'settings.privacy.field.serverRelationDescription':
       '只表达未进入、同服务器或不同服务器，不公开内部服务器标识。',
-  'settings.privacy.field.serverDetails': '服务器详情',
+  'settings.privacy.field.serverDetails': '所在服务器',
   'settings.privacy.field.serverDetailsDescription':
       '向好友进一步开放只读服务器信息，仍不提供加入或切换服务器动作。',
   'settings.privacy.field.ship': '当前舰船',
@@ -157,10 +159,10 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.friendExceptions.body': '这些设置对所有好友生效，暂不支持按好友单独设置。',
   'settings.privacy.events.title': '协作活动事件',
   'settings.privacy.events.pending': '正在处理…',
-  'settings.privacy.events.description': '事件播报与当前状态可见性分开控制，关闭事件不会改写好友长期默认。',
-  'settings.privacy.events.enabled': '共享协作活动事件',
+  'settings.privacy.events.description': '和游戏状态分开设置，关闭事件不影响好友能看到的内容。',
+  'settings.privacy.events.enabled': '发送游戏动态',
   'settings.privacy.events.disabledHint': '总开关已关闭，暂不发布',
-  'settings.privacy.events.enabledDescription': '总开关关闭时不发布下列事件，但保留各类别选择。',
+  'settings.privacy.events.enabledDescription': '关掉后不再发送，下面的勾选会保留。',
   'settings.privacy.events.presence': '进入或离开游戏',
   'settings.privacy.events.presenceDescription': '发布开始游戏、结束游戏等活动变化。',
   'settings.privacy.events.server': '服务器变化',
@@ -171,9 +173,9 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.events.locationDescription': '发布已确认地点发生变化的事件。',
   'settings.privacy.events.life': '生命状态事件',
   'settings.privacy.events.lifeDescription': '发布倒地、死亡、复苏和重生等协作事件。',
-  'settings.privacy.social.title': '社交隐私',
-  'settings.privacy.social.description': '控制陌生人联系、最近同玩和不可靠位置的保护方式。',
-  'settings.privacy.social.friendRequests': '允许非好友发送好友申请',
+  'settings.privacy.social.title': '联系与发现',
+  'settings.privacy.social.description': '谁可以加你为好友、给你发私信、在「最近同玩」里找到你。',
+  'settings.privacy.social.friendRequests': '允许非好友加我为好友',
   'settings.privacy.social.friendRequestsDescription':
       '关闭后，其他人无法向你发送新的好友申请；已有好友和待处理申请不受影响。',
   'settings.privacy.friendRequests.signedOut': '登录后可修改此项设置。',
@@ -189,10 +191,10 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.recentlyPlayed.writeConflict': '设置已在其他设备更新，请重新读取后再修改。',
   'settings.privacy.recentlyPlayed.invalidResponse': '读取到的最近同玩设置无效，请稍后重试。',
   'settings.privacy.recentlyPlayed.writeFailed': '最近同玩设置未保存，请稍后重试。',
-  'settings.privacy.social.strangerMessages': '允许非好友发起私信',
+  'settings.privacy.social.strangerMessages': '允许非好友给我发私信',
   'settings.privacy.social.strangerMessagesDescription':
       '允许时，对方在你回复前最多发送 3 条私信；读取、撤回或时间经过不会重置额度。',
-  'settings.privacy.social.recentlyPlayed': '允许共同参与者在“最近同玩”中找到我',
+  'settings.privacy.social.recentlyPlayed': '在「最近同玩」里能找到我',
   'settings.privacy.social.recentlyPlayedDescription':
       '关闭后停止生成新记录并移除双方普通目录中的既有记录；重新开启不会恢复旧记录。',
   'settings.privacy.social.lowConfidence': '隐藏低可信位置',
@@ -206,7 +208,7 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.hangar.body':
       '每个舰队或组织分别选择长期共享、仅行动共享或不共享；不共享会显示明确状态，不会让舰船无故消失。',
   'settings.privacy.authorityNotice':
-      '所有有效可见性由服务端按查看者裁剪。Flutter 只提交语义设置并展示最终投影，不在本机自行合并权限。',
+      '别人能看到什么，由服务器按每位查看者分别计算。',
 };
 
 const traditionalSyncPrivacyStrings = <String, String>{
@@ -232,6 +234,7 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.page.conflict': '部分設定有更新，請查看對應卡片。',
   'settings.privacy.suggestion.unsaved': '建議：全部開啟，尚未儲存',
   'settings.privacy.suggestion.adopt': '採用建議（全部開啟）',
+  'settings.privacy.suggestion.confirmInstantList': '確認後將立即儲存，並開啟以下分享：',
   'settings.privacy.suggestion.confirmTitle': '採用共享建議？',
   'settings.privacy.suggestion.confirmList': '儲存變更後，將開啟以下共享：',
   'settings.privacy.suggestion.allEventTypes': '全部事件類型',
@@ -249,7 +252,7 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.page.leave': '三個分頁中的變更尚未儲存。儲存後生效，或放棄這些變更。',
   'settings.privacy.page.failed': '部分變更未能確認儲存，草稿已保留。',
   'settings.privacy.gameId.title': '遊戲 ID 顯示',
-  'settings.privacy.gameId.help': '選擇在哪裡顯示你的遊戲 ID。儲存變更後生效，不改變身分驗證和共享範圍。',
+  'settings.privacy.gameId.help': '選擇在哪些地方顯示你的遊戲 ID。',
   'settings.privacy.gameId.required': '尚無可替代的獨立呼號，遊戲 ID 需要在各處顯示。',
   'settings.privacy.gameId.unverified':
       '遊戲身分尚未確認，Handle 暫不公開。請在「帳號與識別」完成驗證後設定。',
@@ -259,7 +262,6 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.gameId.friends': '好友',
   'settings.privacy.gameId.profile': '個人主頁',
   'settings.privacy.gameId.callsign': '顯示名（呼號）',
-  'settings.privacy.gameId.callsignSave': '儲存',
   'settings.privacy.gameId.callsignHint':
       '沒設呼號時，別人看到的是你的遊戲 ID。要隱藏遊戲 ID，請先設一個呼號。',
   'settings.privacy.gameId.needCallsign': '先設一個呼號才能隱藏遊戲 ID。',
@@ -278,8 +280,9 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.events.scopeHelp':
       '分別選擇向房間和每個組織共享的動態。儲存變更後生效；隱身或關閉即時共享時暫停傳送。',
   'settings.privacy.events.settlementConflict': '部分共享因其他裝置的變更沒有生效，請確認後再儲存',
-  'settings.privacy.events.room': '房間事件共享',
-  'settings.privacy.events.roomHelp': '只向目前房間成員共享，不沿用組織設定。',
+  'settings.privacy.events.fields': '傳送哪些動態',
+  'settings.privacy.events.room': '同房間的人',
+  'settings.privacy.events.roomHelp': '只傳給同房間的人，和組織設定無關。',
   'settings.privacy.events.organizationHelp': '只對目前成員關係生效，退出後重新加入需再次確認。',
   'settings.privacy.events.active': '事件共享運作中',
   'settings.privacy.friends.active': '好友狀態共享運作中',
@@ -288,11 +291,12 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.friends.unavailable': '暫時無法確認好友共享設定，正在自動重新檢查。',
   'settings.privacy.friends.sameServer': '同一伺服器',
   'settings.privacy.friends.otherServer': '不同伺服器',
-  'settings.privacy.events.savedPaused': '事件共享未運作。請確認已開啟共享並完成遊戲身分識別。',
+  'settings.privacy.events.savedPaused': '目前沒有傳送：需要開啟即時分享並完成遊戲身分識別。',
   'settings.privacy.events.unavailable': '暫時無法確認事件共享狀態，正在自動重新檢查。未確認的修改不會重複提交。',
   'settings.privacy.events.serverUpgradeRequired': '伺服器升級後可用',
-  'settings.privacy.events.serverUpgradeNotice': '伺服器升級後才能新增共享範圍或事件類型。現在仍可以收窄或關閉已有的共享。',
-  'settings.privacy.title': '決定誰能看到什麼',
+  'settings.privacy.events.serverUpgradeNotice':
+      '伺服器升級後才能新增共享範圍或事件類型。現在仍可以收窄或關閉已有的共享。',
+  'settings.privacy.title': '隱私',
   'settings.privacy.sections.scopes': '共享範圍',
   'settings.privacy.sections.scopesDescription': '房間、主艦隊與組織',
   'settings.privacy.sections.account': '好友與社交',
@@ -300,7 +304,7 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.events.off': '尚未開啟事件共享。可以分別選擇房間或組織。',
   'settings.privacy.sections.accountDescription': '長期預設與聯絡權限',
   'settings.privacy.description':
-      '長期預設、臨時協作揭露與活動事件彼此獨立。這裡顯示帳號級權威設定，不會從缺少欄位猜測他人的隱私選擇。',
+      '選擇分享的資訊和可以聯絡你的人。',
   'settings.privacy.loading': '正在讀取同步與隱私設定…',
   'settings.privacy.signedOut.title': '登入後管理隱私',
   'settings.privacy.signedOut.body': '同步與隱私設定會跟隨 SCM 帳號跨裝置儲存。登入後才能讀取和修改。',
@@ -314,7 +318,7 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.directMessages.invalidResponse': '讀取到的私訊設定無效，請稍後重試。',
   'settings.privacy.directMessages.writeFailed': '私訊接收設定未儲存，請稍後重試。',
   'settings.privacy.retry': '重新讀取',
-  'settings.privacy.error.hostUnavailable': '權威隱私服務尚未接入目前客戶端。沒有顯示或儲存任何模擬開關。',
+  'settings.privacy.error.hostUnavailable': '本機服務還沒有連線，連線後可以在這裡設定隱私。',
   'settings.privacy.error.readFailed': '讀取失敗，現有伺服器設定沒有被覆蓋。',
   'settings.privacy.error.writeFailed': '儲存失敗，介面已保留上一次確認值。',
   'settings.privacy.error.writeConflict': '設定已在其他裝置更新，請重新讀取後再修改。',
@@ -335,27 +339,27 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.map.noAutomaticAccess': '不自動開放',
   'settings.privacy.realtime.title': '即時同步',
   'settings.privacy.realtime.description':
-      '控制 StarBridge 是否即時收發你的協作狀態；它與隱身、暫離及勿擾不同。',
+      '控制星海艦橋是否即時收發你的協作狀態；它與隱身、暫離及勿擾不同。',
   'settings.privacy.realtime.enabled': '啟用即時同步',
   'settings.privacy.realtime.enabledDescription': '關閉後停止即時狀態收發，但不會把你改成隱身或暫離。',
   'settings.privacy.realtime.activeContext': '你目前有房間或行動內容。暫停前請確認對協作狀態的影響。',
   'settings.privacy.pauseDialog.title': '暫停即時同步？',
   'settings.privacy.pauseDialog.body':
-      'StarBridge 將停止即時收發狀態。此操作不會改成隱身，也不會自動退出行動。',
+      '星海艦橋將停止即時收發狀態。此操作不會改成隱身，也不會自動退出行動。',
   'settings.privacy.pauseDialog.activeBody':
       '你目前有房間或行動內容。暫停後，房間可能進入離線復原或移除流程；行動參與與艦船占用不會自動解除。',
   'settings.privacy.pauseDialog.cancel': '繼續同步',
   'settings.privacy.pauseDialog.confirm': '暫停即時同步',
-  'settings.privacy.friends.title': '好友長期預設',
+  'settings.privacy.friends.title': '好友能看到什麼',
   'settings.privacy.friends.description':
-      '這些欄位對所有好友生效。伺服器、艦船、位置只在遊戲中、識別可靠時顯示；同伺服器關係需要雙方都開著共享。',
+      '對所有好友生效。伺服器、艦船和位置只在遊戲中且識別可靠時顯示；是否同伺服器需要雙方都開啟分享。',
   'settings.privacy.field.presence': '上線與遊戲中',
   'settings.privacy.field.presenceDescription':
       '讓好友知道你是否上線或正在執行遊戲，不包含艦船與位置。關閉後，別人也看不到你上次在線是幾天前。',
-  'settings.privacy.field.serverRelation': '最小伺服器關係',
+  'settings.privacy.field.serverRelation': '是否同伺服器',
   'settings.privacy.field.serverRelationDescription':
       '只表達未進入、同伺服器或不同伺服器，不公開內部伺服器識別。',
-  'settings.privacy.field.serverDetails': '伺服器詳情',
+  'settings.privacy.field.serverDetails': '所在伺服器',
   'settings.privacy.field.serverDetailsDescription':
       '向好友進一步開放唯讀伺服器資訊，仍不提供加入或切換動作。',
   'settings.privacy.field.ship': '目前艦船',
@@ -369,10 +373,10 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.friendExceptions.body': '這些設定對所有好友生效，暫不支援按好友個別設定。',
   'settings.privacy.events.title': '協作活動事件',
   'settings.privacy.events.pending': '正在處理…',
-  'settings.privacy.events.description': '事件播報與目前狀態可見性分開控制，關閉事件不會改寫好友長期預設。',
-  'settings.privacy.events.enabled': '分享協作活動事件',
+  'settings.privacy.events.description': '和遊戲狀態分開設定，關閉事件不影響好友能看到的內容。',
+  'settings.privacy.events.enabled': '傳送遊戲動態',
   'settings.privacy.events.disabledHint': '總開關已關閉，暫不發佈',
-  'settings.privacy.events.enabledDescription': '總開關關閉時不發佈下列事件，但保留各類別選擇。',
+  'settings.privacy.events.enabledDescription': '關掉後不再傳送，下面的勾選會保留。',
   'settings.privacy.events.presence': '進入或離開遊戲',
   'settings.privacy.events.presenceDescription': '發佈開始遊戲、結束遊戲等活動變化。',
   'settings.privacy.events.server': '伺服器變化',
@@ -383,9 +387,9 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.events.locationDescription': '發佈已確認地點發生變化的事件。',
   'settings.privacy.events.life': '生命狀態事件',
   'settings.privacy.events.lifeDescription': '發佈倒地、死亡、復甦和重生等協作事件。',
-  'settings.privacy.social.title': '社交隱私',
-  'settings.privacy.social.description': '控制陌生人聯絡、最近同玩和不可靠位置的保護方式。',
-  'settings.privacy.social.friendRequests': '允許非好友傳送好友申請',
+  'settings.privacy.social.title': '聯絡與發現',
+  'settings.privacy.social.description': '誰可以加你為好友、傳私訊給你、在「最近同玩」裡找到你。',
+  'settings.privacy.social.friendRequests': '允許非好友加我為好友',
   'settings.privacy.social.friendRequestsDescription':
       '關閉後，其他人無法向你傳送新的好友申請；現有好友與待處理申請不受影響。',
   'settings.privacy.friendRequests.signedOut': '登入後可修改此項設定。',
@@ -401,10 +405,10 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.recentlyPlayed.writeConflict': '設定已在其他裝置更新，請重新讀取後再修改。',
   'settings.privacy.recentlyPlayed.invalidResponse': '讀取到的最近同玩設定無效，請稍後再試。',
   'settings.privacy.recentlyPlayed.writeFailed': '最近同玩設定未儲存，請稍後再試。',
-  'settings.privacy.social.strangerMessages': '允許非好友發起私訊',
+  'settings.privacy.social.strangerMessages': '允許非好友傳私訊給我',
   'settings.privacy.social.strangerMessagesDescription':
       '允許時，對方在你回覆前最多傳送 3 則私訊；讀取、收回或時間經過不會重設額度。',
-  'settings.privacy.social.recentlyPlayed': '允許共同參與者在「最近同玩」中找到我',
+  'settings.privacy.social.recentlyPlayed': '在「最近同玩」裡能找到我',
   'settings.privacy.social.recentlyPlayedDescription':
       '關閉後停止產生新記錄並移除雙方一般目錄中的既有記錄；重新開啟不會復原舊記錄。',
   'settings.privacy.social.lowConfidence': '隱藏低可信位置',
@@ -418,7 +422,7 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.hangar.body':
       '每個艦隊或組織分別選擇長期分享、僅行動分享或不分享；不分享會顯示明確狀態，不會讓艦船無故消失。',
   'settings.privacy.authorityNotice':
-      '所有有效可見性由伺服器依查看者裁剪。Flutter 只提交語意設定並顯示最終投影，不在本機自行合併權限。',
+      '別人能看到什麼，由伺服器依每位查看者分別計算。',
 };
 
 const englishSyncPrivacyStrings = <String, String>{
@@ -433,8 +437,7 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.defaultsNotice.close': 'Got it',
   'settings.privacy.defaultsNotice.settings': 'Go to Settings › Sync & Privacy',
   'settings.privacy.autoEnabled.title': 'Status sharing is on',
-  'settings.privacy.autoEnabled.body':
-      'Friends and organization members can now see your online status and game activity. Invisible still shows you as offline. You can turn sharing off in Settings at any time.',
+  'settings.privacy.autoEnabled.body': 'Friends and organization members can now see your online status and game activity. Invisible still shows you as offline. You can turn sharing off in Settings at any time.',
   'settings.privacy.recentlyPlayed.scmOnly': "This SCM account isn't linked to an old account yet, so Recent Players can't be set for now. Other settings are unaffected. If you have an old account, go to Settings › Account & identity › {accountCard}.",
   'settings.privacy.events.scmOnly': "This SCM account isn't linked to an old account yet, so event sharing isn't available for now. Other sharing settings here are unaffected. If you have an old account, go to Settings › Account & identity › {accountCard}.",
   'settings.privacy.page.save': 'Save changes',
@@ -444,6 +447,8 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.suggestion.unsaved':
       'Suggestion: turn everything on (unsaved)',
   'settings.privacy.suggestion.adopt': 'Use suggestion (turn everything on)',
+  'settings.privacy.suggestion.confirmInstantList':
+      'Confirming saves these changes and enables the following sharing:',
   'settings.privacy.suggestion.confirmTitle': 'Use suggested sharing settings?',
   'settings.privacy.suggestion.confirmList':
       'Saving changes will turn on the following:',
@@ -464,7 +469,7 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.page.failed':
       'Some changes could not be confirmed. Your draft has been kept.',
   'settings.privacy.gameId.title': 'Game ID visibility',
-  'settings.privacy.gameId.help': 'Choose where your game ID appears. Save to apply changes without changing identity verification or sharing permissions.',
+  'settings.privacy.gameId.help': 'Choose where your game ID is shown.',
   'settings.privacy.gameId.required': 'Without a distinct callsign, your game ID must remain visible in all locations.',
   'settings.privacy.gameId.unverified': 'Your game identity is not verified, so your Handle stays hidden. Verify it in Account & identity before changing visibility.',
   'settings.privacy.gameId.unavailable': 'Unable to confirm game ID visibility settings. Checking again automatically.',
@@ -473,7 +478,6 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.gameId.friends': 'Friends',
   'settings.privacy.gameId.profile': 'Profile',
   'settings.privacy.gameId.callsign': 'Display name (call sign)',
-  'settings.privacy.gameId.callsignSave': 'Save',
   'settings.privacy.gameId.callsignHint': 'Without a call sign, others see your game ID. To hide your game ID, set a call sign first.',
   'settings.privacy.gameId.needCallsign':
       'Set a call sign first to hide your game ID.',
@@ -493,8 +497,9 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.gameId.callsignUnavailable': 'Cannot reach the server right now. Your call sign was not saved; please try again later.',
   'settings.privacy.events.scopeHelp': 'Choose which activities to share with your room and each organization. Save to apply changes. Sending pauses while invisible or realtime sharing is off.',
   'settings.privacy.events.settlementConflict': 'Some sharing did not take effect because of changes on another device. Please review and save again.',
-  'settings.privacy.events.room': 'Room event sharing',
-  'settings.privacy.events.roomHelp': 'Shared only with current room members. Organization settings do not apply.',
+  'settings.privacy.events.fields': 'What to send',
+  'settings.privacy.events.room': 'People in your room',
+  'settings.privacy.events.roomHelp': 'Sent only to people in your room, separate from organizations.',
   'settings.privacy.events.organizationHelp':
       'Applies to this membership only. Rejoining requires confirmation again.',
   'settings.privacy.events.active': 'Event sharing is running',
@@ -505,11 +510,12 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.friends.unavailable': 'Friend sharing settings could not be confirmed. Checking again automatically.',
   'settings.privacy.friends.sameServer': 'Same server',
   'settings.privacy.friends.otherServer': 'Different server',
-  'settings.privacy.events.savedPaused': 'Event sharing is not running. Check that sharing is enabled and your game identity is verified.',
+  'settings.privacy.events.savedPaused': 'Not sending now: turn on live sharing and finish the game identity check.',
   'settings.privacy.events.unavailable': 'Event sharing status could not be confirmed. Checking again automatically. Unconfirmed changes are not submitted again.',
-  'settings.privacy.events.serverUpgradeRequired': 'Available after the server upgrade',
+  'settings.privacy.events.serverUpgradeRequired':
+      'Available after the server upgrade',
   'settings.privacy.events.serverUpgradeNotice': 'New sharing scopes or event types become available after the server upgrade. You can still narrow or turn off existing sharing.',
-  'settings.privacy.title': 'Decide who can see what',
+  'settings.privacy.title': 'Privacy',
   'settings.privacy.sections.scopes': 'Sharing scopes',
   'settings.privacy.sections.scopesDescription':
       'Rooms, primary fleet, and organizations',
@@ -519,7 +525,7 @@ const englishSyncPrivacyStrings = <String, String>{
       'Event sharing is off. Choose a room or organization scope to enable it.',
   'settings.privacy.sections.accountDescription':
       'Long-term defaults and contact permissions',
-  'settings.privacy.description': 'Persistent defaults, temporary collaboration disclosure, and activity events remain separate. This page shows authoritative account settings and never guesses another player’s privacy choice from missing fields.',
+  'settings.privacy.description': 'Choose what you share and who can contact you.',
   'settings.privacy.loading': 'Reading sync and privacy settings…',
   'settings.privacy.signedOut.title': 'Sign in to manage privacy',
   'settings.privacy.signedOut.body': 'Sync and privacy settings follow your SCM account across devices. Sign in to read or change them.',
@@ -539,7 +545,7 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.directMessages.writeFailed':
       'The direct message setting was not saved. Try again later.',
   'settings.privacy.retry': 'Read again',
-  'settings.privacy.error.hostUnavailable': 'The authoritative privacy service is not connected to this client yet. No simulated switches are shown or saved.',
+  'settings.privacy.error.hostUnavailable': 'The local service is not connected yet. Privacy settings will be available once it connects.',
   'settings.privacy.error.readFailed':
       'The read failed. Existing server settings were not replaced.',
   'settings.privacy.error.writeFailed':
@@ -573,13 +579,13 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.pauseDialog.activeBody': 'You currently have a room or operation context. A room may enter offline recovery or removal, while operation participation and ship reservations remain in place.',
   'settings.privacy.pauseDialog.cancel': 'Keep syncing',
   'settings.privacy.pauseDialog.confirm': 'Pause realtime sync',
-  'settings.privacy.friends.title': 'Persistent friend defaults',
-  'settings.privacy.friends.description': 'These fields apply to all friends. Server, ship and location show only in game when recognition is reliable; same-server needs both sides sharing.',
+  'settings.privacy.friends.title': 'What friends can see',
+  'settings.privacy.friends.description': 'Applies to all friends. Server, ship and location show only in game when recognition is reliable. Same-server needs both sides sharing.',
   'settings.privacy.field.presence': 'Online and in game',
   'settings.privacy.field.presenceDescription': 'Lets friends know whether you are online or running the game, without ship or location details. When turned off, others also cannot see how many days ago you were last online.',
-  'settings.privacy.field.serverRelation': 'Minimal server relationship',
+  'settings.privacy.field.serverRelation': 'Same server',
   'settings.privacy.field.serverRelationDescription': 'Only says not joined, same server, or different server. Internal server identifiers remain hidden.',
-  'settings.privacy.field.serverDetails': 'Server details',
+  'settings.privacy.field.serverDetails': 'Server',
   'settings.privacy.field.serverDetailsDescription': 'Shares additional read-only server details without fake join or switch-server actions.',
   'settings.privacy.field.ship': 'Current ship',
   'settings.privacy.field.shipDescription': 'Lets friends see the currently recognized ship. Missing data remains unknown.',
@@ -592,11 +598,11 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.friendExceptions.body': 'These settings apply to all friends. Per-friend settings are not available yet.',
   'settings.privacy.events.title': 'Collaboration activity events',
   'settings.privacy.events.pending': 'Working…',
-  'settings.privacy.events.description': 'Event broadcasts are separate from current-state visibility. Disabling events does not rewrite friend defaults.',
-  'settings.privacy.events.enabled': 'Share collaboration activity events',
+  'settings.privacy.events.description': 'Set separately from your game status. Turning events off does not change what friends can see.',
+  'settings.privacy.events.enabled': 'Send game activity',
   'settings.privacy.events.disabledHint':
       'The master switch is off. Events are not published.',
-  'settings.privacy.events.enabledDescription': 'The master switch stops publishing these events while preserving each category choice.',
+  'settings.privacy.events.enabledDescription': 'When off, nothing is sent. Your choices below are kept.',
   'settings.privacy.events.presence': 'Game start and stop',
   'settings.privacy.events.presenceDescription':
       'Publishes activity changes such as starting or leaving the game.',
@@ -612,10 +618,10 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.events.life': 'Life-state events',
   'settings.privacy.events.lifeDescription':
       'Publishes downed, death, revive, and respawn collaboration events.',
-  'settings.privacy.social.title': 'Social privacy',
-  'settings.privacy.social.description': 'Controls contact from strangers, Recent Players, and protection for unreliable locations.',
+  'settings.privacy.social.title': 'Contact and discovery',
+  'settings.privacy.social.description': 'Who can add you, message you, and find you in Recent Players.',
   'settings.privacy.social.friendRequests':
-      'Allow friend requests from non-friends',
+      'Let non-friends add me',
   'settings.privacy.social.friendRequestsDescription': 'When off, other people cannot send you new friend requests. Existing friends and pending requests are unchanged.',
   'settings.privacy.friendRequests.signedOut':
       'Sign in to change this setting.',
@@ -642,10 +648,10 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.recentlyPlayed.writeFailed':
       'The Recent Players setting was not saved. Try again later.',
   'settings.privacy.social.strangerMessages':
-      'Allow non-friends to start a direct message',
+      'Let non-friends message me',
   'settings.privacy.social.strangerMessagesDescription': 'When allowed, the sender can send up to 3 messages before you reply. Reads, withdrawals, and elapsed time do not reset the allowance.',
   'settings.privacy.social.recentlyPlayed':
-      'Let shared participants find me in Recent Players',
+      'Show me in Recent Players',
   'settings.privacy.social.recentlyPlayedDescription': 'Turning this off stops new records and removes existing ordinary entries for both sides. Turning it back on does not restore old records.',
   'settings.privacy.social.lowConfidence': 'Hide low-confidence locations',
   'settings.privacy.social.lowConfidenceDescription': 'Locations with insufficient confidence are not published, so guesses are never presented as facts.',
@@ -655,5 +661,5 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.context.body': 'Only required collaboration fields are shared inside a valid membership or participation context. Secret operations expose no outside clues.',
   'settings.privacy.hangar.title': 'Manage ship sharing in My Hangar',
   'settings.privacy.hangar.body': 'Choose persistent, operation-only, or no sharing for each fleet or organization. No sharing is shown explicitly instead of making a ship seem to vanish.',
-  'settings.privacy.authorityNotice': 'The service computes effective visibility for each viewer. Flutter submits semantic settings and displays the final projection; it never merges permissions locally.',
+  'settings.privacy.authorityNotice': 'The server works out what each viewer can see.',
 };

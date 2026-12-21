@@ -29,16 +29,13 @@ void main() {
     testWidgets('Today and trading status for ${account.name}', (tester) async {
       final fixture = _Home(tester, kind: account);
       await fixture.show();
-      expect(
-        homeKey('home-shelf-today'),
-        account == HomeAccountKind.local ? findsNothing : findsOneWidget,
-      );
+      expect(homeKey('home-shelf-today'), findsOneWidget);
+      expect(homeKey('home-shelf-card-official-status'), findsOneWidget);
+      expect(homeKey('home-shelf-card-executive-hangar'), findsOneWidget);
       expect(homeKey('home-shelf-card-rally'), findsNothing);
       expect(homeKey('home-shelf-card-current-room'), findsNothing);
       expect(homeKey('home-shelf-tools'), findsOneWidget);
-      if (account != HomeAccountKind.local) {
-        expect(fixture.todayHeight, 252);
-      }
+      expect(fixture.todayHeight, 252);
       final tools = homeScroll(tester, 'home-carousel-tools', Axis.horizontal);
       tools.position.jumpTo(tools.position.maxScrollExtent);
       await tester.pump();
@@ -53,7 +50,7 @@ void main() {
   }
 
   testWidgets(
-    'rally, sign, hangar and room keep their order and shared actions',
+    'Updates keeps hangar, status and rally in order while Social owns the sign',
     (tester) async {
       final fixture = _Home(tester)..roomsPort.room = _sampleRoom;
       fixture.rallyPort.rally = fixture.newRally();
@@ -62,12 +59,7 @@ void main() {
       await fixture.show();
       final row = homeScroll(tester, 'home-carousel-today', Axis.horizontal);
       expect(row.position.pixels, 0);
-      final ordered = [
-        'rally',
-        'daily-sign',
-        'executive-hangar',
-        'current-room',
-      ];
+      final ordered = ['executive-hangar', 'official-status', 'rally'];
       for (var index = 1; index < ordered.length; index++) {
         expect(
           tester.getTopLeft(homeKey('home-shelf-card-${ordered[index]}')).dx,
@@ -81,9 +73,13 @@ void main() {
       expect(find.text('1 件要紧的'), findsOneWidget);
       expect(tester.getSize(homeKey('home-shelf-card-rally')).width, 420);
       expect(
-        tester.getSize(homeKey('home-shelf-card-current-room')).width,
-        300,
+        find.descendant(
+          of: homeKey('home-shelf-social'),
+          matching: homeKey('home-shelf-card-daily-sign'),
+        ),
+        findsOneWidget,
       );
+      expect(homeKey('home-shelf-card-current-room'), findsNothing);
       await tester.tap(
         find.descendant(
           of: homeKey('home-shelf-card-rally'),
@@ -93,12 +89,6 @@ void main() {
       await tester.pump();
       expect(fixture.rally.current!.answer, OfficialFleetRallyAnswer.coming);
       expect(find.text('8 人马上到 · 2 人来不了'), findsOneWidget);
-      await tester.tap(find.text('回到房间'));
-      expect(fixture.route, '/rooms');
-      fixture.roomsPort.room = null;
-      await fixture.rooms.refresh();
-      await tester.pump();
-      expect(homeKey('home-shelf-card-current-room'), findsNothing);
       await tester.pumpWidget(
         homeTestApp(OfficialFleetRallyStrip(controller: fixture.rally)),
       );
@@ -163,35 +153,42 @@ void main() {
   });
 
   for (final mode in ['animated', 'reduced', 'game in front']) {
-    testWidgets('drawn sign changes Today height with motion $mode', (
-      tester,
-    ) async {
-      final fixture = _Home(tester)..reduceMotion = mode == 'reduced';
-      fixture.sign.value = (card: _signCard, drawn: false);
-      await fixture.show();
-      if (mode == 'game in front') {
-        fixture.game.value = true;
+    testWidgets(
+      'drawing a Social sign preserves shelf heights with motion $mode',
+      (tester) async {
+        final fixture = _Home(tester)..reduceMotion = mode == 'reduced';
+        fixture.sign.value = (card: _signCard, drawn: false);
+        await fixture.show();
+        if (mode == 'game in front') {
+          fixture.game.value = true;
+          await tester.pump();
+        }
+        Size signSize() =>
+            tester.getSize(homeKey('home-shelf-card-daily-sign'));
+        // The sign keeps its 动态 size (D926): 420 x 300 until the draw,
+        // then 252 high; the row eases down with it unless motion is off.
+        expect(signSize(), const Size(420, 300));
+        expect(fixture.todayHeight, 252);
+        final toolsY = tester.getTopLeft(homeKey('home-shelf-tools')).dy;
+        fixture.sign.value = (card: _signCard, drawn: true);
         await tester.pump();
-      }
-      expect(fixture.todayHeight, 300);
-      final toolsY = tester.getTopLeft(homeKey('home-shelf-tools')).dy;
-      fixture.sign.value = (card: _signCard, drawn: true);
-      await tester.pump();
-      if (mode == 'animated') {
-        await tester.pump(const Duration(milliseconds: 150));
-        expect(fixture.todayHeight, inExclusiveRange(252, 300));
-        await tester.pump(const Duration(milliseconds: 150));
-      }
-      expect(fixture.todayHeight, 252);
-      expect(
-        tester.getTopLeft(homeKey('home-shelf-tools')).dy,
-        closeTo(toolsY - 48, .1),
-      );
-      await fixture.close();
-      await fixture.show();
-      expect(fixture.todayHeight, 252);
-      await fixture.close();
-    });
+        if (mode == 'animated') {
+          await tester.pump(const Duration(milliseconds: 150));
+          expect(fixture.todayHeight, 252);
+          final height = signSize().height;
+          expect(height, lessThan(300));
+          expect(height, greaterThan(252));
+          await tester.pump(const Duration(milliseconds: 150));
+        }
+        expect(fixture.todayHeight, 252);
+        expect(signSize(), const Size(420, 252));
+        expect(tester.getTopLeft(homeKey('home-shelf-tools')).dy, toolsY);
+        await fixture.close();
+        await fixture.show();
+        expect(fixture.todayHeight, 252);
+        await fixture.close();
+      },
+    );
   }
 
   testWidgets('clocks stop away from the foreground and catch up on return', (

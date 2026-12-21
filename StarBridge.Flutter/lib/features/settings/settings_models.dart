@@ -1,11 +1,14 @@
 import '../../design_system/icons/icon_semantic.dart';
 
+// Settings v2 (0.7.4.2): 常规与数据 split into 常规, 个性化, 数据与记录.
 const visibleSettingsSections = <SettingsSection>[
   SettingsSection.accountIdentity,
   SettingsSection.generalData,
-  SettingsSection.screenReading,
+  SettingsSection.personalization,
   SettingsSection.syncPrivacy,
   SettingsSection.notifications,
+  SettingsSection.dataRecords,
+  SettingsSection.screenReading,
   SettingsSection.diagnostics,
   SettingsSection.aboutLegal,
 ];
@@ -20,6 +23,16 @@ enum SettingsSection {
     labelKey: 'settings.generalData',
     descriptionKey: 'settings.generalData.description',
     icon: StarBridgeIconSemantic.generalData,
+  ),
+  personalization(
+    labelKey: 'settings.personalization',
+    descriptionKey: 'settings.personalization.description',
+    icon: StarBridgeIconSemantic.scene,
+  ),
+  dataRecords(
+    labelKey: 'settings.dataRecords',
+    descriptionKey: 'settings.dataRecords.description',
+    icon: StarBridgeIconSemantic.cache,
   ),
   // 屏幕读取（本机设置）：读取游戏画面的功能，每项单独开关，默认关。
   screenReading(

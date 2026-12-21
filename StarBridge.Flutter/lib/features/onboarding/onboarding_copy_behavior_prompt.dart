@@ -14,13 +14,13 @@ const onboardingBehaviorPromptWords = <String, (String, String, String)>{
     'What should happen when you close the main window?',
   ),
   'behaviorPrompt.intro.both': (
-    'StarBridge 在后台运行时，才能在游戏里显示浮层、响应快捷键、识别游戏并记录游玩时长。请按你的习惯各选一项。',
-    'StarBridge 在背景執行時，才能在遊戲裡顯示浮層、回應快捷鍵、識別遊戲並記錄遊玩時長。請依你的習慣各選一項。',
+    '星海舰桥在后台运行时，才能在游戏里显示浮层、响应快捷键、识别游戏并记录游玩时长。请按你的习惯各选一项。',
+    '星海艦橋在背景執行時，才能在遊戲裡顯示浮層、回應快捷鍵、識別遊戲並記錄遊玩時長。請依你的習慣各選一項。',
     'StarBridge needs to run in the background to show the in-game overlay, respond to shortcuts, recognize the game and record play time. Pick one of each.',
   ),
   'behaviorPrompt.intro.one': (
-    'StarBridge 在后台运行时，才能在游戏里显示浮层、响应快捷键、识别游戏并记录游玩时长。请按你的习惯选一项。',
-    'StarBridge 在背景執行時，才能在遊戲裡顯示浮層、回應快捷鍵、識別遊戲並記錄遊玩時長。請依你的習慣選一項。',
+    '星海舰桥在后台运行时，才能在游戏里显示浮层、响应快捷键、识别游戏并记录游玩时长。请按你的习惯选一项。',
+    '星海艦橋在背景執行時，才能在遊戲裡顯示浮層、回應快捷鍵、識別遊戲並記錄遊玩時長。請依你的習慣選一項。',
     'StarBridge needs to run in the background to show the in-game overlay, respond to shortcuts, recognize the game and record play time. Pick one.',
   ),
   'behaviorPrompt.chosen.startup': (

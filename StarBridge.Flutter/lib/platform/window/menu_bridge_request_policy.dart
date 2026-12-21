@@ -41,6 +41,8 @@ const menuFleetRequests = {
   'officialFleet.getPublicProfile',
   'officialFleet.getMembers',
   'officialFleet.getRuntimeMembers',
+  'officialFleet.getConnectedMembers',
+  'officialFleet.waitConnectedActivity',
   // No 'officialFleet.waitRuntimeActivity': the Host holds one such wait at
   // a time and the client's page may hold it. Without its capability the
   // menu's member list rereads every 15 s instead (CommunityActivity).

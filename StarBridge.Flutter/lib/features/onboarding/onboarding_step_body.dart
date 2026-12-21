@@ -152,7 +152,6 @@ class OnboardingStepBody extends StatelessWidget {
           if (!controller.twoStepSetup && f.activeMode != OnboardingMode.online)
             _action('skipLog', OnboardingAction.skipLog),
           if (view.withoutLog) Text(copy.text('logDeferredBody')),
-          if (f.logReady) Text(copy.text('logReady')),
         ],
       ),
       OnboardingStep.identity => _identity(context),

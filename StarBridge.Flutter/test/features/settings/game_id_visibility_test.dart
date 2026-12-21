@@ -35,7 +35,9 @@ class Fixture {
   final writes = <BridgeEnvelope>[];
   String subject = 'fixture';
   bool fail = false;
+  String failCode = 'gameId.conflict';
   Completer<void>? readGate;
+  Completer<void>? saveGate;
   final readStarted = Completer<void>();
   Map<String, Object?> snapshot = {
     'schemaVersion': 1,
@@ -52,6 +54,7 @@ class Fixture {
     }
     if (request.name == 'gameIdVisibility.save') {
       writes.add(request);
+      if (saveGate != null) await saveGate!.future;
       if (!fail) {
         snapshot = {
           ...snapshot,
@@ -75,8 +78,8 @@ class Fixture {
         ),
         status: failed ? 'error' : 'ok',
         error: failed
-            ? const BridgeErrorBody(
-                code: 'gameId.conflict',
+            ? BridgeErrorBody(
+                code: failCode,
                 message: 'fixture',
                 retryable: false,
               )
@@ -239,35 +242,39 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(SwitchListTile), findsNWidgets(4));
+      final switches = find.byType(StarBridgeSwitch);
+      expect(switches, findsNWidgets(4));
+      expect(
+        tester.widgetList<StarBridgeSwitch>(switches).map((w) => w.controlKey),
+        unorderedEquals(const [
+          Key('game-id-organization'),
+          Key('game-id-room'),
+          Key('game-id-friends'),
+          Key('game-id-profile'),
+        ]),
+      );
+      final friends = find.byWidgetPredicate(
+        (w) =>
+            w is StarBridgeSwitch &&
+            w.controlKey == const Key('game-id-friends'),
+      );
       h.readGate = Completer<void>();
       await tester.pump(const Duration(seconds: 15));
       await tester.pump();
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(
         tester
-            .widgetList<SwitchListTile>(find.byType(SwitchListTile))
+            .widgetList<StarBridgeSwitch>(switches)
             .every((tile) => tile.onChanged != null),
         isTrue,
       );
-      await tester.tap(
-        find
-            .ancestor(
-              of: find.byKey(const Key('game-id-friends')),
-              matching: find.byType(StarBridgeSwitch),
-            )
-            .first,
-      );
+      await tester.ensureVisible(friends);
+      await tester.tap(friends);
       await tester.pumpAndSettle();
       expect(h.writes.single.payload['locations'], 11);
       h.readGate!.complete();
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<SwitchListTile>(find.byKey(const Key('game-id-friends')))
-            .value,
-        isFalse,
-      );
+      expect(tester.widget<StarBridgeSwitch>(friends).value, isFalse);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(h.close);

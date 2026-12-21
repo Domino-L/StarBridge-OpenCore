@@ -5,6 +5,7 @@ import '../../design_system/interaction/starbridge_action_button.dart';
 import '../common/chat_bubble_skin_source.dart';
 import '../common/chat_message_grouping.dart';
 import '../common/user_interaction.dart';
+import '../common/ordered_send_queue.dart' show orderedMessageTimeline;
 import 'chat_message_bubble.dart';
 import 'direct_message_outgoing_bubble.dart';
 import 'direct_message_identity_notice.dart';
@@ -17,35 +18,7 @@ import 'direct_messages_module.dart';
 ({List<Object> timeline, List<DirectOutgoing> pinned}) directMessageTimeline(
   List<DirectMessage> history,
   List<DirectOutgoing> outgoing,
-) {
-  final pinned = [
-    for (final entry in outgoing)
-      if (entry.state != DirectOutgoingState.failed) entry,
-  ];
-  final failed = [
-    for (final entry in outgoing)
-      if (entry.state == DirectOutgoingState.failed) entry,
-  ];
-  // Stable: equal times keep history first and failed entries in queue order.
-  final order = List<int>.generate(failed.length, (i) => i)
-    ..sort((a, b) {
-      final byTime = failed[a].time.compareTo(failed[b].time);
-      return byTime != 0 ? byTime : a.compareTo(b);
-    });
-  final timeline = <Object>[];
-  var next = 0;
-  for (final message in history) {
-    while (next < order.length &&
-        failed[order[next]].time.isBefore(message.time)) {
-      timeline.add(failed[order[next++]]);
-    }
-    timeline.add(message);
-  }
-  while (next < order.length) {
-    timeline.add(failed[order[next++]]);
-  }
-  return (timeline: timeline, pinned: pinned);
-}
+) => orderedMessageTimeline(history, outgoing, (message) => message.time);
 
 /// Newest first: the user's messages still sending (A2), then history with
 /// failed messages at their own time, then the "older" control.
@@ -179,6 +152,14 @@ class DirectMessageHistoryList extends StatelessWidget {
           child: readOnly(
             ChatBubbleSkinBinding(
               senderRef: message.incoming ? target.ref : selfRef,
+              senderUtcOffsetMinutes: message.senderUtcOffsetMinutes,
+              profileTarget:
+                  message.incoming &&
+                      message.kind == 'player' &&
+                      !module.authorizationExpired &&
+                      !module.identityRefused
+                  ? userTarget
+                  : null,
               builder: (context, skin) => ChatMessageBubble(
                 skin: skin,
                 motionId: ('direct', target.ref, message.id),

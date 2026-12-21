@@ -59,6 +59,7 @@ internal sealed partial class LocalRecordsRuntime : IDisposable
         internal int Total;
         internal int DetailedFilesSkipped;
         internal bool Running = true;
+        internal bool WaitingForGame;
         internal string? Refused;
     }
 

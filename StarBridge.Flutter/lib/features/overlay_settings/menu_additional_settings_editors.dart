@@ -35,7 +35,7 @@ Future<bool> confirmMenuSettingsSave(
         content: Text(_copy(context, 'clearBody')),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             controlKey: const Key('menu-clear-memory-cancel'),
             onActivate: (source) =>
                 dismissStarBridgeDialog(context, source: source, result: false),

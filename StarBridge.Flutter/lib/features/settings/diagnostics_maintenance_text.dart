@@ -11,6 +11,7 @@ String maintenanceText(BuildContext context, String key) {
 }
 
 const _copy = <String, (String, String, String)>{
+  'previous': ('上次结果', '上次結果', 'Previous result'),
   'opening': ('正在打开数据目录…', '正在開啟資料目錄…', 'Opening the data folder…'),
   'clearing': ('正在清理图片缓存…', '正在清理圖片快取…', 'Clearing the image cache…'),
   'title': ('维护工具', '維護工具', 'Maintenance tools'),
@@ -18,6 +19,11 @@ const _copy = <String, (String, String, String)>{
     '只处理当前设备。清理缓存不会重置账号、设置或游玩时长。',
     '只處理目前裝置。清理快取不會重設帳號、設定或遊玩時長。',
     'Changes apply to this device. Cache cleanup does not reset accounts, settings or playtime.',
+  ),
+  'unavailable': (
+    '维护工具尚未连接，请重新打开客户端后重试。',
+    '維護工具尚未連線，請重新開啟用戶端後重試。',
+    'Maintenance tools are not connected. Reopen the client and try again.',
   ),
   'folder': ('打开数据目录', '開啟資料目錄', 'Open data folder'),
   'clear': ('清理图片缓存', '清理圖片快取', 'Clear image cache'),

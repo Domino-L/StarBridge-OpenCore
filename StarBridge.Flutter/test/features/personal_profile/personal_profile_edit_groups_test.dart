@@ -6,8 +6,65 @@ import 'package:starbridge_flutter/features/personal_profile/personal_profile_pr
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_edit_groups.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_models.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_collaboration.dart';
+import 'package:starbridge_flutter/features/personal_profile/personal_profile_auto_import_validation.dart';
+import 'package:starbridge_flutter/features/personal_profile/personal_profile_layout.dart';
+import 'package:starbridge_flutter/features/personal_profile/personal_profile_showcases.dart';
 
 void main() {
+  test(
+    'rail switches round-trip without adding implicit defaults or modules',
+    () {
+      const ids = ['salute', 'achievement-progress'];
+      for (final id in ids) {
+        expect(
+          isCanonicalProfileImportGroup('layout', {
+            'modules': [
+              {'id': id, 'span': 3, 'isVisible': true, 'position': 0},
+            ],
+          }),
+          isFalse,
+        );
+      }
+      for (final saved in [false, true]) {
+        final profile = readPersonalProfileShowcases(
+          modules: const [],
+          profile: const {},
+          editable: true,
+          content: {
+            'showcases': [
+              {'id': 'trade-card', 'isVisible': true},
+              if (saved) ...[
+                {'id': 'salute', 'isVisible': true},
+                {'id': 'salute', 'isVisible': false},
+                {'id': 'achievement-progress', 'isVisible': false},
+              ],
+            ],
+          },
+        );
+        expect(profile.data.saluteVisible, isTrue);
+        expect(profile.data.achievementProgressVisible, !saved);
+        final layout = PersonalProfileLayout.normalize(profile.layout);
+        final wire = PersonalProfileShowcases.wire([
+          for (final item in layout)
+            ids.contains(item.moduleId)
+                ? item.copyWith(isVisible: !item.isVisible)
+                : item,
+        ]);
+        expect(wire.where((e) => ids.contains(e['id'])), [
+          if (saved) ...[
+            {'id': 'achievement-progress', 'isVisible': true},
+            {'id': 'salute', 'isVisible': false},
+          ],
+        ]);
+        expect(
+          PersonalProfileShowcases.modulesOf(layout)
+              .where((e) => ids.contains(e.moduleId)),
+          isEmpty,
+        );
+      }
+    },
+  );
+
   test(
     'schedule wire days use Monday-first order regardless of click order',
     () {
@@ -269,18 +326,20 @@ void main() {
       expect((request['content']! as Map)['showcases'], kept);
     });
 
-    test('a full saved list of 64 shown entries is not grown or resent (R1)',
-        () {
-      final full = [
-        for (final item in modules) {'id': item.moduleId, 'isVisible': false},
-      ];
-      expect(full, hasLength(64));
-      final page = pageWith(full);
-      final groups = personalProfileEditGroups(page, picksOnly(page));
-      expect(groups['layout']!.containsKey('showcases'), isFalse);
-      final request = page.presentation!.editRequest(groups)!;
-      expect((request['content']! as Map)['showcases'], hasLength(64));
-    });
+    test(
+      'a full saved list of 64 shown entries is not grown or resent (R1)',
+      () {
+        final full = [
+          for (final item in modules) {'id': item.moduleId, 'isVisible': false},
+        ];
+        expect(full, hasLength(64));
+        final page = pageWith(full);
+        final groups = personalProfileEditGroups(page, picksOnly(page));
+        expect(groups['layout']!.containsKey('showcases'), isFalse);
+        final request = page.presentation!.editRequest(groups)!;
+        expect((request['content']! as Map)['showcases'], hasLength(64));
+      },
+    );
 
     test('a role list sent as ids carries a localized main role as its id '
         '(R1)', () {

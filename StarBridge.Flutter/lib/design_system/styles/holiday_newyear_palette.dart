@@ -38,37 +38,18 @@ abstract final class HolidayNewYearPalette {
   static const printGoldLight = Color(0xFFB08A2E);
 }
 
-/// 外框烟花层的颜色（深/浅各一套）。远景偏蓝灰，中近景按暖橙/红/奶白。
+/// 外框烟花层的颜色（深/浅各一套）：近一些的暖色，远处的偏冷。
 abstract final class HolidayFireworksPalette {
-  static const farDark = [
-    Color(0xFF8CBEFF),
-    Color(0xFF968CEB),
-    Color(0xFFCDE1FF),
+  static const warmDark = [
+    Color(0xFFFFB45A),
+    Color(0xFFFF6A4C),
+    Color(0xFFFFE6BC),
   ];
-  static const farLight = [
-    Color(0xFF96AFD7),
-    Color(0xFFA5A0D2),
-    Color(0xFFB9CDE8),
+  static const warmLight = [
+    Color(0xFFD9822B),
+    Color(0xFFC8423A),
+    Color(0xFFB8903C),
   ];
-  static const nearDarkRed = Color(0xFFFF382B);
-  static const nearDarkCream = Color(0xFFFFEBC2);
-  static const nearLight = [
-    Color(0xFFD68E60),
-    Color(0xFFD66E60),
-    Color(0xFFE2BE96),
-  ];
-  static const sharpDark = [
-    Color(0xFFDE4E30),
-    Color(0xFFE1B35B),
-    Color(0xFFE1DAC6),
-  ];
-  static const sharpLight = [
-    Color(0xFFE5A377),
-    Color(0xFFE5A377),
-    Color(0xFFE5A377),
-  ];
-
-  /// 深色近景第一色的绿分量每朵略有不同（橙到琥珀）。
-  static Color nearDarkOrange(double green) =>
-      Color.from(alpha: 1, red: 1, green: green, blue: .25);
+  static const coolDark = [Color(0xFF8EA6FF), Color(0xFFB99BF2)];
+  static const coolLight = [Color(0xFF6C7FC4), Color(0xFF9A74B8)];
 }

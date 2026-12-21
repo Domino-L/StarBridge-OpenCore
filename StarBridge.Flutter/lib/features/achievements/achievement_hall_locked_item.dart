@@ -4,6 +4,8 @@ import '../../design_system/components/starbridge_expandable_text.dart';
 
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/styles/achievement_hall_palette.dart';
+import 'achievement_hall_density.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 import 'achievement_art.dart';
 import 'achievement_entry.dart' show achievementPointsText;
 import 'achievement_hall_object.dart';
@@ -50,17 +52,21 @@ class _AchievementHallLockedItemState extends State<AchievementHallLockedItem> {
 
     final fraction = item.fraction;
     final accent = palette.lockedAccent;
+    final density = AchievementHallDensity.of(context);
     final name = Text(
       item.name,
       textAlign: TextAlign.center,
       style: TextStyle(
         color: widget.primary,
-        fontSize: 19,
+        fontSize: density.name,
         fontWeight: FontWeight.w600,
       ),
     );
+    final count = fraction != null || item.definition.usesCompletedContracts
+        ? item.progressText ?? '—'
+        : '—';
     final progress = fraction == null
-        ? Text('—', style: TextStyle(color: widget.secondary, fontSize: 13))
+        ? Text(count, style: TextStyle(color: widget.secondary, fontSize: 13))
         : Row(
             children: [
               Expanded(
@@ -74,7 +80,7 @@ class _AchievementHallLockedItemState extends State<AchievementHallLockedItem> {
               ),
               const SizedBox(width: 8),
               Text(
-                '${achievementNumber(item.peak!)} / ${achievementNumber(item.definition.target!)}',
+                count,
                 style: TextStyle(color: widget.secondary, fontSize: 13),
               ),
             ],
@@ -95,15 +101,16 @@ class _AchievementHallLockedItemState extends State<AchievementHallLockedItem> {
           item.name,
           item.strings.text('achievements.locked'),
           achievementPointsText(item),
-          fraction == null
-              ? '—'
-              : '${achievementNumber(item.peak!)} / ${achievementNumber(item.definition.target!)}',
+          count,
           item.condition,
           ?item.prerequisiteHint,
         ].join('. '),
         child: ExcludeSemantics(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+            padding: EdgeInsets.symmetric(
+              horizontal: 4,
+              vertical: density.tilePadding,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -159,14 +166,22 @@ class _AchievementHallLockedItemState extends State<AchievementHallLockedItem> {
                   child: StarBridgeExpandableText(
                     item.condition,
                     collapsedLines: 2,
-                    style: TextStyle(color: widget.secondary, fontSize: 14),
+                    style: TextStyle(
+                      color: widget.secondary,
+                      fontSize: density.meta,
+                    ),
                   ),
                 ),
                 if (item.prerequisiteHint case final hint?)
                   Text(
                     hint,
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: widget.secondary, fontSize: 13),
+                    // D826: the same words, in the attention colour so the
+                    // required order is not read as one more condition line.
+                    style: TextStyle(
+                      color: context.tokens.colors.warning,
+                      fontSize: 13,
+                    ),
                   ),
               ],
             ),

@@ -212,6 +212,23 @@ class ChatReplyQuote extends StatefulWidget {
   State<ChatReplyQuote> createState() => _ChatReplyQuoteState();
 }
 
+/// A chat action whose parent supplies the layout and hit target.
+StarBridgeActionButton chatInlineAction({
+  required Key controlKey,
+  required VoidCallback? onTap,
+  required Widget child,
+  ButtonStyle? nativeStyle,
+}) => StarBridgeActionButton(
+  controlKey: controlKey,
+  kind: StarBridgeActionKind.quiet,
+  padding: EdgeInsets.zero,
+  minHeight: 0,
+  hoverFace: false,
+  nativeStyle: nativeStyle,
+  onActivate: onTap == null ? null : (_) => onTap(),
+  child: child,
+);
+
 class _ChatReplyQuoteState extends State<ChatReplyQuote> {
   bool _notice = false;
 
@@ -260,13 +277,9 @@ class _ChatReplyQuoteState extends State<ChatReplyQuote> {
           if (!tappable)
             quote
           else
-            StarBridgeActionButton(
+            chatInlineAction(
               controlKey: const ValueKey('chat-reply-quote'),
-              kind: StarBridgeActionKind.quiet,
-              padding: EdgeInsets.zero,
-              minHeight: 0,
-              hoverFace: false,
-              onActivate: (_) =>
+              onTap: () =>
                   open != null ? open() : setState(() => _notice = true),
               child: quote,
             ),

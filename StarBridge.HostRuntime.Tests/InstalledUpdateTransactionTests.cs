@@ -130,12 +130,20 @@ internal static partial class InstalledUpdateTransactionTests
             File.WriteAllText(Path.Combine(fixture.Root, name), "cached");
             Age(fixture.Root);
             arrange(fixture);
+            var originalRoot = fixture.Root;
+            var hasPlan = File.Exists(Path.Combine(originalRoot, InstalledUpdatePlan.FileName));
+            var before = Snapshot(originalRoot);
             try {
                 FlutterInstalledUpdateInstallation.PruneCompleted(fixture.Installation, NotRead);
                 Require(removed || quietly, label + ": should have refused.");
             } catch (IOException) when (!removed && !quietly) { }
+            var archive = Directory.GetDirectories(Path.GetDirectoryName(originalRoot)!, ".starbridge-kept-update-*").SingleOrDefault();
+            if (archive is not null) {
+                if (!hasPlan) Require(before.SequenceEqual(Snapshot(archive)), label + ": an unproven cache lost bytes during archival.");
+                fixture.UseArchive(archive);
+            }
             after?.Invoke(fixture);
-            Require(Directory.Exists(fixture.Root) != removed, label + ": wrong workspace outcome.");
+            Require(archive is not null || Directory.Exists(originalRoot) != removed, label + ": wrong workspace outcome.");
             Require(File.ReadAllText(fixture.Executable) == "old" && File.ReadAllText(fixture.UserData) == "do-not-touch",
                 label + ": cleanup escaped the workspace.");
         }
@@ -172,7 +180,7 @@ internal static partial class InstalledUpdateTransactionTests
         Cases("plan, helper never journaled", fixture =>
             InstalledUpdateFiles.Write(Path.Combine(fixture.Root, InstalledUpdatePlan.FileName), Plan(fixture.Installation, name)), true);
         Cases("journal without a plan", fixture => InstalledUpdateFiles.Write(Path.Combine(fixture.Root, "installed-state.json"),
-            new InstalledUpdateTransaction.State(1, fixture.Installation, "0.7.2", new string('A', 64), "prepared")), false);
+            new InstalledUpdateTransaction.State(1, fixture.Installation, "0.7.2", new string('A', 64), "prepared")), true);
         foreach (var kept in new[] { "previous", "failed" })
             Cases(kept + " without a journal", fixture => {
                 Directory.CreateDirectory(Path.Combine(fixture.Root, kept));
@@ -224,7 +232,11 @@ internal static partial class InstalledUpdateTransactionTests
         }, true);
         FileStream? lease = null;
         Cases("installer leased by a live Host", fixture => lease = new FileStream(Path.Combine(fixture.Root, name), FileMode.Open, FileAccess.Read, FileShare.Read),
-            false, fixture => { Require(File.Exists(Path.Combine(fixture.Root, name)), "Leased installer was deleted."); lease!.Dispose(); }, quietly: true);
+            false, fixture => {
+                Require(Path.GetFileName(fixture.Root).StartsWith(InstalledUpdateFiles.Prefix) && File.Exists(Path.Combine(fixture.Root, name)),
+                    "Leased installer was moved or deleted.");
+                lease!.Dispose();
+            }, quietly: true);
         // Another Host may be mid-download with no installer yet: it stays and blocks nothing.
         Cases("recent, nothing written yet", fixture => {
             File.Delete(Path.Combine(fixture.Root, name));
@@ -251,11 +263,11 @@ internal static partial class InstalledUpdateTransactionTests
             File.WriteAllText(listed, "cached");
             var late = Path.Combine(fixture.Root, "arrived-later.jpg");
             File.WriteAllText(late, "mine");
-            FlutterInstalledUpdateInstallation.RetireListed(fixture.Root, [listed]);
+            var proof = InstalledUpdatePreservation.Describe(fixture.Root, listed);
+            using (var paths = new InstalledUpdatePathLease()) paths.DeleteMatching(listed, proof);
             Require(!File.Exists(listed) && File.ReadAllText(late) == "mine", "Deletion went beyond the checked list.");
             File.Delete(late);
-            FlutterInstalledUpdateInstallation.RetireListed(fixture.Root, []);
-            Require(!Directory.Exists(fixture.Root), "An emptied workspace stayed.");
+            Require(Directory.Exists(fixture.Root), "A directory without ownership proof was removed.");
         }
         // A junction inside must refuse before anything goes, and its target must survive.
         {
@@ -284,9 +296,11 @@ internal static partial class InstalledUpdateTransactionTests
     private static void Require(bool value, string error) { if (!value) throw new Exception(error); }
     private sealed class Fixture : IDisposable
     {
-        private readonly string _parent = Path.Combine(Path.GetTempPath(), "starbridge-installed-transaction-test-" + Guid.NewGuid().ToString("N"));
+        // Leave room for the recovery command under a long TEMP. Jz/Ka cover the RunOnce limit.
+        private readonly string _parent = Path.Combine(Path.GetTempPath(), "sb-it-" + Guid.NewGuid().ToString("N"));
         internal string Installation { get; }
-        internal string Root { get; }
+        internal string Root { get; private set; }
+        internal void UseArchive(string path) => Root = path;
         internal string Executable => Path.Combine(Installation, "starbridge_flutter.exe");
         internal string UserData => Path.Combine(_parent, "user-data.txt");
         internal Fixture() {

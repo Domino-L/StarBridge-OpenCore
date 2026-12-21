@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -9,7 +10,8 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import 'application_update_announcement.dart';
 import 'application_update_panel.dart';
 
-// 更新说明不能带图：旧客户端显示新版本的消息，图只能用客户端里已有的。
+// 更新服务器的说明不能带图：旧客户端显示新版本的消息，图只能用客户端里已有的。
+// 装好以后的版本记录可以指定安装包里的主图和卡片图。
 const _posterAsset = 'assets/home-scenes/lorville-skyline-poster-v1.jpg';
 const _posterFallbackAsset = 'assets/brand/default_banner_dark.png';
 const _highlightArt = <String, String>{
@@ -166,6 +168,31 @@ class _PosterHero extends StatelessWidget {
     final device = MediaQuery.devicePixelRatioOf(context);
     final compact = height < 180;
     final subline = announcement.subline ?? '';
+    final headlineStyle = theme.textTheme.headlineLarge?.copyWith(
+      color: UpdatePosterPalette.headline,
+      fontSize: compact ? 28 : 40,
+      fontWeight: FontWeight.w800,
+      height: 1.15,
+    );
+    Widget picture(String asset, Widget Function() fallback) => Image.asset(
+      asset,
+      fit: BoxFit.cover,
+      alignment: const Alignment(0, -.16),
+      cacheWidth: (posterMaxWidth * device).round(),
+      filterQuality: FilterQuality.medium,
+      excludeFromSemantics: true,
+      errorBuilder: (_, _, _) => fallback(),
+    );
+    Widget standard() => picture(
+      _posterAsset,
+      () => Image.asset(
+        _posterFallbackAsset,
+        fit: BoxFit.cover,
+        excludeFromSemantics: true,
+        errorBuilder: (_, _, _) =>
+            const ColoredBox(color: UpdatePosterPalette.imageFallback),
+      ),
+    );
     // 图一直是深的，浅色主题下这里的文字和标志也按深底来。
     return Theme(
       data: theme.copyWith(
@@ -175,22 +202,10 @@ class _PosterHero extends StatelessWidget {
         child: Stack(
           children: [
             Positioned.fill(
-              child: Image.asset(
-                _posterAsset,
-                fit: BoxFit.cover,
-                alignment: const Alignment(0, -.16),
-                cacheWidth: (posterMaxWidth * device).round(),
-                filterQuality: FilterQuality.medium,
-                excludeFromSemantics: true,
-                errorBuilder: (_, _, _) => Image.asset(
-                  _posterFallbackAsset,
-                  fit: BoxFit.cover,
-                  excludeFromSemantics: true,
-                  errorBuilder: (_, _, _) => const ColoredBox(
-                    color: UpdatePosterPalette.imageFallback,
-                  ),
-                ),
-              ),
+              child: switch (announcement.heroAsset) {
+                final asset? => picture(asset, standard),
+                null => standard(),
+              },
             ),
             if (hero case final bytes?)
               Positioned.fill(
@@ -261,15 +276,15 @@ class _PosterHero extends StatelessWidget {
                             Semantics(
                               header: true,
                               child: Text(
-                                announcement.headline,
+                                _balancedHeadline(
+                                  context,
+                                  announcement.headline,
+                                  headlineStyle,
+                                ),
+                                semanticsLabel: announcement.headline,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.headlineLarge?.copyWith(
-                                  color: UpdatePosterPalette.headline,
-                                  fontSize: compact ? 28 : 40,
-                                  fontWeight: FontWeight.w800,
-                                  height: 1.15,
-                                ),
+                                style: headlineStyle,
                               ),
                             ),
                             if (subline.isNotEmpty && !compact) ...[
@@ -391,7 +406,7 @@ class _HighlightCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final art = _highlightArt[highlight.label];
+    final art = highlight.image ?? _highlightArt[highlight.label];
     return DecoratedBox(
       decoration: BoxDecoration(
         color: colors.surfaceContainerHighest,
@@ -465,6 +480,43 @@ class _HighlightArt extends StatelessWidget {
           )
         : image;
   }
+}
+
+/// 标题一行放不下时不让最后一两个字单独掉下去：有“ · ”就在那里分行，
+/// 否则把结尾几个字绑在一起换行。海报在 IntrinsicHeight 里，不能用 LayoutBuilder，
+/// 所以按弹窗宽度算可用宽度。
+String _balancedHeadline(
+  BuildContext context,
+  String headline,
+  TextStyle? style,
+) {
+  final width =
+      math.min(posterMaxWidth, MediaQuery.sizeOf(context).width - 2 * _gutter) -
+      2 * _gutter;
+  bool fits(String text) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout(maxWidth: width);
+    final result = !painter.didExceedMaxLines;
+    painter.dispose();
+    return result;
+  }
+
+  if (fits(headline)) return headline;
+  final split = headline.indexOf(' · ');
+  if (split > 0) {
+    final first = headline.substring(0, split);
+    final second = headline.substring(split + 3);
+    if (fits(first) && fits(second)) return '$first\n$second';
+  }
+  final runes = headline.runes.toList();
+  if (runes.length < 8) return headline;
+  // U+2060 forbids a break between the last four characters.
+  return String.fromCharCodes(runes.sublist(0, runes.length - 4)) +
+      runes.sublist(runes.length - 4).map(String.fromCharCode).join('\u2060');
 }
 
 class _PosterFooter extends StatelessWidget {

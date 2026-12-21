@@ -82,7 +82,7 @@ OrganizationMemberEntry officialFleetMemberEntry(
       member.officialRankName!.trim(),
     if (member.officialRankValue case final int rank
         when rank >= 1 && rank <= 5)
-      '$rank★',
+      '${6 - rank}★',
   ].join(' · ');
   return OrganizationMemberEntry(
     reference: member.memberRef,
@@ -121,7 +121,7 @@ OrganizationMemberEntry officialFleetMemberEntry(
       isSelf: linked && member.isSelf,
       target: target,
       profileDisabledReason: profileDisabledReason,
-      includeSocialActions: false,
+      includeSocialActions: true,
       listPresenceKey: unavailable || member.presenceExpired
           ? null
           : switch (member.publicPresence) {

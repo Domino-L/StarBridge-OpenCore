@@ -16,16 +16,27 @@ import '../../features/personal_profile/personal_profile_public_facts.dart';
 /// time) through the shared [MarketplaceController]; editing reuses the
 /// accepted trade profile dialog. Unknown state shows nothing rather than a
 /// false "not set up".
-class ProfileTradeStripHost extends StatefulWidget {
+class ProfileTradeStripHost extends StatefulWidget
+    implements ProfileTradePreviewSource {
   const ProfileTradeStripHost(
     this.market, {
     this.view = ProfileTradeStripView.owner,
+    this.previewBuilder,
     super.key,
   });
   final MarketplaceController market;
 
   /// The owner's own view, or the owner previewing what visitors see.
   final ProfileTradeStripView view;
+  final Widget Function(ProfileTradeStrip?)? previewBuilder;
+
+  @override
+  Widget withRestrictedPreview(Widget Function(ProfileTradeStrip?) builder) =>
+      ProfileTradeStripHost(
+        market,
+        view: ProfileTradeStripView.restrictedVisitor,
+        previewBuilder: builder,
+      );
   @override
   State<ProfileTradeStripHost> createState() => _ProfileTradeStripHostState();
 }
@@ -114,12 +125,14 @@ class _ProfileTradeStripHostState extends State<ProfileTradeStripHost> {
 
   Widget _withFacts(
     BuildContext context,
-    Widget? strip, {
+    ProfileTradeStrip? strip, {
     int? reputation,
     int? completedTrades,
   }) {
     if (widget.view == ProfileTradeStripView.restrictedVisitor) {
-      return strip ?? const SizedBox.shrink();
+      return widget.previewBuilder?.call(strip) ??
+          strip ??
+          const SizedBox.shrink();
     }
     return ProfileOwnerTradeFactsScope.supplement(
       context,

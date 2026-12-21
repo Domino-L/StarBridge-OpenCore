@@ -162,7 +162,7 @@ class PersonalProfileSteamHeader extends StatelessWidget {
               ProfileCaption('@${projection.gameHandle}'),
           ],
         ),
-        if (!publicOnly && projection.about.isNotEmpty) ...[
+        if (projection.about.isNotEmpty) ...[
           SizedBox(height: tokens.space.sm),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),

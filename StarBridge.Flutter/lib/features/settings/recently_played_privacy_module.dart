@@ -194,7 +194,14 @@ final class RecentlyPlayedPrivacyModule {
       snapshot: current.snapshot,
       operation: RecentlyPlayedPrivacyOperation.saving,
     );
-    final result = await _port.save(enabled, revision);
+    RecentlyPlayedPrivacyWriteResult result;
+    try {
+      result = await _port.save(enabled, revision);
+    } catch (_) {
+      result = const RecentlyPlayedPrivacyWriteResult.rejected(
+        RecentlyPlayedPrivacyFailure.writeFailed,
+      );
+    }
     if (_disposed || epoch != _epoch) return false;
     _busy = false;
     final updated = result.snapshot;

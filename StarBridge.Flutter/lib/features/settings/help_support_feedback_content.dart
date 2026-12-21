@@ -2,97 +2,61 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../design_system/brand/scm_brand_mark.dart';
-import '../../design_system/icons/icon_semantic.dart';
-import '../../design_system/icons/standard_icon.dart';
-import '../../design_system/icons/starbridge_icon.dart';
-import '../../design_system/surfaces/starbridge_surface.dart';
-import '../../design_system/tokens/color_tokens.dart';
-import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../design_system/interaction/starbridge_snack_bar.dart';
-import 'help_support_action.dart';
-import '../../design_system/controls/semantic_action_style.dart';
-import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 import '../../design_system/interaction/starbridge_text_context_menu.dart';
+import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
+import 'help_support_action.dart';
+import 'v2/settings_layout.dart';
 
 class HelpSupportFeedbackContent extends StatelessWidget {
-  const HelpSupportFeedbackContent({
-    required this.heading,
-    required this.unavailableNotice,
-    super.key,
-  });
+  const HelpSupportFeedbackContent({required this.onWrite, super.key});
 
-  // Two ways to reach us: the SCM team QQ feedback group (also the "join us"
-  // group) and email. Each copies on tap. User 11-22: one QQ group only, so
-  // the old StarBridge group is no longer listed. The group shows the SCM brand
-  // mark (user 11-16); email keeps the design-system glyph.
+  final ValueChanged<InteractionSource> onWrite;
+
   static const contacts = <HelpSupportContact>[
-    HelpSupportContact(
-      id: 'teamGroup',
-      value: '588620092',
-      icon: StarBridgeIconSemantic.community,
-      brand: HelpSupportContactBrand.scm,
-    ),
-    HelpSupportContact(
-      id: 'email',
-      value: 'scstarbridge.app@gmail.com',
-      icon: StarBridgeIconSemantic.messages,
-    ),
+    HelpSupportContact(id: 'teamGroup', value: '588620092'),
+    HelpSupportContact(id: 'email', value: 'scstarbridge.app@gmail.com'),
   ];
-
-  final Widget heading;
-  final Widget unavailableNotice;
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        heading,
-        SizedBox(height: tokens.space.md),
-        unavailableNotice,
-        for (final contact in contacts) ...[
-          SizedBox(height: tokens.space.md),
-          _ContactCard(contact: contact),
-        ],
+    final strings = AppStrings.of(context);
+    return SettingsGroup(
+      title: strings.text('help.topic.feedback'),
+      rows: [
+        SettingsRow(
+          controlKey: const Key('help-write-feedback'),
+          title: strings.text('help.feedback.inApp.title'),
+          hint: strings.text('help.feedback.description'),
+          onActivate: onWrite,
+          trailing: const SettingsChevron(),
+        ),
+        for (final contact in contacts) _ContactRow(contact: contact),
       ],
     );
   }
 }
 
-enum HelpSupportContactBrand { scm }
-
 class HelpSupportContact {
-  const HelpSupportContact({
-    required this.id,
-    required this.value,
-    required this.icon,
-    this.brand,
-  });
-
+  const HelpSupportContact({required this.id, required this.value});
   final String id;
   final String value;
-
-  /// Fallback glyph, used when [brand] is null.
-  final StarBridgeIconSemantic icon;
-  final HelpSupportContactBrand? brand;
-
   String get _keySuffix => switch (id) {
     'teamGroup' => 'team-group',
     _ => id,
   };
   Key get cardKey => Key('help-feedback-$_keySuffix');
   Key get copyKey => Key('help-copy-feedback-$_keySuffix');
-  Key get markKey => Key('help-feedback-mark-$_keySuffix');
   String text(AppStrings strings, String part) =>
       strings.text('help.feedback.$id.$part');
 }
 
-class _ContactCard extends StatelessWidget {
-  const _ContactCard({required this.contact});
+class _ContactRow extends StatelessWidget {
+  const _ContactRow({required this.contact});
 
   final HelpSupportContact contact;
 
@@ -100,70 +64,28 @@ class _ContactCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final tokens = context.tokens;
-    return StarBridgeSurface(
+
+    return SettingsRow(
       key: contact.cardKey,
-      role: SurfaceRole.raised,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      title: contact.text(strings, 'title'),
+      hint: contact.id == 'teamGroup'
+          ? strings.text('help.feedback.teamGroup.body')
+          : null,
+      trailing: Wrap(
+        spacing: tokens.space.md,
+        runSpacing: tokens.space.sm,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: tokens.colors.accentSoft,
-                  borderRadius: tokens.shape.small,
-                ),
-                child: KeyedSubtree(
-                  key: contact.markKey,
-                  child: _ContactMark(contact: contact),
-                ),
-              ),
-              SizedBox(width: tokens.space.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      contact.text(strings, 'title'),
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    SizedBox(height: tokens.space.xs),
-                    Text(
-                      contact.text(strings, 'body'),
-                      style: Theme.of(context).textTheme.bodyMedium
-                          ?.copyWith(
-                            color: tokens.colors.textSecondary,
-                            height: 1.5,
-                          ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          SelectableText(
+            contact.value,
+            style: Theme.of(context).textTheme.bodyMedium,
+            contextMenuBuilder: starBridgeTextContextMenu,
           ),
-          SizedBox(height: tokens.space.lg),
-          Wrap(
-            spacing: tokens.space.sm,
-            runSpacing: tokens.space.sm,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SelectableText(
-                contact.text(strings, 'number'),
-                style: Theme.of(context).textTheme.titleMedium,
-                contextMenuBuilder: starBridgeTextContextMenu,
-              ),
-              HelpSupportAction(
-                kind: StarBridgeActionKind.primary,
-                controlKey: contact.copyKey,
-                onActivate: (source) => _copy(context, source),
-                customIcon: const StandardIcon(StandardIconSemantic.copy),
-                child: Text(contact.text(strings, 'copy')),
-              ),
-            ],
+          HelpSupportAction(
+            kind: StarBridgeActionKind.secondary,
+            controlKey: contact.copyKey,
+            onActivate: (source) => _copy(context, source),
+            child: Text(contact.text(strings, 'copy')),
           ),
         ],
       ),
@@ -185,38 +107,5 @@ class _ContactCard extends StatelessWidget {
           source: source,
         ),
       );
-  }
-}
-
-/// The small mark inside a contact card's 38-px tile. Brand marks stay within
-/// the tile; the SCM artwork is light grey, so on a light theme it takes the
-/// text colour, as the unframed header mark does.
-class _ContactMark extends StatelessWidget {
-  const _ContactMark({required this.contact});
-
-  static const markExtent = 26.0;
-
-  final HelpSupportContact contact;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return switch (contact.brand) {
-      HelpSupportContactBrand.scm => Image.asset(
-        ScmBrandMark.markAssetPath,
-        width: markExtent,
-        height: markExtent,
-        color: Theme.of(context).brightness == Brightness.light
-            ? tokens.colors.textPrimary
-            : null,
-        colorBlendMode: Theme.of(context).brightness == Brightness.light
-            ? BlendMode.srcIn
-            : null,
-        fit: BoxFit.contain,
-        filterQuality: FilterQuality.high,
-        gaplessPlayback: true,
-      ),
-      null => StarBridgeIcon(contact.icon, color: tokens.colors.accent),
-    };
   }
 }

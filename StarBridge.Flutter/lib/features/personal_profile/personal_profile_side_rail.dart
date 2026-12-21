@@ -13,6 +13,7 @@ import 'personal_profile_showcase_bodies.dart';
 import 'personal_profile_showcase_copy.dart';
 import 'personal_profile_showcase_frame.dart';
 import 'personal_profile_trade_strip.dart';
+import 'profile_next_bands.dart';
 
 /// Right rail of the Steam-style page: status, trading hours (always public),
 /// organizations (always, user 11-08) and stats.
@@ -23,6 +24,7 @@ class PersonalProfileSideRail extends StatelessWidget {
     this.presence,
     this.trade,
     this.publicOnly = false,
+    this.preview = false,
     this.gameplayHours,
     this.ownerFacts,
     this.tradeIncludesSummary = false,
@@ -35,7 +37,7 @@ class PersonalProfileSideRail extends StatelessWidget {
 
   /// The trading-hours block from the composition layer; null hides it.
   final Widget? trade;
-  final bool publicOnly;
+  final bool publicOnly, preview;
   final int? gameplayHours;
   final PersonalProfilePublicFacts? ownerFacts;
 
@@ -114,8 +116,24 @@ class PersonalProfileSideRail extends StatelessWidget {
           )
         : null;
     final sections = <Widget>[
-      // User 11-11: playtime lives at the top of the rail, the same for the
-      // owner and every visitor who may see the whole page.
+      if (!publicOnly && !projection.restricted) ...[
+        if (projection.showcaseData.salute case final summary?
+            when projection.showcaseData.saluteVisible)
+          ProfileSaluteBand(
+            summary: summary,
+            isSelf: isSelf,
+            preview: preview,
+            businessSubjectId: projection.showcaseData.businessSubjectId,
+          ),
+        if (projection.showcaseData.achievementProgressVisible &&
+            (isSelf || preview
+                ? projection.showcaseData.salute != null
+                : projection.showcaseData.achievementProgress.isNotEmpty))
+          ProfileProgressSection(
+            data: projection.showcaseData,
+            owner: isSelf || preview,
+          ),
+      ],
       if (!publicOnly)
         ProfileGameplayShowcase(
           projection: projection,

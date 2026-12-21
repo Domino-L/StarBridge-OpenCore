@@ -3,6 +3,7 @@ const localRecordsSimplified = <String, String>{
   'localRecords.rangeEmpty': '所选日期内没有游玩时长记录',
   'localRecords.title': '我的记录',
   'localRecords.switch': '本机详细记录',
+  'localRecords.hint': '船、地点和使用次数，只存本机，不上传',
   'localRecords.description':
       '在这台电脑上记下你的游玩时长、开过的船、去过的地方、机库变化和使用次数，用来做统计和年度回顾。只存本机，不上传。关闭后停止新增和补录，已有记录会保留。',
   'localRecords.view': '查看我的记录',
@@ -72,6 +73,7 @@ const localRecordsTraditional = <String, String>{
   'localRecords.rangeEmpty': '所選日期內沒有遊玩時長記錄',
   'localRecords.title': '我的記錄',
   'localRecords.switch': '本機詳細記錄',
+  'localRecords.hint': '船、地點和使用次數，只存本機，不上傳',
   'localRecords.description':
       '在這台電腦上記下你的遊玩時長、開過的船、去過的地方、機庫變化和使用次數，用來做統計和年度回顧。只存本機，不上傳。關閉後停止新增和補錄，已有記錄會保留。',
   'localRecords.view': '查看我的記錄',
@@ -141,6 +143,7 @@ const localRecordsEnglish = <String, String>{
   'localRecords.rangeEmpty': 'No playtime recorded for these dates',
   'localRecords.title': 'My Records',
   'localRecords.switch': 'Detailed local records',
+  'localRecords.hint': 'Ships, places and counts. Stays on this PC, never uploaded.',
   'localRecords.description': 'Record your playtime, ships flown, places visited, hangar changes, and usage counts on this computer for statistics and annual recaps. These records stay on this computer and are never uploaded. Turning this off stops new recording and imports from game logs. Existing records are kept.',
   'localRecords.view': 'View My Records',
   'localRecords.settings': 'Go to settings',

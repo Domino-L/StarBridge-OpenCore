@@ -20,7 +20,7 @@ import 'privacy_settings_page_test.dart'
         MemoryRecentlyPlayedPrivacy;
 
 void main() {
-  testWidgets('social refresh preserves draft, section navigation and saving', (
+  testWidgets('social refresh preserves the immediately confirmed setting', (
     tester,
   ) async {
     viewport(tester, const Size(1280, 1000));
@@ -43,7 +43,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('privacy-section-account')));
+
     await tester.pumpAndSettle();
     final setting = find.byKey(
       const Key('privacy-friend-requests-authoritative'),
@@ -58,13 +58,13 @@ void main() {
       find.byKey(const Key('friend-request-privacy-loading')),
       findsNothing,
     );
-    await tester.tap(find.byKey(const Key('privacy-section-scopes')));
+
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('local-privacy-page')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('privacy-section-account')));
+    expect(find.byKey(const Key('privacy-settings-page')), findsOneWidget);
+
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('privacy-leave-dialog')), findsNothing);
-    await tester.tap(find.byKey(const Key('privacy-save')));
+
     await tester.pumpAndSettle();
     expect(port.delegate.value, isFalse);
     port.gate!.complete();

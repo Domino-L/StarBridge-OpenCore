@@ -7,6 +7,8 @@ import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
 import 'swift_leaderboard.dart';
+import '../settings/privacy_v2_scope.dart';
+import '../settings/v2/settings_layout.dart';
 
 String _failureKey(SwiftLeaderboardController c) => c.rateLimited
     ? 'rateLimited'
@@ -293,6 +295,41 @@ class _SwiftLeaderboardSettingState extends State<SwiftLeaderboardSetting> {
     listenable: widget.controller,
     builder: (context, _) {
       final c = widget.controller;
+      final queue = PrivacyV2Scope.of(context);
+      if (queue != null) {
+        final strings = AppStrings.of(context);
+        const id = 'privacy-leaderboard';
+        final pending = queue.pending(id);
+        return SettingsRow(
+          id: id,
+          title: strings.text('settings.v2.privacy.leaderboard'),
+          hint: strings.text(
+            c.supported == true
+                ? 'settings.v2.privacy.leaderboardHint'
+                : 'settings.v2.privacy.leaderboardUnavailable',
+          ),
+          trailing: StarBridgeSwitch(
+            controlKey: const Key(id),
+            label: strings.text('settings.v2.privacy.leaderboard'),
+            value: queue.value(id, c.consent?.optedIn == true),
+            onChanged: c.supported == true && (!c.busy || pending)
+                ? (next) => queue.change(
+                    field: id,
+                    group: 'contact',
+                    value: next,
+                    confirmed: () => c.consent?.optedIn == true,
+                    submit: c.choose,
+                    failure: () => 'leaderboard.${_failureKey(c)}',
+                  )
+                : null,
+          ),
+          below: pending
+              ? Text(strings.text('privacy.local.saving'))
+              : c.failed
+              ? Text(_s(context, _failureKey(c)))
+              : null,
+        );
+      }
       if (c.supported != true) return const SizedBox.shrink();
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),

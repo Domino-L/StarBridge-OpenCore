@@ -24,6 +24,7 @@ enum StarBridgeIconSemantic {
   playtime,
   activity,
   publicProfile,
+  localTime,
   generalData,
   privacy,
   reminder,

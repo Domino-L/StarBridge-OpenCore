@@ -64,7 +64,7 @@ class StarBridgeNavigationPane extends StatelessWidget {
     final tokens = context.tokens;
     final collapse = NavigationCollapseScope.maybeOf(context);
     final floating = collapse?.hoverExpanded ?? false;
-    final hasBackdrop = AppearanceScope.of(context).frameBackdrop != null;
+    final hasBackdrop = AppearanceScope.of(context).paintsBehindFrame;
     final target = _shown(context);
     final open = collapse?.openMode ?? target;
     final iconWidth = ShellLayoutMode.iconOnly.navigationWidth(tokens.density);

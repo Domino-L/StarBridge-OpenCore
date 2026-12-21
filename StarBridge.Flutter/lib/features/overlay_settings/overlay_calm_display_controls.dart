@@ -216,7 +216,7 @@ class OverlayCalmDisplayIntro extends StatelessWidget {
         actions: [
           StarBridgeActionButton(
             controlKey: const Key('overlay-calm-intro-off'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (source) =>
                 dismissStarBridgeDialog(context, source: source, result: 'Off'),
             child: Text(copy('overlay.calm.introLater')),

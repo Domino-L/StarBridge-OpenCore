@@ -96,10 +96,12 @@ void main() {
       expect(warning, findsNothing);
 
       final entry = find.byKey(const Key('open-local-records'));
+      expect(find.text('查看我的记录'), findsOneWidget);
       await tester.ensureVisible(entry);
       await tester.tap(entry);
       await tester.pumpAndSettle();
       expect(route, localRecordsRoute);
+      expect(route, '/profile/local-records');
       await tester.pumpWidget(const SizedBox());
       await gameplayHarness.close(tester);
     },

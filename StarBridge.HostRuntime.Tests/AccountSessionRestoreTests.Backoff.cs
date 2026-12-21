@@ -111,6 +111,15 @@ internal static partial class AccountSessionRestoreTests
         }
     }
 
+    internal static async Task Me502RetriesOnlyDuringLogin()
+    {
+        using var restore = new BackoffFixture { TokenStatus = HttpStatusCode.OK, IdentityStatus = HttpStatusCode.BadGateway };
+        await restore.Unavailable();
+        AssertEqual(1, restore.IdentityReads, "restore sends one me request on 502");
+        // The callback fixture checks two me requests and exactly one retry diagnostic.
+        await OAuthCallbackFailureTests.MeBadGatewayTwice();
+    }
+
     internal static async Task BackoffIdentityReusesRotation()
     {
         foreach (var status in new[] { HttpStatusCode.BadGateway, HttpStatusCode.Unauthorized })

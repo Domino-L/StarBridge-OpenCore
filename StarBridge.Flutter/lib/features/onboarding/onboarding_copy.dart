@@ -62,6 +62,12 @@ final class OnboardingCopy {
     'onlineRestore.recheck': ('重新检查', '重新檢查', 'Check again'),
     'logSearch.found': ('找到了你的游戏日志', '找到了你的遊戲日誌', 'Found your game log'),
     'logSearch.use': ('使用这个', '使用這個', 'Use this one'),
+    'logSearch.foundOthers': (
+      '找到的游戏日志，需要时可以换用：',
+      '找到的遊戲日誌，需要時可以換用：',
+      'Game logs found; you can switch to one:',
+    ),
+    'logSearch.switch': ('换用这个', '換用這個', 'Switch to this one'),
     'logSearch.other': ('选择其他', '選擇其他', 'Choose another'),
     'logSearch.again': ('重新查找', '重新尋找', 'Search again'),
     'logSearch.empty': (

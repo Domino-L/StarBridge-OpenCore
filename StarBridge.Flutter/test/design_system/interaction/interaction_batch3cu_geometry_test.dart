@@ -32,7 +32,7 @@ class NativeRecoveryOracle extends StatelessWidget {
             children: [Text('是否恢复上次打开的窗口？只恢复布局，不恢复聊天草稿、截图或参考图。')],
           ),
           actions: [
-            TextButton(onPressed: () {}, child: const Text('恢复窗口')),
+            OutlinedButton(onPressed: () {}, child: const Text('恢复窗口')),
             FilledButton(
               autofocus: true,
               onPressed: () {},
@@ -93,7 +93,7 @@ void main() {
               await t.pumpAndSettle();
               nativeRects = [
                 t.getRect(find.byType(AlertDialog)),
-                t.getRect(find.byType(TextButton)),
+                t.getRect(find.byType(OutlinedButton)),
                 t.getRect(find.byType(FilledButton)),
                 t.getRect(find.text('恢复上次菜单窗口')),
               ];

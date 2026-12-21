@@ -160,6 +160,18 @@ public sealed class LocalGameEventJournal : IDisposable
             _entries = Normalize(_entries, _nowProvider());
             if (stableId is not null && _entries.FirstOrDefault(e => e.Id == stableId) is { } duplicate) return duplicate;
             var latest = _entries.OrderByDescending(candidate => candidate.OccurredAt).FirstOrDefault();
+            // Target selection and route calculation can interleave. Comparing
+            // only the latest row misses a repeated confirmation of each kind.
+            // Keep this bounded rule navigation-only: state transitions in other
+            // categories must retain the existing adjacent-event semantics.
+            if (stableId is null && entry.EventType == nameof(FleetEventType.PlayerNavigationTargetChanged) &&
+                _entries.FirstOrDefault(candidate =>
+                    timestamp.ToUnixTimeSeconds() == candidate.OccurredAt.ToUnixTimeSeconds() &&
+                    timestamp - candidate.OccurredAt >= TimeSpan.Zero &&
+                    timestamp - candidate.OccurredAt <= DuplicateWindow &&
+                    candidate.Category == entry.Category && candidate.EventType == entry.EventType &&
+                    candidate.Title == entry.Title && candidate.Detail == entry.Detail) is { } navigationDuplicate)
+                return navigationDuplicate;
             if (stableId is null && latest is not null &&
                 timestamp - latest.OccurredAt >= TimeSpan.Zero &&
                 timestamp - latest.OccurredAt <= DuplicateWindow &&

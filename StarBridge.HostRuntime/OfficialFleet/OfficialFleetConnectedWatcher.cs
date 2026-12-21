@@ -33,6 +33,7 @@ internal sealed class OfficialFleetConnectedWatcher : IDisposable
     private int _failures;
     private DateTimeOffset _retryAt;
     private OfficialFleetConnectedSnapshot? _snapshot;
+    private volatile bool _available;
     private readonly List<Action<OfficialFleetConnectedSnapshot?>> _consumers = [];
     private volatile bool _disposed;
 
@@ -49,6 +50,9 @@ internal sealed class OfficialFleetConnectedWatcher : IDisposable
     internal Action? BeforePoll { get; init; }
     internal bool Unsupported => _unsupported;
     internal OfficialFleetConnectedSnapshot? Snapshot => Volatile.Read(ref _snapshot);
+    // A retained activity baseline is not a currently available client read.
+    internal OfficialFleetConnectedSnapshot? ClientSnapshot => _available && HasConsumers &&
+        Interlocked.Read(ref _demandVersion) == Interlocked.Read(ref _polledDemandVersion) ? Snapshot : null;
 
     // Account or fleet changed: end a wait held for the old scope now.
     internal void Interrupt()
@@ -151,6 +155,7 @@ internal sealed class OfficialFleetConnectedWatcher : IDisposable
                     OfficialFleetConnectedContract.MaximumWaitSeconds, call.Token).ConfigureAwait(false);
                 if (!DemandCurrent(demand, call.Token)) return TimeSpan.Zero;
                 if (activity.Status != OfficialFleetConnectedStatus.Accepted) return Failed(activity);
+                _available = true;
                 // Same version: nothing changed, no list read. A short pause keeps a
                 // server that answers early from turning the wait into a busy loop.
                 if (activity.Version == after) { _failures = 0; return SameVersionPause; }
@@ -179,12 +184,14 @@ internal sealed class OfficialFleetConnectedWatcher : IDisposable
         if (_scope != (viewer, source) || !HasConsumers) return TimeSpan.Zero;
         _failures = 0;
         _version = Math.Max(list.Version, seen);
+        _available = true;
         Publish(new(viewer.Owner, viewer.Generation, source, list.Version, list.Members));
         return TimeSpan.Zero;
     }
 
     private TimeSpan Failed(OfficialFleetConnectedResult result)
     {
+        _available = false;
         var now = _clock.GetUtcNow();
         switch (result.Status)
         {
@@ -230,6 +237,7 @@ internal sealed class OfficialFleetConnectedWatcher : IDisposable
 
     private void Clear()
     {
+        _available = false;
         if (Interlocked.Exchange(ref _snapshot, null) is null) return;
         Deliver(null);
     }

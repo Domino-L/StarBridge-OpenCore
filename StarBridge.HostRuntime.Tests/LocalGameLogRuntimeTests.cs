@@ -16,6 +16,12 @@ internal static class LocalGameLogRuntimeTests
     internal static void Run()
     {
         var tests = new (string Name, Action Test)[] {
+            ("auto confirmation starts listening and stops attempts after success", AutoStarts),
+            ("auto confirmation skips ineligible slots without delegate IO", AutoSkips),
+            ("auto confirmation is throttled to fifteen seconds", AutoThrottle),
+            ("auto blocked reason clears on confirmation and source change", AutoBlocked),
+            ("account sampling including retained sessions never auto confirms", AutoAccountSlot),
+            ("pending projection does not wait behind automatic evidence IO", AutoProjectionRead),
             ("explicit saved listening choice and no identity bypass", Choice),
             ("real local session, stop, reopen and no implicit collection", LocalSession),
             ("Handle changes pause the old profile without merging", IdentityChange),
@@ -26,6 +32,137 @@ internal static class LocalGameLogRuntimeTests
             ("mode changes during account reads revoke late projections", AccountReadRace)
         };
         foreach (var test in tests) { test.Test(); Console.WriteLine("PASS first-use local game runtime: " + test.Name); }
+    }
+
+    private static void AutoStarts()
+    {
+        using var f = new Fixture(); f.Select(); f.Running(); File.AppendAllText(f.Log, Line("[Notice] <Channel Created> " +
+            "nickname=\"Pilot-Example\" playerGEID=100 [Team_Network][Network][Gateway]"));
+        var calls = 0;
+        var evidence = new LocalLogEvidenceOwner(f.Store, () => f.Process, f.Clock, setupComplete: () => true);
+        f.Local.AttachAutoConfirm((key, token) =>
+        {
+            calls++;
+            return evidence.TryAutoConfirm(key, token, (source, proof) =>
+            {
+                evidence.Confirm(source, proof);
+                var saved = f.Store.Read();
+                f.Store.SetListening(saved.Revision, Op(), source, true, () => true);
+            });
+        });
+        f.Local.Sample();
+        Require(calls == 1 && f.Store.Read().Sources.Single().ListeningEnabled == true &&
+            f.Local.Current.State == "ready" && f.Local.Current.LocalIdentityBlocked is null,
+            "Successful confirmation resolves the local owner in the same sample without a blocked reason.");
+        f.Clock.Now += TimeSpan.FromSeconds(20); f.Local.Sample();
+        Require(calls == 1, "Confirmed sources stop calling the auto confirmation delegate immediately.");
+    }
+
+    private static void AutoSkips()
+    {
+        foreach (var condition in new[] { "notRunning", "unknown", "otherSource", "otherInstallation", "stopped", "inactive", "confirmed", "unselected" })
+        {
+            using var f = new Fixture();
+            if (condition == "confirmed") f.Confirm();
+            else if (condition != "unselected") f.Select();
+            f.Running();
+            if (condition is "notRunning" or "unknown") f.Process = new(condition);
+            if (condition == "otherSource") f.Process = f.Process with { LogPath = Path.Combine(f.Root, "install", "PTU", "Game.log") };
+            if (condition == "otherInstallation") f.Process = f.Process with { LogPath = Path.Combine(f.Root, "other-install", "LIVE", "Game.log") };
+            if (condition == "inactive") f.Mode = (false, 1);
+            if (condition == "stopped")
+            {
+                var saved = f.Store.Read();
+                f.Store.SetListening(saved.Revision, Op(), saved.SelectedSourceKey!, false, () => true);
+            }
+            var calls = 0; var reads = 0;
+            f.Local.AttachAutoConfirm((_, _) => { calls++; reads++; return (false, "notFresh"); });
+            using var locked = File.Open(f.Log, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            f.Local.Sample(); f.Local.Sample();
+            Require(calls == 0 && reads == 0, "Ineligible sampler branches perform zero delegate calls and zero evidence reads: " + condition);
+        }
+    }
+
+    private static void AutoThrottle()
+    {
+        using var f = new Fixture(); f.Select(); f.Running(); var calls = 0;
+        f.Local.AttachAutoConfirm((_, _) => { calls++; return (false, "notFresh"); });
+        f.Local.Sample(); f.Local.Sample();
+        f.Clock.Now += TimeSpan.FromSeconds(14); f.Local.Sample();
+        Require(calls == 1, "Repeated ticks before fifteen seconds do not attempt or read again.");
+        f.Clock.Now += TimeSpan.FromSeconds(1); f.Local.Sample();
+        Require(calls == 2, "The next attempt is eligible at fifteen seconds.");
+        f.Clock.Now -= TimeSpan.FromSeconds(20); f.Local.Sample();
+        Require(calls == 2, "Clock rollback cannot bypass the interval.");
+    }
+
+    private static void AutoBlocked()
+    {
+        foreach (var reason in new[] { "handleChanged", "confirmRequired" }) AutoBlockedReason(reason);
+    }
+
+    private static void AutoBlockedReason(string reason)
+    {
+        using var f = new Fixture(); f.Select(); f.Running();
+        f.Local.AttachAutoConfirm((_, _) => (false, reason));
+        f.Local.Sample();
+        Require(f.Local.Current.LocalIdentityBlocked == reason &&
+            f.Local.ReadStatus(default).LocalIdentityBlocked == reason, "Only the safe reason code is projected.");
+        File.WriteAllText(f.Log, Identity());
+        var candidate = f.Evidence.Refresh(f.Store.Read().SelectedSourceKey!);
+        f.Evidence.Confirm(candidate.SourceKey!, candidate.EvidenceKey!);
+        Require(f.Local.Current.LocalIdentityBlocked is null, "Manual confirmation clears the blocked reason immediately.");
+        var saved = f.Store.Read(); f.Store.InvalidateSourceIdentity(saved.Revision, Op(), saved.SelectedSourceKey!, () => true);
+        f.Clock.Now += TimeSpan.FromSeconds(15); f.Local.Sample();
+        Require(f.Local.Current.LocalIdentityBlocked == reason, "A later refused attempt restores the reason.");
+        var other = Path.Combine(f.Root, "install", "PTU", "Game.log");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!); File.WriteAllText(other, "");
+        f.Evidence.Select(f.Store.Read().Revision, other, "PTU");
+        Require(f.Local.Current.LocalIdentityBlocked is null && f.Local.ReadStatus(default).LocalIdentityBlocked is null,
+            "Changing the selected source clears the blocked reason before another sample.");
+    }
+
+    private static void AutoAccountSlot()
+    {
+        using var f = new Fixture(); f.Select(); f.Running(); f.Mode = (false, 1);
+        var calls = 0; var reads = 0;
+        f.Local.AttachAutoConfirm((_, _) => { calls++; reads++; return (false, "notFresh"); });
+        var account = new BridgeAccountContext("test", "scm", "synthetic-local-slot");
+        using var sampler = new GameLogRuntime(new GameLogSettingsStore(Path.Combine(f.Root, "account")),
+            () => (account, 1), () => null, () => f.Process, f.Clock, startTimer: false);
+        sampler.AttachLocalSlot(f.Local);
+        using var locked = File.Open(f.Log, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        sampler.Sample(); sampler.Sample();
+        Require(!f.Local.BlocksAccountSlot && calls == 0 && reads == 0,
+            "A live account slot, including a retained invisible account, never invokes local auto confirmation.");
+    }
+
+    private static void AutoProjectionRead()
+    {
+        using var f = new Fixture(); f.Select(); f.Running();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        f.Local.AttachAutoConfirm((_, _) =>
+        {
+            entered.Set();
+            if (!release.Wait(FirstUseTestWait.Bound)) throw new InvalidOperationException("Synthetic evidence IO timed out.");
+            return (false, "notFresh");
+        });
+        var sample = Task.Run(f.Local.Sample);
+        Task<LocalGameLogView>? read = null;
+        try
+        {
+            Require(entered.Wait(FirstUseTestWait.Bound), "Automatic IO reached the sampler gate.");
+            read = Task.Run(() => f.Local.Current);
+            Require(read.Wait(FirstUseTestWait.Bound) && read.Result.State == "needsIdentity",
+                "Current remains readable during automatic evidence IO, avoiding a statistics/projection lock inversion.");
+        }
+        finally
+        {
+            release.Set();
+            Require(sample.Wait(FirstUseTestWait.Bound), "The owned sample must exit.");
+            if (read is not null) Require(read.Wait(FirstUseTestWait.Bound), "The owned projection read must exit.");
+        }
     }
 
     private static void Choice()

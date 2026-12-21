@@ -337,12 +337,68 @@ void main() {
     },
   );
 
+  testWidgets(
+    'personalization shortcut opens the existing settings workspace without a modal',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final requests = ValueNotifier<OpenDestinationIntent?>(null);
+      final composition = AppComposition.forShellReview(
+        windowChrome: InMemoryWindowChrome(),
+      );
+      await tester.pumpWidget(
+        StarBridgeApp(composition: composition, navigationRequests: requests),
+      );
+      await tester.pumpAndSettle();
+      requests.value = const OpenDestinationIntent('/settings/personalization');
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SettingsPage>(find.byType(SettingsPage)).initialSection,
+        SettingsSection.personalization,
+      );
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      requests.dispose();
+    },
+  );
+
+  testWidgets(
+    'data shortcut opens the existing settings workspace without a modal',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final requests = ValueNotifier<OpenDestinationIntent?>(null);
+      final composition = AppComposition.forShellReview(
+        windowChrome: InMemoryWindowChrome(),
+      );
+      await tester.pumpWidget(
+        StarBridgeApp(composition: composition, navigationRequests: requests),
+      );
+      await tester.pumpAndSettle();
+      requests.value = const OpenDestinationIntent('/settings/data');
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SettingsPage>(find.byType(SettingsPage)).initialSection,
+        SettingsSection.dataRecords,
+      );
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      requests.dispose();
+    },
+  );
+
   testWidgets('native window intents stay behind the window port', (
     tester,
   ) async {
     final windowChrome = InMemoryWindowChrome();
     await _pumpShell(tester, windowChrome: windowChrome);
 
+    expect(shellHint('关闭'), findsOneWidget);
+    expect(shellHint('保存进度并关闭'), findsNothing);
     for (final label in ['最小化', '最大化', '关闭']) {
       await tester.tap(
         find.byWidgetPredicate(
@@ -411,13 +467,13 @@ void main() {
     await _pumpShell(tester);
 
     expect(find.text('客户端连接中断'), findsOneWidget);
-    expect(find.text('Native Host 暂时不可用，应用正在自动重连。'), findsOneWidget);
+    expect(find.text('本机服务暂时不可用，正在自动重新连接。'), findsOneWidget);
     expect(find.text('游戏 未运行'), findsNothing);
     expect(find.text('身份 待确认'), findsNothing);
     expect(find.text('网络 等待主机'), findsNothing);
     expect(find.text('未登录'), findsOneWidget);
     expect(find.byKey(const Key('connection-status-notice')), findsOneWidget);
-    expect(shellHint('Native Host 未连接，暂时无法更改'), findsOneWidget);
+    expect(shellHint('本机服务未连接，暂时无法更改'), findsOneWidget);
   });
 
   testWidgets('healthy and expected idle state omits the status notice', (

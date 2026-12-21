@@ -51,7 +51,8 @@ internal static partial class FirstUseBusinessOwnerTests
         await Case("product guide supplements retained online setup without browser login or lost credentials", () => ProductOnlineProtocol(true));
     }
 
-    private static async Task DirectAccountSignIn(bool failInstallation, bool skipLog = false)
+    internal static async Task DirectAccountSignIn(bool failInstallation, bool skipLog = false,
+        Func<FirstUseBridgeDispatcher, long, Task>? snapshot = null)
     {
         using var f = new Fixture(new FirstUseOnlineReturnTests.Fixture());
         f.Original.Clock.AllowTimers = true;
@@ -90,6 +91,7 @@ internal static partial class FirstUseBusinessOwnerTests
         async Task<BridgeEnvelope> Call(string name, string body = """{"schemaVersion":1}""") =>
             (await CallBatch(name, body)).Response;
 
+        if (snapshot is not null) { await snapshot(guide, mode.ControlGeneration); return; }
         Check(guide.HandlesLocalAccount("account.login"), "The local account accepts ordinary sign-in");
         Check((await Call("account.getCurrent")).Payload.GetProperty("state").GetString() == "signedOut",
             "A previous device-local mode projects as signed out");

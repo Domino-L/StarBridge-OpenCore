@@ -170,7 +170,12 @@ final class GameplayTimeController extends ValueNotifier<GameplayTimeView> {
   bool _cancelHistoryRequested = false;
   bool get historyScanSupported =>
       _session.hostCapabilities.contains('gameplayTime.historyProgress');
-  static const _identityUnconfirmedCode = 'gameplay.account_changed';
+  static String? _refusal(String? code) => switch (code) {
+    'gameplay.owner_pending' => 'gameplay.ownerPending',
+    'gameplay.account_changed' => 'identityUnconfirmed',
+    _ => null,
+  };
+
   static const _historyStates = {
     'unchecked',
     'available',
@@ -425,6 +430,7 @@ final class GameplayTimeController extends ValueNotifier<GameplayTimeView> {
           _pendingVisibility == shown && body['error'] == null) {
         _pendingVisibility = null;
       }
+      final error = body['error'] as String?;
       value = GameplayTimeView(
         consent: consent as String,
         consentPending:
@@ -447,13 +453,11 @@ final class GameplayTimeController extends ValueNotifier<GameplayTimeView> {
         historyImportedAt: body['historyImportedAt'] as String?,
         historyError: value.historyError,
         resetState: value.resetState,
-        error: _pendingConsent == false && body['error'] == null
+        error: _pendingConsent == false && error == null
             ? 'stopUnconfirmed'
-            : _pendingVisibility != null && body['error'] == null
+            : _pendingVisibility != null && error == null
             ? 'visibilityUnconfirmed'
-            : body['error'] == _identityUnconfirmedCode
-            ? 'identityUnconfirmed'
-            : body['error'] as String?,
+            : _refusal(error) ?? error,
       );
     } on Object catch (failure) {
       if (_current(epoch)) {
@@ -465,9 +469,8 @@ final class GameplayTimeController extends ValueNotifier<GameplayTimeView> {
               ? 'stopUnconfirmed'
               : _pendingVisibility != null
               ? 'visibilityUnconfirmed'
-              : failure is BridgeRemoteException &&
-                    failure.code == _identityUnconfirmedCode
-              ? 'identityUnconfirmed'
+              : failure is BridgeRemoteException
+              ? _refusal(failure.code) ?? 'unavailable'
               : 'unavailable',
         );
       }

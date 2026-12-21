@@ -137,7 +137,7 @@ class _AccountAvatarEditorState extends State<AccountAvatarEditor> {
           content: Text(strings.text('profile.avatar.confirm')),
           actions: [
             StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               controlKey: const Key('account-avatar-confirm-cancel'),
               onActivate: (source) => dismissStarBridgeDialog(
                 context,

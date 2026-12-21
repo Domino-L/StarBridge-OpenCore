@@ -4,6 +4,8 @@ import '../../features/marketplace/marketplace_port.dart';
 
 import 'dart:async';
 
+import '../../features/official_fleet/bridge_official_fleet_overview_adapter.dart';
+
 import 'conversation_draft_composition.dart';
 import '../social_windows/window_draft_authority.dart';
 import '../../features/settings/sharing_consent_view.dart';
@@ -22,7 +24,6 @@ import 'app_feature_registry.dart';
 import '../menu_overlay/menu_friends_session.dart';
 import 'user_interaction_composition.dart';
 import '../presence/connected_manual_presence.dart';
-import '../runtime/sharing_status_monitor.dart';
 import '../../features/account/account_models.dart';
 import '../../features/gameplay_time/gameplay_time_controller.dart';
 import '../../features/game_log/game_log_controller.dart';
@@ -107,6 +108,7 @@ import '../preferences/app_preferences_port.dart';
 import '../preferences/in_memory_app_preferences.dart';
 import '../shell/chrome/in_memory_shell_chrome.dart';
 import '../shell/chrome/shell_chrome_port.dart';
+import 'shell_indicator_sources.dart';
 import 'account_shell_chrome.dart';
 import 'direct_message_refresh.dart';
 import 'social_activity.dart';
@@ -184,13 +186,7 @@ final class AppComposition {
   final SyncPrivacyModule syncPrivacy;
   final SocialPrivacyComposition? socialPrivacy;
   final LocalPrivacyController? localPrivacy;
-  SharingStatusMonitor? _sharingStatus;
-  SharingStatusMonitor? get sharingStatus => localPrivacy == null
-      ? null
-      : _sharingStatus ??= SharingStatusMonitor(
-          controller: localPrivacy!,
-          presence: manualPresence?.source.controller,
-        );
+  late final shellIndicators = ShellIndicatorSources(this);
   final GlobalQuietSource globalQuiet;
   final NotificationSettingsModule notificationSettings;
   final NotificationInboxController notificationInbox;
@@ -205,6 +201,7 @@ final class AppComposition {
         : BridgeDirectMessages(_nativeHost.session, ownAvatar: ownAvatar);
     return directMessageRefresh?.borrow(port) ?? port;
   }
+
   DirectMessagesPort createWindowMessagesPort() => _createMessagesPort(
     () =>
         account.projection.value.profile?.avatarImageData ??
@@ -243,13 +240,9 @@ final class AppComposition {
   final GameplayTimeController? gameplayTime;
   final GameLogController? gameLog;
   final AppActivityPresence appActivity;
-  Future<AccountActionResult> resolveAccountIssue() {
-    if (account.projection.value.sessionState ==
-        AccountSessionState.reauthorizationRequired) {
-      return account.beginLogin();
-    }
-    return account.refresh();
-  }
+  Future<AccountActionResult> resolveAccountIssue() =>
+      resolveAccountIssueOf(account);
+
   factory AppComposition.forProductShell({
     required AppPreferencesPort preferences,
     MenuWindowLifetime? menuLifetime,
@@ -291,7 +284,7 @@ final class AppComposition {
       ),
       preferences: preferences,
       ownsPreferences: false,
-      accountPort: BridgeAccountAdapter(nativeHost.session),
+      accountPort: BridgeAccountAdapter(nativeHost.session, startup: true),
       personalProfilePort: createBridgePersonalProfilePort(
         nativeHost.session,
         inventoryOrigin: HangarReadOrigin.profile,
@@ -301,7 +294,7 @@ final class AppComposition {
         nativeHost.session,
         onReminder: notifications.onRoomReminder,
       ),
-      officialFleetOverviewPort: UnavailableOfficialFleetOverviewAdapter(),
+      officialFleetOverviewPort: BridgeOfficialFleetOverviewAdapter(nativeHost.session),
       officialFleetMembersPort: BridgeOfficialFleetMembersAdapter(
         nativeHost.session,
       ),
@@ -371,6 +364,7 @@ final class AppComposition {
     );
   }
   factory AppComposition.forTest({
+    ApplicationSupportModule? applicationSupportOverride,
     required WindowChromePort windowChrome,
     MarketplacePort Function()? marketplacePortFactory,
     RemoteImageLoader? remoteImagesOverride,
@@ -414,6 +408,7 @@ final class AppComposition {
       accountPort:
           accountPort ??
           InMemoryAccountAdapter.forReview(AccountReviewState.signedOut),
+      applicationSupportOverride: applicationSupportOverride,
       personalProfilePort:
           personalProfilePort ??
           InMemoryPersonalProfileAdapter.forReview(signedIn: false),
@@ -439,6 +434,7 @@ final class AppComposition {
     );
   }
   factory AppComposition._withAdapters({
+    ApplicationSupportModule? applicationSupportOverride,
     MarketplacePort Function()? marketplacePortFactory,
     RemoteImageLoader? remoteImagesOverride,
     MenuWindowLifetime? menuLifetime,
@@ -473,7 +469,7 @@ final class AppComposition {
     bindConversationDrafts(account, preferences);
     unawaited(account.initialize()); // Claim the display root first.
     final session = nativeHost?.session;
-    final applicationSupport = composeApplicationSupport(session);
+    final applicationSupport = applicationSupportOverride ?? composeApplicationSupport(session);
     final partyRooms = PartyRoomsModule(
       partyRoomsPort ?? UnavailablePartyRoomsPort(),
     );
@@ -790,9 +786,10 @@ final class AppComposition {
     );
   }
   void dispose() {
+    shellIndicators.releaseGameRecognition();
     disposeAppComposition(
       this,
-      releaseSharingStatus: _sharingStatus?.dispose,
+      releaseSharingStatus: shellIndicators.releaseSharingStatus,
       releaseAccountShellChrome: _accountShellChrome.dispose,
       closeNativeHost: _nativeHost?.close,
     );

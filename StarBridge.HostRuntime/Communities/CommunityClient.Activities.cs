@@ -13,7 +13,10 @@ internal sealed partial class CommunityClient
     private const string ActivitiesPath = "/api/organizations/activities";
     private const string ActivityPermissionsPath = ActivitiesPath + "/community-permissions";
     internal const string NativeActivitiesPath = "app-api/starbridge/v1/activities";
-    internal Uri? ActivityResourceBaseUri { get; init; }
+    internal Auth.ScmRouteState? ActivityRoute { get; init; }
+    private readonly Uri? _activityRoot;
+    internal bool UsesNativeActivities => ActivityRoute is not null || _activityRoot is not null;
+    internal Uri? ActivityResourceBaseUri { get => ActivityRoute?.Resolved.Options.ResourceServerBaseUri ?? _activityRoot; init => _activityRoot = value; }
 
     internal static void RequestActivitiesVersion(HttpRequestMessage request) =>
         request.Headers.Add("X-StarBridge-Activities-Version", "1");
@@ -22,6 +25,7 @@ internal sealed partial class CommunityClient
     internal async Task<JsonElement> ReadOrganizationActivitiesAsync(string bearer, Action current, ActivityRequestFence fence, CancellationToken token,
         string? historyQuery = null, string? communityId = null, Func<string, string, string?>? profileReference = null)
     {
+        if (ActivityRoute is not null) await ActivityRoute.WaitAsync(token).ConfigureAwait(false);
         var native = ActivityResourceBaseUri is not null;
         Action<JsonElement>? page = historyQuery switch
         {
@@ -44,6 +48,7 @@ internal sealed partial class CommunityClient
     internal async Task<JsonElement> EditCommunityActivityPermissionsAsync(string bearer, string code, JsonElement? permissions,
         Action current, ActivityRequestFence fence, CancellationToken token, int? memberOffset = null)
     {
+        if (ActivityRoute is not null) await ActivityRoute.WaitAsync(token).ConfigureAwait(false);
         var resource = ActivityResourceBaseUri is null ? ActivityPermissionsPath : NativeActivitiesPath + "/fleet-permissions";
         var path = permissions is null ? resource + (ActivityResourceBaseUri is null ? "" : "/read")
             + "?code=" + Uri.EscapeDataString(code) +
@@ -159,6 +164,7 @@ internal sealed partial class CommunityClient
         bool nativeRead = false, Action? replaying = null, bool activityRead = false, bool announcementDays = false,
         Func<string, string, string?>? profileReference = null)
     {
+        if (ActivityRoute is not null) await ActivityRoute.WaitAsync(token).ConfigureAwait(false);
         var write = content is not null && !nativeRead;
         if (!write) return await SendActivityAttemptAsync(bearer, path, content, current, fence, token, validate,
             community, pollWrite, mainRead, eventWrite, eventPage, write, activityRead, announcementDays, profileReference);

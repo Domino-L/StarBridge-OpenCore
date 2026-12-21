@@ -21,7 +21,8 @@ internal interface IOverlayHost
         string title,
         string detail,
         bool important,
-        bool positive);
+        bool positive,
+        string? displayName = null);
 
     void QueueCommunicationEvent(string title, string detail);
 

@@ -40,6 +40,7 @@ final class HostCapabilityRefresh {
     'privacy.officialFleetScopes',
     'officialFleet.runtimeMembers',
     'officialFleet.runtimeActivity',
+    'officialFleet.connectedMembers',
     'account.gameIdentity.v1',
     'points.readSummary',
     'points.readCatalog',

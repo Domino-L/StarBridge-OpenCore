@@ -44,12 +44,12 @@ internal static class NotificationRepairD218Tests
             var read = new NotificationPolicyStore(root).Read(Owner);
             foreach (var source in Sources()) {
                 var rule = read.Rule(source);
-                Check(Mode(rule, "announcement") == "inherit" && Mode(rule, "chat") == "disabled" &&
+                Check(Mode(rule, "announcement") == "inherit" && Mode(rule, "chat") == "enabled" &&
                     Mode(rule, "activity") == "disabled", "The written triple is repaired: " + source);
                 Check(NotificationOrganizationPolicy.AllowsCard(rule, NotificationEventKind.OrganizationAnnouncement, Day, Day, TimeZoneInfo.Utc),
                     "Announcements follow the source again.");
-                Check(NotificationOrganizationPolicy.CardRule(rule, NotificationEventKind.OrganizationChat) is null,
-                    "Chat cards are off again.");
+                Check(NotificationOrganizationPolicy.AllowsCard(rule, NotificationEventKind.OrganizationChat, Day, Day, TimeZoneInfo.Utc),
+                    "Repaired chat uses the enabled card default.");
             }
             Check(Marker(root).Length > 0, "The repair leaves a marker.");
             // 2. Only once: the same triple chosen afterwards stays.

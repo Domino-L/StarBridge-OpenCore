@@ -87,7 +87,7 @@ class _ConnectionStatusNoticeState extends State<ConnectionStatusNotice> {
       ConnectionStatusDomain.network => StarBridgeIconSemantic.statusNetwork,
     };
     final title = strings.text(widget.issue.titleKey);
-    final detail = strings.text(widget.issue.detailKey);
+    final detail = widget.issue.detail(strings);
 
     return Semantics(
       container: true,

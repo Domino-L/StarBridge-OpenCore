@@ -1,12 +1,19 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/icons/starbridge_icon.dart';
+import '../../design_system/icons/icon_semantic.dart';
+import '../../app/localization/app_strings.dart';
+import '../../design_system/interaction/starbridge_tooltip.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../shared/clock_field.dart';
 import 'chat_avatar.dart';
 import '../common/user_avatar_menu.dart';
 import '../common/chat_bubble_motion.dart';
+import '../common/chat_bubble_sender_offset.dart';
 import '../common/chat_bubble_sides.dart';
 import '../common/chat_bubble_skin.dart';
 import '../common/chat_bubble_skin_source.dart';
+import '../common/chat_bubble_sky.dart';
 import '../common/organization_holo.dart';
 
 /// Shared private/room chat structure. Routing, ownership and permissions are
@@ -70,16 +77,53 @@ class ChatMessageBubble extends StatelessWidget {
   final String? profileDisabledReason;
   final bool privateConversation;
 
-  /// D394: the compact (menu) layout draws an item skin static: plate,
-  /// outline and accents at rest, never motion or flow.
-  ChatBubbleSkin? get _legacyItem => switch (skin) {
-    final ChatBubbleSkin item => switch ((item.seeded, _seed)) {
-      (final seeded?, final seed?) =>
-        incoming ? seeded(seed).forOther() : seeded(seed),
-      _ => incoming ? item.forOther() : item,
-    },
-    null => null,
-  };
+  ChatBubbleSkin _pick(ChatBubbleSkin chosen, Duration? offset) {
+    if (chosen.timed case final timed?) {
+      final at = sentAt;
+      return at == null
+          ? chosen
+          : timed(at, offset ?? at.toLocal().timeZoneOffset, incoming);
+    }
+    // D452: only seeded drawings need to hash the message id.
+    final seeded = chosen.seeded;
+    if (seeded == null) return chosen;
+    final seed = _seed;
+    return seed == null ? chosen : seeded(seed);
+  }
+
+  Widget _time(
+    BuildContext context,
+    Widget label,
+    Duration? offset,
+    Color color,
+  ) {
+    final at = sentAt;
+    if (legacyLayout ||
+        compact ||
+        offset == null ||
+        at == null ||
+        offset == at.toLocal().timeZoneOffset) {
+      return label;
+    }
+    final clock = skySenderClock(at, offset);
+    return StarBridgeTooltip(
+      message: AppStrings.of(context)
+          .text('chat.senderLocalTime')
+          .replaceAll('{time}', clockText(clock.hour * 60 + clock.minute)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(child: label),
+          const SizedBox(width: 4),
+          StarBridgeIcon(
+            StarBridgeIconSemantic.localTime,
+            size: 12,
+            color: color,
+          ),
+        ],
+      ),
+    );
+  }
 
   /// A stable per-message seed: from the message id, else its send time.
   int? get _seed {
@@ -93,24 +137,18 @@ class ChatMessageBubble extends StatelessWidget {
     return hash;
   }
 
-  bool get _legacyOutline =>
-      (_legacyItem?.cornerCut ?? 0) > 0 ||
-      _legacyItem?.shape != null ||
-      _legacyItem?.paintPlate != null;
+  bool _customOutline(ChatBubbleSkin item) =>
+      item.cornerCut > 0 || item.shape != null || item.paintPlate != null;
 
-  BoxDecoration? get _legacyDecoration => _legacyOutline
-      ? null
-      : _legacyItem?.decoration(mine: !incoming, first: true);
-
-  Widget _legacySkinned(Widget bubble) {
-    final item = _legacyItem;
+  /// D394: the menu draws the resolved plate and accents without motion.
+  Widget _legacySkinned(ChatBubbleSkin? item, Widget bubble) {
     if (item == null) return bubble;
     final decoration = item.decoration(mine: !incoming, first: true);
     final corners = decoration.borderRadius! as BorderRadius;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: CustomPaint(
-        painter: _legacyOutline
+        painter: _customOutline(item)
             ? _BubbleOutline(
                 corners,
                 item.cornerCut,
@@ -143,6 +181,7 @@ class ChatMessageBubble extends StatelessWidget {
                   : !linkSelfName))
       ? name
       : UserAvatarMenu(
+          hoverName: true,
           key: const ValueKey('chat-sender-name-link'),
           name: sender,
           isSelf: !incoming,
@@ -172,6 +211,17 @@ class ChatMessageBubble extends StatelessWidget {
           ),
     );
     final holo = OrganizationHolo.of(context);
+    final chosen = legacyLayout && holo
+        ? ChatBubbleSkin.standard(context)
+        : legacyLayout
+        ? skin
+        : skin ?? ChatBubbleSkin.of(context);
+    final offsets = incoming && sentAt != null
+        ? ChatBubbleSenderOffset.of(context)
+        : null;
+    final picked = chosen == null ? null : _pick(chosen, offsets?.sky);
+    // D392: mirror and weaken the fully resolved incoming skin once.
+    final resolved = incoming ? picked?.forOther() : picked;
     if (holo || !legacyLayout) {
       final tokens = context.tokens;
       final text = Theme.of(context).textTheme;
@@ -183,35 +233,39 @@ class ChatMessageBubble extends StatelessWidget {
         ),
         child: portrait.child,
       );
-      final chosen = legacyLayout
-          ? ChatBubbleSkin.standard(context)
-          : this.skin ?? ChatBubbleSkin.of(context);
-      // D452: a per-message drawing (等高线) gets this message's seed.
-      final picked = switch ((chosen.seeded, _seed)) {
-        (final seeded?, final seed?) => seeded(seed),
-        _ => chosen,
-      };
-      // D392: an item skin on another person's bubble is mirrored and weaker.
-      final skin = incoming ? picked.forOther() : picked;
+      final skin = resolved!;
       final mine = !incoming;
+      // D543: lift organization surfaces' default grey to secondary grey.
+      final timeColor = holo && skin.timeColor == tokens.colors.textDisabled
+          ? tokens.colors.textSecondary
+          : skin.timeColor;
+      final timestamp = Text(
+        time,
+        style: text.bodySmall?.copyWith(
+          fontSize: 11,
+          fontFamily: tokens.typography.monoFamily,
+          color: timeColor,
+        ),
+      );
+      // D543: reserve exactly the server timestamp's line box even with
+      // scaled text or a different mono font. Failure actions may wrap.
       final timeText =
-          timeLabel ??
-          Text(
-            time,
-            style: text.bodySmall?.copyWith(
-              fontSize: 11,
-              fontFamily: tokens.typography.monoFamily,
-              // D543: on organization surfaces the default grey time is
-              // lifted to the readable secondary grey.
-              color: holo && skin.timeColor == tokens.colors.textDisabled
-                  ? tokens.colors.textSecondary
-                  : skin.timeColor,
-            ),
-          );
+          holo && unconfirmed && sideAlert == null && timeLabel != null
+          ? Stack(
+              children: [
+                ExcludeSemantics(child: Opacity(opacity: 0, child: timestamp)),
+                Positioned.fill(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: timeLabel,
+                  ),
+                ),
+              ],
+            )
+          : timeLabel ?? timestamp;
       final decoration = skin.decoration(mine: mine, first: !continued);
       final corners = decoration.borderRadius! as BorderRadius;
-      final customOutline =
-          skin.cornerCut > 0 || skin.shape != null || skin.paintPlate != null;
+      final customOutline = _customOutline(skin);
       Widget bubble = Container(
         constraints: const BoxConstraints(maxWidth: 560),
         padding: skin.padding,
@@ -226,10 +280,10 @@ class ChatMessageBubble extends StatelessWidget {
               const SizedBox(height: 2),
               // D392: on another person's item skin the time sits bottom left.
               Align(
-                alignment: incoming && picked.hasSides
+                alignment: incoming && skin.hasSides
                     ? Alignment.centerLeft
                     : Alignment.centerRight,
-                child: timeText,
+                child: _time(context, timeText, offsets?.zone, timeColor),
               ),
             ],
           ),
@@ -332,6 +386,10 @@ class ChatMessageBubble extends StatelessWidget {
         ),
       );
     }
+    // Keep the painter's reserved strip above the text even at rest.
+    final legacyPadding =
+        resolved?.legacyPadding ??
+        (chosen?.timed != null ? resolved?.padding : null);
     return Align(
       alignment: incoming ? Alignment.centerLeft : Alignment.centerRight,
       child: Row(
@@ -346,15 +404,17 @@ class ChatMessageBubble extends StatelessWidget {
             ),
           Flexible(
             child: _legacySkinned(
+              resolved,
               Container(
                 constraints: const BoxConstraints(maxWidth: 580),
-                margin: skin != null
+                margin: resolved != null
                     ? EdgeInsets.zero
                     : const EdgeInsets.symmetric(vertical: 6),
-                padding:
-                    skin?.legacyPadding ?? EdgeInsets.all(compact ? 8 : 12),
-                decoration: skin != null
-                    ? _legacyDecoration
+                padding: legacyPadding ?? EdgeInsets.all(compact ? 8 : 12),
+                decoration: resolved != null
+                    ? _customOutline(resolved)
+                          ? null
+                          : resolved.decoration(mine: !incoming, first: true)
                     : BoxDecoration(
                         color: incoming
                             ? context.tokens.surfaces.panel.fill
@@ -371,22 +431,41 @@ class ChatMessageBubble extends StatelessWidget {
                         ),
                         borderRadius: BorderRadius.circular(6),
                       ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    timeLabel ??
-                        Text(
-                          privateConversation ? time : '$sender · $time',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                    const SizedBox(height: 4),
-                    child,
-                  ],
-                ),
+                child: _legacyContent(context),
               ),
             ),
           ),
           if (!incoming && !compact) portrait,
+        ],
+      ),
+    );
+  }
+
+  Widget _legacyContent(BuildContext context) {
+    final header = Text(
+      timeLabel != null
+          ? sender
+          : privateConversation
+          ? time
+          : '$sender · $time',
+      style: Theme.of(context).textTheme.bodySmall,
+    );
+    if (timeLabel == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [header, const SizedBox(height: 4), child],
+      );
+    }
+    return IntrinsicWidth(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(alignment: Alignment.centerRight, child: header),
+          const SizedBox(height: 4),
+          child,
+          const SizedBox(height: 2),
+          Align(alignment: Alignment.centerRight, child: timeLabel),
         ],
       ),
     );

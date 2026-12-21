@@ -12,7 +12,7 @@ namespace StarBridge.HostRuntime.Auth;
 
 public sealed partial class OAuthPkceClient
 {
-    internal bool UnifiedDirectEnabled => options.UnifiedDirectEnabled;
+    internal bool UnifiedDirectEnabled => localOptions.UnifiedDirectEnabled;
     private const string UnifiedSocialPath = "app-api/starbridge/v1/social/";
     private const string UnifiedFriendsPath = UnifiedSocialPath + "friends";
     private const string UnifiedDirectPath = UnifiedFriendsPath + "/dm/";
@@ -342,6 +342,12 @@ public sealed partial class OAuthPkceClient
         return actor;
     }
 
+    // Optional on both Core chat lines. Bad clock metadata must not drop a message.
+    private static int? ReadSenderUtcOffsetMinutes(JsonElement row) =>
+        row.TryGetProperty("senderUtcOffsetMinutes", out var field) &&
+        field.ValueKind == JsonValueKind.Number && field.TryGetInt32(out var minutes) &&
+        minutes is >= -840 and <= 840 && minutes % 15 == 0 ? minutes : null;
+
     private static DirectMessageView ParseCoreMessage(JsonElement row, long actor, long peer)
     {
         var id = DirectNumber(row, "id");
@@ -369,6 +375,7 @@ public sealed partial class OAuthPkceClient
         {
             ClientMessageId = sender == actor ? DirectText(row, "clientMessageId", 80) : null,
             MessageType = kind,
+            SenderUtcOffsetMinutes = ReadSenderUtcOffsetMinutes(row),
             TradeContext = trade,
             ReplyTo = row.TryGetProperty("replyToId", out var reply) && reply.ValueKind != JsonValueKind.Null &&
                 DirectNumber(reply) is var parent && parent > 0 ? new(parent.ToString(CultureInfo.InvariantCulture), null, "", true) : null

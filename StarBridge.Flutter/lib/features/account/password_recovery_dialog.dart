@@ -391,7 +391,7 @@ class _PasswordRecoveryDialogState extends State<PasswordRecoveryDialog> {
                         spacing: tokens.space.sm,
                         children: [
                           StarBridgeActionButton(
-                            kind: StarBridgeActionKind.quiet,
+                            kind: StarBridgeActionKind.secondary,
                             controlKey: const Key('recovery-close'),
                             onActivate: _closed ? null : _close,
                             child: Text(text('close')),

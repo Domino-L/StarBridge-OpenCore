@@ -838,17 +838,44 @@ void main() {
     testWidgets(
       'missing sharing capability or upgrade offers no retry loop $suite',
       (t) async {
-        final port = Fleet()..sharingError = 'upgradeRequired';
-        addTearDown(port.changes.close);
-        await openSharing(t, port, suite, 'keyboard', local: true);
-        expect(find.byKey(const Key('hangar-sharing-refresh')), findsNothing);
-        expect(find.byKey(const Key('hangar-sharing-save')), findsNothing);
-        expect(port.writes, isEmpty);
-        await action(t, const Key('hangar-sharing-close'), 'keyboard');
-        port.hangarSharingAvailable = false;
-        await mount(t, panel(port), suite);
-        expect(find.byKey(const Key('community-ships-sharing')), findsNothing);
-        await t.pumpWidget(const SizedBox());
+        // 0.7.4.3: the Host now reports a relay without hangar sharing as
+        // hangarSharingUnavailable; both codes must stay retry-free.
+        for (final code in ['upgradeRequired', 'hangarSharingUnavailable']) {
+          final port = Fleet()..sharingError = code;
+          addTearDown(port.changes.close);
+          await openSharing(t, port, suite, 'keyboard', local: true);
+          // Grey with the reason, never hidden; activating it sends nothing.
+          expect(find.byKey(const Key('hangar-sharing-refresh')), findsOneWidget);
+          final reasons = code == 'upgradeRequired'
+              ? const {
+                  '需要更新星海舰桥后使用',
+                  '需要更新星海艦橋後使用',
+                  'Update StarBridge to use this',
+                }
+              : const {
+                  '机库共享暂未开放',
+                  '機庫共享暫未開放',
+                  'Hangar sharing is not available yet',
+                };
+          expect(
+            find.byWidgetPredicate(
+              (w) => w is Text && reasons.contains(w.data),
+            ),
+            findsOneWidget,
+          );
+          await t.tap(
+            find.byKey(const Key('hangar-sharing-refresh')),
+            warnIfMissed: false,
+          );
+          await t.pump();
+          expect(find.byKey(const Key('hangar-sharing-save')), findsNothing);
+          expect(port.writes, isEmpty);
+          await action(t, const Key('hangar-sharing-close'), 'keyboard');
+          port.hangarSharingAvailable = false;
+          await mount(t, panel(port), suite);
+          expect(find.byKey(const Key('community-ships-sharing')), findsNothing);
+          await t.pumpWidget(const SizedBox());
+        }
       },
     );
     for (final legacy in [false, true]) {

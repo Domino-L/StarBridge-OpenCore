@@ -124,6 +124,7 @@ public sealed partial class AccountBridgeRuntime
 
     private void WithdrawOfficialFleetConnected(long generation)
     {
+        ReleaseConnectedClient();
         _connectedActivity?.AccountChanged();
         _connectedWatcher?.Interrupt();
         if (_connectedReporter is { } reporter) _ = reporter.WithdrawNowAsync();
@@ -223,6 +224,7 @@ public sealed partial class AccountBridgeRuntime
 
     private void DisposeOfficialFleetConnected()
     {
+        ReleaseConnectedClient();
         if (_connectedReporter is null && _connectedWatcher is null) return;
         _host.AccountChanged -= WithdrawOfficialFleetConnected;
         if (_privacyPublication is not null)

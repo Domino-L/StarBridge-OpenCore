@@ -136,7 +136,7 @@ class _ProfileVisibilityDialogState extends State<ProfileVisibilityDialog> {
         actions: [
           StarBridgeActionButton(
             controlKey: const Key('profile-visibility-cancel'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: _busy
                 ? null
                 : (source) => dismissStarBridgeDialog(context, source: source),

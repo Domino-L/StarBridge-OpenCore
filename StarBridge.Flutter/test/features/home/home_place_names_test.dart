@@ -91,6 +91,18 @@ void main() {
       'home-place-foreground': 0,
       'home-hero-location': 1,
     });
+    // The status line keeps the app font and its CJK fallback (a replacing
+    // DefaultTextStyle dropped them: system font live, tofu in renders).
+    final line = tester.element(
+      find.descendant(
+        of: find.byKey(const Key('home-hero-location')),
+        matching: find.byType(RichText),
+      ),
+    );
+    final body = Theme.of(line).textTheme.bodyMedium!;
+    final style = DefaultTextStyle.of(line).style;
+    expect(style.fontFamily, body.fontFamily);
+    expect(style.fontFamilyFallback, body.fontFamilyFallback);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

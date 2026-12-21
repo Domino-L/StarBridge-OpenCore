@@ -3,6 +3,70 @@ using StarBridge.NativeBridge;
 
 internal static class CompositeBridgeDispatcherTests
 {
+    internal static Task MapsProfileZone()
+    {
+        Require(HostBridgeDispatcher.ProfileTimeZoneId("China Standard Time") == "Asia/Shanghai",
+            "A Windows time zone must map to its IANA name.");
+        Require(HostBridgeDispatcher.ProfileTimeZoneId("Unmapped Standard Time") == "Unmapped Standard Time",
+            "An unmapped Windows name must survive intact.");
+        return Task.CompletedTask;
+    }
+
+    internal static async Task ReadsLocalZone()
+    {
+        const string name = "host.getLocalTimeZone";
+        Require(FlutterRequestRoutingTests.Owner(name) == "_host", "The local zone belongs to the Host.");
+        using var dispatcher = new CompositeBridgeDispatcher(
+            new HostBridgeDispatcher("zone-test", () => 7), new RecordingDispatcher(), new RecordingDispatcher());
+        var request = BridgeEnvelope.Request(name, "read-zone", 7, new { });
+        var response = (await dispatcher.DispatchAsync(request)).Response;
+        Require(response.Status == BridgeResponseStatuses.Ok && response.AccountContext is null &&
+            response.Payload.EnumerateObject().Single().Name == "timeZoneId" &&
+            response.Payload.GetProperty("timeZoneId").GetString() == HostBridgeDispatcher.ProfileTimeZoneId(TimeZoneInfo.Local.Id),
+            "The Host must return just the mapped local zone.");
+        var stale = BridgeEnvelope.Request(name, "stale-zone", 6, new { });
+        Require((await dispatcher.DispatchAsync(stale)).Response.Error != null, "Reject stale generations.");
+    }
+
+    internal static Task RoutesLocalRecordsRequests() => RoutesAccountRequests([
+        "localRecords.settings", "localRecords.setEnabled", "localRecords.noticeShown", "localRecords.summary",
+        "localRecords.import", "localRecords.ship.read", "localRecords.ship.assign", "localRecords.ship.unassign"]);
+
+    internal static Task RoutesHangarImageRequests() => RoutesAccountRequests(
+        StarBridge.HostRuntime.Hangar.HangarImageDraftBridge.Requests);
+
+    internal static async Task LocalRecordsReachesAccountRuntime()
+    {
+        using var runtime = new AccountBridgeRuntime(new StarBridge.HostRuntime.Account.EnvironmentLockedAccountBridgeHost("test"));
+        using var dispatcher = new CompositeBridgeDispatcher(new RecordingDispatcher(), runtime, new RecordingDispatcher());
+        var request = BridgeEnvelope.Request("localRecords.settings", "composed-local-records", runtime.Generation, new { });
+        var response = (await dispatcher.DispatchAsync(request)).Response;
+        Require(response.Status == BridgeResponseStatuses.Ok && response.Payload.GetProperty("state").GetString() == "unavailable",
+            "An unconfigured account runtime returns its local-records state, not the composite unavailable error.");
+        runtime.BlockFirstUseAccountRequests();
+        response = (await dispatcher.DispatchAsync(request)).Response;
+        Require(response.Error?.Code == "account.local_mode", "Forwarding preserves the account retirement gate.");
+    }
+
+    internal static async Task RoutesAccountRequests(IEnumerable<string> names)
+    {
+        using var host = new RecordingDispatcher();
+        using var account = new RecordingDispatcher();
+        using var preferences = new RecordingDispatcher();
+        using var dispatcher = new CompositeBridgeDispatcher(host, account, preferences);
+        foreach (var name in names)
+        {
+            using var cancellation = new CancellationTokenSource();
+            var request = BridgeEnvelope.Request(name, Guid.NewGuid().ToString("N"), 7,
+                new { schemaVersion = 1 }, new BridgeAccountContext("test", "fixture", "owner"));
+            var response = await dispatcher.DispatchAsync(request, cancellation.Token);
+            Require(response.Response.Status == BridgeResponseStatuses.Ok && account.Requests.LastOrDefault() == request,
+                $"{name} must reach account; got {response.Response.Error?.Code}.");
+            Require(account.LastToken == cancellation.Token, "Account forwarding preserves cancellation.");
+        }
+        Require(host.Requests.Count == 0 && preferences.Requests.Count == 0, "Account requests keep their owner.");
+    }
+
     internal static async Task RoutesOverlayFleetRequests()
     {
         using var host = new RecordingDispatcher(); using var account = new RecordingDispatcher(); using var preferences = new RecordingDispatcher();

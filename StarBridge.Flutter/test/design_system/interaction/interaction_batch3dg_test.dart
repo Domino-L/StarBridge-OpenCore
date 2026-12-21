@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_row.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_page_motion.dart';
 import 'package:starbridge_flutter/features/settings/help_support_settings_page.dart';
 import 'package:starbridge_flutter/features/settings/spiritual_support_button.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
@@ -33,24 +32,28 @@ void main() {
       }
       await t.pumpWidget(const SizedBox());
     });
-    testWidgets(
-      '$suite actual help topic keeps approved row and topic viewport feedback',
-      (t) async {
-        size(t, const Size(1400, 1100));
-        await t.pumpWidget(scopedApp(const HelpSupportSettingsPage(), suite));
-        await t.pumpAndSettle();
-        final target = find.byKey(const Key('help-topic-button-notices'));
-        expect(
-          find.ancestor(of: target, matching: find.byType(StarBridgeActionRow)),
-          findsOneWidget,
-        );
-        await t.tap(target);
-        await t.pump();
-        expect(find.byType(StarBridgePageTransition), findsWidgets);
-        await t.pumpAndSettle();
-        await t.pumpWidget(const SizedBox());
-      },
-    );
+    testWidgets('$suite actual help row opens a source-aware legal dialog', (
+      t,
+    ) async {
+      size(t, const Size(1400, 1100));
+      await t.pumpWidget(scopedApp(const HelpSupportSettingsPage(), suite));
+      await t.pumpAndSettle();
+      final target = find.byKey(const Key('help-privacy'));
+      expect(
+        find.ancestor(of: target, matching: find.byType(StarBridgeActionRow)),
+        findsOneWidget,
+      );
+      await t.ensureVisible(target);
+      await t.pumpAndSettle();
+      await t.tap(target);
+      await t.pump();
+      expect(
+        ModalRoute.of(t.element(find.byType(AlertDialog))),
+        isA<StarBridgeDialogRoute<void>>(),
+      );
+      await t.pumpAndSettle();
+      await t.pumpWidget(const SizedBox());
+    });
     testWidgets(
       '$suite local moral support has source-aware route and approved close',
       (t) async {

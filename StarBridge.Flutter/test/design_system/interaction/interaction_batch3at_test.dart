@@ -10,7 +10,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/design_system/icons/starbridge_icon.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
+import 'package:starbridge_flutter/features/personal_profile/profile_picker_widgets.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_menu_anchor.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_favorite_dialog.dart';
@@ -24,7 +24,6 @@ import 'package:starbridge_flutter/platform/window/native_viewport_visibility.da
 import 'interaction_batch3ac_test.dart' show LiveState;
 import 'interaction_batch3ae_test.dart' show mount, action;
 import 'interaction_batch3aa_test.dart' show open, select;
-import 'interaction_batch3ao_test.dart' show check;
 import '../../features/friends/social_layout_test.dart' show loadFonts;
 import '../../features/communities/community_image_test_support.dart'
     show settleCommunityImages;
@@ -129,10 +128,22 @@ Future<void> icon(
   }
 }
 
+Future<void> pick(WidgetTester t, Key key, String source) async {
+  final target = find.byKey(key);
+  await t.ensureVisible(target);
+  if (source == 'keyboard') {
+    final leaf = find.descendant(of: target, matching: find.byType(Text)).first;
+    Focus.of(t.element(leaf)).requestFocus();
+    await t.pump();
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+  } else {
+    await t.tap(target);
+  }
+  await settleCommunityImages(t);
+}
+
 Finder tile(String id) => find.byWidgetPredicate(
-  (w) =>
-      w is StarBridgeCheckboxTile &&
-      w.controlKey == Key('profile-favorite-$id'),
+  (w) => w is ProfilePickerCard && w.controlKey == Key('profile-favorite-$id'),
 );
 StarBridgeActionButton apply(WidgetTester t) => t.widget(
   find.byWidgetPredicate(
@@ -408,9 +419,9 @@ void main() {
           expect(route.animation!.value, source == 'pointer' ? lessThan(1) : 1);
           await settleCommunityImages(t);
           expect(state.calls, isEmpty);
-          expect(t.widget<StarBridgeCheckboxTile>(tile(b)).onChanged, isNull);
-          await check(t, Key('profile-favorite-$a'), source);
-          expect(t.widget<StarBridgeCheckboxTile>(tile(a)).value, true);
+          expect(t.widget<ProfilePickerCard>(tile(b)).enabled, isFalse);
+          await pick(t, Key('profile-favorite-$a'), source);
+          expect(t.widget<ProfilePickerCard>(tile(a)).order, 1);
           expect(apply(t).onActivate, isNotNull);
           await action(t, const Key('profile-favorites-apply'), source);
           expect(state.calls, hasLength(1));
@@ -450,7 +461,7 @@ void main() {
           final (state, _) = await grid(t, suite);
           await editGrid(t, 'pointer');
           final original = state.layout;
-          await check(t, Key('profile-favorite-$a'), 'pointer');
+          await pick(t, Key('profile-favorite-$a'), 'pointer');
           if (close == 'escape') {
             await t.sendKeyEvent(LogicalKeyboardKey.escape);
             await t.pump();
@@ -477,7 +488,7 @@ void main() {
       (t) async {
         final (state, live) = await grid(t, suite);
         await editGrid(t, 'pointer');
-        await check(t, Key('profile-favorite-$a'), 'pointer');
+        await pick(t, Key('profile-favorite-$a'), 'pointer');
         final field = find.byKey(const Key('profile-favorite-search'));
         await t.enterText(field, '  anVIL  ');
         await t.pumpAndSettle();
@@ -504,7 +515,7 @@ void main() {
           true,
         );
         expect(controller.text, '  anVIL  ');
-        expect(t.widget<StarBridgeCheckboxTile>(tile(a)).value, true);
+        expect(t.widget<ProfilePickerCard>(tile(a)).order, 1);
         expect(route.animation!.value, 1);
         expect(
           InteractionScope.of(t.element(find.byType(ProfileFavoriteDialog)))
@@ -564,11 +575,19 @@ void main() {
           suite,
         );
         expect(apply(t).onActivate, isNull);
-        expect(t.widget<StarBridgeCheckboxTile>(tile(missing)).value, true);
-        await check(t, Key('profile-favorite-$missing'), 'pointer');
-        expect(tile(missing), findsNothing);
-        expect(t.widget<StarBridgeCheckboxTile>(tile(a)).value, true);
-        expect(t.widget<StarBridgeCheckboxTile>(tile(b)).onChanged, isNull);
+        final unavailable = find.byKey(Key('profile-favorite-$missing'));
+        expect(unavailable, findsOneWidget);
+        expect(t.widget<ProfilePickerCard>(tile(a)).order, 2);
+        await pick(t, const Key('profile-favorite-slot-0'), 'pointer');
+        await pick(t, const Key('profile-favorite-slot-remove-0'), 'pointer');
+        expect(unavailable, findsNothing);
+        // D972: removing keeps the gap while editing; saving compacts.
+        expect(t.widget<ProfilePickerCard>(tile(a)).order, 2);
+        expect(
+          find.byKey(const Key('profile-favorites-compact-hint')),
+          findsOneWidget,
+        );
+        expect(t.widget<ProfilePickerCard>(tile(b)).enabled, isFalse);
         expect(apply(t).onActivate, isNotNull);
         expect(t.takeException(), isNull);
       },
@@ -580,7 +599,7 @@ void main() {
         (t) async {
           final (state, _) = await grid(t, suite);
           await editGrid(t, 'pointer');
-          await check(t, Key('profile-favorite-$a'), 'pointer');
+          await pick(t, Key('profile-favorite-$a'), 'pointer');
           final caller = t.element(find.byType(ProfileFavoriteDialog));
           if (invalidation == 'unrelated') {
             unawaited(
@@ -668,7 +687,7 @@ void main() {
       final boundary = GlobalKey();
       final (state, _) = await grid(t, suite, capture: boundary);
       await editGrid(t, 'pointer');
-      await check(t, Key('profile-favorite-$a'), 'pointer');
+      await pick(t, Key('profile-favorite-$a'), 'pointer');
       await capture(t, boundary, '${suite.name}-favorites');
       await action(t, const Key('profile-favorites-cancel'), 'pointer');
       expect(state.calls, isEmpty);

@@ -384,7 +384,7 @@ class _AccountMenuHeader extends StatelessWidget {
             children: [
               if (issue != null)
                 Text(
-                  strings.text(issue.detailKey),
+                  issue.detail(strings),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: note,
@@ -511,7 +511,7 @@ class _AccountButton extends StatelessWidget {
     final issue = projection.accountIssue;
     final issueTone = issue == null ? null : _accountIssueTone(tokens, issue);
     final issueTitle = issue == null ? null : strings.text(issue.titleKey);
-    final issueDetail = issue == null ? null : strings.text(issue.detailKey);
+    final issueDetail = issue?.detail(strings);
     final presenceTooltip = issue == null
         ? '${strings.text('top.account')} · '
               '${strings.text(projection.presenceKey)} · '

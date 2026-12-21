@@ -6,13 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_interaction_theme.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_page_motion.dart';
 import 'package:starbridge_flutter/features/onboarding/first_use_setup_entry.dart';
 import 'package:starbridge_flutter/features/settings/help_support_port.dart';
 import 'package:starbridge_flutter/features/settings/daily_support_port.dart';
 import 'package:starbridge_flutter/features/settings/help_support_settings_page.dart';
 import 'package:starbridge_flutter/features/settings/spiritual_support_button.dart';
-import 'package:starbridge_flutter/features/settings/help_support_topic_transition.dart';
 import 'package:starbridge_flutter/features/settings/settings_entry_dialog.dart';
 import 'package:starbridge_flutter/shared/release/official_client_profile.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
@@ -21,7 +19,6 @@ import '../../features/friends/social_layout_test.dart' show loadFonts, size;
 import '../../features/settings/daily_support_test.dart'
     show FakeSupport, thanks;
 import 'interaction_batch3cz_actions_test.dart' show fire;
-import '../../_support/social_activation_helpers.dart' show hitRow;
 import 'interaction_batch3i_test.dart' show scopedApp;
 
 class HelpMotionPort implements HelpSupportPort {
@@ -47,6 +44,24 @@ class HelpMotionPort implements HelpSupportPort {
     sends.add(reply);
     return reply.future;
   }
+}
+
+// Settings v2 rows (SettingsRow → StarBridgeActionRow) keep their focus node
+// private; focus the nearest focusable node above their content.
+Future<void> fireHelpRow(WidgetTester t, String input, String id) async {
+  if (input != 'keyboard') return fire(t, input, id);
+  final target = find.byKey(Key(id));
+  await t.ensureVisible(target);
+  await t.pump();
+  final inner = find.descendant(of: target, matching: find.byType(Text)).first;
+  var node = Focus.of(t.element(inner));
+  while (!node.canRequestFocus && node.parent != null) {
+    node = node.parent!;
+  }
+  node.requestFocus();
+  await t.pump();
+  await t.sendKeyEvent(LogicalKeyboardKey.enter);
+  await t.pump();
 }
 
 void main() {
@@ -156,41 +171,35 @@ void main() {
       );
     }
     for (final input in ['pointer', 'keyboard', 'reader']) {
-      testWidgets(
-        '$suite $input topic source and same-selection preserve draft',
-        (t) async {
-          size(t, const Size(1400, 1100));
-          final semantics = t.ensureSemantics();
-          try {
-            await t.pumpWidget(
-              scopedApp(const HelpSupportSettingsPage(), suite),
-            );
-            await t.pumpAndSettle();
-            await hitRow(t, input, 'help-topic-button-feedback');
-            await t.pump();
-            final current = find.ancestor(
-              of: find.byKey(const Key('help-topic-feedback')),
-              matching: find.byType(StarBridgePageTransition),
-            );
-            final transition = t.widget<StarBridgePageTransition>(current);
-            expect(transition.instant, input != 'pointer');
-            await t.pumpAndSettle();
-            final field = find.byKey(const Key('help-feedback-message'));
-            await t.enterText(field, 'retained');
-            final state = t.state(find.byType(HelpSupportTopicTransition).last);
-            await hitRow(t, input, 'help-topic-button-feedback');
-            await t.pump();
-            expect(
-              t.state(find.byType(HelpSupportTopicTransition).last),
-              same(state),
-            );
-            expect(t.widget<TextField>(field).controller!.text, 'retained');
-          } finally {
-            await t.pumpWidget(const SizedBox());
-            semantics.dispose();
-          }
-        },
-      );
+      testWidgets('$suite $input dialog source and reopen preserve draft', (
+        t,
+      ) async {
+        size(t, const Size(1400, 1100));
+        final semantics = t.ensureSemantics();
+        try {
+          await t.pumpWidget(scopedApp(const HelpSupportSettingsPage(), suite));
+          await t.pumpAndSettle();
+          await fireHelpRow(t, input, 'help-write-feedback');
+          await t.pumpAndSettle();
+          final route =
+              ModalRoute.of(t.element(find.byType(AlertDialog)))!
+                  as StarBridgeDialogRoute<void>;
+          expect(route.instant, input != 'pointer');
+          final field = find.byKey(const Key('help-feedback-message'));
+          await t.enterText(field, 'retained');
+          final controller = t.widget<TextField>(field).controller;
+          await fire(t, input, 'help-dialog-close');
+          await t.pumpAndSettle();
+          expect(field, findsNothing);
+          await fireHelpRow(t, input, 'help-write-feedback');
+          await t.pumpAndSettle();
+          expect(t.widget<TextField>(field).controller, same(controller));
+          expect(t.widget<TextField>(field).controller!.text, 'retained');
+        } finally {
+          await t.pumpWidget(const SizedBox());
+          semantics.dispose();
+        }
+      });
       testWidgets(
         '$suite $input SCM validates real receipt and preserves source',
         (t) async {
@@ -246,22 +255,23 @@ void main() {
                         currentStarBridgeActivationSource,
                       )),
                     },
-                    child: const HelpSupportSettingsPage(
-                      initialTopic: HelpSupportTopic.updates,
-                    ),
+                    child: const HelpSupportSettingsPage(),
                   ),
                 ),
                 suite,
               ),
             );
             await t.pumpAndSettle();
-            // Developer profile intentionally retains the original first-use gate.
+            // Shown only where first-use setup can open (official profile and
+            // a device that still needs it); otherwise hidden (user 12-10).
             expect(
               find.byKey(const Key('first-use-setup-entry')),
-              findsOneWidget,
+              OfficialClientProfile.firstUseGuide
+                  ? findsOneWidget
+                  : findsNothing,
             );
             if (OfficialClientProfile.firstUseGuide) {
-              await fire(t, input, 'first-use-setup-entry');
+              await fireHelpRow(t, input, 'first-use-setup-entry');
               expect(calls.removeLast(), (
                 'setup',
                 input == 'pointer'

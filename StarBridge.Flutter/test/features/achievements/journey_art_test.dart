@@ -74,7 +74,7 @@ void main() {
         'journey-pyro-all',
         'journey-grimhex',
       ]);
-      expect(additions.map((d) => d.target), [null, 3, 23, null]);
+      expect(additions.map((d) => d.target), [null, 3, 11, null]);
       for (final d in additions) {
         expect(d.groupId, 'journey');
         expect(d.hidden, isFalse);

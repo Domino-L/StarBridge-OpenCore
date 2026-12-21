@@ -183,11 +183,15 @@ Widget communityProfileInitialRead({
             height: 40,
             child: Center(child: loadingIndicator()),
           )
-        : StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
-            controlKey: const Key('profile-read-retry'),
-            onActivate: (_) => onRetry(),
-            child: Text(text('reload')),
+        : Builder(
+            builder: (context) => StarBridgeActionButton(
+              kind: context.findAncestorWidgetOfExactType<Dialog>() == null
+                  ? StarBridgeActionKind.quiet
+                  : StarBridgeActionKind.secondary,
+              controlKey: const Key('profile-read-retry'),
+              onActivate: (_) => onRetry(),
+              child: Text(text('reload')),
+            ),
           ),
   ),
 );

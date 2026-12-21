@@ -289,6 +289,8 @@ internal static Task MultiReadBatchPreservesEvents()
 
     internal static Task WpfPresentationParity()
     {
+        Check(LocalGameEventPresentation.Process(true).Title == "检测到星际公民启动", "Chinese game start wording");
+        Check(LocalGameEventPresentation.Process(false).Title == "检测到星际公民退出", "Chinese game exit wording");
         static string Name(string? s) => string.IsNullOrWhiteSpace(s) || s == "None" ? "未知" : s;
         var e = new FleetEvent(FleetEventType.PlayerDied, "Pilot_A", SourceLine: "never export",
             PlayerId: "never-export-geid", ShipInstanceId: "never-export-instance");
@@ -297,6 +299,12 @@ internal static Task MultiReadBatchPreservesEvents()
         Check(LocalGameEventPresentation.Title(e with { Type = FleetEventType.PlayerShipControlSignal }, Name, Name) == "", "Weak signal not log noise");
         var nav = e with { Type = FleetEventType.PlayerNavigationTargetChanged, Location = "A", NavigationTarget = "B" };
         Check(LocalGameEventPresentation.Title(nav, Name, Name) == "Pilot_A 设置导航：A → B", "WPF route wording");
+        static string Catalog(string? raw) => raw == "MISSION_QT_Quantum_Beacon" ? "量子信标" : Name(raw);
+        var beacon = nav with { Location = null, NavigationTarget = "MISSION_QT_Quantum_Beacon_926102885050" };
+        Check(LocalGameEventPresentation.Title(beacon, Name, Catalog) == "Pilot_A 设置导航目标：量子信标",
+            "Mission instance resolves through the existing location catalog");
+        Check(LocalGameEventPresentation.Detail(beacon).Contains(beacon.NavigationTarget!),
+            "Raw navigation target remains available to the tooltip");
         return Task.CompletedTask;
     }
 }

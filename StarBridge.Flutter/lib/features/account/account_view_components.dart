@@ -71,7 +71,6 @@ class AccountMessagePanel extends StatelessWidget {
             Expanded(child: Text(message ?? strings.text(messageKey))),
             if (actionKey case final key?)
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
                 controlKey: const Key('account-message-action'),
                 onActivate:
                     onActionSource ??

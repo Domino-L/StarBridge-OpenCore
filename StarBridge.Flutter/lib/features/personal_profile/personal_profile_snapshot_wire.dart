@@ -61,7 +61,9 @@ PersonalProfileSnapshot parsePersonalProfileSnapshot(
     // never reserves a visible ship; the snapshot gets them back below.
     modules: editable ? modules : visitorWithoutHiddenPicks(modules),
     content: showcaseContent,
-    profile: profile,
+    profile: !editable && payload['businessSubjectId'] is String
+        ? {...profile, 'businessSubjectId': payload['businessSubjectId']}
+        : profile,
     editable: editable,
   );
   PersonalProfileShipIdentity? lookup(String id) =>
@@ -117,6 +119,9 @@ PersonalProfileSnapshot parsePersonalProfileSnapshot(
       _optionalString(identity, 'avatarAssetId'),
     ),
     wallpaperId: _optionalString(profile, 'wallpaperId') ?? 'none',
+    backgroundReset: editable && profile['wallpaperId'] == 'none'
+        ? ProfileBackgroundReset.tryParse(profile['backgroundReset'])
+        : null,
     visibility: _parseVisibility(profile),
     presenceIntent: _parsePresence(_optionalString(content, 'presenceIntent')),
     affiliations: _parseAffiliations(profile),

@@ -35,7 +35,8 @@ void applyAccountRestoreDisplay(
   if (!readInFlight() || snapshot() != null) return;
   if (display != null) _restoreDisplaySeen[projection] = true;
   if (display != null &&
-      display.generation == projection.value.generation &&
+      (display.generation == projection.value.generation ||
+          display.restoring && display.generation > projection.value.generation) &&
       projection.value.sessionState == AccountSessionState.loading) {
     projection.value = display;
   } else if (projection.value.isPreparingDisplay && display == null) {

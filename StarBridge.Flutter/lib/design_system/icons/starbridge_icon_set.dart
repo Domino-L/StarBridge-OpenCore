@@ -127,6 +127,10 @@ abstract final class StarBridgeIconSet {
           semantic: StarBridgeIconSemantic.publicProfile,
           family: StarBridgeIconFamily.profile,
         ),
+        StarBridgeIconSemantic.localTime => const StarBridgeIconGlyph(
+          semantic: StarBridgeIconSemantic.localTime,
+          family: StarBridgeIconFamily.profile,
+        ),
         StarBridgeIconSemantic.generalData => const StarBridgeIconGlyph(
           semantic: StarBridgeIconSemantic.generalData,
           family: StarBridgeIconFamily.profile,

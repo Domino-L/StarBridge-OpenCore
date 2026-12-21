@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'profile_showcase_extensions.dart';
 import 'personal_profile_layout.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_public_header.dart';
@@ -15,21 +16,30 @@ abstract final class PersonalProfileShowcaseIds {
   /// without it, as with the organizations below.
   static const gameplayTime = 'gameplay-time';
   static const tradeCard = 'trade-card';
+  static const salute = 'salute';
+  static const achievementProgress = 'achievement-progress';
+
+  /// Missing switches mean visible. Keep them out of the layout defaults:
+  /// an unrelated edit must not materialize them in an older saved list.
+  static const railSwitches = [salute, achievementProgress];
 
   /// User 11-08: "我觉得组织不应该单独一个展柜，默认右侧显示就行了". The
   /// retired organization showcase is not a known id any more: a saved list
   /// that still holds it is read without it, and the side rail always shows
   /// the organizations.
-  static const all = [achievements, tradeCard];
+  static const all = [achievements, tradeCard, ...railSwitches];
 
   /// Shown when the owner never saved a showcase list: the data was on the
   /// page before. Achievements start hidden.
-  static const visibleByDefault = {tradeCard};
+  static const visibleByDefault = {tradeCard, ...railSwitches};
 
-  static bool isShowcaseOnly(String id) => all.contains(id);
+  static bool isShowcaseOnly(String id) =>
+      all.contains(id) || ProfileAchievementSlots.isExtra(id);
 
   static bool belongsInSideRail(String id) =>
-      id == tradeCard || id == PersonalProfileModuleIds.skilledRoles;
+      railSwitches.contains(id) ||
+      id == tradeCard ||
+      id == PersonalProfileModuleIds.skilledRoles;
 }
 
 /// One entry of the stored `showcases` list: order and the on/off switch.
@@ -44,11 +54,20 @@ abstract final class PersonalProfileShowcases {
   static const maximumAchievements = 9;
   static final _achievementId = RegExp(r'^[a-z0-9][a-z0-9-]{0,63}$');
 
-  static bool isKnownId(String id) =>
+  static bool isModuleId(String id) =>
       PersonalProfileModuleIds.isFavorite(id) ||
       id == PersonalProfileModuleIds.hangarSummary ||
-      id == PersonalProfileModuleIds.skilledRoles ||
-      PersonalProfileShowcaseIds.isShowcaseOnly(id);
+      id == PersonalProfileModuleIds.skilledRoles;
+
+  static bool isKnownId(String id) =>
+      isModuleId(id) || PersonalProfileShowcaseIds.isShowcaseOnly(id);
+
+  static bool railVisible(
+    Iterable<PersonalProfileModuleLayoutItem> layout,
+    String id,
+  ) =>
+      layout.where((e) => e.moduleId == id).firstOrNull?.isVisible ??
+      PersonalProfileShowcaseIds.visibleByDefault.contains(id);
 
   /// Parses `content.showcases`. Null when the owner never saved one.
   static List<PersonalProfileShowcaseEntry>? parse(Object? raw) {
@@ -175,6 +194,7 @@ abstract final class PersonalProfileShowcases {
       item.position,
       item.favoriteShipIds,
       item.showcaseExtra,
+      item.achievementIds,
     ]);
     Map<String, String> others(Iterable<PersonalProfileModuleLayoutItem> v) => {
       for (final item in v)
@@ -595,6 +615,11 @@ final class PersonalProfilePublicAchievement {
 final class PersonalProfileShowcaseData {
   const PersonalProfileShowcaseData({
     this.achievementShowcase,
+    this.salute,
+    this.businessSubjectId,
+    this.achievementProgress = const [],
+    this.saluteVisible = true,
+    this.achievementProgressVisible = true,
     this.publicAchievements,
     this.mainRoleEditable = false,
     this.favoriteExtrasEach = false,
@@ -605,6 +630,11 @@ final class PersonalProfileShowcaseData {
   /// header shows the same number to the owner and a visitor; null from
   /// older servers.
   final int? achievementCount;
+  final ProfileSalute? salute;
+  final String? businessSubjectId;
+  final List<ProfileGroupProgress> achievementProgress;
+  final bool saluteVisible;
+  final bool achievementProgressVisible;
 
   /// The owner's server holds a 4th ship per favourite module (it returned
   /// `favoriteShowcaseExtras`): layout edits give every favourite module a
@@ -658,46 +688,65 @@ readPersonalProfileShowcases({
   required Map<String, Object?> content,
   required Map<String, Object?> profile,
   required bool editable,
-}) => (
-  // Visitors get the extra exactly as the module favourites: same ship lookup.
-  // A server with the per-module map gives every favourite module a 4th.
-  layout: PersonalProfileFavoriteExtra.serverHoldsEach(content)
-      ? PersonalProfileFavoriteExtra.attachEach(
-          PersonalProfileShowcases.merge(
-            modules,
-            PersonalProfileShowcases.parse(content['showcases']),
-          ),
-          PersonalProfileFavoriteExtra.parseEach(
-                content['favoriteShowcaseExtras'],
-              ) ??
-              const {},
-        )
-      : PersonalProfileFavoriteExtra.attach(
-          PersonalProfileShowcases.merge(
-            modules,
-            PersonalProfileShowcases.parse(content['showcases']),
-          ),
-          PersonalProfileFavoriteExtra.parse(
-                content['favoriteShowcaseExtra'],
-              ) ??
-              (editable && PersonalProfileFavoriteExtra.serverHolds(content)
-                  ? const []
-                  : null),
-        ),
-  data: PersonalProfileShowcaseData(
-    achievementShowcase: editable
-        ? PersonalProfileShowcases.parseAchievements(
-            content['achievementShowcase'],
-          )
-        : null,
-    publicAchievements: editable
-        ? null
-        : PersonalProfileShowcaseData.parsePublic(
-            profile['publicAchievements'],
-          ),
-    mainRoleEditable: editable && content['mainRole'] is String,
-    achievementCount: parseAchievementCount(profile),
-    favoriteExtrasEach:
-        editable && PersonalProfileFavoriteExtra.serverHoldsEach(content),
-  ),
-);
+}) {
+  final layout = PersonalProfileShowcases.merge(
+    modules,
+    PersonalProfileShowcases.parse(content['showcases']),
+  );
+  return (
+    // Visitors get the extra exactly as the module favourites: same ship lookup.
+    // A server with the per-module map gives every favourite module a 4th.
+    layout: ProfileAchievementSlots.attach(
+      PersonalProfileFavoriteExtra.serverHoldsEach(content)
+          ? PersonalProfileFavoriteExtra.attachEach(
+              layout,
+              PersonalProfileFavoriteExtra.parseEach(
+                    content['favoriteShowcaseExtras'],
+                  ) ??
+                  const {},
+            )
+          : PersonalProfileFavoriteExtra.attach(
+              layout,
+              PersonalProfileFavoriteExtra.parse(
+                    content['favoriteShowcaseExtra'],
+                  ) ??
+                  (editable && PersonalProfileFavoriteExtra.serverHolds(content)
+                      ? const []
+                      : null),
+            ),
+      content['achievementShowcaseExtras'],
+      editable: editable,
+    ),
+    data: PersonalProfileShowcaseData(
+      salute: readProfileSalute(profile['salute']),
+      saluteVisible: PersonalProfileShowcases.railVisible(
+        layout,
+        PersonalProfileShowcaseIds.salute,
+      ),
+      achievementProgressVisible: PersonalProfileShowcases.railVisible(
+        layout,
+        PersonalProfileShowcaseIds.achievementProgress,
+      ),
+      businessSubjectId: !editable && profile['businessSubjectId'] is String
+          ? profile['businessSubjectId'] as String
+          : null,
+      achievementProgress: editable
+          ? const []
+          : readProfileProgress(profile['achievementProgress']),
+      achievementShowcase: editable
+          ? PersonalProfileShowcases.parseAchievements(
+              content['achievementShowcase'],
+            )
+          : null,
+      publicAchievements: editable
+          ? null
+          : PersonalProfileShowcaseData.parsePublic(
+              profile['publicAchievements'],
+            ),
+      mainRoleEditable: editable && content['mainRole'] is String,
+      achievementCount: parseAchievementCount(profile),
+      favoriteExtrasEach:
+          editable && PersonalProfileFavoriteExtra.serverHoldsEach(content),
+    ),
+  );
+}

@@ -125,7 +125,20 @@ void main() {
         final key = 'group:${groups.selected!.ref.key}';
         await t.tap(find.byKey(const Key('social-spaces-send')));
         await t.pumpAndSettle();
-        expect((await client.read(key))['text'], fail ? 'group draft' : null);
+        // User 12-13: the text leaves the box at once; a failed send waits
+        // as the user's own bubble with retry, not in the draft.
+        expect((await client.read(key))['text'], isNull);
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'chat-send-retry-',
+                ) &&
+                !(w.key! as ValueKey<String>).value.contains('alert'),
+          ),
+          fail ? findsOneWidget : findsNothing,
+        );
         if (fail) {
           await t.enterText(find.byKey(const Key('social-spaces-draft')), '');
           expect(await client.read(key), isEmpty);

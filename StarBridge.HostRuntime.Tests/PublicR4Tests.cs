@@ -1,8 +1,6 @@
 using System.Net;
-using System.Text;
 using StarBridge.HostRuntime.Images;
 using StarBridge.HostRuntime.Lifecycle;
-using StarBridge.HostRuntime.OfficialFleet;
 using StarBridge.NativeBridge;
 
 internal static class PublicR4Tests
@@ -77,36 +75,6 @@ internal static class PublicR4Tests
         release.SetResult();
         await drain.WaitAsync(TimeSpan.FromSeconds(5));
         Check((await pending).Response?.Status == "cancelled", "retired download cannot publish bytes");
-    }
-
-    internal static async Task Citizen()
-    {
-        var allowed = true;
-        var network = new DeviceNetworkAdmission(() => allowed);
-        using var dispatcher = new PublicCitizenBridgeDispatcher(network, () => 3, new Handler((request, _) =>
-        {
-            Check(request.RequestUri?.AbsolutePath == "/citizens/SyntheticPilot", "fixed RSI citizen path");
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent("""
-                    <div class="left-col">
-                      <div class="thumb"><img src="/media/fixture/avatar.png"></div>
-                      <span class="label">Handle name</span><strong class="value">SyntheticPilot</strong>
-                      <span class="label">Display name</span><strong class="value">Fixture &amp; Pilot</strong>
-                    </div>
-                    <div class="main-org"><a href="/orgs/TESTFLEET">Fixture Fleet</a></div>
-                    <div class="affiliate-orgs"></div>
-                    """, Encoding.UTF8, "text/html")
-            });
-        }));
-        var request = Request(PublicCitizenBridgeDispatcher.Capability, 3, new { schemaVersion = 1, handle = "SyntheticPilot" });
-        var result = (await dispatcher.DispatchAsync(request)).Response!;
-        Check(result.Status == "ok" && result.Payload.GetProperty("displayName").GetString() == "Fixture & Pilot" &&
-            result.Payload.GetProperty("organizationSid").GetString() == "TESTFLEET" &&
-            result.Payload.GetProperty("avatarUrl").GetString() == "https://robertsspaceindustries.com/media/fixture/avatar.png",
-            "signed-out public citizen fields");
-        allowed = false;
-        Check((await dispatcher.DispatchAsync(request)).Response?.Status == "error", "closed public network blocks citizen reads");
     }
 
     private static BridgeEnvelope Request(string name, long generation, object payload) =>

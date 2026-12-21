@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../design_system/styles/daily_sign_palette.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 
 final class DailySignSlip extends StatelessWidget {
   const DailySignSlip({
@@ -42,7 +43,12 @@ final class DailySignSlip extends StatelessWidget {
             letterSpacing: language == 2 ? .8 : 1.7,
           ),
         );
-        return DecoratedBox(
+        // On a light card the slip keeps the dark rail under its translucent
+        // face, as it has on the strip; otherwise the fortune washes out.
+        final theme = Theme.of(context);
+        final onLight = theme.brightness == Brightness.light &&
+            theme.extension<StarBridgeTokens>() != null;
+        final slip = DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
@@ -156,6 +162,12 @@ final class DailySignSlip extends StatelessWidget {
             ],
           ),
         );
+        return onLight
+            ? DecoratedBox(
+                decoration: const BoxDecoration(color: DailySignPalette.rail),
+                child: slip,
+              )
+            : slip;
       },
     );
   }

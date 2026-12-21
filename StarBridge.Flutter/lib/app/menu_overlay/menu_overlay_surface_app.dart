@@ -142,6 +142,17 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
         liveFriends: _labels['liveFriends'] == true,
         update: (apply) => setState(apply),
         preferencesFailed: () => _preferencesFailed = true,
+        websiteRoot: (root) {
+          final current = _preferences;
+          if (MenuWindowPreferences.scmWebsiteRoots.contains(root)) {
+            _preferences = MenuWindowPreferences(
+              current.revision,
+              current.layout,
+              current.settings,
+              scmWebsiteRoot: root,
+            );
+          }
+        },
       );
       if (call.method == 'featureView') {
         _featureData.accept(call);

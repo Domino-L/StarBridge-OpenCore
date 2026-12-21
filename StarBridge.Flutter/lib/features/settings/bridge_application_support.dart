@@ -3,10 +3,27 @@ import '../../platform/bridge/bridge_envelope.dart';
 import 'application_support_models.dart';
 import 'application_support_port.dart';
 
-final class BridgeApplicationSupport implements ApplicationSupportPort {
+final class BridgeApplicationSupport
+    implements ApplicationSupportPort, LoginDiagnosticsPort {
   BridgeApplicationSupport(this._session);
 
   final BridgeClientSession _session;
+
+  @override
+  Future<String> readLoginReport() async {
+    try {
+      final response = await _session.request(
+        'diagnostics.getLoginReport',
+        payload: const {'schemaVersion': 1},
+      );
+      if (response.payload.length != 1) {
+        throw const BridgeFormatException('Invalid login diagnostics report.');
+      }
+      return _requiredString(response.payload, 'text');
+    } on Object catch (error) {
+      throw _mapError(error);
+    }
+  }
 
   @override
   Future<ApplicationSupportSnapshot> inspect() async {
@@ -62,7 +79,9 @@ final class BridgeApplicationSupport implements ApplicationSupportPort {
       hasUnavailableChecks: _requiredBool(payload, 'hasUnavailableChecks'),
       dataDirectory: dataDirectory,
       gameLog: gameLog,
-      connection: checks['connection'] == null ? null : _basic(checks, 'connection'),
+      connection: checks['connection'] == null
+          ? null
+          : _basic(checks, 'connection'),
       startup: ApplicationStartupCheck(
         state: _state(startupValue),
         detail: _requiredString(startupValue, 'detail'),

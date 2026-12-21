@@ -72,11 +72,6 @@ const communityCreationCopy = <String, (String, String, String)>{
   'activity': ('每日活动时间', '每日活動時間', 'Daily activity hours'),
   'from': ('开始时间', '開始時間', 'From'),
   'to': ('结束时间', '結束時間', 'Until'),
-  'overnight': (
-    '结束时间不晚于开始时间时，按次日结束。',
-    '結束時間不晚於開始時間時，按次日結束。',
-    'An end time at or before the start time means the following day.',
-  ),
   'zone': ('活动时区', '活動時區', 'Activity time zone'),
   'required': ('请填写此项。', '請填寫此項。', 'Complete this field.'),
   'systemRequired': ('请至少选择一个星系。', '請至少選擇一個星系。', 'Choose at least one system.'),

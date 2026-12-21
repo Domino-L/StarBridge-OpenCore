@@ -1,5 +1,40 @@
 /// 更新弹窗的文字，顺序是简体、繁体、英文。
 const applicationUpdateStrings = <String, List<String>>{
+  'recovery-title': ['恢复上次更新', '恢復上次更新', 'Restore interrupted update'],
+  'recovery-preparing': ['正在准备恢复…', '正在準備恢復…', 'Preparing restoration…'],
+  'recovery-cancelled': [
+    '恢复已取消，客户端保持打开。',
+    '恢復已取消，用戶端保持開啟。',
+    'Restoration was cancelled. The client remains open.',
+  ],
+  'cancel-recovery': ['取消恢复', '取消恢復', 'Cancel restoration'],
+  'auto-disabled': [
+    '自动更新已关闭。你仍可手动检查更新。',
+    '自動更新已關閉。你仍可手動檢查更新。',
+    'Automatic updates are off. You can still check manually.',
+  ],
+  'recovery-required': [
+    '上次更新被中断。请先恢复，再继续更新。',
+    '上次更新被中斷。請先恢復，再繼續更新。',
+    'The last update was interrupted. Restore it before updating again.',
+  ],
+  'recovery-ready': [
+    '已准备好恢复。重启后将回到上次可用的版本。',
+    '已準備好恢復。重新啟動後將回到上次可用的版本。',
+    'Ready to restore. Restart to return to the previous version.',
+  ],
+  'recovery-completed': [
+    '已恢复上次可用的版本，可以继续检查更新。',
+    '已恢復上次可用的版本，可以繼續檢查更新。',
+    'The previous version has been restored. You can check for updates again.',
+  ],
+  'recovery-failed': [
+    '上次更新尚未恢复。请保留诊断日志，并联系支持协助恢复。',
+    '上次更新尚未恢復。請保留診斷日誌，並聯絡支援協助恢復。',
+    'The interrupted update could not be restored. Keep the diagnostic log and contact support for help.',
+  ],
+  'recover': ['准备恢复', '準備恢復', 'Prepare restoration'],
+  'recover-restart': ['恢复并重启', '恢復並重新啟動', 'Restore and restart'],
   'title': ['检查更新', '檢查更新', 'Check for updates'],
   'announcement': ['发现新版本', '發現新版本', 'A new version is available'],
   'later': ['稍后', '稍後', 'Later'],

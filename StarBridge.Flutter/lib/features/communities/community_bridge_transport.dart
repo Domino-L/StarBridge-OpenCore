@@ -432,6 +432,7 @@ abstract class CommunityBridgeTransport
         'communities.announcementsChanged' => 'announcementsChanged',
         'communities.shipsChanged' => 'shipsChanged',
         'communities.upgradeRequired' => 'upgradeRequired',
+        'communities.hangarSharingUnavailable' => 'hangarSharingUnavailable',
         'communities.inviteInvalid' => 'inviteInvalid',
         'communities.localRecoveryUnavailable' => 'localRecoveryUnavailable',
         _ => 'unavailable',

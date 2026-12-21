@@ -56,7 +56,7 @@ std::string_view AtOffset(std::time_t instant, int offset_hours) {
 #else
   gmtime_r(&civil, &wall);
 #endif
-  return native_holiday::ActiveOn(wall.tm_mon + 1, wall.tm_mday);
+  return native_holiday::ActiveOn(wall.tm_year + 1900, wall.tm_mon + 1, wall.tm_mday);
 }
 }
 void RunLocalDateChecks() {
@@ -77,6 +77,15 @@ void RunLocalDateChecks() {
     CheckExit(AtOffset(newyear, offset) == "newyear", "New Year handover");
     CheckExit(AtOffset(Utc(2027, 1, 4) - offset * 3600, offset) == "default", "restore");
     local_checks += 3;
+    // Spring Festival moves with the lunar calendar.
+    const auto early = Utc(2028, 1, 25) - offset * 3600;
+    CheckExit(AtOffset(early - 1, offset) == "default", "spring 2028 before start");
+    CheckExit(AtOffset(early, offset) == "spring", "spring 2028 start");
+    CheckExit(AtOffset(Utc(2028, 2, 2) - offset * 3600 - 1, offset) == "spring", "spring 2028 last second");
+    CheckExit(AtOffset(Utc(2028, 2, 2) - offset * 3600, offset) == "default", "spring 2028 end");
+    CheckExit(AtOffset(Utc(2028, 2, 8) - offset * 3600, offset) == "default", "2027 dates unused in 2028");
+    CheckExit(AtOffset(Utc(2037, 2, 14) - offset * 3600, offset) == "default", "no spring past the table");
+    local_checks += 6;
   }
   // Exercise the production localtime/mktime scheduler, without changing TZ.
   for (const auto& season : native_holiday::kSeasons) {

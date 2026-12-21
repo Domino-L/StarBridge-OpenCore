@@ -6,8 +6,7 @@ export '../../app/routing/user_page_navigation.dart';
 import '../friends/friends_module.dart';
 import '../personal_profile/personal_profile_models.dart';
 
-/// Account references come from authenticated projections. A public RSI
-/// target takes an explicit handle and carries no relationship reference.
+/// Account references come from authenticated projections.
 class UserTarget {
   const UserTarget(
     this.source,
@@ -17,16 +16,27 @@ class UserTarget {
   });
   const UserTarget.community(String context, String member, {String query = ''})
     : this('community', member, contextRef: context, query: query);
-  const UserTarget.publicRsi(String handle) : this('publicRsi', handle);
   final String source, reference, query;
   final String? contextRef;
-  bool get isPublicRsi => source == 'publicRsi';
   Map<String, Object?> get payload => {
     'source': source,
     'reference': reference,
     'contextRef': ?contextRef,
     'query': query,
   };
+}
+
+enum ProfileSaluteResult {
+  created,
+  alreadyToday,
+  denied,
+  self,
+  unavailable,
+  login,
+}
+
+abstract interface class ProfileSalutePort {
+  Future<ProfileSaluteResult> salute(String businessSubjectId);
 }
 
 abstract interface class UserInteractionPort {
@@ -41,8 +51,8 @@ abstract interface class RsiCitizenLinkPort {
   Future<bool> openRsiCitizen(String handle);
 }
 
-abstract interface class PublicRsiProfileEntry {
-  bool get publicRsiProfilesAvailable;
+abstract interface class OfficialFleetSocialEntry {
+  bool get officialFleetSocialAvailable;
 }
 
 class UserInteractionScope extends InheritedWidget {

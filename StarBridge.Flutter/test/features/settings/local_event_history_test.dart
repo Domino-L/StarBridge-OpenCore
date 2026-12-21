@@ -172,8 +172,8 @@ void main() {
       find.byKey(const ValueKey('history-entry-0')),
     );
     expect(((row.decoration as BoxDecoration).border as Border).left.width, 3);
-    await tester.ensureVisible(find.byKey(const Key('history-next')));
-    await tester.tap(find.byKey(const Key('history-next')));
+    await tester.ensureVisible(find.byKey(const Key('history-next-page')));
+    await tester.tap(find.byKey(const Key('history-next-page')));
     await tester.pumpAndSettle();
     expect(find.text('51–75 / 75'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -314,11 +314,11 @@ void main() {
     );
     expect(
       tester
-          .widget<TextButton>(find.byKey(const Key('history-clear')))
+          .widget<OutlinedButton>(find.byKey(const Key('history-clear')))
           .onPressed,
       isNull,
     );
-    await tester.tap(find.byKey(const Key('history-next')));
+    await tester.tap(find.byKey(const Key('history-next-page')));
     await tester.pumpAndSettle();
     expect(find.text('51–75 / 75'), findsOneWidget);
     await tester.tap(find.byKey(const Key('history-category')));

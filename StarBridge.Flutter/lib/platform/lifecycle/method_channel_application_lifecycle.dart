@@ -6,6 +6,7 @@ import '../../shared/diagnostics/loading_metrics.dart';
 import 'application_lifecycle_port.dart';
 import 'startup_native_window_port.dart';
 import '../../shared/draft_flush.dart';
+import '../../app/runtime/automatic_update_guard.dart';
 
 final class MethodChannelApplicationLifecycle
     implements ApplicationLifecyclePort, StartupNativeWindowPort {
@@ -22,6 +23,7 @@ final class MethodChannelApplicationLifecycle
   final _startupRetry = StreamController<void>.broadcast(sync: true);
   final _startupUnavailable = StreamController<void>.broadcast(sync: true);
   bool _disposed = false;
+  bool exitCommitted = false;
   int _voidedThrough = -2;
   final _draftExitWaits = <int, Completer<bool>>{};
   bool isDraftExitCurrent(int epoch) => !_disposed && epoch > _voidedThrough;
@@ -48,6 +50,29 @@ final class MethodChannelApplicationLifecycle
   }
 
   Future<bool> Function()? confirmFullExit;
+  Future<void> Function()? silentUpdate;
+  Future<bool> allowsSilentUpdate() async {
+    try {
+      return await _channel
+              .invokeMethod<bool>('allowsSilentUpdate')
+              .timeout(
+                const Duration(milliseconds: 500),
+                onTimeout: () => false,
+              ) ==
+          true;
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<bool> beginSilentUpdate() async {
+    try {
+      return await _channel.invokeMethod<bool>('beginSilentUpdate') == true;
+    } on Object {
+      return false;
+    }
+  }
+
   void _draftEdited() => unawaited(_invoke('draftEdited'));
   Future<int> beginDraftExit() async {
     try {
@@ -130,7 +155,15 @@ final class MethodChannelApplicationLifecycle
       _invoke('hideToTray', {'showHint': showHint, 'quiet': quiet});
 
   @override
-  Future<void> exitApplication() => _invoke('exitApplication');
+  Future<void> exitApplication() async {
+    try {
+      exitCommitted =
+          await _channel.invokeMethod<bool>('exitApplication') == true;
+    } on MissingPluginException {
+      exitCommitted = false;
+    }
+    if (!exitCommitted) AutomaticUpdateGuard.instance.finishExit();
+  }
 
   @override
   Future<void> cancelCloseRequest() => _invoke('cancelCloseRequest');
@@ -139,12 +172,21 @@ final class MethodChannelApplicationLifecycle
     if (_disposed) return null;
     switch (call.method) {
       case 'draftExitVoided':
+        exitCommitted = false;
+        AutomaticUpdateGuard.instance.finishExit();
+        AutomaticUpdateGuard.instance.invalidate();
         final args = call.arguments;
         final epoch = args is Map ? args['epoch'] : null;
         if (epoch is int) _voidDraftExit(epoch);
       case 'fullExitRequested':
         if (confirmFullExit != null) return confirmFullExit!();
-        await DraftFlushRegistry.flushAll();
+        // The runner owns the failure notice when no runtime is attached.
+        return DraftExitConfirmation().confirm(onFailure: () async {});
+      case 'silentUpdateRequested':
+        if (await beginSilentUpdate()) await silentUpdate?.call();
+        // Native checks the same saved epoch before committing. Keep writes
+        // frozen until process exit; draftExitVoided releases a cancelled round.
+        exitCommitted = true;
         return true;
       case 'closeRequested':
         _closeRequests.add(null);

@@ -176,6 +176,7 @@ internal static class OverlayVisorIntroHealthTests
                 var row = rowType.GetConstructors(All).Single(c => c.GetParameters().Length == 13).Invoke(["倒地", "Vega 在奥里森倒地", "20:41", 0f, opacity, progress, entering, exiting,
                     DateTimeOffset.UnixEpoch, 0.0, 0, false, Activator.CreateInstance(colorType)!]);
                 rowType.GetProperty("Source")!.SetValue(row, source);
+                rowType.GetProperty("NameLength")!.SetValue(row, "Vega".Length);
                 return row;
             }
             OverlayVisorEvent[] Built(params object[] rows)
@@ -192,6 +193,8 @@ internal static class OverlayVisorIntroHealthTests
             // a leaves on the very frame its leaving starts (progress 0); b, reading the same, keeps opening
             var first = Built(Row(a, 0f, false, true, 0.3f), Row(b, 0.9f, true, false, 0.9f));
             var later = Built(Row(a, 0.3f, false, true, 0.2f), Row(b, 1f, false, false, 1f));
+            Check(entering[0].NameLength == "Vega".Length && first[0].NameLength == "Vega".Length,
+                "visor HUD keeps the name length while entering and leaving");
             var was = OverlayVisorDraw.EventOpening(entering[0]);
             var shut0 = OverlayVisorDraw.EventOpening(first[0]);
             var shut1 = OverlayVisorDraw.EventOpening(later[0]);

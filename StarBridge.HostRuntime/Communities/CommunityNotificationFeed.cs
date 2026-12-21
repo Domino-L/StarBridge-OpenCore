@@ -26,5 +26,9 @@ internal sealed record CommunityNotificationAnnouncements(DateTimeOffset ServerT
 internal sealed record CommunityNotificationAnnouncement(string Id, bool Published, DateTimeOffset PublishedAt);
 internal sealed record CommunityNotificationChat(
     long Sequence, int Unread, bool Incoming, DateTimeOffset ServerTime,
-    DateTimeOffset? CreatedAt, string Callsign, string Text);
+    DateTimeOffset? CreatedAt, string Callsign, string Text)
+{
+    internal DateTimeOffset? OfficialFleetAuthorValidUntil { get; init; }
+    internal Func<DateTimeOffset>? OfficialFleetAuthorNow { get; init; }
+}
 internal sealed record CommunityNotificationTask(string Key, DateTimeOffset CreatedAt);

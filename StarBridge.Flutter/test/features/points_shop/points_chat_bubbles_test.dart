@@ -41,7 +41,7 @@ const _account = AccountProjection(
   timeZoneOptions: [],
 );
 
-DailySignTestHost _host({
+DailySignTestHost bubbleTestHost({
   bool supported = true,
   String? itemId,
   FutureOr<Map<String, Object?>> Function()? ready,
@@ -71,7 +71,13 @@ DailySignTestHost _host({
         'points.readOwned',
       ]);
 
-Widget _app(DailySignTestHost host, Widget child) => scopedApp(
+Widget _app(DailySignTestHost host, Widget child) => bubbleShopApp(host, child);
+
+Widget bubbleShopApp(
+  DailySignTestHost host,
+  Widget child, {
+  bool light = false,
+}) => scopedApp(
   Scaffold(
     body: AppChatBubbleSkins(
       account: const AlwaysStoppedAnimation(_account),
@@ -80,6 +86,7 @@ Widget _app(DailySignTestHost host, Widget child) => scopedApp(
     ),
   ),
   InteractionSuite.standard,
+  light: light,
 );
 
 void main() {
@@ -107,7 +114,7 @@ void main() {
     (tester) async {
       size(tester, const Size(1600, 1000));
       const visor = 'visor.nightfall-signal';
-      final host = _host();
+      final host = bubbleTestHost();
       addTearDown(host.close);
       final port = FakePointsShopPort()
         ..summaryRead = const PointsReadOk(
@@ -145,8 +152,10 @@ void main() {
         find.descendant(of: card, matching: find.text('11,000')),
         findsOneWidget,
       );
-      expect(find.byKey(const Key('points-redeem-$visor')), findsOneWidget);
+
       await tester.tap(find.byKey(const Key('points-tab-chatBubble')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('points-card-$_owned')));
       await tester.pumpAndSettle();
       expect(find.text('同套面罩：夜幕之声'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -157,7 +166,7 @@ void main() {
     'bubble shelf shows bundle pricing, previews locally, and equips after redemption',
     (tester) async {
       size(tester, const Size(1260, 900));
-      final host = _host();
+      final host = bubbleTestHost();
       addTearDown(host.close);
       final port = FakePointsShopPort()
         ..catalogRead = PointsReadOk(catalog)
@@ -179,27 +188,21 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('points-tab-chatBubble')));
       await tester.pumpAndSettle();
-      expect(find.text('聊天气泡'), findsOneWidget);
-      expect(find.text('套装 −1000'), findsOneWidget);
-      expect(find.text('同套面罩：裁决'), findsOneWidget);
+      expect(find.text('聊天气泡'), findsWidgets);
+      expect(find.text('−20%'), findsOneWidget);
       expect(find.text('5,000'), findsOneWidget);
       final strike = find.byKey(const Key('points-offer-strike'));
-      expect(tester.getSize(strike).height, 2.5);
-      expect(find.text('动态'), findsOneWidget);
-      expect(find.text('静态'), findsOneWidget);
-      expect(find.text('换上'), findsOneWidget);
-      final before = host.seen.length;
-      await tester.tap(find.byKey(const Key('points-bubble-preview-$_offer')));
-      await tester.pumpAndSettle();
       expect(
-        find.byKey(const Key('points-bubble-preview-dialog')),
-        findsOneWidget,
+        tester.widget<Text>(strike).style!.decoration,
+        TextDecoration.lineThrough,
       );
+      final before = host.seen.length;
+      await tester.tap(find.byKey(const Key('points-card-$_offer')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('points-shop-detail')), findsOneWidget);
+      expect(find.text('套装 −1000'), findsOneWidget);
+      expect(find.text('同套面罩：裁决'), findsOneWidget);
       expect(host.seen, hasLength(before));
-      Navigator.of(tester.element(find.byType(AlertDialog))).pop();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('points-redeem-$_offer')));
-      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('points-redeem-confirm-action')));
       await tester.pumpAndSettle();
       expect(find.text('立即装备'), findsOneWidget);
@@ -217,10 +220,47 @@ void main() {
     },
   );
 
+  testWidgets('owned bubble equips directly from details', (tester) async {
+    size(tester, const Size(1260, 900));
+    final host = bubbleTestHost();
+    addTearDown(host.close);
+    final port = FakePointsShopPort()
+      ..catalogRead = PointsReadOk(catalog)
+      ..ownedRead = const PointsReadOk([
+        PointsOwnedItem(itemId: _owned, source: 'redeem'),
+      ]);
+    final controller = PointsShopController(port);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      _app(
+        host,
+        PointsShopPage(
+          controller: controller,
+          onUse: (_, _, _) => fail('Expected equip'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('points-card-$_owned')));
+    await tester.pumpAndSettle();
+    expect(find.text('当前余额'), findsNothing);
+    await tester.tap(find.text('立即装备'));
+    await tester.pumpAndSettle();
+    expect(
+      host.seen
+          .where((e) => e.name == appearance.equip)
+          .single
+          .payload['itemId'],
+      _owned,
+    );
+    expect(port.redeemCalls, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('equipping and resetting update only the local room message', (
     tester,
   ) async {
-    final host = _host();
+    final host = bubbleTestHost();
     addTearDown(host.close);
     final port = ChatPort()
       ..reading = (_, _) async => RoomChatPage(
@@ -312,7 +352,7 @@ void main() {
     final port = FakePointsShopPort()..catalogRead = PointsReadOk(legacy);
     final controller = PointsShopController(port);
     addTearDown(controller.dispose);
-    final host = _host();
+    final host = bubbleTestHost();
     addTearDown(host.close);
     await tester.pumpWidget(
       _app(host, PointsShopPage(controller: controller, onUse: (_, _, _) {})),
@@ -338,10 +378,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(bubbleTab, findsNothing);
     expect(tester.widget<PointsShopTabs>(tabs).selected, isNull);
-    expect(
-      find.byKey(const Key('points-bubble-preview-$_offer')),
-      findsNothing,
-    );
+    expect(find.byKey(const Key('points-card-$_offer')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -365,7 +402,7 @@ void main() {
         };
         final lateReady = Completer<Map<String, Object?>>();
         var readyRequests = 0;
-        final host = _host(
+        final host = bubbleTestHost(
           ready: () =>
               ++readyRequests == 1 && timesOut ? lateReady.future : ready,
           bridgeError: (request) =>
@@ -412,11 +449,9 @@ void main() {
           const Key('chat-bubble-setting-default'),
           skipOffstage: false,
         );
-        final equip = find.text('换上', skipOffstage: false);
         final equipNow = find.text('立即装备');
         expect(setting, findsOneWidget);
-        expect(equip, findsOneWidget);
-        await tester.tap(find.byKey(const Key('points-redeem-$_offer')));
+        await tester.tap(find.byKey(const Key('points-card-$_offer')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('points-redeem-confirm-action')));
         await tester.pumpAndSettle();
@@ -429,7 +464,6 @@ void main() {
         expect(session.connectionModeChanging, isTrue);
         expect(readyRequests, 0);
         expect(setting, findsNothing);
-        expect(equip, findsNothing);
         expect(equipNow, findsNothing);
 
         offline.complete(true);
@@ -441,14 +475,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(session.hostCapabilities, base.toSet());
         expect(setting, findsNothing);
-        expect(equip, findsNothing);
         expect(equipNow, findsNothing);
 
         await refresh.refresh();
         await tester.pumpAndSettle();
         expect(readyRequests, 2);
         expect(setting, findsOneWidget);
-        expect(equip, findsWidgets);
         expect(equipNow, findsOneWidget);
         await tester.tap(find.byKey(const Key('points-success-use')));
         await tester.pumpAndSettle();
@@ -467,7 +499,7 @@ void main() {
   testWidgets('settings is hidden without appearance capability', (
     tester,
   ) async {
-    final host = _host(supported: false);
+    final host = bubbleTestHost(supported: false);
     addTearDown(host.close);
     await tester.pumpWidget(_app(host, const ChatBubbleSetting()));
     await tester.pumpAndSettle();

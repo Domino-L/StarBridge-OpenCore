@@ -131,7 +131,7 @@ internal sealed partial class ScmAccountBridgeHost
             RequireActivitiesOwner(context, generation);
             var scope = RequireActivitiesScope(context, generation, payload);
             var client = host._communities ?? throw new AccountBridgeHostException(BridgeErrorCodes.CapabilityUnavailable);
-            var native = client.ActivityResourceBaseUri is not null;
+            var native = client.UsesNativeActivities;
             // D342: native activities serve the main fleet only. A community page
             // or permission request is refused here, before it takes a read slot
             // or reaches the resource server.

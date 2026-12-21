@@ -1,7 +1,6 @@
 import 'dart:async';
-
+import '../../app/runtime/automatic_update_guard.dart';
 import 'package:flutter/widgets.dart';
-
 import 'marketplace_port.dart';
 import 'marketplace_realtime_batch.dart';
 import 'marketplace_recovery.dart';
@@ -14,11 +13,9 @@ import 'marketplace_trade_write_policy.dart';
 import 'marketplace_trades_ongoing.dart';
 import 'marketplace_read_round.dart';
 import 'marketplace_trades_pages.dart';
-
 export 'marketplace_trade_write_policy.dart';
 export 'marketplace_trade_reconciliation.dart' show tradeItemsTotal;
 export 'marketplace_trade_snapshots.dart' show marketplaceAppBinding;
-
 /// Only server-confirmed snapshots enter rows/detail. Requests from old accounts are discarded.
 class MarketplaceTradesController extends ChangeNotifier
     with WidgetsBindingObserver, MarketplaceTradeSnapshots {
@@ -615,7 +612,10 @@ class MarketplaceTradesController extends ChangeNotifier
     }
   }
 
-  Future<String?> submit(String op, MarketRow args, {MarketRow seed = const {}}) async {
+  Future<String?> submit(String op, MarketRow args, {MarketRow seed = const {}}) =>
+      AutomaticUpdateGuard.instance.write<String?>(null, () => _submit(op, args, seed: seed));
+
+  Future<String?> _submit(String op, MarketRow args, {MarketRow seed = const {}}) async {
     if (pending || _disposed) return null;
     final price = op == 'create' ? seed['amount'] : null;
     if (_uncertainWrites.any((write) => write.matches(op, args, price: price))) {

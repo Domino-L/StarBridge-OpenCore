@@ -1,15 +1,15 @@
-// DEPLOY-QUEUE §4 (user-approved 2026-10-21): a visitor outside a profile's
-// visibility sees the always-public header — avatar, name, trade days and
-// window — and a shield instead of the rest; nothing else is invented.
+// A restricted visitor and the owner's preview share the public header.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/composition/profile_trade_strip_host.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
+import 'package:starbridge_flutter/features/marketplace/marketplace_controller.dart';
 import 'package:starbridge_flutter/features/personal_profile/bridge_personal_profile_adapter.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_models.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_module.dart';
@@ -18,9 +18,18 @@ import 'package:starbridge_flutter/features/personal_profile/personal_profile_pa
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_port.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_public_header.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_trade_strip.dart';
+import 'package:starbridge_flutter/features/personal_profile/profile_wallpaper_download_backdrop.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 
+import '../marketplace/marketplace_trade_profile_test.dart' show ProfilePort;
+
+const _appearance = {
+  'wallpaperId': 'formation-flight',
+  'introduction': '一起探索星系',
+};
+
 Map<String, Object?> _payload({
+  Map<String, Object?> appearance = const {},
   Object? window = const {},
   Map<String, Object?>? facts,
 }) => {
@@ -31,6 +40,7 @@ Map<String, Object?> _payload({
   'publicHeader': {
     'callSign': 'Aster',
     'avatarAssetId': null,
+    ...appearance,
     if (facts != null) ...{'defaulted': true, 'facts': facts},
     'tradeWindow': window == const {}
         ? {
@@ -67,6 +77,7 @@ void main() {
     expect(snapshot.callSign, 'Aster');
     expect(snapshot.gameHandle, '');
     expect(snapshot.about, '');
+    expect(snapshot.wallpaperId, 'none');
     expect(snapshot.affiliations, isEmpty);
     expect(snapshot.affiliationStatus, 'hidden');
     expect(snapshot.moduleLayout, isEmpty);
@@ -109,6 +120,23 @@ void main() {
       throwsA(isA<BridgeFormatException>()),
     );
   });
+
+  test(
+    'the public wallpaper and introduction are independent optional strings',
+    () {
+      PersonalProfileSnapshot read(Map<String, Object?> fields) =>
+          parsePersonalProfileSnapshot(_payload(appearance: fields));
+      final page = read(_appearance);
+      expect(page.wallpaperId, _appearance['wallpaperId']);
+      expect(page.about, _appearance['introduction']);
+      expect(read({'wallpaperId': null}).wallpaperId, 'none');
+      expect(read({'introduction': null}).about, '');
+      expect(read({'introduction': ''}).about, '');
+      for (final key in _appearance.keys) {
+        expect(() => read({key: 1}), throwsA(isA<BridgeFormatException>()));
+      }
+    },
+  );
 
   test('the window is shown in the viewer\'s local time', () {
     const window = PersonalProfilePublicTradeWindow(
@@ -164,18 +192,26 @@ void main() {
     expect(unknown.toStripData().openNow, isNull);
   });
 
-  testWidgets('a restricted visitor page shows the public header only', (
-    tester,
-  ) async {
+  Future<void> pumpProfile(
+    WidgetTester tester,
+    PersonalProfileSnapshot snapshot, {
+    bool visitor = true,
+    MarketplaceController? market,
+  }) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final module = createPersonalProfileModule(
-      _Port(parsePersonalProfileSnapshot(_payload())),
-    );
+    final module = createPersonalProfileModule(_Port(snapshot));
     addTearDown(module.dispose);
     await tester.runAsync(module.initialize);
+    Widget page = PersonalProfilePage(module: module, isVisitor: visitor);
+    if (market != null) {
+      page = ProfileTradeStripScope(
+        builder: (_, view) => ProfileTradeStripHost(market, view: view),
+        child: page,
+      );
+    }
     const locale = Locale('zh', 'CN');
     await tester.pumpWidget(
       MaterialApp(
@@ -189,15 +225,94 @@ void main() {
           FutureRestraintStyle.resolve(AppearanceMode.dark),
           locale,
         ),
-        home: Scaffold(
-          body: PersonalProfilePage(module: module, isVisitor: true),
-        ),
+        home: Scaffold(body: page),
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  void expectPublicAppearance(WidgetTester tester) {
+    final about = tester.widget<Text>(
+      find.byKey(const Key('profile-steam-about')),
+    );
+    expect(about.data, _appearance['introduction']);
+    final backdrop = tester.widget<DownloadableProfileBackdrop>(
+      find.byType(DownloadableProfileBackdrop),
+    );
+    expect(backdrop.id, _appearance['wallpaperId']);
+    expect(backdrop.visitor, isTrue);
+    expect(find.textContaining('头像、名字、简介、背景和交易时段始终公开。'), findsOneWidget);
+    expect(find.textContaining('@'), findsNothing);
+    expect(find.byType(PersonalProfileModuleGrid), findsNothing);
+  }
+
+  testWidgets(
+    'the owner preview keeps the public appearance but hides the handle',
+    (tester) async {
+      final market = MarketplaceController(ProfilePort())..tradeProfile = {};
+      addTearDown(market.dispose);
+      await pumpProfile(
+        tester,
+        PersonalProfileSnapshot.available(
+          callSign: 'Aster',
+          gameHandle: 'Aster-Pilot',
+          about: _appearance['introduction']!,
+          avatarStyle: 0,
+          wallpaperId: _appearance['wallpaperId']!,
+          visibility: PersonalProfileVisibility.friendsOnly,
+          presenceIntent: PersonalProfilePresenceIntent.none,
+          affiliations: const [],
+          availabilityWindows: const [],
+          timeZoneLabel: '',
+          gameplayMinutes: null,
+          activityRhythm: PersonalProfileActivityRhythm.casual,
+          roles: const [],
+          participationInterests: const [],
+          supportCapabilities: const [],
+          shipWishlist: const [],
+          favoriteShips: const [],
+          hangarSummary: const PersonalProfileHangarSummary.empty(),
+          moduleLayout: const [],
+        ),
+        visitor: false,
+        market: market,
+      );
+      expect(find.text('@Aster-Pilot'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('profile-preview')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('profile-trade-missing')), findsOneWidget);
+      expect(find.textContaining('头像、名字、简介和背景始终公开。'), findsOneWidget);
+      await market.loadTradeProfile();
+      await tester.pumpAndSettle();
+      expectPublicAppearance(tester);
+      expect(find.text('其余内容未公开'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'a restricted visitor without trading hours sees the shorter shield',
+    (tester) async {
+      await pumpProfile(
+        tester,
+        parsePersonalProfileSnapshot(_payload(window: null)),
+      );
+      expect(find.byKey(const Key('profile-steam-about')), findsNothing);
+      expect(find.textContaining('头像、名字、简介和背景始终公开。'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('a restricted visitor page shows the public header only', (
+    tester,
+  ) async {
+    await pumpProfile(
+      tester,
+      parsePersonalProfileSnapshot(_payload(appearance: _appearance)),
+    );
+    expectPublicAppearance(tester);
     expect(find.byKey(const Key('profile-identity-header')), findsOneWidget);
     expect(find.text('Aster'), findsWidgets);
-    expect(find.textContaining('@'), findsNothing);
     final strip = tester.widget<ProfileTradeStrip>(
       find.byType(ProfileTradeStrip),
     );
@@ -220,7 +335,6 @@ void main() {
     // User 11-08: the visibility is the profile's one privacy setting. Outside
     // it the whole showcase column is hidden: no showcase of any kind, the
     // playtime included, and no stats about the page.
-    expect(find.byType(PersonalProfileModuleGrid), findsNothing);
     for (final key in const [
       'profile-showcase-gameplay',
       'profile-showcase-hours',
@@ -236,10 +350,6 @@ void main() {
   testWidgets(
     'a never-saved profile shows public facts without a trade window claim',
     (tester) async {
-      tester.view.physicalSize = const Size(1280, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
       // The service answers for an owner who never saved a page: SCM name,
       // RSI avatar, default private visibility and no synced window.
       final payload = {
@@ -249,34 +359,14 @@ void main() {
         ),
         'visibility': 'private',
       };
-      final module = createPersonalProfileModule(
-        _Port(parsePersonalProfileSnapshot(payload)),
-      );
-      addTearDown(module.dispose);
-      await tester.runAsync(module.initialize);
-      const locale = Locale('zh', 'CN');
-      await tester.pumpWidget(
-        MaterialApp(
-          locale: locale,
-          supportedLocales: AppStrings.supportedLocales,
-          localizationsDelegates: const [
-            AppStringsDelegate(),
-            ...GlobalMaterialLocalizations.delegates,
-          ],
-          theme: buildStarBridgeTheme(
-            FutureRestraintStyle.resolve(AppearanceMode.dark),
-            locale,
-          ),
-          home: Scaffold(
-            body: PersonalProfilePage(module: module, isVisitor: true),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
+      await pumpProfile(tester, parsePersonalProfileSnapshot(payload));
       expect(find.text('Aster'), findsWidgets);
-      // A missing window may only mean "never synced": no strip, no claim.
-      expect(find.byType(ProfileTradeStrip), findsNothing);
-      expect(find.byKey(const Key('profile-trade-missing')), findsNothing);
+      // No window: the trade block stays with a quiet "not set yet" line
+      // (user 12-12, replacing the 10-21 "show nothing" rule).
+      expect(find.byType(ProfileTradeStrip), findsOneWidget);
+      expect(find.byKey(const Key('profile-trade-missing')), findsOneWidget);
+      expect(find.text('对方还没有设置交易时段。'), findsOneWidget);
+      expect(find.textContaining('交易时段始终公开'), findsNothing);
       expect(find.text('其余内容未公开'), findsOneWidget);
       expect(find.textContaining('仅自己可见'), findsNothing);
       expect(find.byKey(const Key('profile-rail-trade')), findsOneWidget);

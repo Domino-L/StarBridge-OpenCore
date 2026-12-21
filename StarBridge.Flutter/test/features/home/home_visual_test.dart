@@ -90,7 +90,6 @@ void main() {
             chrome: InMemoryShellChrome(),
             rooms: rooms,
             scene: const SizedBox(),
-            additionalShelves: [fakeHomeShelf(HomeShelfId.today, count: 4)],
           ),
           frame: frame,
           reduceMotion: true,
@@ -114,10 +113,12 @@ void main() {
       await tester.pumpAndSettle();
       final tool = homeKey('home-shelf-card-hangar');
       expect(tester.getSize(tool).width, frame.width < 1300 ? 187 : 220);
-      expect(
-        tester.getTopLeft(homeKey('home-shelf-card-today-0')).dy,
-        tester.getTopLeft(homeKey('home-shelf-card-today-3')).dy,
-      );
+      final status = homeKey('home-shelf-card-official-status');
+      final scale = frame.width < 1300 ? .85 : 1.0;
+      expect(tester.getSize(status), Size(300 * scale, 252 * scale));
+      expect(tester.getTopLeft(status).dy, lessThan(tester.getTopLeft(tool).dy));
+      expect(tester.getTopLeft(tool).dy,
+          tester.getTopLeft(homeKey('home-shelf-card-keyBindings')).dy);
       expect(tester.takeException(), isNull);
     });
 
@@ -215,7 +216,6 @@ void main() {
             now: DateTime(2026, 7, 1, 20),
             scene: _poster(),
             additionalShelves: [
-              fakeHomeShelf(HomeShelfId.today, count: 4, important: 1),
               fakeHomeShelf(HomeShelfId.organizations, count: 15, important: 5),
               fakeHomeShelf(HomeShelfId.signs, count: 12),
             ],

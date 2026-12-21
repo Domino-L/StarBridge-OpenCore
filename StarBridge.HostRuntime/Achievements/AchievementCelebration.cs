@@ -24,13 +24,16 @@ public sealed record AchievementCelebration(string AchievementId, DateTimeOffset
     public string? ScmType { get; init; }
     internal CelebrationReceiptAcceptance? Acceptance { get; init; }
     internal Action? Presented { get; init; }
+    internal Func<AchievementReminderSettings>? ReadReminders { get; init; }
+    internal AchievementReminderSettings Reminders => ReadReminders?.Invoke() ?? AchievementReminderSettings.Default;
     // Native sinks call this synchronously before queue admission. It writes
     // nothing: a receipt already shown, or no longer pending, returns false.
     public bool TryAcceptReceipt() => Acceptance?.TryAccept() ?? true;
     public bool TryAdmitPlayback(GlobalQuietRuntime? quiet = null)
     {
         if (!CanPresent || !IsCurrent() || !TryAcceptReceipt()) return false;
-        if (quiet is null || quiet.Admit(QuietKind.Achievement, Math.Max(1, SummaryCount)) == QuietAdmission.Allow) return true;
+        if (Reminders.Card && (quiet is null ||
+            quiet.Admit(QuietKind.Achievement, Math.Max(1, SummaryCount)) == QuietAdmission.Allow)) return true;
         MarkSuppressed();
         return false;
     }
@@ -84,15 +87,18 @@ internal sealed class AchievementCelebrationDelivery(
     // Includes each SCM summary member and each own award key.
     private readonly HashSet<(long Generation, string Receipt)> _queued = [];
     private IAchievementCelebrationSink? _sink;
+    private volatile Func<AchievementReminderSettings>? _reminders;
+    internal bool CardsEnabled => _reminders?.Invoke().Card ?? true;
     private volatile bool _disposed;
 
-    internal void Configure(IAchievementCelebrationSink sink)
+    internal void Configure(IAchievementCelebrationSink sink, Func<AchievementReminderSettings>? reminders = null)
     {
         ArgumentNullException.ThrowIfNull(sink);
         lock (_gate)
         {
             if (_disposed) return;
             _sink = sink;
+            _reminders = reminders;
             DrainOwn(owner().Generation);
         }
     }
@@ -106,7 +112,8 @@ internal sealed class AchievementCelebrationDelivery(
             if (_disposed || _sink is not { } sink || captured.Context is not { IsComplete: true } ||
                 captured.Generation != generation) return;
             bool Current() => !_disposed && owner() == captured;
-            var notice = new AchievementCelebration(id, at, generation, Current) { Progress = progress };
+            var notice = new AchievementCelebration(id, at, generation, Current) { Progress = progress, ReadReminders = _reminders };
+            if (!notice.Reminders.Card) return;
             try { sink.Submit(notice); }
             catch (InvalidOperationException) { }
         }
@@ -224,7 +231,7 @@ internal sealed class AchievementCelebrationDelivery(
             bool Current() => !_disposed && owner() == captured;
             var notice = new AchievementCelebration(id, at, generation, Current, rank, name, image, receipt)
             {
-                ContractRecord = record, SummaryCount = summary?.Count ?? 0,
+                ContractRecord = record, SummaryCount = summary?.Count ?? 0, ReadReminders = _reminders,
                 RarityTier = rarity.Tier, RarityBasisPoints = rarity.BasisPoints, Backlog = backlog, ScmType = scmType
             };
             IAchievementCelebrationReceiptStore? store = isOwn ? ownStore : scmStore;
@@ -247,7 +254,13 @@ internal sealed class AchievementCelebrationDelivery(
                 if (!isOwn && receipt is not null) throw new InvalidOperationException("Celebration sink is not configured.");
                 return;
             }
-            try { sink.Submit(notice); }
+            // Consume disabled deliveries before the sink can count them toward global quiet.
+            // Keep the same receipt reservation and acknowledgement paths as a completed card.
+            try
+            {
+                if (notice.Reminders.Card) sink.Submit(notice);
+                else if (Current() && notice.TryAcceptReceipt()) notice.MarkSuppressed();
+            }
             catch (InvalidOperationException) when (isOwn) { return; }
             if (summary is null) _receipts.Add((generation, id, rank, at));
             foreach (var queued in summary ?? (receipt is null ? [] : [receipt])) _queued.Add((generation, queued));

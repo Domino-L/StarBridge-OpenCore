@@ -1,13 +1,13 @@
 #pragma once
 #include "native_holiday_preferences.h"
+#include "small_application_icon_cache.h"
 
 namespace native_holiday {
 class LoadingIcons {
  public:
   ~LoadingIcons() { Reset(); }
   void Reset() noexcept {
-    if (big_) DestroyIcon(big_);
-    big_ = nullptr;
+    big_.Reset();
   }
   // The window can outlive a date boundary or a time-zone change: re-resolve then.
   void Refresh() noexcept {
@@ -21,17 +21,10 @@ class LoadingIcons {
     return holiday_ ? holiday_->icon : SmallIconVariant::kDefault;
   }
   void UpdateBig(HWND window, UINT dpi) noexcept {
-    // Default look: nothing to do unless a holiday icon was set earlier; then restore it.
-    if (variant() == SmallIconVariant::kDefault && !big_) return;
-    const auto next = LoadSmallApplicationIcon(GetSystemMetricsForDpi(SM_CXICON, dpi),
-        SmallIconUsesDarkForeground(), variant());
-    if (!next) return;
-    SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(next));
-    if (big_) DestroyIcon(big_);
-    big_ = next;
+    big_.Update(window, dpi, SmallIconUsesDarkForeground(), variant());
   }
  private:
-  HICON big_ = nullptr;
+  BigApplicationIcon big_;
   const Holiday* holiday_ = StartupHoliday();
 };
 }  // namespace native_holiday

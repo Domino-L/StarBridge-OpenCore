@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../../design_system/appearance/appearance_scope.dart';
 import '../../diagnostics/frame_pace_recorder.dart';
 import '../../diagnostics/loading_diagnostics.dart';
 import '../../../shared/diagnostics/loading_content_probe.dart';
 import '../../../shared/diagnostics/loading_metrics.dart';
 
-import '../../../design_system/tokens/starbridge_tokens.dart';
 import '../../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../../design_system/interaction/starbridge_page_motion.dart';
 import '../../feature_registry.dart';
@@ -24,13 +24,12 @@ class ShellWorkspace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
     // Static route only; a field write unless the opt-in recording is on.
     FramePaceScope.maybeOf(context)?.page = selected.route;
     return LoadingRouteProbe(
       route: selected.route,
       child: ColoredBox(
-        color: tokens.surfaces.ground.fill,
+        color: context.pageGroundFill,
         child: StarBridgeInteractionRegion(
           child: StarBridgePageSwitcher(
             instant: interaction == NavigationInteraction.keyboard,

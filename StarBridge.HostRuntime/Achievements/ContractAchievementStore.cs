@@ -19,7 +19,18 @@ internal sealed class ContractAchievementStore(string root)
         string? Contract = null, string? DefinitionId = null, int Deaths = 0, DateTimeOffset? LastDeathAt = null,
         bool Dead = false, Objective[]? Objectives = null, DateTimeOffset? ArrivedAt = null, bool TravelClosed = false,
         string? Outcome = null, DateTimeOffset? EndedAt = null, ContractObservation? Pending = null, bool Confirmed = false,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? HyperionArrival = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? HyperionArrival = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool OrisonCandidate = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SiegeEvidence? Siege = null);
+
+    // Unclassified accepts can become sieges. Keep replay facts separate from the
+    // ordinary live-only acceptance, ownership, death and objective gates.
+    internal sealed record SiegeEvidence(Guid Period, DateTimeOffset FirstAt, DateTimeOffset LastAt,
+        DateTimeOffset? Start = null, DateTimeOffset? DeathAt = null, int Deaths = 0, bool Dead = false,
+        bool Downed = false, DateTimeOffset? DisconnectedAt = null, bool LostDeathless = false,
+        bool Incomplete = false, DateTimeOffset? AbandonedAt = null, bool Away = false,
+        bool PhaseComplete = false, DateTimeOffset? LocalEnd = null, bool ReplayPhase = false,
+        DateTimeOffset? OrdinaryAccept = null, bool OrdinaryOwner = false);
     internal sealed record State(Run[] Runs)
     {
         internal static State Empty => new([]);
@@ -27,7 +38,8 @@ internal sealed class ContractAchievementStore(string root)
         {
             if (Runs is null || Runs.Length > 8192 || Runs.Any(r => r is null) || Runs.Select(r => r.MissionId).Distinct().Count() != Runs.Length ||
                 Runs.Any(r => !Guid.TryParseExact(r.MissionId, "D", out var id) || id == Guid.Empty ||
-                    r.HandleHash is not { Length: 64 } || r.Deaths is < 0 or > 10000 || r.Objectives?.Length > 256 ||
+                    r.HandleHash is not { Length: 64 } || r.Deaths is < 0 or > 10000 || r.Siege?.Deaths is < 0 or > 10000 ||
+                    r.Objectives?.Length > 256 ||
                     r.Objectives is { } goals && (goals.Any(o => o is null || o.Id is null || o.Id.Length > 64 || o.Text?.Length > 160) ||
                         goals.Select(o => o.Id).Distinct().Count() != goals.Length) ||
                     r.Pending is { } p && (!p.IsValid || p.MissionId != r.MissionId || p.HandleHash != r.HandleHash || r.Confirmed)))

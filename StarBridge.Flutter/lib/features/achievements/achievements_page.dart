@@ -523,12 +523,14 @@ class _AchievementsPageState extends State<AchievementsPage> {
     final theme = Theme.of(context).textTheme;
     // Only what is shown has to be read; another source may still be out.
     final known = shown.every((d) => state.isConfirmed(d.id));
-    final count = known
-        ? '${shown.where((d) => state.isEarned(d.id)).length}'
-        : '—';
+    final earned = shown.where((d) => state.isEarned(d.id)).length;
+    final count = known ? '$earned' : '—';
+    final percent = known && shown.isNotEmpty
+        ? ' · ${earned * 100 ~/ shown.length}%'
+        : '';
     final summary = strings
         .text('achievements.summary')
-        .replaceAll('{total}', '${shown.length}')
+        .replaceAll('{total}', '${shown.length}$percent')
         .split('{earned}');
     final points = _pointsSummary(strings, state, shown);
     final idea = strings.text('achievements.idea.title');

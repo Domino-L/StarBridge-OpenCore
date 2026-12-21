@@ -67,7 +67,7 @@ final class PointsShopComposition {
       intro: GuidePointsIntroStore(BridgeGuideState(_session)),
       onUse: (context, item, _) {
         switch (item.kind) {
-          case PointsItemKind.slot:
+          case PointsItemKind.slot || PointsItemKind.background:
             if (!openOwnProfileShowcaseEditor(context)) {
               _open(context, '/profile');
             }

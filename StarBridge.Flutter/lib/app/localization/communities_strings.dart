@@ -162,6 +162,7 @@ const communitiesZhCn = <String, String>{
   'communities.readTransient': '暂时无法同步组织，请稍后重试。',
   'communities.notAllowed': '当前无权读取这些组织。',
   'communities.upgradeRequired': '当前服务尚未支持多社区组织，请等待服务更新后重试。',
+  'communities.hangarSharingUnavailable': '机库共享暂未开放。现有共享设置未改变。',
   'communities.dataInvalid': '未能读取有效的组织资料，请重试。',
   'communities.refreshRequired': '组织状态可能已变化，请核对刷新后的资料再操作。',
   'communities.outcomeUnknown': '暂时无法确认操作结果。请核对刷新后的组织状态，不要重复提交。',
@@ -334,6 +335,7 @@ const communitiesZhTw = <String, String>{
   'communities.readTransient': '暫時無法同步組織，請稍後重試。',
   'communities.notAllowed': '目前無權讀取這些組織。',
   'communities.upgradeRequired': '目前服務尚未支援多社群組織，請等待服務更新後重試。',
+  'communities.hangarSharingUnavailable': '機庫共享暫未開放。現有共享設定未變更。',
   'communities.dataInvalid': '未能讀取有效的組織資料，請重試。',
   'communities.refreshRequired': '組織狀態可能已變更，請核對重新整理後的資料再操作。',
   'communities.outcomeUnknown': '暫時無法確認操作結果。請核對重新整理後的組織狀態，不要重複提交。',
@@ -522,6 +524,7 @@ const communitiesEn = <String, String>{
   'communities.notAllowed':
       'You do not currently have access to these organizations.',
   'communities.upgradeRequired': 'This service does not support multiple communities yet. Retry after the service is updated.',
+  'communities.hangarSharingUnavailable': 'Hangar sharing is not available yet. Your existing sharing settings are unchanged.',
   'communities.dataInvalid': 'Could not read valid community details. Retry.',
   'communities.refreshRequired': 'The community may have changed. Check the refreshed details before acting.',
   'communities.outcomeUnknown': 'The result is unconfirmed. Check the refreshed community state before submitting again.',

@@ -429,7 +429,7 @@ class _OnlineReviewPanelState extends State<OnlineReviewPanel> {
             if (snapshot.canCancel || widget.controller.canCancelLogin)
               StarBridgeActionButton(
                 controlKey: const Key('online-review-cancel'),
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 onActivate: _tap(
                   widget.enabled &&
                           (widget.controller.canCancelLogin ||
@@ -451,7 +451,7 @@ class _OnlineReviewPanelState extends State<OnlineReviewPanel> {
               ),
             StarBridgeActionButton(
               controlKey: const Key('online-review-refresh'),
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: _tap(
                 widget.enabled && !view.busy
                     ? () => _run(() async {

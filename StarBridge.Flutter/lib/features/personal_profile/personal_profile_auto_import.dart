@@ -129,7 +129,9 @@ PersonalProfileAutoImportPlan planPersonalProfileAutoImport(
 
   final introduction = content['introduction'] as String?;
   final avatarStyle = content['avatarStyle'] as int?;
-  final wallpaperId = content['wallpaperId'] as String?;
+  final wallpaperId = displayed.backgroundReset == null
+      ? content['wallpaperId'] as String?
+      : null;
   final edit = PersonalProfileEdit(
     callSign: displayed.callSign,
     visibility: displayed.visibility,

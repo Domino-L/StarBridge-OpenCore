@@ -355,21 +355,22 @@ void main() {
     expect(all, 1);
   });
 
-  test('Today inserts the sign after the rally, or first without a rally', () {
+  test('Updates defaults to hangar, status, then an active rally', () {
     HomeShelfCard card(String id) => HomeShelfCard(
       id: id,
       builder: (_) => const SizedBox(),
-      important: id == 'hangar',
+      important: id == 'rally',
     );
-    final rally = card('rally'), sign = card('sign'), hangar = card('hangar');
+    final status = card('official-status');
+    final rally = card('rally'), hangar = card('executive-hangar');
     HomeShelfData today([HomeShelfCard? call]) => HomeShelfData.today(
+      status: status,
       rally: call,
-      dailySign: sign,
       hangar: hangar,
       onOpenAll: () {},
     );
-    expect(today(rally).previewCards, [rally, sign, hangar]);
-    expect(today().previewCards, [sign, hangar]);
+    expect(today(rally).previewCards, [hangar, status, rally]);
+    expect(today().previewCards, [hangar, status]);
   });
 
   testWidgets('eight tool cards open the existing destinations and room form', (

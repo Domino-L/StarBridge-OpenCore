@@ -249,7 +249,7 @@ void main() {
             await tester.tap(join);
             await tester.pumpAndSettle();
             expect(port.calls, 0);
-            await tester.tap(find.widgetWithText(TextButton, '取消'));
+            await tester.tap(find.widgetWithText(OutlinedButton, '取消'));
             await tester.pumpAndSettle();
           } else {
             expect(

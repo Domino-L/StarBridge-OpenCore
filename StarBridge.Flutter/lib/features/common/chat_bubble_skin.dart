@@ -8,6 +8,12 @@ typedef ChatBubbleShape = Path Function(RRect);
 
 typedef ChatBubbleAccent = void Function(Canvas, RRect, double);
 
+typedef TimedChatBubbleSkin = ChatBubbleSkin Function(
+  DateTime sentAt,
+  Duration offset,
+  bool incoming,
+);
+
 /// Everything a chat bubble's look depends on, in one place (organization
 /// chat redesign, D203). The default comes from the theme tokens; a future
 /// "bubble look" item (exchange shop) only has to provide another skin
@@ -34,6 +40,7 @@ class ChatBubbleSkin {
     this.padding = const EdgeInsets.fromLTRB(12, 8, 12, 6),
     this.legacyPadding,
     this.seeded,
+    this.timed,
   });
 
   /// Padding in the older (in-game menu) layout; null keeps its default.
@@ -43,8 +50,18 @@ class ChatBubbleSkin {
   /// the message's stable seed, the same skin with that message's drawing.
   final ChatBubbleSkin Function(int seed)? seeded;
 
+  /// D957: resolve the sender's wall clock before mirroring the message.
+  final TimedChatBubbleSkin? timed;
+
   /// This skin with another accent painter (used by [seeded]).
-  ChatBubbleSkin withAccent(ChatBubbleAccent accent) => ChatBubbleSkin(
+  ChatBubbleSkin withAccent(ChatBubbleAccent accent) => _copy(accent: accent);
+
+  ChatBubbleSkin withTiming(TimedChatBubbleSkin timed) => _copy(timed: timed);
+
+  ChatBubbleSkin _copy({
+    ChatBubbleAccent? accent,
+    TimedChatBubbleSkin? timed,
+  }) => ChatBubbleSkin(
     ownFill: ownFill,
     ownBorder: ownBorder,
     otherFill: otherFill,
@@ -55,7 +72,8 @@ class ChatBubbleSkin {
     continuedRadius: continuedRadius,
     motion: motion,
     cornerCut: cornerCut,
-    paintAccent: accent,
+    paintAccent: accent ?? paintAccent,
+    timed: timed,
     paintPlate: paintPlate,
     shape: shape,
     gradientEnd: gradientEnd,

@@ -70,14 +70,7 @@ internal sealed record FlutterInstallerManifestV3(int SchemaVersion, string Clie
             throw new InvalidDataException("manifest-invalid");
         _ = ReadIssuedAt();
 
-        byte[] signature;
-        try { signature = Convert.FromBase64String(Signature); }
-        catch (FormatException) { throw new InvalidDataException("manifest-signature-invalid"); }
-        using var rsa = RSA.Create();
-        rsa.FromXmlString(key);
-        if (rsa.KeySize < 2048 || !rsa.VerifyData(Encoding.UTF8.GetBytes(BuildPayload()), signature,
-            HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
-            throw new InvalidDataException("manifest-signature-invalid");
+        FlutterUpdateSignature.Verify(BuildPayload(), Signature, key);
     }
 
     internal static Version ParseVersion(string? value) =>

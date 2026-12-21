@@ -376,7 +376,7 @@ void main() {
         );
         for (final (id, text) in [
           ('journey-pyro-majors', allStations ? '3 / 3' : '2 / 3'),
-          ('journey-pyro-all', allStations ? '23 / 23' : '2 / 23'),
+          ('journey-pyro-all', allStations ? '11 / 11' : '2 / 11'),
         ]) {
           final entry = hallCard(id);
           await showHallCard(tester, entry);
@@ -430,7 +430,7 @@ void main() {
           of: group,
           matching: find.byType(AchievementHallSceneCard),
         ),
-        matching: find.text('已收入 1 / ${journey.length}'),
+        matching: find.text('已收入 1 / ${journey.length} · 10%'),
       ),
       findsOneWidget,
       reason: 'only Levski is collected; 23 markers add nothing',

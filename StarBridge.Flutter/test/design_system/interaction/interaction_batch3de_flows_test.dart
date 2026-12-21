@@ -14,6 +14,7 @@ import 'package:starbridge_flutter/app/routing/exit_application_intent.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/settings/general_settings_page.dart';
+import 'package:starbridge_flutter/features/settings/settings_models.dart';
 import 'package:starbridge_flutter/features/settings/general_settings_motion.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
@@ -74,6 +75,8 @@ class MotionStore implements AppPreferencesStore {
 }
 
 class SettingsFixture {
+  SettingsFixture({this.section = SettingsSection.personalization});
+  SettingsSection section;
   final owner = AppPreferencesModule();
   final store = MotionStore();
   final exits = <ExitApplicationIntent>[];
@@ -88,7 +91,7 @@ class SettingsFixture {
           },
         ),
       },
-      child: GeneralSettingsPage(preferences: owner),
+      child: GeneralSettingsPage(preferences: owner, section: section),
     ),
     suite,
     reduce: reduce,
@@ -123,12 +126,37 @@ Future<void> activate(WidgetTester t, String input, String id) async {
       id.startsWith('general-appearance')) {
     return hitRow(t, input, id);
   }
+  if (input == 'pointer' && id == 'general-reduce-motion') {
+    // The switch face ignores pointers. Keep tapping its exact center and
+    // require the owning settings row to be in the hit path at that point.
+    final row = find.ancestor(
+      of: target,
+      matching: find.byType(SuitePressable),
+    );
+    final point = t.getCenter(target);
+    expect(
+      t.hitTestOnBinding(point).path.map((entry) => entry.target),
+      contains(t.renderObject(row)),
+    );
+    return t.tapAt(point);
+  }
   if (input == 'keyboard') {
     final control = t.widget(target);
     if (control is Switch || control is SuiteSwitch) {
-      final focus = control is Switch
-          ? control.focusNode!
-          : (control as SuiteSwitch).focusNode!;
+      final own = control is Switch
+          ? control.focusNode
+          : (control as SuiteSwitch).focusNode;
+      // A v2 settings row owns focus on the whole row; its switch is
+      // decorative (one semantics node per row), so focus the row instead.
+      final focus =
+          own ??
+          t
+              .widget<SuitePressable>(
+                find
+                    .ancestor(of: target, matching: find.byType(SuitePressable))
+                    .first,
+              )
+              .focusNode!;
       focus.requestFocus();
       await t.pump();
       await t.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -167,7 +195,11 @@ void main() {
         testWidgets(
           '$suite $input $id preserves optimistic preview and exact confirmed receipt',
           (t) async {
-            final h = SettingsFixture();
+            final h = SettingsFixture(
+              section: id.startsWith('general-language')
+                  ? SettingsSection.generalData
+                  : SettingsSection.personalization,
+            );
             final sem = t.ensureSemantics();
             try {
               await h.mount(t, suite);
@@ -226,7 +258,11 @@ void main() {
         testWidgets(
           '$suite $input $id failed write rolls back without declaring success',
           (t) async {
-            final h = SettingsFixture();
+            final h = SettingsFixture(
+              section: id.startsWith('general-language')
+                  ? SettingsSection.generalData
+                  : SettingsSection.personalization,
+            );
             final sem = t.ensureSemantics();
             try {
               await h.mount(t, suite);
@@ -273,6 +309,9 @@ void main() {
           try {
             await h.mount(t, suite);
             await activate(t, 'pointer', 'general-appearance-light');
+            await frames(t);
+            h.section = SettingsSection.generalData;
+            await t.pumpWidget(h.page(suite));
             await frames(t);
             await activate(t, input, 'general-exit-application');
             await t.pump();
@@ -402,8 +441,10 @@ void main() {
           await t.pumpWidget(
             ValueListenableBuilder<AppPreferencesPort>(
               valueListenable: selected,
-              builder: (_, port, _) =>
-                  scopedApp(GeneralSettingsPage(preferences: port), suite),
+              builder: (_, port, _) => scopedApp(
+                GeneralSettingsPage(preferences: port, firstUse: true),
+                suite,
+              ),
             ),
           );
           await t.pumpAndSettle();
@@ -441,7 +482,13 @@ void main() {
         final owner = InMemoryAppPreferences();
         try {
           await t.pumpWidget(
-            scopedApp(GeneralSettingsPage(preferences: owner), suite),
+            scopedApp(
+              GeneralSettingsPage(
+                preferences: owner,
+                section: SettingsSection.generalData,
+              ),
+              suite,
+            ),
           );
           await t.pumpAndSettle();
           await activate(t, 'pointer', 'general-language-control-en-US');

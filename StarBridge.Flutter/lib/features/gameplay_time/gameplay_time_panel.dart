@@ -1,16 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import '../settings/v2/settings_layout.dart';
+
 import 'package:flutter/services.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../app/localization/account_card_title.dart';
-import '../../design_system/icons/icon_semantic.dart';
-import '../../design_system/icons/starbridge_icon.dart';
-import '../../design_system/surfaces/starbridge_surface.dart';
+import '../../app/routing/local_records_entry.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
-import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
@@ -88,7 +88,7 @@ class _GameplayTimePanelState extends State<GameplayTimePanel> {
                         content: Text(text('body')),
                         actions: [
                           StarBridgeActionButton(
-                            kind: StarBridgeActionKind.quiet,
+                            kind: StarBridgeActionKind.secondary,
                             controlKey: const Key('gameplay-reset-keep'),
                             onActivate: (source) =>
                                 dismissStarBridgeDialog<bool>(
@@ -99,7 +99,7 @@ class _GameplayTimePanelState extends State<GameplayTimePanel> {
                             child: Text(text('keep')),
                           ),
                           StarBridgeActionButton(
-                            kind: StarBridgeActionKind.quiet,
+                            kind: StarBridgeActionKind.secondary,
                             tone: ActionTone.danger,
                             controlKey: const Key('gameplay-reset-confirm'),
                             onActivate: (source) =>
@@ -205,245 +205,245 @@ class _GameplayTimePanelState extends State<GameplayTimePanel> {
           : 'waiting';
       final enabled =
           !state.busy && state.preview == null && error != 'unsupported';
-      return StarBridgeSurface(
-        key: const Key('gameplay-time-panel'),
-        role: SurfaceRole.panel,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                StarBridgeIcon(
-                  StarBridgeIconSemantic.playtime,
-                  size: tokens.icons.medium,
-                  color: tokens.colors.textSecondary,
-                ),
-                SizedBox(width: tokens.space.sm),
-                Expanded(
-                  child: Text(
-                    text('title'),
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(height: tokens.space.sm),
-            Text(
-              text('description'),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
-                controlKey: const Key('gameplay-time-explanation'),
-                onActivate: (source) => showStarBridgeDialog<void>(
-                  context,
-                  source: source,
-                  builder: (dialogContext) => AlertDialog(
-                    scrollable: true,
-                    title: Text(text('explanationTitle')),
-                    content: Text(text('explanationBody')),
-                    actions: [
-                      StarBridgeActionButton(
-                        kind: StarBridgeActionKind.quiet,
-                        controlKey: const Key(
-                          'gameplay-time-explanation-close',
-                        ),
-                        onActivate: (source) => dismissStarBridgeDialog<void>(
-                          dialogContext,
-                          source: source,
-                        ),
-                        child: Text(
-                          MaterialLocalizations.of(dialogContext)
-                              .closeButtonLabel,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                child: Text(text('explanationTitle')),
+      final theme = Theme.of(context);
+      final statusColor = error != null
+          ? tokens.colors.warning
+          : tokens.colors.textSecondary;
+      final records = widget.localRecordsBuilder;
+      final showReset = widget.controller.resetSupported;
+      final showRecordsEntry =
+          records != null && LocalRecordsEntryScope.availableOf(context);
+      final explanation = SettingsRow(
+        key: const Key('gameplay-time-explanation'),
+        id: 'gameplay-time-explanation',
+        title: text('explanationTitle'),
+        trailing: const SettingsChevron(),
+        onActivate: (source) => _showExplanation(context, source),
+      );
+      final history = !state.historySupported
+          ? null
+          : SettingsRow(
+              id: 'gameplay-history',
+              title: text('historyTitle'),
+              hint: [
+                text('history.${state.historyError ?? state.historyState}'),
+                if (state.historicalSeconds > 0)
+                  '${text('importedTotal')} '
+                      '${gameplayDuration(strings, state.historicalSeconds)}',
+              ].join(' · '),
+              hintKey: const Key('gameplay-history-status'),
+              trailing: state.historyState == 'imported'
+                  ? null
+                  : StarBridgeActionButton(
+                      controlKey: const Key('gameplay-history-import'),
+                      onActivate: enabled ? _import : null,
+                      child: Text(text('checkImport')),
+                    ),
+            );
+      final reset = !showReset
+          ? null
+          : SettingsRow(
+              id: 'gameplay-reset',
+              title: text('reset.action'),
+              hint: state.resetState != null && state.resetState != 'idle'
+                  ? text('reset.${state.resetState}')
+                  : null,
+              hintKey: const Key('gameplay-reset-status'),
+              trailing: StarBridgeActionButton(
+                kind: StarBridgeActionKind.secondary,
+                controlKey: const Key('gameplay-reset-open'),
+                onActivate: enabled && state.resetState != 'pending'
+                    ? _reset
+                    : null,
+                child: Text(text('reset.action')),
               ),
-            ),
-            SizedBox(height: tokens.space.sm),
-            _GameplaySwitch(
-              label: text('recordSwitch'),
-              value: state.consent == 'allowed',
-              controlKey: const Key('gameplay-time-record-switch'),
-              onChanged: enabled
-                  ? (value) {
-                      _source = currentStarBridgeActivationSource;
-                      controller.setAllowed(value);
+            );
+      final more = [explanation, ?history, ?reset];
+      // Status, retry, identity and unsaved notices stay with the switch.
+      final notices = <Widget>[
+        if (state.busy && state.operation != 'resetConfirmation')
+          _GameplayWaiting(
+            key: const Key('gameplay-time-busy'),
+            source:
+                _source ??
+                resolveStarBridgeInitialReadSource(
+                  context,
+                  InteractionSource.programmatic,
+                ),
+          ),
+        if (error != null && error != 'unsupported')
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: StarBridgeActionButton(
+              kind: StarBridgeActionKind.secondary,
+              controlKey: const Key('gameplay-time-retry'),
+              onActivate: enabled
+                  ? (source) {
+                      _source = source;
+                      controller.retry();
                     }
                   : null,
+              child: Text(text('retry')),
             ),
-            if (widget.localRecordsBuilder case final buildRecords?)
-              buildRecords(switch (state.consent) {
+          ),
+        if (status == 'identityError' && widget.onConfirmIdentity != null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: StarBridgeActionButton(
+              kind: StarBridgeActionKind.secondary,
+              controlKey: const Key('gameplay-time-confirm-identity'),
+              onActivate: (_) => unawaited(widget.onConfirmIdentity!(context)),
+              child: Text(text('confirmIdentity')),
+            ),
+          ),
+        if (state.seconds != null &&
+            state.savedSeconds != null &&
+            state.seconds! > state.savedSeconds! &&
+            error != null)
+          Text(
+            text('unsaved'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: tokens.colors.warning,
+            ),
+          ),
+      ];
+      final accountShown =
+          !state.scmOnly ||
+          state.accountTotalState == 'available' ||
+          state.accountTotalState == 'empty';
+      return KeyedSubtree(
+        key: const Key('gameplay-time-panel'),
+        child: SettingsGroup(
+          title: text('title'),
+          footnote: text('description'),
+          rows: [
+            SettingsRow(
+              id: 'gameplay-time-record-switch',
+              title: text('recordSwitch'),
+              hint: text(status),
+              hintKey: const Key('gameplay-time-status'),
+              hintColor: status == 'consentPendingIdentity'
+                  ? tokens.colors.textPrimary
+                  : statusColor,
+              trailing: StarBridgeSwitch(
+                controlKey: const Key('gameplay-time-record-switch'),
+                label: text('recordSwitch'),
+                value: state.consent == 'allowed',
+                onChanged: enabled
+                    ? (value) {
+                        _source = currentStarBridgeActivationSource;
+                        controller.setAllowed(value);
+                      }
+                    : null,
+              ),
+              below: notices.isEmpty
+                  ? null
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: tokens.space.xs,
+                      children: notices,
+                    ),
+            ),
+            if (state.seconds != null)
+              SettingsRow(
+                id: 'gameplay-time-total',
+                title: text('localTotal'),
+                trailing: SettingsValue(
+                  gameplayDuration(strings, state.seconds!),
+                  textKey: const Key('gameplay-time-total'),
+                ),
+              ),
+            if (accountShown)
+              SettingsRow(
+                id: 'gameplay-time-account-total',
+                title: text('accountTotalLabel'),
+                trailing: SettingsValue(
+                  _accountTotalValue(strings, state),
+                  textKey: const Key('gameplay-time-account-total'),
+                ),
+              )
+            else
+              SettingsRow(
+                id: 'gameplay-time-account-total',
+                title: withAccountCardTitle(
+                  context,
+                  gameplayAccountTotal(strings, state),
+                ),
+                enabled: false,
+              ),
+            if (records != null)
+              records(switch (state.consent) {
                 'allowed' => true,
                 'declined' => false,
                 _ => null,
               }),
             // No separate "show on my profile" switch (user 11-08): the
             // profile's own visibility and layout govern the playtime there.
-            if (state.busy && state.operation != 'resetConfirmation') ...[
-              SizedBox(height: tokens.space.sm),
-              _GameplayWaiting(
-                key: const Key('gameplay-time-busy'),
-                source:
-                    _source ??
-                    resolveStarBridgeInitialReadSource(
-                      context,
-                      InteractionSource.programmatic,
-                    ),
+            if (showRecordsEntry)
+              SettingsRow(
+                key: const Key('open-local-records'),
+                id: 'open-local-records',
+                title: strings.text('localRecords.view'),
+                trailing: const SettingsChevron(),
+                onActivate: (_) =>
+                    openLocalRecordsDestination(context, localRecordsRoute),
               ),
-              SizedBox(height: tokens.space.sm),
-            ],
-            Text(
-              text(status),
-              key: const Key('gameplay-time-status'),
-              style: status == 'consentPendingIdentity'
-                  ? Theme.of(context).textTheme.bodyMedium
-                  : TextStyle(
-                      color: error != null
-                          ? tokens.colors.warning
-                          : tokens.colors.textSecondary,
-                    ),
+            SettingsMoreRows(
+              label: strings.text('settings.more'),
+              countLabel: strings
+                  .text('settings.moreCount')
+                  .replaceAll('{count}', '${more.length}'),
+              rows: more,
+              // A reset in progress or an import to do should not hide.
+              initiallyOpen:
+                  (state.resetState != null && state.resetState != 'idle') ||
+                  (state.historySupported && state.historyState != 'imported'),
             ),
-            if (status == 'identityError' && widget.onConfirmIdentity != null)
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: StarBridgeActionButton(
-                  kind: StarBridgeActionKind.secondary,
-                  controlKey: const Key('gameplay-time-confirm-identity'),
-                  onActivate: (_) =>
-                      unawaited(widget.onConfirmIdentity!(context)),
-                  child: Text(text('confirmIdentity')),
-                ),
-              ),
-            Text(
-              text('deviceStorage'),
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            Text(
-              withAccountCardTitle(
-                context,
-                gameplayAccountTotal(strings, state),
-              ),
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            if (state.seconds != null) ...[
-              SizedBox(height: tokens.space.sm),
-              Text(
-                '${text('localTotal')}: ${gameplayDuration(strings, state.seconds!)}',
-                key: const Key('gameplay-time-total'),
-              ),
-            ],
-            if (state.seconds != null &&
-                state.savedSeconds != null &&
-                state.seconds! > state.savedSeconds! &&
-                error != null)
-              Text(
-                text('unsaved'),
-                style: TextStyle(color: tokens.colors.warning),
-              ),
-            if (error != null && error != 'unsupported')
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
-                  controlKey: const Key('gameplay-time-retry'),
-                  onActivate: enabled
-                      ? (source) {
-                          _source = source;
-                          controller.retry();
-                        }
-                      : null,
-                  child: Text(text('retry')),
-                ),
-              ),
-            if (widget.controller.resetSupported) ...[
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
-                  controlKey: const Key('gameplay-reset-open'),
-                  onActivate: enabled && state.resetState != 'pending'
-                      ? _reset
-                      : null,
-                  child: Text(text('reset.action')),
-                ),
-              ),
-              if (state.resetState != null && state.resetState != 'idle')
-                Text(
-                  text('reset.${state.resetState}'),
-                  key: const Key('gameplay-reset-status'),
-                ),
-            ],
-            if (state.historySupported) ...[
-              Padding(
-                padding: EdgeInsets.symmetric(vertical: tokens.space.md),
-                child: const Divider(height: 1),
-              ),
-              Text(
-                text('historyTitle'),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              SizedBox(height: tokens.space.xs),
-              Text(
-                text('history.${state.historyError ?? state.historyState}'),
-                key: const Key('gameplay-history-status'),
-              ),
-              if (state.historicalSeconds > 0) ...[
-                SizedBox(height: tokens.space.xs),
-                Text(
-                  '${text('importedTotal')}: ${gameplayDuration(strings, state.historicalSeconds)}',
-                ),
-              ],
-              if (state.historyState != 'imported') ...[
-                SizedBox(height: tokens.space.sm),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: StarBridgeActionButton(
-                    controlKey: const Key('gameplay-history-import'),
-                    onActivate: enabled ? _import : null,
-                    child: Text(text('checkImport')),
-                  ),
-                ),
-              ],
-            ],
           ],
         ),
       );
     },
   );
-}
 
-class _GameplaySwitch extends StatelessWidget {
-  const _GameplaySwitch({
-    required this.label,
-    required this.value,
-    required this.controlKey,
-    required this.onChanged,
-  });
-  final String label;
-  final bool value;
-  final Key controlKey;
-  final ValueChanged<bool>? onChanged;
+  void _showExplanation(BuildContext context, InteractionSource source) {
+    final strings = AppStrings.of(context);
+    String text(String key) => strings.text('gameplay.$key');
+    showStarBridgeDialog<void>(
+      context,
+      source: source,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: Text(text('explanationTitle')),
+        content: Text(text('explanationBody')),
+        actions: [
+          StarBridgeActionButton(
+            kind: StarBridgeActionKind.secondary,
+            controlKey: const Key('gameplay-time-explanation-close'),
+            onActivate: (source) =>
+                dismissStarBridgeDialog<void>(dialogContext, source: source),
+            child: Text(
+              MaterialLocalizations.of(dialogContext).closeButtonLabel,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-  @override
-  Widget build(BuildContext context) => StarBridgeSwitch.tile(
-    label: label,
-    value: value,
-    onChanged: onChanged,
-    controlKey: controlKey,
-    rowBuilder: (control) => Row(
-      children: [
-        Expanded(child: Text(label)),
-        SizedBox(width: context.tokens.space.sm),
-        control,
-      ],
-    ),
-  );
+  static String _accountTotalValue(
+    AppStrings strings,
+    GameplayTimeView state,
+  ) => switch ((state.accountTotalState, state.accountTotalSeconds)) {
+    ('available', final int seconds) =>
+      strings
+              .text('gameplay.hoursValue')
+              .replaceAll('{hours}', '${seconds ~/ 3600}') +
+          (state.accountTotalStale || state.connectionUnavailable
+              ? strings.text('gameplay.updatesLater')
+              : ''),
+    ('empty', _) => strings.text('gameplay.accountEmptyValue'),
+    _ => strings.text('gameplay.accountUnavailableValue'),
+  };
 }
 
 class _HistoryScanDialog extends StatefulWidget {
@@ -546,7 +546,7 @@ class _HistoryScanDialogState extends State<_HistoryScanDialog> {
             ),
             actions: [
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 controlKey: const Key('gameplay-history-scan-cancel'),
                 onActivate: cancelling
                     ? null
@@ -659,7 +659,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
         ),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             controlKey: const Key('gameplay-history-cancel'),
             onActivate: state.busy
                 ? null

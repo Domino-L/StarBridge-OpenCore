@@ -148,55 +148,60 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(exit);
     expect(exits, 1);
-    final overlay = find.byKey(const Key('general-overlay-settings'));
+    final overlay = find.byKey(const Key('settings-row-general-overlay-link'));
     await tester.ensureVisible(overlay);
     await tester.pumpAndSettle();
     await tester.tap(overlay);
     expect(destination, '/overlay');
   });
-  testWidgets(
-    'grouped data entries remain discoverable and About reuses its page',
-    (tester) async {
-      final preferences = InMemoryAppPreferences();
-      addTearDown(preferences.dispose);
-      await tester.pumpWidget(
-        _app(GeneralSettingsPage(preferences: preferences)),
-      );
-      await tester.pumpAndSettle();
-      for (final id in [
-        'local-data-management',
-        'local-data-storage',
-        'entitlement-redemption',
-        'application-updates',
-      ]) {
-        expect(find.byKey(Key('settings-capability-$id')), findsOneWidget);
-      }
-      expect(find.text('地点代码采集'), findsNothing);
-      final about = find.byKey(const Key('general-about-application'));
-      await tester.ensureVisible(about);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('client-version-open')), findsOneWidget);
-      await tester.tap(about);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('settings-about-app-icon')), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      await tester.tap(find.byKey(const Key('general-about-back')));
-      await tester.pumpAndSettle();
-      expect(about, findsOneWidget);
-    },
-  );
-
+  testWidgets('data records contains only local data entries', (tester) async {
+    final preferences = InMemoryAppPreferences();
+    addTearDown(preferences.dispose);
+    await tester.pumpWidget(
+      _app(
+        GeneralSettingsPage(
+          preferences: preferences,
+          section: SettingsSection.dataRecords,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final id in ['local-data-management', 'local-data-storage']) {
+      expect(find.byKey(Key('settings-capability-$id')), findsOneWidget);
+    }
+    for (final id in ['entitlement-redemption', 'application-updates']) {
+      expect(find.byKey(Key('settings-capability-$id')), findsNothing);
+    }
+    for (final title in [
+      '兑换',
+      '兑换码与权益',
+      '应用信息',
+      '应用更新',
+      '查看当前版本',
+      '关于应用',
+      '游戏内浮层',
+    ]) {
+      expect(find.text(title), findsNothing);
+    }
+    expect(find.byKey(const Key('client-version-open')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('real device choices are interactive and use accepted previews', (
     tester,
   ) async {
     final preferences = InMemoryAppPreferences();
     addTearDown(preferences.dispose);
     await tester.pumpWidget(
-      _app(GeneralSettingsPage(preferences: preferences)),
+      _app(
+        GeneralSettingsPage(
+          preferences: preferences,
+          section: SettingsSection.personalization,
+        ),
+      ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('把客户端调到顺手'), findsOneWidget);
+    expect(find.text('个性化'), findsOneWidget);
     expect(find.byKey(const Key('general-appearance-dark')), findsOneWidget);
     expect(find.byKey(const Key('general-appearance-light')), findsOneWidget);
 
@@ -240,6 +245,10 @@ void main() {
     // 读取自己的血量在"屏幕读取"分类里（screen_reading_settings_page_test），通用设置里不再出现。
     expect(find.byKey(const Key('general-read-own-health')), findsNothing);
 
+    await tester.pumpWidget(
+      _app(GeneralSettingsPage(preferences: preferences)),
+    );
+    await tester.pumpAndSettle();
     final launch = find.byKey(const Key('general-launch-at-startup'));
     await tester.ensureVisible(launch);
     await tester.pumpAndSettle();
@@ -290,7 +299,15 @@ void main() {
       isTrue,
     );
     expect(
-      tester.widget<SegmentedButton<bool>>(startupBehavior).onSelectionChanged,
+      tester
+          .widget<StarBridgeSegmentedControl<bool>>(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is StarBridgeSegmentedControl<bool> &&
+                  w.controlKey == const Key('general-startup-behavior'),
+            ),
+          )
+          .onChanged,
       isNull,
     );
     await tester.tap(launch);
@@ -300,13 +317,6 @@ void main() {
       isTrue,
     );
 
-    final redemption = find.byKey(
-      const Key('settings-capability-entitlement-redemption'),
-    );
-    await tester.ensureVisible(redemption);
-    await tester.pumpAndSettle();
-    expect(redemption, findsOneWidget);
-    expect(find.text('兑换码与权益'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -375,7 +385,12 @@ void main() {
     addTearDown(preferences.dispose);
     await preferences.attachStore(const _RecoveredStore());
     await tester.pumpWidget(
-      _app(GeneralSettingsPage(preferences: preferences)),
+      _app(
+        GeneralSettingsPage(
+          preferences: preferences,
+          section: SettingsSection.personalization,
+        ),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -397,7 +412,12 @@ void main() {
     final recoveringStore = _RecoveringReadStore();
     await preferences.attachStore(recoveringStore);
     await tester.pumpWidget(
-      _app(GeneralSettingsPage(preferences: preferences)),
+      _app(
+        GeneralSettingsPage(
+          preferences: preferences,
+          section: SettingsSection.personalization,
+        ),
+      ),
     );
     await tester.pumpAndSettle();
 

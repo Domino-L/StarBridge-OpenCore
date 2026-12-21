@@ -107,7 +107,7 @@ class EventScopeEditor extends StatelessWidget {
       ),
       fieldsLabel: strings.text(
         choice.enabled
-            ? 'privacy.scope.fields'
+            ? 'settings.privacy.events.fields'
             : 'settings.privacy.events.disabledHint',
       ),
       fields: [

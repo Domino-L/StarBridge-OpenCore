@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
 import 'package:starbridge_flutter/design_system/style_registry.dart';
+import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/settings/local_event_clear.dart';
@@ -70,6 +71,25 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        final clearButton = tester.widget<OutlinedButton>(
+          find.byKey(const Key('history-clear')),
+        );
+        final context = tester.element(find.byType(LocalEventClearAction));
+        expect(
+          clearButton.style!.foregroundColor!.resolve({}),
+          context.tokens.colors.danger,
+        );
+        expect(
+          clearButton.style!.side!.resolve({})!.color,
+          context.tokens.colors.danger,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(LocalEventClearAction),
+            matching: find.byType(FilledButton),
+          ),
+          findsNothing,
+        );
         await tester.tap(find.byKey(const Key('history-clear')));
         await tester.pumpAndSettle();
         expect(port.calls, 0);

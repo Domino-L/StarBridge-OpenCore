@@ -28,6 +28,9 @@ flutter:
   uses-material-design: true
 
   assets:
+    # Only the native loading window draws this face (its English place word);
+    # Flutter text keeps the upright Saira family.
+    - assets/fonts/Saira-Italic-VF.ttf
     - assets/points-shop/
     # Includes the approved startup mark and its separately animated center star.
     - assets/brand/
@@ -48,6 +51,8 @@ flutter:
     - assets/systems/
     - assets/home-scenes/
     - assets/daily-sign/
+    # 大版本更新海报的主图和卡片图（版本记录 poster.hero、poster.cards[].image）。
+    - assets/release-notes/
 
   fonts:
     - family: Source Sans 3

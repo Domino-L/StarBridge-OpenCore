@@ -14,6 +14,8 @@ internal sealed partial class AchievementCelebrationCard
         base.OnRender(dc);
         if (!_appearance.HasFrameToDraw) return;
         if (!_appearance.IsPrepared) PrepareGlass(VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        if (AtTop) dc.PushTransform(new TranslateTransform(0, BodyTop - Bleed));
         _appearance.DrawFrame(dc);
+        if (AtTop) dc.Pop();
     }
 }

@@ -11,7 +11,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
 import 'interaction_batch3cz_actions_test.dart' show fire;
-import '../../_support/social_activation_helpers.dart' show hitRow;
+import 'interaction_batch3dg_actions_test.dart' show fireHelpRow;
 import 'interaction_batch3dh_test.dart' show HelpPendingPort, stats, update;
 import 'interaction_batch3i_test.dart' show scopedApp;
 
@@ -130,10 +130,7 @@ void main() {
                       return starBridgeInitialReadViewport(
                         context,
                         source: InteractionSource.keyboard,
-                        child: HelpSupportSettingsPage(
-                          port: port,
-                          initialTopic: HelpSupportTopic.updates,
-                        ),
+                        child: HelpSupportSettingsPage(port: port),
                       );
                     }
                     return StarBridgeActionButton(
@@ -141,10 +138,7 @@ void main() {
                       onActivate: (_) => showStarBridgeDialog<void>(
                         context,
                         source: InteractionSource.keyboard,
-                        builder: (_) => HelpSupportSettingsPage(
-                          port: port,
-                          initialTopic: HelpSupportTopic.updates,
-                        ),
+                        builder: (_) => HelpSupportSettingsPage(port: port),
                       ),
                       child: const Text('Open'),
                     );
@@ -159,7 +153,8 @@ void main() {
             }
             await t.pump();
             await t.pump();
-            expect(port.reads, hasLength(3));
+            expect(port.reads.map((r) => r.$1), [names.first]);
+            expect(find.byType(HelpSupportWaiting), findsOneWidget);
             expect(find.byType(SuiteProgressBar), findsNothing);
           } finally {
             for (final r in port.reads) {
@@ -276,33 +271,33 @@ void main() {
       );
     }
     testWidgets(
-      '$suite actual keyboard topic opening and pending source freeze across rapid pointer return',
+      '$suite keyboard and pointer dialogs load on demand with independent waits',
       (t) async {
         size(t, const Size(1400, 1100));
         final port = HelpPendingPort();
         await t.pumpWidget(
           scopedApp(HelpSupportSettingsPage(port: port), suite),
         );
+        await t.pump();
+        await t.pump();
+        expect(port.reads.map((r) => r.$1), [names.first]);
+        port.reads.single.$2.complete(update);
         await t.pumpAndSettle();
-        await hitRow(t, 'keyboard', 'help-topic-button-updates');
+        await fireHelpRow(t, 'keyboard', 'help-history');
         await t.pump();
         await t.pump();
-        expect(port.reads, hasLength(3));
+        expect(port.reads.map((r) => r.$1), names.take(2));
         expect(find.byType(SuiteProgressBar), findsNothing);
-        await hitRow(t, 'pointer', 'help-topic-button-notices');
-        await t.pump();
-        expect(
-          find.byType(SuiteProgressBar),
-          findsNothing,
-          reason: 'outgoing keyboard requests cannot become pointer waits',
-        );
-        await hitRow(t, 'pointer', 'help-topic-button-updates');
+        await fire(t, 'keyboard', 'help-dialog-close');
+        await t.pumpAndSettle();
+        expect(find.byType(HelpSupportWaiting), findsNothing);
+        await fireHelpRow(t, 'pointer', 'help-stats');
         await t.pump();
         await t.pump();
-        expect(port.reads, hasLength(6));
-        expect(find.byType(SuiteProgressBar), findsNWidgets(3));
+        expect(port.reads.map((r) => r.$1), names);
+        expect(find.byType(SuiteProgressBar), findsOneWidget);
         for (final r in port.reads) {
-          r.$2.complete(payload(r.$1));
+          if (!r.$2.isCompleted) r.$2.complete(payload(r.$1));
         }
         await t.pumpAndSettle();
         expect(t.takeException(), isNull);

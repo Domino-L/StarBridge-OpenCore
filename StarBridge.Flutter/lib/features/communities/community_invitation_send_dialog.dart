@@ -199,7 +199,7 @@ class _SendDialogState extends State<CommunityInvitationSendDialog> {
                 Text(t(model.error!)),
                 StarBridgeActionButton(
                   controlKey: const Key('invitation-send-refresh-records'),
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   onActivate: model.locked ? null : (_) => model.load(),
                   child: Text(t('refresh')),
                 ),
@@ -213,7 +213,7 @@ class _SendDialogState extends State<CommunityInvitationSendDialog> {
                           controlKey: const Key(
                             'invitation-send-reload-organizations',
                           ),
-                          kind: StarBridgeActionKind.quiet,
+                          kind: StarBridgeActionKind.secondary,
                           onActivate: (_) => organizations.refreshJoined(),
                           child: Text(t('reloadOrganizations')),
                         ),
@@ -276,7 +276,7 @@ class _SendDialogState extends State<CommunityInvitationSendDialog> {
                               controlKey: const Key(
                                 'invitation-send-more-organizations',
                               ),
-                              kind: StarBridgeActionKind.quiet,
+                              kind: StarBridgeActionKind.secondary,
                               onActivate: locked || organizations.joinedBusy
                                   ? null
                                   : (_) =>

@@ -26,6 +26,9 @@ List<PersonalProfileModuleLayoutItem> savedProfileLayout(
   for (final item in (content['modules'] as List? ?? const []).cast<Map>())
     PersonalProfileModuleLayoutItem(
       moduleId: item['id'] as String,
+      achievementIds: PersonalProfileShowcases.parseAchievements(
+        item['achievementIds'],
+      ),
       size: PersonalProfileModuleSize.values.firstWhere(
         (size) => size.span == item['span'],
       ),
@@ -48,6 +51,7 @@ PersonalProfileSnapshot projectLocalProfile(
   bool readOnly = false,
   Set<String> preferLocalGroups = const {},
   bool autoImportPending = false,
+  ProfileBackgroundReset? backgroundReset,
 }) {
   final remoteAvailable =
       remote.availability == PersonalProfileAvailability.available;
@@ -87,6 +91,7 @@ PersonalProfileSnapshot projectLocalProfile(
         for (final module in remote.moduleLayout)
           {
             'id': module.moduleId,
+            'achievementIds': ?module.achievementIds,
             'span': module.size.span,
             'isVisible': module.isVisible,
             'position': module.position,
@@ -286,7 +291,10 @@ PersonalProfileSnapshot projectLocalProfile(
     avatarImageData: legacyAccount
         ? accountAvatarImageData ?? remote.avatarImageData
         : remote.avatarImageData ?? accountAvatarImageData,
-    wallpaperId: content?['wallpaperId'] as String? ?? remote.wallpaperId,
+    backgroundReset: backgroundReset ?? remote.backgroundReset,
+    wallpaperId: (backgroundReset ?? remote.backgroundReset) != null
+        ? remote.wallpaperId
+        : content?['wallpaperId'] as String? ?? remote.wallpaperId,
     gameHandle: remote.gameHandle,
     visibility: remote.visibility,
     presenceIntent: remote.presenceIntent,
@@ -351,6 +359,17 @@ PersonalProfileSnapshot projectLocalProfile(
       ProfileFavoriteModules.modelsOf([...favorites, ...byId.values]),
     ),
     showcaseData: PersonalProfileShowcaseData(
+      salute: remoteAvailable && !legacyAccount
+          ? remote.showcaseData.salute
+          : null,
+      saluteVisible: PersonalProfileShowcases.railVisible(
+        layout,
+        PersonalProfileShowcaseIds.salute,
+      ),
+      achievementProgressVisible: PersonalProfileShowcases.railVisible(
+        layout,
+        PersonalProfileShowcaseIds.achievementProgress,
+      ),
       achievementShowcase:
           PersonalProfileShowcases.parseAchievements(
             content?['achievementShowcase'],

@@ -7,7 +7,6 @@ import '../../shared/composer_draft_binding.dart';
 
 import 'message_groups.dart';
 import 'group_draft_leave.dart';
-import 'group_pending_drafts.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 
 import '../../shared/auxiliary_window_memory.dart';
@@ -76,15 +75,22 @@ class _SpaceConversationState extends State<SpaceConversation> {
   StarBridgeDialogRoute<bool>? _leaveRoute;
   Future<bool> _confirmLeave() async {
     if (!mounted || _leaveRoute != null) return false;
-    if (_savedDraft.enabled && !widget.model.sending) {
+    if (_savedDraft.enabled) {
+      final ref = widget.space.ref;
       try {
+        await Future.wait([
+          for (final entry in widget.model.outgoing) ?entry.acceptance,
+        ]);
+        if (!mounted || widget.space.ref != ref || widget.model.saving) {
+          return false;
+        }
         await _savedDraft.flush();
-        return mounted;
+        return mounted && widget.space.ref == ref;
       } catch (_) {
         return false;
       }
     }
-    if (_draft.text.isEmpty && _replyTo == null && !widget.model.sending) {
+    if (_draft.text.isEmpty && _replyTo == null) {
       return true;
     }
     final ref = widget.space.ref;
@@ -109,10 +115,7 @@ class _SpaceConversationState extends State<SpaceConversation> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _savedDraft.bind(
-      ConversationDraftScope.maybeOf(context),
-      'group:${widget.space.ref.key}',
-    );
+    _bindDrafts();
     final groups = MessageGroupsScope.maybeOf(context);
     if (!identical(groups, _groups)) {
       if (_groups?.confirmLeave == _confirmLeave) _groups?.confirmLeave = null;
@@ -128,7 +131,9 @@ class _SpaceConversationState extends State<SpaceConversation> {
         (_savedDraft.enabled && !_savedDraft.loaded) ||
         (!_savedDraft.enabled &&
             (_draft.text.isNotEmpty || _replyTo != null)) ||
-        widget.model.sending;
+        (_savedDraft.enabled
+            ? widget.model.saving
+            : widget.model.outgoing.isNotEmpty);
   }
 
   @override
@@ -136,10 +141,7 @@ class _SpaceConversationState extends State<SpaceConversation> {
     super.didUpdateWidget(oldWidget);
     // A reply belongs to the space it was picked in.
     if (oldWidget.space.ref.key != widget.space.ref.key) _replyTo = null;
-    _savedDraft.bind(
-      ConversationDraftScope.maybeOf(context),
-      'group:${widget.space.ref.key}',
-    );
+    _bindDrafts();
   }
 
   @override
@@ -152,44 +154,47 @@ class _SpaceConversationState extends State<SpaceConversation> {
     super.dispose();
   }
 
-  Future<void> _send() async {
-    if (_submitting || widget.model.sending) return;
-    final value = _draft.text.trim();
-    if (value.isEmpty || value.length > 1000) return;
-    _submitting = true;
-    final token = _savedDraft.submission('sb-space-${newDraftMessageId()}');
-    final reply = _replyTo?.id;
-    final room = widget.model.selected;
-    final generation = widget.model.bridge.session.activeGeneration;
-    try {
-      final drafts = ConversationDraftScope.maybeOf(context);
-      final previous = await drafts?.pendingSubmissions(token.key);
-      final pending =
-          previous
-              ?.where((e) => e.value['revision'] == token.value['revision'])
-              .firstOrNull ??
-          token;
-      await _savedDraft.begin(pending);
-      if (!mounted ||
-          widget.model.selected != room ||
-          widget.model.bridge.session.activeGeneration != generation) {
-        return;
-      }
-      setState(() => _pendingRevision++);
-      final sent = await widget.model.send(
-        value,
-        replyToId: reply,
-        clientMessageId: drafts == null ? null : pending.id,
+  ConversationDrafts? _drafts;
+  Object? _binding;
+  void _bindDrafts() {
+    final drafts = ConversationDraftScope.maybeOf(context);
+    final binding = (widget.model, widget.space.ref, drafts);
+    if (_binding == binding) return;
+    _binding = binding;
+    _drafts = drafts;
+    _savedDraft.bind(drafts, 'group:${widget.space.ref.key}');
+    if (drafts != null) {
+      unawaited(
+        widget.model.restorePending(
+          drafts,
+          () => mounted && _binding == binding,
+        ),
       );
-      if (sent) await _savedDraft.confirm(pending);
-    } finally {
-      _submitting = false;
-      if (mounted) setState(() => _pendingRevision++);
     }
   }
 
-  bool _submitting = false;
-  int _pendingRevision = 0;
+  void _send() {
+    final value = _draft.text.trim();
+    if (value.isEmpty ||
+        value.length > 1000 ||
+        widget.model.selected?.ref != widget.space.ref) {
+      return;
+    }
+    // The revision is already random and shared by windows editing this
+    // snapshot. Two submissions of it must address the same Core message.
+    _savedDraft.save();
+    final snapshot = _savedDraft.snapshot;
+    final revision = snapshot['revision'] as String;
+    final token = DraftSubmission(
+      'sb-space-$revision',
+      'group:${widget.space.ref.key}',
+      snapshot,
+      binding: const {'takeEdit': true},
+    );
+    if (widget.model.send(value, draft: token, drafts: _drafts)) {
+      _savedDraft.clearSubmitted(token);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -200,6 +205,7 @@ class _SpaceConversationState extends State<SpaceConversation> {
       for (final member in model.members) ?member.memberRef: member.name,
     };
     final messages = model.messages;
+    final outgoing = model.outgoing;
     final expiry = room.expiresAt?.toLocal();
     final dates = MaterialLocalizations.of(context);
     return StarBridgeSurface(
@@ -313,7 +319,7 @@ class _SpaceConversationState extends State<SpaceConversation> {
           if (model.reading) const LinearProgressIndicator(),
           if (model.chatError case final error?) SpaceNotice(error),
           Expanded(
-            child: messages.isEmpty
+            child: messages.isEmpty && outgoing.isEmpty
                 ? Center(
                     child: Text(
                       spaceText(
@@ -325,7 +331,16 @@ class _SpaceConversationState extends State<SpaceConversation> {
                 : SocialSpaceMessageList(
                     spaceKey: room.ref.key,
                     messages: messages,
+                    outgoing: outgoing,
+                    onRetry: usable && model.hasHistory
+                        ? model.retrySend
+                        : null,
                     names: names,
+                    avatars: {
+                      for (final member in model.members)
+                        ?member.memberRef: member.avatar,
+                    },
+                    selfAvatar: _selfAvatar(model),
                     lastRead: model.lastRead,
                     onReply: usable && model.hasHistory
                         ? (message) {
@@ -345,13 +360,6 @@ class _SpaceConversationState extends State<SpaceConversation> {
               },
             ),
           DraftSaveNotice('group:${widget.space.ref.key}'),
-          GroupPendingDrafts(
-            model: model,
-            drafts: ConversationDraftScope.maybeOf(context),
-            draftKey: 'group:${widget.space.ref.key}',
-            revision: _pendingRevision,
-            confirm: _savedDraft.confirm,
-          ),
           RoomChatComposer(
             controller: _draft,
             maxLength: 1000,
@@ -362,14 +370,11 @@ class _SpaceConversationState extends State<SpaceConversation> {
               _savedDraft.save();
             },
             enabled: usable && model.hasHistory,
-            readOnly: model.sending,
-            sending: model.sending,
             inputKey: const Key('social-spaces-draft'),
             sendKey: const Key('social-spaces-send'),
             onSend:
                 !usable ||
                     !model.hasHistory ||
-                    model.sending ||
                     _draft.text.trim().isEmpty ||
                     _draft.text.trim().length > 1000
                 ? null
@@ -378,6 +383,13 @@ class _SpaceConversationState extends State<SpaceConversation> {
         ],
       ),
     );
+  }
+
+  static String? _selfAvatar(SocialSpacesController model) {
+    for (final member in model.members) {
+      if (member.isSelf) return member.avatar;
+    }
+    return null;
   }
 
   Future<void> _copyCode() async {

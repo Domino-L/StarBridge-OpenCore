@@ -1,25 +1,23 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-
-import '../../design_system/components/starbridge_card_heading.dart';
+import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../settings/v2/settings_layout.dart';
 import 'account_models.dart';
 import 'account_module.dart';
+import 'account_operation_motion.dart';
 import 'account_port.dart';
 import 'account_view_components.dart';
-import 'password_recovery_dialog.dart';
 import 'legacy_account_credential_dialog.dart';
-import 'account_operation_motion.dart';
-import '../../design_system/interaction/starbridge_action_button.dart';
-
-import 'package:starbridge_interaction/starbridge_interaction.dart';
+import 'password_recovery_dialog.dart';
 
 export 'legacy_account_credential_dialog.dart'
     show showLegacyAccountCredentialDialog;
@@ -103,7 +101,6 @@ class _AccountCompatibilityCardState extends State<AccountCompatibilityCard> {
       final actions = <Widget>[
         if (module.passwordRecovery case final recovery?)
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
             controlKey: const Key('account-linked-password-recovery'),
             onActivate: projection.isBusy
                 ? null
@@ -157,9 +154,14 @@ class _AccountCompatibilityCardState extends State<AccountCompatibilityCard> {
             ),
           ),
         ] else ...[
+          if (refreshable)
+            StarBridgeActionButton(
+              controlKey: const Key('account-compatibility-refresh'),
+              onActivate: projection.isBusy ? null : refresh,
+              child: Text(strings.text('account.legacy.refresh')),
+            ),
           if (!readOnly && projection.canLinkLegacyAccount)
             StarBridgeActionButton(
-              kind: StarBridgeActionKind.primary,
               controlKey: const Key('account-compatibility-link'),
               onActivate: (source) => unawaited(
                 _linkExisting(
@@ -170,11 +172,7 @@ class _AccountCompatibilityCardState extends State<AccountCompatibilityCard> {
                   forceManualCredential: true,
                 ),
               ),
-              child: _actionContent(
-                context,
-                StarBridgeIconSemantic.login,
-                strings.text('account.compatibility.linkAction'),
-              ),
+              child: Text(strings.text('account.compatibility.linkAction')),
             ),
           if (!readOnly && projection.canRetryCompatibility)
             StarBridgeActionButton(
@@ -183,61 +181,35 @@ class _AccountCompatibilityCardState extends State<AccountCompatibilityCard> {
                 if (!owner.projection.value.canRetryCompatibility) return;
                 refresh(source);
               },
-              child: _actionContent(
-                context,
-                StarBridgeIconSemantic.refresh,
-                strings.text('account.compatibility.retryAction'),
-              ),
-            ),
-          if (refreshable)
-            StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
-              controlKey: const Key('account-compatibility-refresh'),
-              onActivate: projection.isBusy ? null : refresh,
-              child: _actionContent(
-                context,
-                StarBridgeIconSemantic.refresh,
-                strings.text('account.compatibility.refreshAction'),
-              ),
+              child: Text(strings.text('account.compatibility.retryAction')),
             ),
         ],
       ];
-      final heading = StarBridgeCardHeading(
-        semantic: StarBridgeIconSemantic.account,
-        title: strings.text('account.compatibility.title'),
-        subtitle: strings.text(_stateTextKey(compatibility)),
-        color: color,
-      );
-      return StarBridgeSurface(
-        role: SurfaceRole.panel,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final row = Wrap(
-              spacing: tokens.space.sm,
-              runSpacing: tokens.space.sm,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              alignment: WrapAlignment.end,
-              children: actions,
-            );
-            if (constraints.maxWidth < 640) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  heading,
-                  SizedBox(height: tokens.space.sm),
-                  row,
-                ],
-              );
-            }
-            return Row(
-              children: [
-                Expanded(child: heading),
-                SizedBox(width: tokens.space.md),
-                row,
-              ],
-            );
-          },
-        ),
+      return SettingsGroup(
+        key: const Key('account-legacy-group'),
+        title: strings.text('account.legacy.group'),
+        rows: [
+          SettingsRow(
+            title: strings.text(
+              compatibility.identityState ==
+                      AccountCompatibilityIdentityState.unlinked
+                  ? 'account.compatibility.linkAction'
+                  : 'account.compatibility.title',
+            ),
+            hint: strings.text(_stateTextKey(compatibility)),
+            hintColor: linked ? color : null,
+            trailing: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 310),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: tokens.space.sm,
+                runSpacing: tokens.space.sm,
+                children: actions,
+              ),
+            ),
+          ),
+        ],
       );
     }
 
@@ -631,8 +603,9 @@ class _CreateCompatibilityIdentityDialog extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(false),
+                  StarBridgeActionButton(
+                    kind: StarBridgeActionKind.secondary,
+                    onActivate: (_) => Navigator.of(context).pop(false),
                     child: Text(
                       strings.text('account.compatibility.dialog.cancel'),
                     ),

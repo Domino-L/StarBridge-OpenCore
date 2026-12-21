@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../app/localization/app_strings.dart';
 import '../overlay_settings/overlay_workspace_appearance_table.dart';
 import 'points_shop_models.dart';
 import 'points_balance.dart';
@@ -76,6 +77,7 @@ class PointsShopController extends ChangeNotifier {
   String? get lastTab => tabs.tab;
   set lastTab(String? value) => tabs.tab = value;
   final _pendingRequests = <String, String>{};
+  final _justRedeemed = <String>{};
   final _retryLater = <String>{};
   String? busyItem;
   int? _busyPrice;
@@ -157,6 +159,14 @@ class PointsShopController extends ChangeNotifier {
   int? slotTotal(String itemId) {
     if (!_ownedReadable) return null;
     final record = _ownedRecord(itemId);
+    if (itemId == achievementShowcaseSlotItemId) {
+      final slot = catalog?.items
+          .where((e) => e.id == itemId && e.isSlot)
+          .firstOrNull;
+      if (slot == null && record == null) return null;
+      return (record?.total ?? (slot?.free ?? 1) + (record?.quantity ?? 0))
+          .clamp(1, (slot?.max ?? 5).clamp(1, 5));
+    }
     if (record != null) return record.total ?? record.quantity;
     for (final item in catalog?.items ?? const <PointsCatalogItem>[]) {
       if (item.id == itemId) return item.free ?? 0;
@@ -176,11 +186,20 @@ class PointsShopController extends ChangeNotifier {
     };
   }
 
-  Future<void> refreshOwned() async {
+  Future<void> refreshOwned({bool includeSlotCatalog = false}) async {
     if (_disposed) return;
     final scope = _scope;
     final revision = ++_ownedRead;
-    final read = await _port.owned();
+    final pending = _port.owned();
+    // Profile editing may precede the first visit to the shop.
+    if (includeSlotCatalog && catalog == null) {
+      final result = await _port.catalog();
+      if (result case PointsReadOk<PointsCatalog>(:final value)
+          when !_disposed && scope == _scope && revision == _ownedRead) {
+        catalog ??= value;
+      }
+    }
+    final read = await pending;
     if (_disposed || scope != _scope) return;
     if (_applyOwnedRead(read, revision)) notifyListeners();
   }
@@ -238,6 +257,7 @@ class PointsShopController extends ChangeNotifier {
         phase = PointsShopPhase.ready;
         if (results[1] case PointsReadOk<PointsCatalog>(:final value)) {
           catalog = value;
+          _justRedeemed.clear();
         }
         _applyOwnedRead(
           results[2] as PointsRead<List<PointsOwnedItem>>,
@@ -268,6 +288,10 @@ class PointsShopController extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /// Filtering and cards must use the same localized display name.
+  PointsItemPresentation lookFor(PointsCatalogItem item, AppStrings strings) =>
+      PointsItemPresentation.forItem(item, strings);
 
   /// Items grouped by shelf; ids without a client presentation are hidden.
   /// Default items are owned by everyone and are not for sale, so they stay
@@ -308,6 +332,9 @@ class PointsShopController extends ChangeNotifier {
 
   bool owns(PointsCatalogItem item) {
     if (item.isDefault) return true;
+    if (item.kind == PointsItemKind.background && item.owned != null) {
+      return item.owned! || _justRedeemed.contains(item.id);
+    }
     if (owned.any(
       (record) =>
           record.legacyQualification &&
@@ -340,7 +367,8 @@ class PointsShopController extends ChangeNotifier {
       return PointsCardState(PointsCardStatus.busy, price: _busyPrice);
     }
     if (item.isSlot) {
-      final total = _ownedRecord(item.id)?.total ?? item.free ?? 0;
+      final record = _ownedRecord(item.id);
+      final total = record?.total ?? (item.free ?? 0) + (record?.quantity ?? 0);
       final next = item.priceAfter(total);
       if (next == null) {
         return PointsCardState(PointsCardStatus.atLimit, total: total);
@@ -416,6 +444,7 @@ class PointsShopController extends ChangeNotifier {
       case PointsRedeemed(:final balance, :final price):
         ++_refresh;
         _appliedOwnedRead = _ownedRead;
+        if (item.kind == PointsItemKind.background) _justRedeemed.add(item.id);
         if (!item.isSlot) {
           owned = [
             ...owned.where((record) => record.itemId != item.id),
@@ -437,7 +466,15 @@ class PointsShopController extends ChangeNotifier {
       case PointsRedeemRejected(:final code):
         _pendingRequests.remove(item.id);
         if (code == PointsRedeemCode.backfillPending) _retryLater.add(item.id);
-        unawaited(refresh());
+        // Reconfirmation needs the refreshed price and balance together.
+        if (code == PointsRedeemCode.priceChanged) {
+          await refresh();
+          if (_disposed || scope != _scope) {
+            return const PointsRedeemUnreachable();
+          }
+        } else {
+          unawaited(refresh());
+        }
       case PointsRedeemUnreachable(:final notLive):
         if (notLive) {
           ++_refresh; // Do not let an older in-flight read restore the shelf.
@@ -463,6 +500,7 @@ class PointsShopController extends ChangeNotifier {
     stale = false;
     summary = null;
     catalog = null;
+    _justRedeemed.clear();
     owned = const [];
     _ownedReadable = false;
     _appliedOwnedRead = _ownedRead;

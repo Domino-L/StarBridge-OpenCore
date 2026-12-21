@@ -13,6 +13,7 @@ import '../../app/localization/app_strings.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'community_holo_workspace.dart' show communityCanManage;
 import 'community_workspace_port.dart';
+import 'community_hangar_sharing_port.dart';
 import 'community_workspace_image.dart';
 import 'community_profile_port.dart';
 import 'community_profile_dialog.dart';
@@ -532,9 +533,13 @@ class CommunitySettingsWorkspaceState
 
   Widget _content(String selected) => switch (selected) {
     'privacy' => SingleChildScrollView(
+      padding: const EdgeInsets.only(top: 24),
       child: OrganizationPrivacyPane(
         controller: _personal!.privacy!,
         communityCode: widget.workspace.code,
+        hangarSharing: widget.port is CommunityHangarSharingPort
+            ? widget.port as CommunityHangarSharingPort
+            : null,
       ),
     ),
     'notifications' => SingleChildScrollView(

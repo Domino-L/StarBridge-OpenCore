@@ -72,8 +72,14 @@ abstract final class AccountPayloadDecoder {
   static void requireSchema(Map<String, Object?> payload) =>
       _requireSchema(payload);
 
-  static AccountSessionState sessionState(Map<String, Object?> payload) {
+  static AccountSessionState sessionState(Map<String, Object?> payload, {
+    bool acceptsRestoring = false,
+  }) {
     _requireSchema(payload);
+    if (acceptsRestoring && payload['state'] == 'restoring' &&
+        payload.length == 2 && payload['schemaVersion'] is int) {
+      return AccountSessionState.loading;
+    }
     return _parseSessionState(_requiredString(payload, 'state'));
   }
 

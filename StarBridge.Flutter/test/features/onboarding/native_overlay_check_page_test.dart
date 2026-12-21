@@ -69,7 +69,7 @@ void main() {
       );
       expect(
         tester
-            .widget<TextButton>(find.byKey(const Key('onboarding-close')))
+            .widget<OutlinedButton>(find.byKey(const Key('onboarding-close')))
             .onPressed,
         null,
       );
@@ -79,7 +79,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester
-            .widget<TextButton>(find.byKey(const Key('onboarding-close')))
+            .widget<OutlinedButton>(find.byKey(const Key('onboarding-close')))
             .onPressed,
         isNotNull,
       );

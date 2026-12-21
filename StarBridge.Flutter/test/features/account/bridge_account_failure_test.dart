@@ -4,6 +4,14 @@ import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 
 void main() {
   for (final entry in {
+    'firstUse.installation_failed': 'account.error.onlineSetupFailed',
+    'firstUse.recovery_required': 'account.error.onlineSetupFailed',
+    'firstUse.context_changed': 'account.error.loginContextChanged',
+    'account.credential_temporarily_unavailable':
+        'account.error.credentialTemporarilyUnavailable',
+    'account.login_network_interrupted': 'account.error.networkInterrupted',
+    'account.login_route_switched_restart':
+        'account.error.loginRouteSwitchedRestart',
     'account.authorization_expired': 'account.error.authorizationExpired',
     'account.authorization_incomplete': 'account.error.authorizationIncomplete',
   }.entries) {

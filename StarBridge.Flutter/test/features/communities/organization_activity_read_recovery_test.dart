@@ -153,7 +153,7 @@ void main() {
             find.byKey(const Key('activity-event-history-next')),
           );
         } else if (kind == 'pollHistory') {
-          await tester.tap(find.byType(TextButton).first);
+          await tester.tap(find.byType(OutlinedButton).first);
         } else if (kind == 'eventGoingPage') {
           await tester.tap(
             find.byWidgetPredicate(

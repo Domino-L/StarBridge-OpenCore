@@ -18,6 +18,12 @@ String fleetGovernanceText(BuildContext context, String key) {
 }
 
 const _copy = <String, (String, String, String)>{
+  'roleEdit.self': ('不能设置自己的角色', '無法設定自己的角色', 'You cannot edit your own roles'),
+  'roleEdit.fixedRank': ('此等级的角色固定', '此等級的角色固定', 'Roles are fixed for this rank'),
+  'roleEdit.rankInsufficient': ('军衔不够', '軍階不足', 'Insufficient rank'),
+  'roleEdit.evidenceStale': ('等级待刷新', '等級待重新整理', 'Rank refresh needed'),
+  'roleEdit.noManagementPermission': ('没有管理权限', '沒有管理權限', 'No management permission'),
+  'roleEdit.managementInactive': ('舰队未启用管理', '艦隊未啟用管理', 'Fleet management is not enabled'),
   'activityPermissions': ('活动权限设置', '活動權限設定', 'Activity permissions'),
   'activityPermissionsHelp': (
     '勾选的职级可以在舰队活动里发起投票和日程。所有舰员都能查看、投票和报名。',
@@ -84,9 +90,9 @@ const _copy = <String, (String, String, String)>{
   'audit.view': ('操作记录', '操作記錄', 'Activity record'),
   'fixed': ('全部权限（固定）', '全部權限（固定）', 'All permissions (fixed)'),
   'closed': (
-    '星级权限与召集授权尚未开放。',
-    '星級權限與召集授權尚未開放。',
-    'Star permission changes and rally grants are not yet open.',
+    '星级权限与召集授权暂未开放。',
+    '星級權限與召集授權暫未開放。',
+    'Star permission changes and rally grants are not available yet.',
   ),
   'additive': (
     '角色只会增加权限，不会减少成员星级已有的权限。未勾选表示不额外授予。',

@@ -62,13 +62,15 @@ public sealed class NotificationPolicyBridgeDispatcher(NotificationSettingsBridg
                     var key = row.GetProperty("sourceRef").GetString() ?? throw new JsonException();
                     if (!valid.Contains(key)) throw new JsonException();
                     if (v3 && key is "room" or "friends" or "directMessages" or groups or spaceMessages &&
-                        (row.TryGetProperty("typeRules", out _) || row.TryGetProperty("quietHours", out _))) throw new JsonException();
+                        (row.TryGetProperty("typeRules", out _) || row.TryGetProperty("quietHours", out _) ||
+                         row.TryGetProperty("tasks", out _))) throw new JsonException();
                     return new NotificationPolicyRule(key, row.GetProperty("mode").GetString() switch {
                         "normal" => NotificationSourceMode.Normal,
                         "importantOnly" => NotificationSourceMode.ImportantOnly,
                         "doNotDisturb" => NotificationSourceMode.DoNotDisturb,
                         _ => throw new JsonException()
                     }) { TypeRules = v3 ? NotificationPolicyWire.Types(row) : null,
+                        Tasks = v3 && row.TryGetProperty("tasks", out var tasks) ? tasks.GetBoolean() : null,
                         QuietHours = v3 ? NotificationPolicyWire.Quiet(row) : null };
                 }).ToArray();
                 var expected = body.GetProperty("expectedRevision").GetInt64();
@@ -98,6 +100,7 @@ public sealed class NotificationPolicyBridgeDispatcher(NotificationSettingsBridg
                     organizationCode = v2 && (!save || v3) ? row.OrganizationCode : null,
                     logoImageData = row.LogoImageData, mode = Mode(row.SourceRef),
                     typeRules = v3 ? NotificationPolicyWire.TypeOutput(snapshot.Rule(row.SourceRef)) : null,
+                    tasks = v3 ? snapshot.Rule(row.SourceRef).Tasks ?? true : (bool?)null,
                     quietHours = v3 ? NotificationPolicyWire.QuietOutput(snapshot.Rule(row.SourceRef)) : null }),
                 roomMode = Mode("room"), friendMode = Mode("friends"), directMessageMode = Mode("directMessages"),
                 groupMode = Mode(groups), spaceMessageMode = Mode(spaceMessages)

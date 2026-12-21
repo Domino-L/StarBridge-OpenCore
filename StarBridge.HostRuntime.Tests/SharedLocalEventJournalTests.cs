@@ -4,6 +4,26 @@ using StarBridge.HostRuntime.Support;
 
 internal static class SharedLocalEventJournalTests
 {
+    internal static async Task InterleavedNavigationDuplicates()
+    {
+        using var f = new Fixture();
+        using var journal = f.Open();
+        var at = DateTimeOffset.Now;
+        const string type = nameof(FleetEventType.PlayerNavigationTargetChanged);
+        var target = journal.Append("location", type, "设置导航目标：量子信标", occurredAt: at);
+        var route = journal.Append("location", type, "设置导航：微科星 → 量子信标", occurredAt: at);
+        Check(journal.Append("location", type, target.Title, occurredAt: at).Id == target.Id,
+            "Interleaved duplicate target uses original entry");
+        Check(journal.Append("location", type, route.Title, occurredAt: at).Id == route.Id,
+            "Interleaved duplicate route uses original entry");
+        journal.Append("location", type, target.Title, occurredAt: at.AddSeconds(3));
+        journal.Append("life", "state", "状态一", occurredAt: at);
+        journal.Append("life", "state", "状态二", occurredAt: at);
+        journal.Append("life", "state", "状态一", occurredAt: at);
+        await journal.FlushAsync();
+        Check(journal.Entries.Length == 6, "Later navigation and other state transitions survive");
+    }
+
     internal static async Task ReusesWpfRulesAndSingleWriter()
     {
         using var f = new Fixture();

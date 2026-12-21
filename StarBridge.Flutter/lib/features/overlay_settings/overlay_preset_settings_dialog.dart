@@ -117,7 +117,7 @@ class _OverlayPresetSettingsDialogState
         ),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: _saving
                 ? null
                 : (source) =>
@@ -173,7 +173,7 @@ class _OverlayPresetSettingsDialogState
           ),
           actions: [
             StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: (source) => dismissStarBridgeDialog(
                 context,
                 source: source,

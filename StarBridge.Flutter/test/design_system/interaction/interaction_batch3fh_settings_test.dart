@@ -10,9 +10,10 @@ import 'package:starbridge_flutter/app/routing/open_destination_intent.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_page_route.dart';
-import 'package:starbridge_flutter/features/settings/about_legal_settings_page.dart';
-import 'package:starbridge_flutter/features/settings/general_settings_sections.dart';
+import 'package:starbridge_flutter/features/settings/general_settings_page.dart';
+import 'package:starbridge_flutter/features/settings/help_support_settings_page.dart';
+import 'package:starbridge_flutter/features/settings/v2/settings_layout.dart';
+import 'package:starbridge_flutter/app/preferences/in_memory_app_preferences.dart';
 import 'package:starbridge_flutter/features/settings/settings_entry_dialog.dart';
 import 'package:starbridge_flutter/features/settings/settings_models.dart';
 import 'package:starbridge_flutter/features/settings/settings_page.dart';
@@ -56,19 +57,34 @@ Future<void> _withSemantics(
 Future<void> _focusByTab(WidgetTester t, Finder target) async {
   final widget = t.widget(target);
   final focus = switch (widget) {
-    SuitePressable value => value.focusNode!,
-    ButtonStyleButton value => value.focusNode!,
-    IconButton value => value.focusNode!,
+    SuitePressable value => value.focusNode,
+    ButtonStyleButton value => value.focusNode,
+    IconButton value => value.focusNode,
     _ => throw StateError('Not a public keyboard owner: $widget'),
   };
+  bool focused() {
+    final primary = FocusManager.instance.primaryFocus;
+    if (focus != null) return identical(primary, focus);
+    // A SettingsRow lets SuitePressable own its focus node. Observe focus
+    // through the public element tree while using real Tab traversal.
+    final context = primary?.context;
+    final owner = t.element(target);
+    var inside = identical(context, owner);
+    context?.visitAncestorElements((element) {
+      if (identical(element, owner)) inside = true;
+      return !inside;
+    });
+    return inside;
+  }
+
   var tabs = 0;
-  while (!focus.hasPrimaryFocus && tabs < 64) {
+  while (!focused() && tabs < 128) {
     await t.sendKeyEvent(LogicalKeyboardKey.tab);
     await _frames(t, 2);
     tabs++;
   }
-  expect(focus.canRequestFocus, isTrue);
-  expect(FocusManager.instance.primaryFocus, same(focus));
+  expect(focused(), isTrue);
+  expect(FocusManager.instance.primaryFocus?.canRequestFocus, isTrue);
 }
 
 /// Real input only: no requestFocus, onActivate call, or State._select access.
@@ -82,11 +98,9 @@ Future<void> _act(WidgetTester t, Finder target, String input) async {
     await _focusByTab(t, target);
     await t.sendKeyEvent(LogicalKeyboardKey.enter);
   } else {
-    final label = switch (t.widget(target)) {
-      SuitePressable value =>
-        value.semanticLabel ?? t.getSemantics(target).getSemanticsData().label,
-      _ => t.getSemantics(target).getSemanticsData().label,
-    };
+    final label = t.getSemantics(target).getSemanticsData().label;
+    // A dismissible dialog's barrier reads the same 「关闭」 as its close
+    // button; drop the full-screen barrier node.
     final nodes = exposedNodes(t)
         .where(
           (node) =>
@@ -94,6 +108,14 @@ Future<void> _act(WidgetTester t, Finder target, String input) async {
               node.getSemanticsData().hasAction(SemanticsAction.tap),
         )
         .toList();
+    if (nodes.length > 1) {
+      final screen = t.view.physicalSize / t.view.devicePixelRatio;
+      nodes.retainWhere(
+        (node) =>
+            !node.getSemanticsData().hasAction(SemanticsAction.dismiss) ||
+            node.rect.size != screen,
+      );
+    }
     expect(nodes, hasLength(1));
     t.binding.renderViews.single.owner!.semanticsOwner!.performAction(
       nodes.single.id,
@@ -298,7 +320,7 @@ Future<_Probe> _mount(
   await _frames(t);
   await _tail(t);
   _selected(t, initial);
-  expect(t.getSize(find.byType(SuiteSideNav)).width, width < 960 ? 196 : 276);
+  expect(t.getSize(find.byType(SuiteSideNav)).width, width < 960 ? 196 : 232);
   expect(find.byKey(const Key('settings-section-picker')), findsNothing);
   return p;
 }
@@ -597,6 +619,8 @@ void main() {
         '$suite $input overlay shortcut obeys actual Actions gate',
         (t) => _withSemantics(t, () async {
           size(t, const Size(1280, 1000));
+          final preferences = InMemoryAppPreferences();
+          addTearDown(preferences.dispose);
           var available = false;
           final invoked = <(String, InteractionSource)>[];
           late StateSetter update;
@@ -604,9 +628,7 @@ void main() {
             StatefulBuilder(
               builder: (_, setter) {
                 update = setter;
-                const content = SingleChildScrollView(
-                  child: GeneralSettingsDataSections(),
-                );
+                final content = GeneralSettingsPage(preferences: preferences);
                 return scopedApp(
                   available
                       ? Actions(
@@ -631,15 +653,15 @@ void main() {
             ),
           );
           await _frames(t);
-          final overlay = find.byKey(const Key('general-overlay-settings'));
+          final row = find.byKey(settingsRowKey('general-overlay-link'));
+          final overlay = row;
           await t.ensureVisible(overlay);
           await _tail(t);
-          final owner = find.ancestor(
-            of: overlay,
-            matching: find.byType(StarBridgeActionButton),
+          final owner = find.byWidgetPredicate(
+            (w) => w is SettingsRow && w.id == 'general-overlay-link',
           );
           expect(owner, findsOneWidget);
-          expect(t.widget<StarBridgeActionButton>(owner).onActivate, isNull);
+          expect(t.widget<SettingsRow>(owner).onActivate, isNull);
           expect(
             t
                 .getSemantics(overlay)
@@ -654,22 +676,16 @@ void main() {
           expect(invoked, isEmpty);
           update(() => available = true);
           await _frames(t);
-          await _act(t, overlay, input);
+          await _act(
+            t,
+            find.descendant(of: row, matching: find.byType(SuitePressable)),
+            input,
+          );
           expect(invoked, [('/overlay', _source(input))]);
-          expect(find.byType(GeneralSettingsDataSections), findsOneWidget);
+          expect(find.byType(GeneralSettingsPage), findsOneWidget);
           update(() => available = false);
           await _frames(t);
-          expect(
-            t
-                .widget<StarBridgeActionButton>(
-                  find.ancestor(
-                    of: overlay,
-                    matching: find.byType(StarBridgeActionButton),
-                  ),
-                )
-                .onActivate,
-            isNull,
-          );
+          expect(t.widget<SettingsRow>(owner).onActivate, isNull);
           expect(
             t
                 .getSemantics(overlay)
@@ -688,80 +704,39 @@ void main() {
       );
 
       testWidgets(
-        '$suite $input About route keeps overrides and original return',
+        '$suite $input help owns the single version and update entries',
         (t) => _withSemantics(t, () async {
           size(t, const Size(1280, 1000));
-          final versionOrigins = <InteractionSource>[];
-          final observedOverrides = <Map<String, SettingsEntryOpener>>[];
-          late final Map<String, SettingsEntryOpener> openers;
-          openers = {
-            'client-version': (context) async {
-              versionOrigins.add(currentStarBridgeActivationSource);
-              observedOverrides.add(SettingsEntryOverrides.of(context));
-            },
-          };
+          final calls = <(String, InteractionSource)>[];
           await t.pumpWidget(
             scopedApp(
               SettingsEntryOverrides(
-                openers: openers,
-                child: const SingleChildScrollView(
-                  child: GeneralSettingsDataSections(),
-                ),
+                openers: {
+                  for (final id in ['client-version', 'application-updates'])
+                    id: (_) async {
+                      calls.add((id, currentStarBridgeActivationSource));
+                    },
+                },
+                child: const HelpSupportSettingsPage(),
               ),
               suite,
             ),
           );
-          await _frames(t);
-          final original = t.element(find.byType(SingleChildScrollView));
-          await _act(
-            t,
+          await _tail(t);
+          await _act(t, find.byKey(const Key('help-history')), input);
+          await _tail(t);
+          await _act(t, find.byKey(const Key('client-version-open')), input);
+          await _act(t, find.byKey(const Key('help-dialog-close')), input);
+          await _tail(t);
+          await _act(t, find.byKey(const Key('help-check-updates')), input);
+          expect(calls, [
+            ('client-version', _source(input)),
+            ('application-updates', _source(input)),
+          ]);
+          expect(
             find.byKey(const Key('general-about-application')),
-            input,
+            findsNothing,
           );
-          final about = find.byType(AboutLegalSettingsPage);
-          expect(about, findsOneWidget);
-          final route = ModalRoute.of(t.element(about));
-          expect(route, isA<StarBridgePageRoute<void>>());
-          final actual = route! as StarBridgePageRoute<void>;
-          expect(actual.instant, input != 'pointer');
-          if (input != 'pointer') {
-            expect(actual.transitionDuration, Duration.zero);
-            expect(actual.animation!.value, 1);
-            expect(actual.animation!.isAnimating, isFalse);
-          }
-          await _tail(t);
-          expect(actual.isCurrent, isTrue);
-          expect(SettingsEntryOverrides.of(t.element(about)), same(openers));
-          expect(
-            find.byKey(const Key('settings-about-app-icon')),
-            findsOneWidget,
-          );
-          expect(
-            find.byKey(const Key('settings-cig-fankit-notice')),
-            findsOneWidget,
-          );
-          expect(versionOrigins, isEmpty);
-          final version = find.descendant(
-            of: about,
-            matching: find.byKey(const Key('client-version-open')),
-          );
-          await _act(t, version, input);
-          expect(versionOrigins, [_source(input)]);
-          expect(observedOverrides, hasLength(1));
-          expect(observedOverrides.single, same(openers));
-          expect(actual.isCurrent, isTrue);
-          await _act(t, find.byKey(const Key('general-about-back')), input);
-          await _tail(t);
-          expect(find.byType(AboutLegalSettingsPage), findsNothing);
-          expect(find.byType(GeneralSettingsDataSections), findsOneWidget);
-          expect(t.element(find.byType(SingleChildScrollView)), same(original));
-          expect(
-            SettingsEntryOverrides.of(
-              t.element(find.byType(GeneralSettingsDataSections)),
-            ),
-            same(openers),
-          );
-          expect(versionOrigins.length, 1);
           await t.pumpWidget(const SizedBox.shrink());
           await _frames(t);
           expect(t.takeException(), isNull);

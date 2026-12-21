@@ -315,9 +315,9 @@ void main() {
               }
               expect(labels.toSet(), hasLength(3));
               expect(labels.every((label) => label.contains(' · ')), isTrue);
-              expect(labels[0], startsWith('允许非好友发起私信 · '));
-              expect(labels[1], startsWith('允许非好友发送好友申请 · '));
-              expect(labels[2], startsWith('允许共同参与者在“最近同玩”中找到我 · '));
+              expect(labels[0], startsWith('允许非好友给我发私信 · '));
+              expect(labels[1], startsWith('允许非好友加我为好友 · '));
+              expect(labels[2], startsWith('在「最近同玩」里能找到我 · '));
               scroll.jumpTo(0);
               await _frames(t, count: 2);
               await _saveFrame(t, '$name-initial-read');

@@ -6,8 +6,9 @@ import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
-import 'notification_settings_common.dart';
+import 'v2/settings_layout.dart';
 import 'notification_settings_models.dart';
+import 'player_activity_rows.dart';
 
 class PlayerActivityNotificationPanel extends StatelessWidget {
   const PlayerActivityNotificationPanel({
@@ -15,10 +16,14 @@ class PlayerActivityNotificationPanel extends StatelessWidget {
     required this.enabled,
     required this.onSave,
     this.communityAudienceLabel,
+    this.reloadDirectory,
+    this.connectedRows = const [],
     super.key,
   });
 
   final String? communityAudienceLabel;
+  final VoidCallback? reloadDirectory;
+  final List<Widget> connectedRows;
   final NotificationSettingsValue settings;
   final bool enabled;
   final Future<bool> Function(NotificationSettingsValue settings) onSave;
@@ -30,13 +35,64 @@ class PlayerActivityNotificationPanel extends StatelessWidget {
     final locale = Localizations.localeOf(context);
     final en = locale.languageCode == 'en';
     final tw = locale.countryCode == 'TW' || locale.scriptCode == 'Hant';
-    return NotificationSettingsPanel(
-      key: const Key('notification-player-activity-panel'),
-      icon: StarBridgeIconSemantic.activity,
-      titleKey: 'settings.notification.activity.title',
-      descriptionKey: 'settings.notification.activity.description',
-      accentColor: tokens.colors.success,
-      child: Column(
+
+    String t(String key) =>
+        AppStrings.of(context).text('settings.notification.$key');
+    final perTarget = activity.targetRules != null;
+    String copy(String cn, String traditional, String english) => en
+        ? english
+        : tw
+        ? traditional
+        : cn;
+    Widget toggle(
+      String id,
+      String key,
+      bool value,
+      PlayerActivityNotificationSettings Function(bool) update, {
+      bool master = false,
+    }) {
+      final active = enabled && (master || activity.enabled);
+      final (title, hint) = switch (perTarget ? key : '') {
+        'backgroundOnly' => (
+          copy(
+            '只在星海舰桥位于后台时弹出',
+            '只在星海艦橋位於背景時彈出',
+            'Only when StarBridge is in the background',
+          ),
+          copy(
+            '正在查看星海舰桥时不再重复弹出',
+            '正在查看星海艦橋時不再重複彈出',
+            'Skip pop-ups while you are viewing StarBridge',
+          ),
+        ),
+        'reduceInGame' => (
+          copy('游戏中改在浮层里提醒', '遊戲中改在浮層裡提醒', 'Use the overlay in game'),
+          copy(
+            '开着游戏内浮层时不弹桌面提醒，改在浮层里显示',
+            '開著遊戲內浮層時不彈桌面提醒，改在浮層裡顯示',
+            'When the in-game overlay is on, show notifications there instead of on the desktop',
+          ),
+        ),
+        _ => (t('activity.$key.title'), t('activity.$key.description')),
+      };
+      return SettingsRow(
+        title: title,
+        hint: hint,
+        enabled: active,
+        trailing: StarBridgeSwitch(
+          controlKey: Key('notification-$id'),
+          label: title,
+          value: value,
+          onChanged: active
+              ? (v) => onSave(settings.copyWith(playerActivity: update(v)))
+              : null,
+        ),
+      );
+    }
+
+    final preview = SettingsRow(
+      title: t('preview.example'),
+      below: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Align(
@@ -83,8 +139,8 @@ class PlayerActivityNotificationPanel extends StatelessWidget {
                           en
                               ? 'Started playing Star Citizen'
                               : tw
-                              ? '開始遊玩 Star Citizen'
-                              : '开始游玩 Star Citizen',
+                              ? '開始遊玩星際公民'
+                              : '开始游玩星际公民',
                           style: TextStyle(color: tokens.colors.success),
                           maxLines: 1,
                           overflow: TextOverflow.fade,
@@ -111,41 +167,57 @@ class PlayerActivityNotificationPanel extends StatelessWidget {
           SizedBox(height: tokens.space.sm),
           Text(
             en
-                ? 'Example only. Activity cards disappear automatically without interrupting your controls.'
+                ? 'The card goes away after a moment and does not block the mouse.'
                 : tw
-                ? '此為顯示範例。玩家卡片會自動消失，不攔截滑鼠操作。'
-                : '仅为显示示例。玩家卡片自动消失，不拦截鼠标操作。',
+                ? '卡片稍後消失，不影響滑鼠操作。'
+                : '卡片稍后消失，不影响鼠标操作。',
             style: Theme.of(context).textTheme.bodySmall,
           ),
-          NotificationToggleRow(
-            settingKey: const Key('notification-player-activity-enabled'),
-            titleKey: 'settings.notification.activity.enabled.title',
-            descriptionKey:
-                'settings.notification.activity.enabled.description',
-            value: activity.enabled,
-            enabled: enabled,
-            onChanged: (value) => onSave(
-              settings.copyWith(
-                playerActivity: activity.copyWith(enabled: value),
+        ],
+      ),
+    );
+    final rows = <Widget>[
+      if (!perTarget) preview,
+      toggle(
+        'player-activity-enabled',
+        'enabled',
+        activity.enabled,
+        (v) => activity.copyWith(enabled: v),
+        master: true,
+      ),
+      if (!perTarget) ...[
+        _ActivityGroup(
+          titleKey: 'settings.notification.activity.audiences.title',
+          descriptionKey:
+              'settings.notification.activity.audiences.description',
+          child: _ToggleGrid(
+            children: [
+              _CompactToggle(
+                settingKey: const Key('notification-activity-fleet'),
+                icon: StarBridgeIconSemantic.officialFleet,
+                titleKey:
+                    'settings.notification.activity.audience.organization',
+                titleOverride: communityAudienceLabel,
+                value: activity.includeOrganization,
+                enabled: enabled && activity.enabled,
+                color: tokens.domainColors
+                    .resolve(DomainColorRole.command)
+                    .foreground,
+                onChanged: (value) => onSave(
+                  settings.copyWith(
+                    playerActivity: activity.copyWith(
+                      includeOrganization: value,
+                    ),
+                  ),
+                ),
               ),
-            ),
-            showDivider: false,
-            badgeKey: 'settings.notification.scope.device',
-          ),
-          SizedBox(height: tokens.space.sm),
-          _ActivityGroup(
-            titleKey: 'settings.notification.activity.audiences.title',
-            descriptionKey:
-                'settings.notification.activity.audiences.description',
-            child: _ToggleGrid(
-              children: [
+              if (activity.includeOfficialFleet case final bool includeFleet)
                 _CompactToggle(
-                  settingKey: const Key('notification-activity-fleet'),
+                  settingKey: const Key('notification-activity-official-fleet'),
                   icon: StarBridgeIconSemantic.officialFleet,
                   titleKey:
-                      'settings.notification.activity.audience.organization',
-                  titleOverride: communityAudienceLabel,
-                  value: activity.includeOrganization,
+                      'settings.notification.activity.audience.officialFleet',
+                  value: includeFleet,
                   enabled: enabled && activity.enabled,
                   color: tokens.domainColors
                       .resolve(DomainColorRole.command)
@@ -153,164 +225,138 @@ class PlayerActivityNotificationPanel extends StatelessWidget {
                   onChanged: (value) => onSave(
                     settings.copyWith(
                       playerActivity: activity.copyWith(
-                        includeOrganization: value,
+                        includeOfficialFleet: value,
                       ),
                     ),
                   ),
                 ),
-                if (activity.includeOfficialFleet case final bool includeFleet)
-                  _CompactToggle(
-                    settingKey: const Key('notification-activity-official-fleet'),
-                    icon: StarBridgeIconSemantic.officialFleet,
-                    titleKey: 'settings.notification.activity.audience.officialFleet',
-                    value: includeFleet,
-                    enabled: enabled && activity.enabled,
-                    color: tokens.domainColors
-                        .resolve(DomainColorRole.command)
-                        .foreground,
-                    onChanged: (value) => onSave(
-                      settings.copyWith(
-                        playerActivity: activity.copyWith(includeOfficialFleet: value),
-                      ),
-                    ),
+              _CompactToggle(
+                settingKey: const Key('notification-activity-friends'),
+                icon: StarBridgeIconSemantic.friends,
+                titleKey: 'settings.notification.activity.audience.friends',
+                value: activity.includeFriends,
+                enabled: enabled && activity.enabled,
+                color: tokens.colors.info,
+                onChanged: (value) => onSave(
+                  settings.copyWith(
+                    playerActivity: activity.copyWith(includeFriends: value),
                   ),
-                _CompactToggle(
-                  settingKey: const Key('notification-activity-friends'),
-                  icon: StarBridgeIconSemantic.friends,
-                  titleKey: 'settings.notification.activity.audience.friends',
-                  value: activity.includeFriends,
-                  enabled: enabled && activity.enabled,
-                  color: tokens.colors.info,
-                  onChanged: (value) => onSave(
-                    settings.copyWith(
-                      playerActivity: activity.copyWith(includeFriends: value),
+                ),
+              ),
+              _CompactToggle(
+                settingKey: const Key('notification-activity-room'),
+                icon: StarBridgeIconSemantic.room,
+                titleKey: 'settings.notification.activity.audience.room',
+                value: activity.includeCurrentRoom,
+                enabled: enabled && activity.enabled,
+                color: tokens.colors.success,
+                onChanged: (value) => onSave(
+                  settings.copyWith(
+                    playerActivity: activity.copyWith(
+                      includeCurrentRoom: value,
                     ),
                   ),
                 ),
-                _CompactToggle(
-                  settingKey: const Key('notification-activity-room'),
-                  icon: StarBridgeIconSemantic.room,
-                  titleKey: 'settings.notification.activity.audience.room',
-                  value: activity.includeCurrentRoom,
-                  enabled: enabled && activity.enabled,
-                  color: tokens.colors.success,
-                  onChanged: (value) => onSave(
-                    settings.copyWith(
-                      playerActivity: activity.copyWith(
-                        includeCurrentRoom: value,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-          SizedBox(height: tokens.space.sm),
-          _ActivityGroup(
-            titleKey: 'settings.notification.activity.events.title',
-            descriptionKey: 'settings.notification.activity.events.description',
-            child: _ToggleGrid(
-              children: [
-                _CompactToggle(
-                  settingKey: const Key('notification-activity-online'),
-                  icon: StarBridgeIconSemantic.connected,
-                  titleKey: 'settings.notification.activity.event.online',
-                  value: activity.notifyOnline,
-                  enabled: enabled && activity.enabled,
-                  color: tokens.colors.info,
-                  onChanged: (value) => onSave(
-                    settings.copyWith(
-                      playerActivity: activity.copyWith(notifyOnline: value),
-                    ),
+        ),
+        _ActivityGroup(
+          titleKey: 'settings.notification.activity.events.title',
+          descriptionKey: 'settings.notification.activity.events.description',
+          child: _ToggleGrid(
+            children: [
+              _CompactToggle(
+                settingKey: const Key('notification-activity-online'),
+                icon: StarBridgeIconSemantic.connected,
+                titleKey: 'settings.notification.activity.event.online',
+                value: activity.notifyOnline,
+                enabled: enabled && activity.enabled,
+                color: tokens.colors.info,
+                onChanged: (value) => onSave(
+                  settings.copyWith(
+                    playerActivity: activity.copyWith(notifyOnline: value),
                   ),
                 ),
-                _CompactToggle(
-                  settingKey: const Key('notification-activity-offline'),
-                  icon: StarBridgeIconSemantic.disconnected,
-                  titleKey: 'settings.notification.activity.event.offline',
-                  value: activity.notifyOffline,
-                  enabled: enabled && activity.enabled,
-                  color: tokens.colors.offline,
-                  onChanged: (value) => onSave(
-                    settings.copyWith(
-                      playerActivity: activity.copyWith(notifyOffline: value),
-                    ),
+              ),
+              _CompactToggle(
+                settingKey: const Key('notification-activity-offline'),
+                icon: StarBridgeIconSemantic.disconnected,
+                titleKey: 'settings.notification.activity.event.offline',
+                value: activity.notifyOffline,
+                enabled: enabled && activity.enabled,
+                color: tokens.colors.offline,
+                onChanged: (value) => onSave(
+                  settings.copyWith(
+                    playerActivity: activity.copyWith(notifyOffline: value),
                   ),
                 ),
-                _CompactToggle(
-                  settingKey: const Key('notification-activity-game-start'),
-                  icon: StarBridgeIconSemantic.statusGame,
-                  titleKey: 'settings.notification.activity.event.gameStart',
-                  value: activity.notifyGameStarted,
-                  enabled: enabled && activity.enabled,
-                  color: tokens.colors.success,
-                  onChanged: (value) => onSave(
-                    settings.copyWith(
-                      playerActivity: activity.copyWith(
-                        notifyGameStarted: value,
-                      ),
-                    ),
+              ),
+              _CompactToggle(
+                settingKey: const Key('notification-activity-game-start'),
+                icon: StarBridgeIconSemantic.statusGame,
+                titleKey: 'settings.notification.activity.event.gameStart',
+                value: activity.notifyGameStarted,
+                enabled: enabled && activity.enabled,
+                color: tokens.colors.success,
+                onChanged: (value) => onSave(
+                  settings.copyWith(
+                    playerActivity: activity.copyWith(notifyGameStarted: value),
                   ),
                 ),
-                _CompactToggle(
-                  settingKey: const Key('notification-activity-game-stop'),
-                  icon: StarBridgeIconSemantic.statusGame,
-                  titleKey: 'settings.notification.activity.event.gameStop',
-                  value: activity.notifyGameStopped,
-                  enabled: enabled && activity.enabled,
-                  color: tokens.colors.warning,
-                  onChanged: (value) => onSave(
-                    settings.copyWith(
-                      playerActivity: activity.copyWith(
-                        notifyGameStopped: value,
-                      ),
-                    ),
+              ),
+              _CompactToggle(
+                settingKey: const Key('notification-activity-game-stop'),
+                icon: StarBridgeIconSemantic.statusGame,
+                titleKey: 'settings.notification.activity.event.gameStop',
+                value: activity.notifyGameStopped,
+                enabled: enabled && activity.enabled,
+                color: tokens.colors.warning,
+                onChanged: (value) => onSave(
+                  settings.copyWith(
+                    playerActivity: activity.copyWith(notifyGameStopped: value),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          SizedBox(height: tokens.space.sm),
-          _ActivityGroup(
-            titleKey: 'settings.notification.activity.behavior.title',
-            descriptionKey:
-                'settings.notification.activity.behavior.description',
-            child: Column(
-              children: [
-                NotificationToggleRow(
-                  settingKey: const Key(
-                    'notification-activity-background-only',
-                  ),
-                  titleKey:
-                      'settings.notification.activity.backgroundOnly.title',
-                  descriptionKey: 'settings.notification.activity.backgroundOnly.description',
-                  value: activity.backgroundOnly,
-                  enabled: enabled && activity.enabled,
-                  onChanged: (value) => onSave(
-                    settings.copyWith(
-                      playerActivity: activity.copyWith(backgroundOnly: value),
-                    ),
-                  ),
-                ),
-                NotificationToggleRow(
-                  settingKey: const Key('notification-activity-reduce-in-game'),
-                  titleKey: 'settings.notification.activity.reduceInGame.title',
-                  descriptionKey:
-                      'settings.notification.activity.reduceInGame.description',
-                  value: activity.reduceInGame,
-                  enabled: enabled && activity.enabled,
-                  onChanged: (value) => onSave(
-                    settings.copyWith(
-                      playerActivity: activity.copyWith(reduceInGame: value),
-                    ),
-                  ),
-                  showDivider: false,
-                ),
-              ],
-            ),
-          ),
-        ],
+        ),
+      ],
+      toggle(
+        'activity-background-only',
+        'backgroundOnly',
+        activity.backgroundOnly,
+        (v) => activity.copyWith(backgroundOnly: v),
       ),
+      toggle(
+        'activity-reduce-in-game',
+        'reduceInGame',
+        activity.reduceInGame,
+        (v) => activity.copyWith(reduceInGame: v),
+      ),
+      if (perTarget) preview,
+      ...connectedRows,
+    ];
+    const panelKey = Key('notification-player-activity-panel');
+    if (!perTarget) {
+      return SettingsGroup(key: panelKey, title: t('v2.activity'), rows: rows);
+    }
+    return Column(
+      key: panelKey,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ActivityRows(
+          activity: activity,
+          editable: enabled && activity.enabled,
+          reloadDirectory: enabled ? reloadDirectory : null,
+          save: (next) => onSave(settings.copyWith(playerActivity: next)),
+        ),
+        SizedBox(height: tokens.space.xl),
+        SettingsGroup(
+          title: copy('什么时候弹出', '什麼時候彈出', 'When to show notifications'),
+          rows: rows,
+        ),
+      ],
     );
   }
 }
@@ -329,33 +375,11 @@ class _ActivityGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    return Container(
-      padding: EdgeInsets.all(tokens.space.sm),
-      decoration: BoxDecoration(
-        color: tokens.surfaces.ground.fill,
-        border: Border.all(
-          color: tokens.surfaces.panel.border,
-          width: tokens.stroke.hairline,
-        ),
-        borderRadius: tokens.shape.small,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            strings.text(titleKey),
-            style: Theme.of(context).textTheme.labelLarge,
-          ),
-          SizedBox(height: tokens.space.xxs),
-          Text(
-            strings.text(descriptionKey),
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          SizedBox(height: tokens.space.sm),
-          child,
-        ],
-      ),
+
+    return SettingsRow(
+      title: strings.text(titleKey),
+      hint: strings.text(descriptionKey),
+      below: child,
     );
   }
 }

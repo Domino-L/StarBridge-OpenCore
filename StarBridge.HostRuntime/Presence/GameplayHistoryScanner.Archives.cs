@@ -98,6 +98,7 @@ public static partial class GameplayHistoryScanner
             var identity = new ArchiveIdentity(verifiedHandle.Trim());
             var events = new Dictionary<string, MissionEvidence>();
             string? pendingNotification = null;
+            var hasMiddle = false;
             var hudLines = false;
             try
             {
@@ -111,16 +112,24 @@ public static partial class GameplayHistoryScanner
                     if (pendingNotification is { } pending)
                     {
                         pendingNotification = null;
-                        if (TryContractContinuation(pending, text, out var body))
+                        var continuation = ClassifyContinuation(pending, hasMiddle, text, out var body);
+                        if (continuation != Continuation.Interrupted)
                         {
                             text = pending + " " + body;
                             if (text.Length > MaximumLength) return;
+                            if (continuation == Continuation.Middle)
+                            {
+                                pendingNotification = text;
+                                hasMiddle = true;
+                                return;
+                            }
                             stamp = ParseTimestamp(text, out _);
                         }
                     }
                     if (IsIncompleteContractNotification(text))
                     {
                         pendingNotification = text;
+                        hasMiddle = false;
                         return;
                     }
                     if (stamp is null || stamp > now || parser.TryParse(text) is not { Contract: { } data } e ||

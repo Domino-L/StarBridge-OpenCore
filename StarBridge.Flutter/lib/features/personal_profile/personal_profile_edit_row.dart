@@ -79,3 +79,137 @@ class ProfileEditGroupRow extends StatelessWidget {
     );
   }
 }
+
+/// A titled part of the editor; the parts share one label column below.
+class ProfileEditSection extends StatelessWidget {
+  const ProfileEditSection({
+    required this.title,
+    required this.children,
+    super.key,
+  });
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Padding(
+      padding: EdgeInsets.only(top: tokens.space.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            title,
+            style: Theme.of(context).textTheme.labelLarge
+                ?.copyWith(color: tokens.colors.textSecondary),
+          ),
+          SizedBox(height: tokens.space.xs),
+          ...children,
+        ],
+      ),
+    );
+  }
+}
+
+/// A label in the editor's label column, its content, and an optional
+/// control at the end edge (switches line up with the group marks).
+class ProfileEditLabeledRow extends StatelessWidget {
+  const ProfileEditLabeledRow({
+    required this.label,
+    this.child,
+    this.trailing,
+    this.note,
+    this.topAligned = false,
+    super.key,
+  });
+
+  /// For a text field: the label sits on the field's first line, not the
+  /// middle of the field and its notes.
+  final bool topAligned;
+
+  final String label;
+  final Widget? child;
+  final Widget? trailing;
+
+  /// A quiet line under the content, in the content column.
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final title = Text(label, style: Theme.of(context).textTheme.titleSmall);
+    final noteText = note == null
+        ? null
+        : Text(
+            note!,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: tokens.colors.textSecondary),
+          );
+    return Padding(
+      // A switch carries its own touch height; text rows get the space.
+      padding: EdgeInsets.symmetric(
+        vertical: trailing == null ? tokens.space.xs : 0,
+      ),
+      child: LayoutBuilder(
+        builder: (context, box) => box.maxWidth < 520
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: title),
+                      ?trailing,
+                    ],
+                  ),
+                  if (child != null) ...[
+                    SizedBox(height: tokens.space.xxs),
+                    child!,
+                  ],
+                  if (noteText != null) ...[
+                    SizedBox(height: tokens.space.xxs),
+                    noteText,
+                  ],
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: topAligned
+                        ? CrossAxisAlignment.start
+                        : CrossAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 150,
+                        child: topAligned
+                            ? Padding(
+                                padding: EdgeInsets.only(
+                                  top: tokens.space.sm + tokens.space.xxs,
+                                ),
+                                child: title,
+                              )
+                            : title,
+                      ),
+                      SizedBox(width: tokens.space.sm),
+                      Expanded(child: child ?? const SizedBox.shrink()),
+                      if (trailing != null) ...[
+                        SizedBox(width: tokens.space.sm),
+                        trailing!,
+                      ],
+                    ],
+                  ),
+                  if (noteText != null)
+                    Padding(
+                      padding: EdgeInsetsDirectional.only(
+                        start: 150 + tokens.space.sm,
+                        top: tokens.space.xxs,
+                      ),
+                      child: noteText,
+                    ),
+                ],
+              ),
+      ),
+    );
+  }
+}

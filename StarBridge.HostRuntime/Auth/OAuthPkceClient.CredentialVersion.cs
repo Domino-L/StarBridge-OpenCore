@@ -82,6 +82,7 @@ public sealed partial class OAuthPkceClient
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         try
         {
+            await WaitForRouteAsync(flight.Token).ConfigureAwait(false);
             while (true)
             {
                 try

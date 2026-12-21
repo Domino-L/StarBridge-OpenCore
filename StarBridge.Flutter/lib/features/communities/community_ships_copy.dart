@@ -232,9 +232,29 @@ const communityShipsCopy = <String, (String, String, String)>{
     'Complete a full scan in your personal hangar before syncing. You can still revoke existing sharing.',
   ),
   'sharingUpgrade': (
-    '机库共享暂未开放，请稍后再试。现有共享设置未改变。',
-    '機庫共享暫未開放，請稍後再試。現有共享設定未變更。',
-    'Hangar sharing is not available yet. Try again later. Your existing sharing settings are unchanged.',
+    '机库共享需要更新星海舰桥后使用。现有共享设置未改变。',
+    '機庫共享需要更新星海艦橋後使用。現有共享設定未變更。',
+    'Update StarBridge to use hangar sharing. Your existing sharing settings are unchanged.',
+  ),
+  'sharingNotOffered': (
+    '机库共享暂未开放。现有共享设置未改变。',
+    '機庫共享暫未開放。現有共享設定未變更。',
+    'Hangar sharing is not available yet. Your existing sharing settings are unchanged.',
+  ),
+  'sharingRefreshNotOffered': (
+    '机库共享暂未开放',
+    '機庫共享暫未開放',
+    'Hangar sharing is not available yet',
+  ),
+  'sharingRefreshUpgrade': (
+    '需要更新星海舰桥后使用',
+    '需要更新星海艦橋後使用',
+    'Update StarBridge to use this',
+  ),
+  'sharingImagesUnavailable': (
+    '图片共享暂未开放。现有共享设置未改变。',
+    '圖片共享暫未開放。現有共享設定未變更。',
+    'Image sharing is not available yet. Your existing sharing settings are unchanged.',
   ),
   'sharingUnknown': (
     '暂时无法确认是否保存成功。请刷新核对，不要重复提交。',

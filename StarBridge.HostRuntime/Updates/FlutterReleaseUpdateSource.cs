@@ -52,10 +52,11 @@ public static class FlutterReleaseUpdateSource
         .Where(a => a.Key == "StarBridgeEnableInstalledUpdates").Select(a => a.Value).SequenceEqual(new[] { "true" });
 
     public static IApplicationUpdateSource FromRelease(Assembly releaseAssembly, string? currentVersion, string platform,
-        string? dataRoot = null) => FromRelease(releaseAssembly, currentVersion, platform, dataRoot, null);
+        Func<bool?>? readRegion = null, string? dataRoot = null) =>
+        FromRelease(releaseAssembly, currentVersion, platform, readRegion, null, dataRoot);
 
     internal static IApplicationUpdateSource FromRelease(Assembly releaseAssembly, string? currentVersion, string platform,
-        string? dataRoot, Func<HttpMessageHandler>? transport)
+        Func<bool?>? readRegion, Func<HttpMessageHandler>? transport, string? dataRoot = null)
     {
         var urls = releaseAssembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .Where(a => a.Key == MetadataKey).Select(a => a.Value).ToArray();
@@ -63,7 +64,8 @@ public static class FlutterReleaseUpdateSource
         var v2 = releaseAssembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .Where(a => a.Key == MetadataKeyV2).Select(a => a.Value).ToArray();
         var mirrors = FlutterUpdateMirror.ParseMetadata(v2.Length == 1 ? v2[0] : null);
-        if (mirrors.Length == 0) return Create(v1, currentVersion, platform, transport);
+        var v3Mirrors = ReadManifestUrlsV3(releaseAssembly);
+        if (mirrors.Length == 0 && v3Mirrors.Length == 0) return Create(v1, currentVersion, platform, transport);
         try
         {
             Uri? fallback = null;
@@ -72,10 +74,11 @@ public static class FlutterReleaseUpdateSource
                 fallback = FlutterUpdateManifestVerifier.RequireHttps(v1);
                 if (fallback.IsLoopback) throw new InvalidDataException();
             }
-            return new FlutterInstallerUpdateSource(fallback, mirrors, platform, currentVersion!, ReadTrustedKeys(),
+            var source = new FlutterInstallerUpdateSource(fallback, mirrors.Length == 0 ? v3Mirrors : mirrors, platform, currentVersion!, ReadTrustedKeys(),
                 transport?.Invoke() ?? CreateTransport(),
-                () => dataRoot is null ? null : Auth.ScmRegionRouter.ReadCachedClassification(
-                    Path.Combine(dataRoot, "scm-region-cache.json"), DateTimeOffset.UtcNow));
+                readRegion);
+            if (v3Mirrors.Length > 0 && dataRoot is not null) source.ConfigureV3(v3Mirrors, ReadTrustedKeysV3(), dataRoot);
+            return source;
         }
         catch { return new FixedSource("configuration-invalid"); }
     }

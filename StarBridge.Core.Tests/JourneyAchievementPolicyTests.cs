@@ -21,6 +21,10 @@ internal static class JourneyAchievementPolicyTests
             JourneyAchievementPolicy.Tokens.Last() == "grimhex", "finite observations");
         Require(JourneyAchievementPolicy.AwardIds.SequenceEqual(JourneyAchievementPolicy.Cities.Select(JourneyAchievementPolicy.Id)
             .Concat(["journey-stanton", "journey-levski", "journey-pyro-majors", "journey-pyro-all", "journey-grimhex"])), "visible award order");
+        Require(JourneyAchievementPolicy.PyroStations.Count == 11 &&
+            JourneyAchievementPolicy.PyroStations.All(JourneyAchievementPolicy.IsToken) &&
+            JourneyAchievementPolicy.PyroMajorStations.All(JourneyAchievementPolicy.PyroStations.Contains) &&
+            !JourneyAchievementPolicy.PyroStations.Contains("station-rr-p1-l2"), "operating Pyro stations");
         foreach (var token in JourneyAchievementPolicy.Tokens)
         {
             var id = JourneyAchievementPolicy.Id(token);

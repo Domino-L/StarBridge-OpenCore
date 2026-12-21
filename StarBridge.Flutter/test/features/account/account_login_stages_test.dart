@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/bootstrap/starbridge_app.dart';
 import 'package:starbridge_flutter/app/composition/app_composition.dart';
@@ -10,6 +11,9 @@ import 'package:starbridge_flutter/features/account/account_read_preparation.dar
 import 'package:starbridge_flutter/features/account/bridge_account_failure.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
 import 'package:starbridge_flutter/features/settings/scm_route_port.dart';
+import 'package:starbridge_flutter/features/settings/application_support_module.dart';
+import 'package:starbridge_flutter/features/settings/application_support_port.dart';
+import 'package:starbridge_flutter/features/settings/application_support_models.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
 
@@ -110,6 +114,70 @@ final class _FailedRoutePort
 }
 
 void main() {
+  for (final fails in [false, true]) {
+    testWidgets('failed login copies diagnostics; read fails = $fails', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 720);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final reportPort = _ReportPort(fails);
+      final composition = AppComposition.forTest(
+        windowChrome: InMemoryWindowChrome(),
+        accountPort: _FailedRoutePort(supportsRedetection: false),
+        applicationSupportOverride: createApplicationSupportModule(reportPort),
+      );
+      await tester.pumpWidget(StarBridgeApp(composition: composition));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('account-command')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('account-menu-account-and-identity')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('account-login')));
+      await tester.pumpAndSettle();
+      final button = find.byKey(const Key('account-login-copy-diagnostics'));
+      expect(button, findsOneWidget);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(reportPort.reads, 1);
+      expect(copied, fails ? isNull : _ReportPort.report);
+      final feedback = fails ? '没能读取诊断信息' : '已复制，可以直接粘贴给我们';
+      expect(find.text(feedback), findsOneWidget);
+      // The login failure stays in the dialog (the account page behind it
+      // shows the same failure too, so scope to the dialog).
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('account-login-dialog')),
+          matching: find.textContaining('当前使用海外线路，连接 SCM 失败。'),
+        ),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.text(feedback), findsNothing);
+      await tester.tap(find.byKey(const Key('account-cancel-login')));
+      await tester.pumpAndSettle();
+    });
+  }
   for (final supportsRedetection in [true, false]) {
     testWidgets(
       'overseas login error, redetection capability = $supportsRedetection',
@@ -208,4 +276,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('account-login-dialog')), findsNothing);
   });
+}
+
+final class _ReportPort
+    implements ApplicationSupportPort, LoginDiagnosticsPort {
+  _ReportPort(this.fails);
+  final bool fails;
+  int reads = 0;
+  static const report =
+      'fixture 最近一次登录\nstep=sign-in outcome=failed status=503\n';
+  @override
+  Future<String> readLoginReport() async {
+    reads++;
+    if (fails) throw StateError('fixture read failure');
+    return report;
+  }
+
+  @override
+  Future<ApplicationSupportSnapshot> inspect() => throw UnimplementedError();
+  @override
+  Future<void> openDataDirectory() async {}
+  @override
+  Future<void> close() async {}
 }

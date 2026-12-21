@@ -8,7 +8,7 @@ using StarBridge.HostRuntime;
 using StarBridge.HostRuntime.Presence;
 using StarBridge.NativeBridge;
 
-internal static class LocalLogEvidenceOwnerTests
+internal static partial class LocalLogEvidenceOwnerTests
 {
     private static readonly DateTimeOffset Start = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
     private static string Op() => Guid.NewGuid().ToString("N");
@@ -18,6 +18,56 @@ internal static class LocalLogEvidenceOwnerTests
     internal static void Run()
     {
         var cases = new (string Name, Action Test)[] {
+            ("confirmHandle rejects distant equal-length identity rewrite", () => SessionInjectionConfirmHandle(false, rewrite: true).GetAwaiter().GetResult()),
+            ("automatic confirmation rejects rewritten first identity line", () => IdentityLineRecheck("first")),
+            ("automatic confirmation rejects rewritten candidate line", () => IdentityLineRecheck("candidate")),
+            ("automatic confirmation rejects rewritten trusted gateway line", () => IdentityLineRecheck("gateway")),
+            ("automatic confirmation rejects rewritten login line", () => IdentityLineRecheck("login")),
+            ("automatic commit guard rejects rewritten first identity line", () => IdentityLineRecheck("first", duringCommit: true)),
+            ("automatic commit guard rejects rewritten candidate line", () => IdentityLineRecheck("candidate", duringCommit: true)),
+            ("automatic commit guard rejects rewritten trusted gateway line", () => IdentityLineRecheck("gateway", duringCommit: true)),
+            ("automatic commit guard rejects rewritten login line", () => IdentityLineRecheck("login", duringCommit: true)),
+            ("confirmation permits distant unrelated equal-length rewrite", () => IdentityLineRecheck("unrelated")),
+            ("fresh submission reads only distinct evidence line bytes", () => IdentityLineRecheckBytes(false)),
+            ("current submission reads only distinct evidence line bytes", () => IdentityLineRecheckBytes(true)),
+            ("submission receipts preserve BOM and CRLF offsets", () => IdentityLineRecheckBytes(false, crlf: true)),
+            ("submission reads shared identity and gateway receipt once", () => IdentityLineRecheckBytes(false, shared: true)),
+            ("automatic confirmation requires trusted game identity events", TrustedIdentityCases),
+            ("trusted identity appended after initial scan confirms without rescan", TrustedIdentityIncremental),
+            ("automatic commit rechecks appended login identity", TrustedIdentityCommit),
+            ("confirmHandle accepts non-whitelisted current evidence", () => ConfirmHandle(5, untrustedCurrent: true).GetAwaiter().GetResult()),
+            ("session summary parses only appended bytes across five reads", SessionCacheIncremental),
+            ("current session summary parses only appended bytes", () => SessionCacheIncrementalCore(true)),
+            ("session summary rejects third-read injection without rescan", SessionCacheInjection),
+            ("session summary resets on file rotation", () => SessionCacheReset("rotation")),
+            ("session summary resets on process restart", () => SessionCacheReset("restart")),
+            ("session summary resets on baseline change", () => SessionCacheReset("baseline")),
+            ("session summary rejects prefix rewrite then rescans", () => SessionCacheChanged(false)),
+            ("session summary rejects truncation then rescans", () => SessionCacheChanged(true)),
+            ("session summary preserves partial UTF-8 and split CRLF boundaries", SessionCachePartial),
+            ("session summary retains invalid and quit markers", SessionCacheMarkers),
+            ("session summary follows append during final process check", SessionCacheReread),
+            ("session first identity rejects later chat injection", () => SessionIdentity("different")),
+            ("session first identity includes records before persisted cursor", () => SessionIdentity("incremental")),
+            ("session first identity permits identical chat identity", () => SessionIdentity("same")),
+            ("session first identity rejects invalid first marker", () => SessionIdentity("invalidFirst")),
+            ("session first identity ignores injection before process start", () => SessionIdentity("old")),
+            ("sole injected identity is rejected for automatic confirmation", () => SessionIdentity("sole")),
+            ("session first identity rejects later duplicate markers", () => SessionIdentity("invalidAfter")),
+            ("session first identity rejects later control characters", () => SessionIdentity("control")),
+            ("session first identity compares numeric id as well as handle", () => SessionIdentity("idOnly")),
+            ("session first identity compares handles without case", () => SessionIdentity("case")),
+            ("session first identity includes invalid markers before cursor", () => SessionIdentity("invalidPrefix")),
+            ("confirmHandle commit guard rejects appended chat injection", () => SessionInjectionConfirmHandle(false).GetAwaiter().GetResult()),
+            ("confirmHandle commit guard includes identity before cursor", () => SessionInjectionConfirmHandle(true).GetAwaiter().GetResult()),
+            ("auto confirms first fresh session through the commit guard", AutoFirst),
+            ("auto evidence uses the persisted fresh tail cursor", AutoBaselineCursor),
+            ("auto accepts a previously confirmed handle without adding a profile", AutoKnown),
+            ("auto rejects changed handle without a store write", AutoChanged),
+            ("auto rejects historical evidence and incomplete setup", AutoRefusals),
+            ("auto revalidates a rewrite between refresh and confirm", AutoRewrite),
+            ("auto uses dispatcher command gate and shared finish operation", () => AutoDispatcher(false).GetAwaiter().GetResult()),
+            ("auto shared finish applies deferred statistics consent", () => AutoDispatcher(true).GetAwaiter().GetResult()),
             ("sticky source gate, reopen and atomic explicit confirmation", Sticky),
             ("oversized log history permits checked Game.log while the game is closed", OversizedHistory),
             ("source/version separation and no automatic profile merge", Sources),
@@ -33,6 +83,157 @@ internal static class LocalLogEvidenceOwnerTests
             ("cancellation, bounds, unsafe nodes and cooperative deadline", Failures)
         };
         foreach (var test in cases) { test.Test(); Console.WriteLine("PASS first-use evidence owner: " + test.Name); }
+    }
+
+    private static void AutoFirst()
+    {
+        using var f = new Fixture();
+        f.Select(); f.Running(Start); File.AppendAllText(f.Log, GatewayLine(Start));
+        var result = f.Owner.TryAutoConfirm(f.Store.Read().SelectedSourceKey!);
+        Require(result == (true, null) && f.Store.Read().Profiles.Count == 1 && f.Refresh().IdentityConfirmed,
+            "A new session can confirm its first profile through ordinary confirmation.");
+    }
+
+    private static void AutoKnown()
+    {
+        using var f = new Fixture();
+        File.WriteAllText(f.Log, GatewayLine(Start.AddMinutes(-1)));
+        var old = f.Select(); f.Owner.Confirm(old.SourceKey!, old.EvidenceKey!);
+        var snapshot = f.Store.Read();
+        f.Store.InvalidateSourceIdentity(snapshot.Revision, Op(), old.SourceKey!, () => true);
+        f.Running(Start); File.WriteAllText(f.Log, GatewayLine(Start, "pilot-example"));
+        Require(f.Owner.TryAutoConfirm(old.SourceKey!) == (true, null) && f.Store.Read().Profiles.Count == 1,
+            "A case-insensitive known identity reuses its existing profile.");
+    }
+
+    private static void AutoBaselineCursor()
+    {
+        using var f = new Fixture();
+        File.WriteAllText(f.Log, GatewayLine(Start.AddMinutes(-1)) + GatewayLine(Start.AddMinutes(-1), "Other-Pilot", "200"));
+        var source = f.Select();
+        Require(source.RequiresFreshEvidence && f.Store.Read().Sources.Single().Baseline!.Cursor > 0,
+            "Conflicting preselection records establish a nonempty baseline cursor.");
+        f.Running(Start); File.AppendAllText(f.Log, GatewayLine(Start));
+        Require(f.Owner.TryAutoConfirm(source.SourceKey!) == (true, null),
+            "Only the fresh tail participates in identity discovery; old conflicting records cannot be replayed.");
+    }
+
+    private static void AutoChanged()
+    {
+        using var f = new Fixture();
+        File.WriteAllText(f.Log, GatewayLine(Start.AddMinutes(-1)));
+        var old = f.Select(); f.Owner.Confirm(old.SourceKey!, old.EvidenceKey!);
+        var snapshot = f.Store.Read();
+        f.Store.InvalidateSourceIdentity(snapshot.Revision, Op(), old.SourceKey!, () => true);
+        f.Running(Start); File.WriteAllText(f.Log, GatewayLine(Start, "Other-Pilot", "200"));
+        var bytes = File.ReadAllBytes(f.StatePath);
+        Require(f.Owner.TryAutoConfirm(old.SourceKey!) == (false, "handleChanged") &&
+            bytes.SequenceEqual(File.ReadAllBytes(f.StatePath)), "An unfamiliar identity requires explicit review without a write.");
+    }
+
+    private static void AutoRefusals()
+    {
+        using var f = new Fixture();
+        File.WriteAllText(f.Log, GatewayLine(Start.AddMinutes(-1)));
+        var history = f.Select(); f.Running(Start);
+        var bytes = File.ReadAllBytes(f.StatePath);
+        Require(f.Owner.TryAutoConfirm(history.SourceKey!) == (false, "notFresh") &&
+            bytes.SequenceEqual(File.ReadAllBytes(f.StatePath)), "Old log content cannot auto confirm during a new process.");
+        f.SetupComplete = false;
+        using var locked = File.Open(f.Log, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Require(f.Owner.TryAutoConfirm(history.SourceKey!) == (false, "setupIncomplete"),
+            "Guide-in-progress refuses before touching the log.");
+        f.SetupComplete = true; f.Process = new("notRunning");
+        Require(f.Owner.TryAutoConfirm(history.SourceKey!) == (false, "notRunning"), "No game means no log read.");
+        var snapshot = f.Store.Read(); f.Store.SetListening(snapshot.Revision, Op(), history.SourceKey!, false, () => true);
+        Require(f.Owner.TryAutoConfirm(history.SourceKey!) == (false, "listeningOff"), "Stopped listening refuses before IO.");
+    }
+
+    private static void AutoRewrite()
+    {
+        using var f = new Fixture();
+        File.WriteAllText(f.Log, GatewayLine(Start.AddMinutes(-1))); var source = f.Select();
+        f.Running(Start); File.WriteAllText(f.Log, GatewayLine(Start));
+        var bytes = File.ReadAllBytes(f.StatePath);
+        var result = f.Owner.TryAutoConfirm(source.SourceKey!, confirm: (key, evidence) =>
+        {
+            File.WriteAllText(f.Log, GatewayLine(Start, "Other-Pilot", "200"));
+            f.Owner.Confirm(key, evidence);
+        });
+        Require(result == (false, "notFresh") && bytes.SequenceEqual(File.ReadAllBytes(f.StatePath)),
+            "The existing Check must reject content replaced after Refresh.");
+    }
+
+    private static async Task AutoDispatcher(bool deferredStatistics)
+    {
+        using var f = new Fixture();
+        if (deferredStatistics)
+        {
+            var deferred = f.Store.DeferLog(0, Op(), () => true);
+            f.Store.SetDeferredStatistics(deferred.Revision, Op(), true, () => true);
+        }
+        File.WriteAllText(f.Log, GatewayLine(Start.AddMinutes(-1))); var selected = f.Select();
+        var device = Path.Combine(f.Root, "device");
+        var modes = new FirstUseModeStore(device);
+        var pending = modes.Save(0, Op(), "localPending", () => true);
+        modes.Save(pending.Revision, Op(), "local", () => true);
+        using var runtime = await AccountBridgeRuntime.CreateWithFirstUseModeAsync(device,
+            _ => throw new InvalidOperationException("Automatic local setup cannot construct an online owner."),
+            localGameProbe: () => f.Process);
+        using var settings = new LocalDeviceSetupReaderTests.Fixture();
+        runtime.ConfigureFirstUseDeviceSetup(settings.Application, settings.Overlay, settings.Notifications, settings.Reminder);
+        await using var native = new NativeAccountRuntimeBinding(runtime);
+        using var guide = new FirstUseBridgeDispatcher(device, runtime, native,
+            new FirstUseStartupReader(device, () => new("fresh", "0.7.4")), new NoPicker(),
+            _ => throw new InvalidOperationException("Automatic setup cannot configure an account."), () => "en");
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(FirstUseBridgeDispatcher).GetField("_evidence", hidden)!.SetValue(guide, f.Owner);
+        var method = typeof(FirstUseBridgeDispatcher).GetMethod("TryAutoConfirm", hidden)!;
+        (bool Confirmed, string? BlockedReason) Attempt() =>
+            ((bool, string?))method.Invoke(guide, [selected.SourceKey!, CancellationToken.None])!;
+        f.Running(Start); File.WriteAllText(f.Log, GatewayLine(Start));
+        Require(Attempt() == (false, "setupIncomplete"), "The real dispatcher refuses during onboarding.");
+        new FirstUseCompletionStore(device).Save(null, Op(), "local", null, selected.SourceKey, () => true, setupOnly: true);
+        var gate = (SemaphoreSlim)typeof(FirstUseBridgeDispatcher).GetField("_gate", hidden)!.GetValue(guide)!;
+        var before = File.ReadAllBytes(f.StatePath);
+        gate.Wait();
+        try
+        {
+            Require(Attempt() == (false, "busy") && before.SequenceEqual(File.ReadAllBytes(f.StatePath)),
+                "An automatic attempt never waits behind a user command or changes storage while busy.");
+        }
+        finally { gate.Release(); }
+
+        // Pause the actual automatic command while it owns the dispatcher gate.
+        // A simultaneous ordinary confirmHandle request must lose before any write.
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        f.Context = () =>
+        {
+            entered.Set();
+            if (!release.Wait(FirstUseTestWait.Bound)) throw new InvalidOperationException("Timed out waiting for synthetic command race.");
+            return true;
+        };
+        var automatic = Task.Run(Attempt);
+        try
+        {
+            Require(entered.Wait(FirstUseTestWait.Bound), "Automatic command reached its owned evidence gate.");
+            var manual = (await guide.DispatchAsync(BridgeEnvelope.Request("onboarding.execute", Op(),
+                runtime.FirstUseMode!.ControlGeneration, new { schemaVersion = 1, action = "confirmHandle",
+                    expectedStateKey = Op(), checkpoint = new { step = "identity", mode = "local",
+                        sourceKey = selected.SourceKey, evidenceKey = Op() } }))).Response;
+            Require(manual.Status == "error" && manual.Error?.Code == "firstUse.operation_in_progress",
+                "The overlapping manual command receives the explicit busy response.");
+        }
+        finally { release.Set(); await automatic.WaitAsync(FirstUseTestWait.Bound); }
+        Require(await automatic.WaitAsync(FirstUseTestWait.Bound) == (true, null), "Automatic shared completion succeeds.");
+        var saved = f.Store.Read();
+        Require(saved.Profiles.Count == 1 && saved.Sources.Single().ListeningEnabled == true && !saved.LogSetupPending &&
+            saved.DeferredStatisticsAllowed is null,
+            "One confirmation and the shared FinishLogSetup persist the ordinary listening state.");
+        if (deferredStatistics)
+            Require(new LocalGameplayTimeStore(device).Read(saved.ActiveProfileId!).Consent == GameplayRecordingConsent.Allowed,
+                "Shared completion transfers the deferred allow to the ordinary profile consent store.");
     }
 
     private static void OversizedHistory()
@@ -202,22 +403,34 @@ internal static class LocalLogEvidenceOwnerTests
         public Task<string?> PickAsync(string locale, CancellationToken token) => Task.FromResult<string?>(null);
     }
 
-    private static async Task ConfirmHandle(int seconds, bool changed = false, bool arbitraryKey = false)
+    private static async Task ConfirmHandle(int seconds, bool changed = false, bool arbitraryKey = false, bool untrustedCurrent = false)
     {
         using var f = new Fixture();
-        // Same complete historical nickname/playerGEID record as the owner tests;
-        // no running game, account, real user data or network transport is needed.
-        File.WriteAllText(f.Log, Line(Start.AddMinutes(-1)));
-        var candidate = f.Select();
-        Require(candidate is { State: "candidate", Origin: "history", IdentityConfirmed: false, EvidenceKey: not null },
-            "An unconfirmed historical candidate issues the evidence key shown to the user.");
+        LocalLogEvidenceObservation candidate;
+        if (untrustedCurrent)
+        {
+            var selected = f.Select();
+            f.Running(Start.AddMinutes(-1));
+            File.AppendAllText(f.Log, Line(Start).Replace("> nickname", "> [Notice] nickname"));
+            Require(f.Owner.TryAutoConfirm(selected.SourceKey!) == (false, "confirmRequired"),
+                "A general current identity requests manual confirmation.");
+            candidate = f.Refresh();
+        }
+        else
+        {
+            File.WriteAllText(f.Log, Line(Start.AddMinutes(-1)));
+            candidate = f.Select();
+        }
+        Require(candidate is { State: "candidate", IdentityConfirmed: false, EvidenceKey: not null } &&
+            candidate.Origin == (untrustedCurrent ? "freshSession" : "history"),
+            "An unconfirmed candidate issues the evidence key shown to the user.");
         var device = Path.Combine(f.Root, "device");
         var modes = new FirstUseModeStore(device);
         var pending = modes.Save(0, Op(), "localPending", () => true);
         modes.Save(pending.Revision, Op(), "local", () => true);
         using var runtime = await AccountBridgeRuntime.CreateWithFirstUseModeAsync(device,
             _ => throw new InvalidOperationException("Local confirmation must not construct an online owner."),
-            localGameProbe: () => new("notRunning"));
+            localGameProbe: () => f.Process);
         using var settings = new LocalDeviceSetupReaderTests.Fixture();
         runtime.ConfigureFirstUseDeviceSetup(settings.Application, settings.Overlay, settings.Notifications, settings.Reminder);
         await using var native = new NativeAccountRuntimeBinding(runtime);
@@ -428,6 +641,7 @@ internal static class LocalLogEvidenceOwnerTests
         internal Clock Clock { get; } = new();
         internal GameProcessSession Process { get; set; } = new("notRunning");
         internal Func<bool> Context { get; set; } = () => true;
+        internal bool SetupComplete = true;
         internal LocalFirstUseStore Store { get; private set; } = null!;
         internal LocalLogEvidenceOwner Owner { get; private set; } = null!;
         internal FreshGameEvidenceReader Reader { get; }
@@ -444,7 +658,7 @@ internal static class LocalLogEvidenceOwnerTests
         internal void Reopen()
         {
             Store = new(Path.Combine(Root, "device"), Clock);
-            Owner = new(Store, () => Process, Clock, () => Context());
+            Owner = new(Store, () => Process, Clock, () => Context(), () => SetupComplete);
         }
         internal void Running(DateTimeOffset at, string session = "fixture-game-session") => Process = new("running", Log, at, session);
         internal void Backup(string text)

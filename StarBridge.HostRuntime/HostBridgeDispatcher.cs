@@ -96,6 +96,7 @@ public sealed class HostBridgeDispatcher : IBridgeRequestDispatcher
             {
                 "host.hello" => DispatchHello(request),
                 "host.ready" => DispatchReady(request),
+                "host.getLocalTimeZone" => DispatchLocalTimeZone(request),
                 "host.getGamePresence" => DispatchGamePresence(request),
                 _ => throw new BridgeProtocolException(
                     BridgeErrorCodes.InvalidEnvelope,
@@ -112,6 +113,21 @@ public sealed class HostBridgeDispatcher : IBridgeRequestDispatcher
                         new BridgeError(exception.Code, "Native Host request was rejected.")),
                     []));
         }
+    }
+
+    internal static string ProfileTimeZoneId(string id) =>
+        TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana) ? iana : id;
+
+    private BridgeEnvelope DispatchLocalTimeZone(BridgeEnvelope request)
+    {
+        BridgeEnvelopeValidator.RequireCurrentVersion(request);
+        var generation = _generation();
+        if (request.SessionGeneration != generation)
+            throw new BridgeStaleGenerationException(request.SessionGeneration, generation);
+        // Flutter asks on foreground entry. Local may still refer to the previous zone.
+        TimeZoneInfo.ClearCachedData();
+        var timeZoneId = ProfileTimeZoneId(TimeZoneInfo.Local.Id);
+        return BridgeEnvelope.Response(request, new { timeZoneId }, preserveRequestAccountContext: false);
     }
 
     private BridgeEnvelope DispatchGamePresence(BridgeEnvelope request)

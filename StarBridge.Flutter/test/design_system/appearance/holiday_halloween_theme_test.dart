@@ -58,7 +58,7 @@ void main() {
     );
     expect(
       calendar.nextChangeAfter(DateTime(2027, 1, 4, 0, 0, 1)),
-      DateTime(2027, 10, 24),
+      DateTime(2027, 2, 5),
     );
   });
 

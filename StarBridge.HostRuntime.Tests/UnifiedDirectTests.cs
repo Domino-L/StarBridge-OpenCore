@@ -181,6 +181,15 @@ internal static class UnifiedDirectTests
 
     internal static async Task Verify()
     {
+        using (var fixture = new SocialFixture(mapped: true))
+        {
+            var directory = (ConversationsView)await fixture.Host.ReadDirectMessagesAsync(
+                fixture.Host.CurrentContext!, Wire(new { schemaVersion = 1 }), default);
+            var targetRef = directory.Conversations.Single(r => r.Callsign == "Seller").TargetRef;
+            await fixture.Gateway.Offsets.Verify(async () => (await fixture.Dispatch(
+                AccountBridgeRequestNames.ReadDirectMessages, new { schemaVersion = 1, targetRef })).Payload,
+                "text", "Web message");
+        }
         await TradeOpenScopes();
         using var shelf = new GatewayFixture();
         var core = new Uri("http://127.0.0.1:18080/");
@@ -353,6 +362,7 @@ internal static class UnifiedDirectTests
 
     private sealed class GatewayFixture : HttpMessageHandler
     {
+        internal readonly MessageOffsetFixture Offsets = new();
         internal bool MapFriendSubject;
         internal int FriendReads;
         internal bool Down;
@@ -402,7 +412,7 @@ internal static class UnifiedDirectTests
             }
             if (endpoint == Path + Peer + "/messages")
             {
-                var old = Message(901, 1, Peer, "Web message", "legacy-901");
+                var old = Offsets.Project(Message(901, 1, Peer, "Web message", "legacy-901"));
                 var next = Message(902, 2, Self, "Desk message", Key);
                 if (request.Method == HttpMethod.Get && request.RequestUri.Query is "?before=0&after=0&limit=51" or "?before=0&after=1&limit=51")
                     return Ok(new { conversationState = "accepted", canSend = true,

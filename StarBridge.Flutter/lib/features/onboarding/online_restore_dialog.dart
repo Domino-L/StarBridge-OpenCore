@@ -238,7 +238,7 @@ class _OnlineRestoreDialogState extends State<_OnlineRestoreDialog> {
           if (!installing && _review.value.error)
             StarBridgeActionButton(
               controlKey: const Key('online-restore-cancel-switch'),
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: _tap(
                 _closing || _review.value.busy ? null : _review.cancelPending,
               ),
@@ -261,13 +261,13 @@ class _OnlineRestoreDialogState extends State<_OnlineRestoreDialog> {
           if (installing)
             StarBridgeActionButton(
               controlKey: const Key('online-restore-recheck'),
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: _tap(_busy ? null : () => _request()),
               child: Text(copy.text('onlineRestore.recheck')),
             ),
           StarBridgeActionButton(
             controlKey: const Key('online-restore-close'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: _canClose ? _close : null,
             child: Text(copy.text('onlineRestore.close')),
           ),

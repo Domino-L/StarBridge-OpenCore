@@ -118,6 +118,19 @@ internal static class AchievementCelebrationCardTests
         var ultraPixels = Draw(ultra, 1400);
         var width = (int)ordinary.Width;
         var height = (int)ordinary.Height;
+        var top = new AchievementCelebrationCard("zh-CN", false, false, atTop: true);
+        var topLeft = new AchievementCelebrationCard("zh-CN", false, false, mirrored: true, atTop: true);
+        Require(!ordinary.Mirrored && ordinary.BodyTop == AchievementCelebrationCard.Bleed &&
+            topLeft.Mirrored && topLeft.BodyTop == 0 && top.BodyTop == 0 &&
+            top.Height - AchievementCelebrationCard.CardHeight == AchievementCelebrationCard.Bleed,
+            "Top cards reserve the full bleed below the body on either side");
+        var topPixels = Draw(top, 1400);
+        var rowBytes = width * 4;
+        var bodyBytes = rowBytes * (int)AchievementCelebrationCard.CardHeight;
+        // The 7 DIP edge light may extend a few pixels into the reserved area.
+        Require(topPixels.AsSpan(0, bodyBytes).SequenceEqual(normalPixels.AsSpan(rowBytes * (int)AchievementCelebrationCard.Bleed)) &&
+            topPixels.Skip(bodyBytes + 4 * rowBytes).All(channel => channel == 0),
+            "The rendered top card moves the settled plate to row zero and leaves bleed below");
         int Pixel(byte[] pixels, int x, int y) => BitConverter.ToInt32(pixels, (y * width + x) * 4);
         var seam = new[] { normalPixels, rarePixels, ultraPixels }.Select(p => Pixel(p, width - 1, 65)).ToArray();
         var edge = new[] { normalPixels, rarePixels, ultraPixels }.Select(p => Pixel(p, 90, 24)).ToArray();

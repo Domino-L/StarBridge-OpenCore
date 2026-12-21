@@ -84,7 +84,14 @@ final class _DefaultNotificationSettingsModule
       operation: NotificationSettingsOperation.saving,
       clearFailure: true,
     );
-    final result = await _port.update(settings, expectedRevision: revision);
+    NotificationSettingsWriteResult result;
+    try {
+      result = await _port.update(settings, expectedRevision: revision);
+    } catch (_) {
+      result = const NotificationSettingsWriteResult.failed(
+        NotificationSettingsFailure.writeFailed,
+      );
+    }
     if (_disposed) {
       return false;
     }

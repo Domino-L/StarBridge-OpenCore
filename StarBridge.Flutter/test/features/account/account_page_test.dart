@@ -2,37 +2,39 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-
-import 'package:starbridge_flutter/features/account/legacy_password_login.dart';
-import 'package:starbridge_flutter/features/account/legacy_profile_migration.dart';
-import 'package:starbridge_flutter/features/account/legacy_profile_migration_card.dart';
-import 'package:starbridge_flutter/features/account/account_compatibility_card.dart';
-
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import '../../support/standard_interaction.dart';
-
 import 'package:starbridge_flutter/app/bootstrap/starbridge_app.dart';
 import 'package:starbridge_flutter/app/composition/app_composition.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
 import 'package:starbridge_flutter/app/preferences/in_memory_app_preferences.dart';
 import 'package:starbridge_flutter/design_system/brand/scm_brand_mark.dart';
 import 'package:starbridge_flutter/design_system/brand/scm_success_motion.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_compact_select.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_tooltip.dart';
-import 'package:starbridge_interaction/starbridge_interaction.dart';
-import 'package:starbridge_flutter/design_system/styles/probe_style.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
-import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
+import 'package:starbridge_flutter/design_system/styles/probe_style.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
+import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
+import 'package:starbridge_flutter/features/account/account_compatibility_card.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/account/account_payload_decoder.dart';
 import 'package:starbridge_flutter/features/account/account_port.dart';
-import 'package:starbridge_flutter/features/account/password_recovery.dart';
+import 'package:starbridge_flutter/features/account/account_profile_preferences_card.dart';
+import 'package:starbridge_flutter/features/account/account_signed_in_view.dart';
+import 'package:starbridge_flutter/features/account/account_view_components.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
+import 'package:starbridge_flutter/features/account/legacy_password_login.dart';
+import 'package:starbridge_flutter/features/account/legacy_profile_migration.dart';
+import 'package:starbridge_flutter/features/account/legacy_profile_migration_card.dart';
+import 'package:starbridge_flutter/features/account/password_recovery.dart';
+import 'package:starbridge_flutter/features/common/user_avatar_menu.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
+import 'package:starbridge_interaction/starbridge_interaction.dart';
+
+import '../../support/standard_interaction.dart';
 
 void main() {
   setUpAll(ScmSuccessMotion.verifyArtwork);
@@ -193,23 +195,71 @@ void main() {
     expect(scmV3Alignment(1.26, .25, 1.26, -18), 0);
     expect(scmV3Alignment(1.30, .36, 1.30, 15), 0);
   });
-  for (final size in [const Size(1600, 1000), const Size(1024, 768)]) {
+  for (final size in [
+    const Size(1920, 1040),
+    const Size(1280, 1000),
+    const Size(1600, 1000),
+    const Size(1024, 768),
+  ]) {
     testWidgets(
-      'account layout keeps legacy access as a full-width row at $size',
+      'account layout keeps the banner and v2 controls aligned at $size',
       (tester) async {
         await _pumpAccount(
           tester,
           InMemoryAccountAdapter.forReview(AccountReviewState.signedIn),
           size: size,
         );
-        final legacy = find.byKey(const Key('account-compatibility-refresh'));
-        final preferences = find.byKey(const Key('account-locale-field'));
-        // D524 B: old-account compatibility is a slim row under both columns.
-        expect(legacy, findsOneWidget);
-        expect(
-          tester.getTopLeft(legacy).dy,
-          greaterThan(tester.getTopLeft(preferences).dy),
+        final header = find.byType(AccountHeader);
+        for (final part in [
+          find.byType(UserAvatarMenu),
+          find.byType(AccountFreshnessBadge),
+          for (final key in [
+            'scm-account-brand',
+            'account-header-presence',
+            'account-header-handle',
+            'account-refresh',
+            'account-header-identity',
+          ])
+            find.byKey(Key(key)),
+        ]) {
+          expect(find.descendant(of: header, matching: part), findsOneWidget);
+        }
+        final hero = tester.getRect(header);
+        final prefs = tester.getRect(
+          find.byType(AccountProfilePreferencesCard),
         );
+        Rect rect(String key) => tester.getRect(find.byKey(Key(key)));
+        final legacy = rect('account-legacy-group');
+        final identity = rect('account-identity-group');
+        final device = rect('account-device-group');
+        // D954 甲: one column; SCM 资料偏好 sits below the game groups.
+        expect(identity.top, greaterThan(hero.bottom));
+        expect(prefs.top, greaterThan(identity.bottom));
+        expect(device.top, greaterThan(prefs.bottom));
+        // D839-10 note: 关联旧账号 is the last group on the page.
+        expect(legacy.top, greaterThan(device.bottom));
+        for (final group in [identity, prefs, device, legacy]) {
+          expect(group.left, hero.left);
+          expect(group.width, hero.width);
+        }
+        expect(hero.width, lessThanOrEqualTo(760));
+        if (size.width >= 1280) expect(hero.width, greaterThan(700));
+        for (final key in [
+          'account-locale-control',
+          'account-time-zone-control',
+          'account-compatibility-refresh',
+          'account-compatibility-link',
+          'account-clear-cache',
+          'account-logout',
+          'settings-capability-account-safety',
+        ]) {
+          final target = find.byKey(Key(key));
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          expect(target.hitTestable(), findsOneWidget, reason: key);
+        }
+        await tester.ensureVisible(find.text('账号与识别').last);
+        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(
           tester
@@ -232,8 +282,10 @@ void main() {
             final bytes = await image.toByteData(
               format: ui.ImageByteFormat.png,
             );
-            final folder = Directory('../.artifacts/account-layout-qa')
-              ..createSync(recursive: true);
+            final folder = Directory(
+              Platform.environment['STARBRIDGE_TEST_VISUAL_DIR'] ??
+                  'build/account-layout-qa',
+            )..createSync(recursive: true);
             File('${folder.path}/account-${size.width.toInt()}.png')
                 .writeAsBytesSync(bytes!.buffer.asUint8List());
             image.dispose();
@@ -241,6 +293,7 @@ void main() {
         }
         await tester.pumpWidget(const SizedBox());
       },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
     );
   }
   testWidgets(
@@ -263,50 +316,33 @@ void main() {
       await tester.pump();
     },
   );
-  testWidgets(
-    'preference draft survives switching settings pages without saving',
-    (tester) async {
-      final port = InMemoryAccountAdapter.forReview(
-        AccountReviewState.signedIn,
-      );
-      await _pumpAccount(tester, port);
+  testWidgets('preference saves once and survives switching settings pages', (
+    tester,
+  ) async {
+    final port = InMemoryAccountAdapter.forReview(AccountReviewState.signedIn);
+    await _pumpAccount(tester, port);
+    tester
+        .widget<StarBridgeCompactSelect<String>>(
+          find.byKey(const Key('account-locale-field')),
+        )
+        .onSelected!('en-US', InteractionSource.pointer);
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('settings-section-generalData')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings-section-accountIdentity')));
+    await tester.pumpAndSettle();
+    expect(
       tester
-          .widget<DropdownButtonFormField<String>>(
+          .widget<StarBridgeCompactSelect<String>>(
             find.byKey(const Key('account-locale-field')),
           )
-          .onChanged!('en-US');
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('settings-section-generalData')));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const Key('settings-section-accountIdentity')),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<DropdownButtonFormField<String>>(
-              find.byKey(const Key('account-locale-field')),
-            )
-            .initialValue,
-        'en-US',
-      );
-      expect(
-        find.byKey(const Key('account-preferences-unsaved')),
-        findsOneWidget,
-      );
-      expect(port.commands, isEmpty);
-      await tester.ensureVisible(
-        find.byKey(const Key('account-preferences-discard')),
-      );
-      await tester.tap(find.byKey(const Key('account-preferences-discard')));
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const Key('account-preferences-unsaved')),
-        findsNothing,
-      );
-      expect(port.commands, isEmpty);
-    },
-  );
+          .value,
+      'en-US',
+    );
+    expect(find.byKey(const Key('account-save-preferences')), findsNothing);
+    expect(find.byKey(const Key('account-preferences-discard')), findsNothing);
+    expect(port.commands.whereType<SaveAccountPreferences>(), hasLength(1));
+  });
   for (final legacySignedIn in [false, true]) {
     testWidgets(
       'current game remains visible without SCM session: legacy=$legacySignedIn',
@@ -718,10 +754,10 @@ void main() {
     );
     expect(
       tester
-          .widget<ButtonStyleButton>(
-            find.byKey(const Key('account-save-preferences')),
+          .widget<StarBridgeCompactSelect<String>>(
+            find.byKey(const Key('account-locale-field')),
           )
-          .onPressed,
+          .onSelected,
       isNull,
     );
     expect(
@@ -734,24 +770,19 @@ void main() {
   });
 
   testWidgets(
-    'preference authorization shows progress and cancellation preserves the draft',
+    'preference authorization shows progress and cancellation restores the confirmed selection',
     (tester) async {
       final port = _PendingProfilePort();
       await _pumpAccount(tester, port);
       tester
-          .widget<DropdownButtonFormField<String>>(
+          .widget<StarBridgeCompactSelect<String>>(
             find.byKey(const Key('account-locale-field')),
           )
-          .onChanged!('en-US');
-      await tester.pump();
-      await tester.ensureVisible(
-        find.byKey(const Key('account-save-preferences')),
-      );
-      await tester.tap(find.byKey(const Key('account-save-preferences')));
+          .onSelected!('en-US', InteractionSource.pointer);
       await tester.pump();
       expect(
         find.descendant(
-          of: find.byKey(const Key('account-save-preferences')),
+          of: find.byKey(const Key('account-preferences-pending')),
           matching: find.byType(SuiteProgressBar),
         ),
         findsOneWidget,
@@ -760,21 +791,21 @@ void main() {
       final snapshot = (await port.delegate.read()).snapshot!;
       port.pending.complete(AccountPortResult.cancelled(snapshot));
       await tester.pumpAndSettle();
-      expect(find.text('已取消保存，你的选择仍保留在此页面。'), findsOneWidget);
+      expect(find.text('已取消保存，已恢复原来的设置。'), findsOneWidget);
       expect(
         tester
-            .widget<DropdownButtonFormField<String>>(
+            .widget<StarBridgeCompactSelect<String>>(
               find.byKey(const Key('account-locale-field')),
             )
-            .initialValue,
-        'en-US',
+            .value,
+        'zh-CN',
       );
       expect(
         tester
-            .widget<ButtonStyleButton>(
-              find.byKey(const Key('account-save-preferences')),
+            .widget<StarBridgeCompactSelect<String>>(
+              find.byKey(const Key('account-locale-field')),
             )
-            .onPressed,
+            .onSelected,
         isNotNull,
       );
     },
@@ -941,10 +972,10 @@ void main() {
     expect(find.text('Aster Lin'), findsWidgets);
     expect(find.text('离线缓存'), findsOneWidget);
     expect(find.textContaining('当前显示离线缓存'), findsOneWidget);
-    final save = tester.widget<ButtonStyleButton>(
-      find.byKey(const Key('account-save-preferences')),
+    final field = tester.widget<StarBridgeCompactSelect<String>>(
+      find.byKey(const Key('account-locale-field')),
     );
-    expect(save.onPressed, isNull);
+    expect(field.onSelected, isNull);
   });
 
   testWidgets('identity mismatch blocks only sensitive writes visibly', (
@@ -957,7 +988,7 @@ void main() {
 
     expect(find.textContaining('当前游戏身份与 SCM 账号记录不一致'), findsOneWidget);
     expect(find.textContaining('需要确认游戏身份的操作已暂停'), findsWidgets);
-    expect(find.byKey(const Key('account-save-preferences')), findsOneWidget);
+    expect(find.byKey(const Key('account-locale-control')), findsOneWidget);
   });
 
   testWidgets('logout updates the top-bar account summary', (tester) async {
@@ -997,7 +1028,7 @@ void main() {
           find.byKey(const Key('account-compatibility-create')),
           findsNothing,
         );
-        expect(find.text('旧数据兼容'), findsOneWidget);
+        expect(find.text('旧数据'), findsOneWidget);
         expect(
           find.byKey(const Key('account-compatibility-refresh')),
           findsOneWidget,
@@ -1005,7 +1036,7 @@ void main() {
         expect(find.textContaining('新用户可创建'), findsNothing);
         expect(find.textContaining('发现本机已保存的迁移凭据'), findsNothing);
         expect(
-          find.byKey(const Key('account-save-preferences')),
+          find.byKey(const Key('account-time-zone-control')),
           findsOneWidget,
         );
         expect(find.byKey(const Key('account-clear-cache')), findsOneWidget);
@@ -1039,8 +1070,8 @@ void main() {
   }
 
   for (final localeCase in <({Locale locale, String heading})>[
-    (locale: Locale('zh', 'TW'), heading: '資料偏好'),
-    (locale: Locale('en', 'US'), heading: 'Profile preferences'),
+    (locale: Locale('zh', 'TW'), heading: 'SCM 資料偏好'),
+    (locale: Locale('en', 'US'), heading: 'SCM profile preferences'),
   ]) {
     testWidgets('signed-in account route supports ${localeCase.locale}', (
       tester,
@@ -1078,7 +1109,7 @@ void main() {
         size: const Size(900, 620),
       );
 
-      expect(find.byKey(const Key('account-save-preferences')), findsOneWidget);
+      expect(find.byKey(const Key('account-locale-control')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('handle-mismatch-banner')),
         findsOneWidget,

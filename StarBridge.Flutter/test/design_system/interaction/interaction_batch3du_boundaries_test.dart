@@ -466,7 +466,7 @@ void main() {
     }
 
     testWidgets(
-      '$suite game draft commit binds original revision identity stamp and conflict receipt',
+      '$suite game changes use current revision and stamp, and conflict reloads',
       (t) async {
         for (final change in [
           'revision',
@@ -474,14 +474,9 @@ void main() {
           'server conflict',
         ]) {
           final host = _Host(_Kind.gameId);
-          final drafts = PrivacyPageDrafts();
-          final page = _Mounted(host, suite, drafts);
+          final page = _Mounted(host, suite, null);
           try {
             await page.mount(t);
-            await _tap(t, 'game-id-profile');
-            await _frames(t, count: 2);
-            expect(drafts.value('game-id', -1), 7);
-            expect(host.writes, isEmpty);
             if (change == 'server conflict') {
               host.reject = true;
             } else {
@@ -493,18 +488,26 @@ void main() {
               await page.refresh();
               await _frames(t);
             }
-            final save = drafts.save();
+            await _tap(t, 'game-id-profile');
             await _frames(t);
-            expect(await save, isFalse);
-            expect(drafts.dirty, isTrue);
-            expect(drafts.failed, isTrue);
-            expect(page.mask, 15);
-            expect(host.writes.length, change == 'server conflict' ? 1 : 0);
+            expect(host.writes, hasLength(1));
+            expect(
+              host.writes.single.payload['expectedRevision'],
+              change == 'revision' ? 2 : 1,
+            );
+            expect(
+              host.writes.single.payload['identityStamp'],
+              change == 'identity stamp' ? 'b' * 64 : 'a' * 64,
+            );
+            expect(host.writes.single.payload['locations'], 7);
+            expect(page.mask, change == 'server conflict' ? 15 : 7);
+            expect(host.reads, hasLength(2));
             if (change == 'server conflict') {
-              expect(host.writes.single.payload['expectedRevision'], 1);
-              expect(host.writes.single.payload['identityStamp'], 'a' * 64);
-              expect(host.writes.single.payload['locations'], 7);
-              expect(host.reads, hasLength(2));
+              final c = page.controller as GameIdVisibilityController;
+              expect(
+                c.changes.errorKey,
+                'settings.privacy.gameId.callsignConflict',
+              );
             }
             expect(t.takeException(), isNull);
           } finally {
@@ -514,7 +517,6 @@ void main() {
       },
       timeout: _timeout,
     );
-
     for (final kind in _Kind.values) {
       testWidgets(
         '$suite $kind periodic read preserves editable draft and save supersedes its late snapshot',
@@ -527,6 +529,22 @@ void main() {
               : 'game-id-friends';
           try {
             await page.mount(t);
+            if (kind == _Kind.gameId) {
+              host.readGate = Completer<void>();
+              await t.pump(const Duration(seconds: 15));
+              await _frames(t, count: 2);
+              expect(host.reads, hasLength(2));
+              await _tap(t, key);
+              await _frames(t);
+              expect(host.writes, hasLength(1));
+              expect(host.writes.single.payload['locations'], 11);
+              expect(page.mask, 11);
+              host.finishRead();
+              await _frames(t);
+              expect(page.mask, 11);
+              expect(host.writes, hasLength(1));
+              return;
+            }
             await _tap(t, key);
             await _frames(t, count: 2);
             expect(drafts.dirty, isTrue);
@@ -593,7 +611,12 @@ void main() {
                 expect(page.snapshot?['revision'], 33);
                 expect(page.mask, kind == _Kind.friends ? 55 : 0);
               } else {
-                expect(page.snapshot, same(before));
+                if (kind == _Kind.gameId) {
+                  expect(page.snapshot?['revision'], 2);
+                  expect(page.mask, 11);
+                } else {
+                  expect(page.snapshot, same(before));
+                }
               }
               expect(host.writes, hasLength(1));
               expect(t.takeException(), isNull);

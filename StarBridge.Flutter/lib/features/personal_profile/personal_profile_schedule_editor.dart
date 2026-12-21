@@ -4,6 +4,7 @@ import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_choice_chip.dart';
 import '../../design_system/interaction/starbridge_expansion_tile.dart';
 import '../../design_system/interaction/starbridge_select_form_field.dart';
+import '../../design_system/interaction/starbridge_switch.dart';
 
 import '../../shared/clock_field.dart';
 import '../../shared/time_zone_label.dart';
@@ -23,6 +24,9 @@ class PersonalProfileScheduleEditor extends StatefulWidget {
     required this.enabled,
     required this.onChanged,
     this.initiallyChanged = false,
+    this.autoZone,
+    this.autoZoneInherited = false,
+    this.onAutoZoneChanged,
     super.key,
   });
   final PersonalProfileSchedule initial;
@@ -30,6 +34,12 @@ class PersonalProfileScheduleEditor extends StatefulWidget {
   final Map<String, String> timeZones;
   final bool enabled;
   final ValueChanged<PersonalProfileSchedule> onChanged;
+
+  /// D986: null hides the switch. While on, the zone follows this computer
+  /// and the picker is locked with its reason.
+  final bool? autoZone;
+  final bool autoZoneInherited;
+  final ValueChanged<bool>? onAutoZoneChanged;
   @override
   State<PersonalProfileScheduleEditor> createState() => _ScheduleState();
 }
@@ -54,9 +64,9 @@ class ProfileActivityRhythmField extends StatelessWidget {
       icon: const StarBridgeIcon(StarBridgeIconSemantic.menuDown),
       initialValue: value,
       isExpanded: true,
-      decoration: InputDecoration(
-        labelText: strings.text('profile.activity.title'),
-      ),
+      // The editor's label column names it (profile editor polish).
+      semanticLabel: strings.text('profile.activity.title'),
+      decoration: const InputDecoration(isDense: true),
       items: [
         for (final rhythm in PersonalProfileActivityRhythm.values)
           DropdownMenuItem(
@@ -147,6 +157,22 @@ class _ScheduleState extends State<PersonalProfileScheduleEditor> {
                 title: strings.text('profile.collab.schedule'),
                 subtitle: ProfileCollaboration.summary(context, _windows),
                 children: [
+                  if (widget.autoZone case final auto?) ...[
+                    StarBridgeSwitch.tile(
+                      controlKey: const Key('profile-schedule-auto-zone'),
+                      value: auto,
+                      label: strings.text('profile.collab.autoZone'),
+                      subtitle: strings.text(
+                        widget.autoZoneInherited
+                            ? 'profile.collab.autoZoneInherited'
+                            : 'profile.collab.autoZoneHint',
+                      ),
+                      onChanged: widget.enabled && !widget.autoZoneInherited
+                          ? widget.onAutoZoneChanged
+                          : null,
+                    ),
+                    SizedBox(height: gap),
+                  ],
                   StarBridgeSelectFormField<String>(
                     identity: 'profile-schedule-zone',
                     controlKey: const Key('profile-schedule-zone-trigger'),
@@ -177,7 +203,7 @@ class _ScheduleState extends State<PersonalProfileScheduleEditor> {
                         _changed && _windows.isNotEmpty && _zone.isEmpty
                         ? strings.text('profile.collab.chooseZone')
                         : null,
-                    onChanged: !widget.enabled
+                    onChanged: !widget.enabled || widget.autoZone == true
                         ? null
                         : (value) {
                             if (value != null) {
@@ -190,7 +216,11 @@ class _ScheduleState extends State<PersonalProfileScheduleEditor> {
                   ),
                   SizedBox(height: gap / 2),
                   Text(
-                    strings.text('profile.collab.zoneHint'),
+                    strings.text(
+                      widget.autoZone == true
+                          ? 'profile.collab.autoZoneLocked'
+                          : 'profile.collab.zoneHint',
+                    ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   SizedBox(height: gap),

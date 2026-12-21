@@ -57,13 +57,13 @@ internal sealed class AutoUpdateDownloader(AutoUpdateStore store, HttpClient htt
             try
             {
                 await VerifyFinalAsync(cached, release, cancellation);
-                DeleteCandidate(directory, partial);
+                await DeleteByNameAsync(directory, partial);
                 return cached;
             }
             catch (InvalidDataException error) when (CanDiscard(error) && !cancellation.IsCancellationRequested)
             {
                 cached.Dispose();
-                DeleteCandidate(directory, completed, cached.Id);
+                await DeleteByNameAsync(directory, completed, cached.Id);
                 diagnostic($"step=cached-package {AutoUpdateDiagnostics.Failure(error)}");
             }
             catch { cached.Dispose(); throw; }
@@ -87,10 +87,14 @@ internal sealed class AutoUpdateDownloader(AutoUpdateStore store, HttpClient htt
                 await VerifyBytesAsync(written, release, cancellation);
                 cancellation.ThrowIfCancellationRequested();
                 EnsureFinalAvailable(directory, completed);
-                beforePublishRename?.Invoke();
                 written.Check();
                 written.Dispose();
-                try { directory.Move(written.Name, completed, overwrite: false, expectedId: written.Id); }
+                beforePublishRename?.Invoke();
+                try
+                {
+                    await RetrySharingAsync("publish", () =>
+                        directory.Move(written.Name, completed, overwrite: false, expectedId: written.Id), cancellation);
+                }
                 catch (Exception error) when (CanDiscard(error))
                 {
                     MarkUnusable(completed, error);
@@ -98,7 +102,7 @@ internal sealed class AutoUpdateDownloader(AutoUpdateStore store, HttpClient htt
                 }
                 publishedId = written.Id;
                 candidate = null;
-                lease = directory.Open(completed);
+                await RetrySharingAsync("open-published", () => lease = directory.Open(completed), cancellation);
                 RequireSame(lease, written.Id);
                 await VerifyFinalAsync(lease!, release, cancellation);
                 var verified = lease!;
@@ -114,16 +118,19 @@ internal sealed class AutoUpdateDownloader(AutoUpdateStore store, HttpClient htt
                 lease?.Dispose();
                 lease = null;
                 if (publishedId is { } id)
-                    DeleteCandidate(directory, completed, id);
+                    await DeleteByNameAsync(directory, completed, id);
                 else if (candidate is not null && error is InvalidDataException or CryptographicException)
-                    DeleteCandidate(directory, candidate);
+                {
+                    await DeleteCandidateAsync(directory, candidate);
+                    candidate = null;
+                }
                 ThrowIfFinalUnavailable(completed);
                 diagnostic($"mirror={i + 1} {AutoUpdateDiagnostics.Failure(error)}");
             }
             finally
             {
                 if (candidate is not null && AutoUpdateStore.IsStagingPackageName(candidate.Name))
-                    DeleteCandidate(directory, candidate);
+                    await DeleteCandidateAsync(directory, candidate);
                 lease?.Dispose();
                 candidate?.Dispose();
             }
@@ -177,7 +184,7 @@ internal sealed class AutoUpdateDownloader(AutoUpdateStore store, HttpClient htt
         void ResetPartial()
         {
             var name = output.Name;
-            if (!DeleteCandidate(directory, output)) throw new IOException("auto-update-partial-unavailable");
+            if (!DeleteOpenCandidate(output)) throw new IOException("auto-update-partial-unavailable");
             record(null);
             output = directory.Open(name, CandidateAccess, FileShare.None, AutoUpdateFiles.CreateNew)!;
             record(output);
@@ -275,17 +282,49 @@ internal sealed class AutoUpdateDownloader(AutoUpdateStore store, HttpClient htt
         if (file?.Id != id) throw new InvalidDataException("auto-update-package-object-changed");
     }
 
-    private bool DeleteCandidate(AutoUpdateDirectory directory, AutoUpdateFile candidate)
+    // A reader can acquire a non-delete-sharing handle as soon as the writer or
+    // publisher lease closes. Repeat the checked operation, never a raw path move
+    // or delete. Five delays total 310 ms. Collisions and access denials are final.
+    private async Task RetrySharingAsync(string step, Action operation, CancellationToken cancellation = default)
     {
-        candidate.Dispose();
-        return DeleteCandidate(directory, candidate.Name, candidate.Id);
+        for (var retry = 0; ; retry++)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            try { operation(); return; }
+            catch (IOException error) when (retry < 5 && error.HResult == unchecked((int)0x80070020) &&
+                error.Message is "auto-update-rename" or "auto-update-file-open" or "auto-update-delete")
+            {
+                if (retry == 0) diagnostic($"step={step} retry=sharing {AutoUpdateDiagnostics.Failure(error)}");
+                await Task.Delay(10 << retry, cancellation);
+            }
+        }
     }
 
-    private bool DeleteCandidate(AutoUpdateDirectory directory, string name, AutoUpdateFileId? id = null)
+    private async Task DeleteCandidateAsync(AutoUpdateDirectory directory, AutoUpdateFile candidate)
     {
-        try { directory.Delete(name, id); return true; }
+        // Only a failed publish rename has already released the exclusive writer.
+        if (candidate.IsClosed) await DeleteByNameAsync(directory, candidate.Name, candidate.Id);
+        else DeleteOpenCandidate(candidate);
+    }
+
+    private bool DeleteOpenCandidate(AutoUpdateFile candidate)
+    {
+        // Do not expose invalid bytes to a competing reader between close and delete.
+        try { candidate.DeleteOnClose(); return true; }
         catch (Exception error) when (CanDiscard(error))
-        { MarkUnusable(name, error); return false; }
+        { MarkUnusable(candidate.Name, error); return false; }
+        finally { candidate.Dispose(); }
+    }
+
+    private async Task DeleteByNameAsync(AutoUpdateDirectory directory, string name, AutoUpdateFileId? id = null)
+    {
+        try
+        {
+            if (id is null) directory.Delete(name);
+            else await RetrySharingAsync("discard-package", () => directory.Delete(name, id));
+        }
+        catch (Exception error) when (CanDiscard(error))
+        { MarkUnusable(name, error); }
     }
 
     private void MarkUnusable(string name, Exception error)
@@ -312,6 +351,7 @@ internal static class AutoUpdateDiagnostics
     internal static string Failure(Exception error)
     {
         var result = $"exceptionType={error.GetType().Name}";
+        if (error is IOException) result += $" code={error.HResult:X8}";
         if (error is HttpRequestException { StatusCode: { } status }) result += $" status={(int)status}";
         if (error.Message is "unsafe-auto-update-directory" or "unsafe-auto-update-file" or
             "auto-update-directory-open" or "auto-update-drive-open" or "auto-update-directory-list" or "auto-update-long-path" or

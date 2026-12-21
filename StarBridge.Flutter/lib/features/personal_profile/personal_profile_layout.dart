@@ -55,17 +55,20 @@ abstract final class PersonalProfileLayout {
         moduleId: moduleId,
         favoriteShipIds: item.favoriteShipIds,
         showcaseExtra: item.showcaseExtra,
+        achievementIds: item.achievementIds,
         size: _normalizeSize(moduleId, item.size),
         isVisible: item.isVisible,
         position: item.isVisible ? item.position : -1,
       );
     }
 
-    // Showcases the page always had (playtime, trading card) appear after
-    // the chosen ones until the owner saves a list of their own.
+    // Append the trading card, but keep implicit rail switches out of wire().
     final appended = <String>[];
     for (final moduleId in displayModuleIds) {
-      if (canonical.containsKey(moduleId)) continue;
+      if (canonical.containsKey(moduleId) ||
+          PersonalProfileShowcaseIds.railSwitches.contains(moduleId)) {
+        continue;
+      }
       if (PersonalProfileShowcaseIds.visibleByDefault.contains(moduleId)) {
         appended.add(moduleId);
       }
@@ -98,7 +101,12 @@ abstract final class PersonalProfileLayout {
     }
     var nextRow = normalized
         .where((e) => e.isVisible)
-        .fold<int>(0, (n, e) => n > e.position ~/ columnCount + 1 ? n : e.position ~/ columnCount + 1);
+        .fold<int>(
+          0,
+          (n, e) => n > e.position ~/ columnCount + 1
+              ? n
+              : e.position ~/ columnCount + 1,
+        );
     for (final moduleId in appended) {
       final index = normalized.indexWhere((e) => e.moduleId == moduleId);
       if (nextRow * columnCount >= maximumCells) break;
@@ -395,6 +403,8 @@ abstract final class PersonalProfileLayout {
           left[index].position != right[index].position ||
           left[index].favoriteShipIds?.join(',') !=
               right[index].favoriteShipIds?.join(',') ||
+          left[index].achievementIds?.join(',') !=
+              right[index].achievementIds?.join(',') ||
           left[index].showcaseExtra?.join(',') !=
               right[index].showcaseExtra?.join(',')) {
         return false;

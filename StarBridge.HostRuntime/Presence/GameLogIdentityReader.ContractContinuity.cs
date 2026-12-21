@@ -14,6 +14,12 @@ public sealed partial class GameLogIdentityReader
         _identities.Count == 1 && _line.Count == 0 && !_longLine && _contractNotification is null
             ? _identities.Single().Value : null;
     internal event Action<string?, bool, bool>? ContractSourceEnded;
+    internal event Action<DateTimeOffset, bool>? ContractSessionEnded;
+    internal DateTimeOffset? LastContractTimestamp { get; private set; }
+    internal DateTimeOffset? ReplayThrough { get; private set; }
+    internal DateTimeOffset? ReplayFrom => ReplayThrough is null ? null : _contractFirstTimestamp;
+    internal bool ReplacingGameSession { get; private set; }
+    private DateTimeOffset? _contractProcessStart;
 
     private void InterruptContracts()
     {

@@ -531,6 +531,7 @@ void main() {
       expect(port.manual, 1);
       expect(port.selected, isNull);
       final again = find.byKey(const Key('onboarding-refresh'));
+      expect(tester.widget<OutlinedButton>(again).onPressed, isNotNull);
       await tester.ensureVisible(again);
       await tester.tap(again);
       await tester.pumpAndSettle();

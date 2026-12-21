@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/settings/help_support_live_content.dart';
 import 'package:starbridge_flutter/features/settings/help_support_settings_page.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_page_motion.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
-import 'interaction_batch3dg_actions_test.dart' show HelpMotionPort;
-import '../../_support/social_activation_helpers.dart' show hitRow;
+import 'interaction_batch3dg_actions_test.dart'
+    show HelpMotionPort, fireHelpRow;
+import 'interaction_batch3cz_actions_test.dart' show fire;
 import 'interaction_batch3i_test.dart' show scopedApp;
 
 const editing = TextEditingValue(
@@ -23,19 +23,15 @@ void main() {
       for (final within in [true, false]) {
         for (final success in [true, false]) {
           testWidgets(
-            '$suite $input receipt success=$success within-original-exit=$within preserves native lifetime',
+            '$suite $input receipt success=$success before-dialog-close=$within preserves native lifetime',
             (t) async {
               size(t, const Size(1400, 1100));
               final port = HelpMotionPort();
               await t.pumpWidget(
-                scopedApp(
-                  HelpSupportSettingsPage(
-                    port: port,
-                    initialTopic: HelpSupportTopic.feedback,
-                  ),
-                  suite,
-                ),
+                scopedApp(HelpSupportSettingsPage(port: port), suite),
               );
+              await t.pumpAndSettle();
+              await fireHelpRow(t, input, 'help-write-feedback');
               await t.pumpAndSettle();
               final message = t
                   .widget<TextField>(
@@ -64,31 +60,12 @@ void main() {
               // The native disabled TextField finalizes IME composition when the
               // original owner enters busy. Preserve the resulting full value.
               final submitted = message.value;
-              await hitRow(t, input, 'help-topic-button-notices');
-              await t.pump();
-              final outgoing = find.ancestor(
-                of: find.byType(HelpSupportFeedbackForm),
-                matching: find.byType(StarBridgePageTransition),
-              );
-              expect(original.mounted, isTrue);
-              expect(
-                t.widget<StarBridgePageTransition>(outgoing).animation.status,
-                AnimationStatus.reverse,
-              );
-              final exclusion = find.ancestor(
-                of: find.byType(HelpSupportFeedbackForm),
-                matching: find.byWidgetPredicate(
-                  (w) => w is IgnorePointer && w.ignoring,
-                ),
-              );
-              expect(exclusion, findsWidgets);
-              if (within) {
-                await t.pump(const Duration(milliseconds: 30));
-                expect(original.mounted, isTrue);
-              } else {
-                await t.pump(const Duration(milliseconds: 150));
-                await t.pump();
+              if (!within) {
+                await fire(t, input, 'help-dialog-close');
+                await t.pumpAndSettle();
                 expect(original.mounted, isFalse);
+              } else {
+                expect(original.mounted, isTrue);
               }
               if (success) {
                 port.sends.single.complete();
@@ -104,7 +81,11 @@ void main() {
               }
               final receiptValue = message.value;
               await t.pumpAndSettle();
-              await hitRow(t, input, 'help-topic-button-feedback');
+              if (within) {
+                await fire(t, input, 'help-dialog-close');
+                await t.pumpAndSettle();
+              }
+              await fireHelpRow(t, input, 'help-write-feedback');
               await t.pumpAndSettle();
               expect(
                 t
@@ -129,37 +110,20 @@ void main() {
         size(t, const Size(1400, 1100));
         final port = HelpMotionPort();
         await t.pumpWidget(
-          scopedApp(
-            HelpSupportSettingsPage(
-              port: port,
-              initialTopic: HelpSupportTopic.feedback,
-            ),
-            suite,
-          ),
+          scopedApp(HelpSupportSettingsPage(port: port), suite),
         );
+        await t.pumpAndSettle();
+        await fireHelpRow(t, 'keyboard', 'help-write-feedback');
         await t.pumpAndSettle();
         await t.enterText(
           find.byKey(const Key('help-feedback-message')),
           'retained',
         );
         final old = t.state(find.byType(HelpSupportFeedbackForm));
-        await hitRow(t, 'keyboard', 'help-topic-button-notices');
-        await t.pump();
-        await hitRow(t, 'pointer', 'help-topic-button-feedback');
-        await t.pump();
-        expect(find.byType(HelpSupportFeedbackForm), findsNWidgets(2));
-        final entries = t.widgetList<StarBridgePageTransition>(
-          find.byType(StarBridgePageTransition),
-        );
-        final leaving = entries
-            .where((w) => w.animation.status == AnimationStatus.reverse)
-            .toList();
-        expect(leaving, isNotEmpty);
-        expect(
-          leaving.every((w) => w.instant),
-          isTrue,
-          reason: 'later pointer must not revive keyboard-hidden entries',
-        );
+        await fire(t, 'keyboard', 'help-dialog-close');
+        await t.pumpAndSettle();
+        expect(find.byType(HelpSupportFeedbackForm), findsNothing);
+        await fireHelpRow(t, 'pointer', 'help-write-feedback');
         await t.pumpAndSettle();
         expect(old.mounted, isFalse);
         expect(find.byType(HelpSupportFeedbackForm), findsOneWidget);

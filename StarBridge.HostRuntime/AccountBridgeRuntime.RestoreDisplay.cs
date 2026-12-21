@@ -39,6 +39,8 @@ public sealed partial class AccountBridgeRuntime
     {
         if (_firstUseCandidate || request.Name != AccountBridgeRequestNames.GetCurrent ||
             _host is not ScmAccountBridgeHost { MayPrepareRestoreDisplay: true } scm) return null;
+        if (request.Payload.ValueKind == JsonValueKind.Object &&
+            request.Payload.TryGetProperty("acceptsRestoring", out var accepts) && accepts.ValueKind == JsonValueKind.True) return null;
         var requested = _offlineAccount is not null && request.AccountContext is null &&
             request.Payload.ValueKind == JsonValueKind.Object &&
             request.Payload.TryGetProperty("restoreDisplayProgress", out var progress) && progress.ValueKind == JsonValueKind.True;

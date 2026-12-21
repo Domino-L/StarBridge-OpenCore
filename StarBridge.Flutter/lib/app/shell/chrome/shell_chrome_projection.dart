@@ -1,4 +1,8 @@
+import 'dart:ui' show Locale;
+
 import 'package:flutter/foundation.dart';
+
+import '../../localization/app_strings.dart';
 
 enum ConnectionVisualState { normal, pending, limited, disconnected, stale }
 
@@ -15,14 +19,27 @@ final class ConnectionIssueProjection {
     required this.titleKey,
     required this.detailKey,
     required this.state,
+    this.detailSource,
     this.action = ConnectionIssueAction.retry,
   }) : assert(state != ConnectionVisualState.normal);
 
   final ConnectionStatusDomain domain;
   final String titleKey;
   final String detailKey;
+
+  // Keep the code and a stable resolver together so locale changes need no
+  // new account event and repeated projections still compare equal.
+  final ({String code, String Function(Locale, String) resolve})? detailSource;
+
   final ConnectionVisualState state;
   final ConnectionIssueAction action;
+
+  String detail(AppStrings strings) {
+    final source = detailSource;
+    return source == null
+        ? strings.text(detailKey)
+        : source.resolve(strings.locale, source.code);
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -30,11 +47,13 @@ final class ConnectionIssueProjection {
       other.domain == domain &&
       other.titleKey == titleKey &&
       other.detailKey == detailKey &&
+      other.detailSource == detailSource &&
       other.state == state &&
       other.action == action;
 
   @override
-  int get hashCode => Object.hash(domain, titleKey, detailKey, state, action);
+  int get hashCode =>
+      Object.hash(domain, titleKey, detailKey, detailSource, state, action);
 }
 
 @immutable

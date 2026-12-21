@@ -99,6 +99,10 @@ final class WindowDraftStore {
   void begin(String owner, DraftSubmission token) {
     final key = 'pending:${token.key}';
     write(owner, key, {...read(owner, key), token.id: token.json});
+    if (token.binding['takeEdit'] == true &&
+        token.takesEdit(read(owner, token.key))) {
+      write(owner, token.key, {});
+    }
   }
 
   bool confirm(String owner, DraftSubmission token) {

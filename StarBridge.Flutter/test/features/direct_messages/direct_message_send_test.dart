@@ -268,6 +268,47 @@ void main() {
     expect(m.outgoing.single.text, '消息');
   });
 
+  testWidgets('dragging resizes the composer and preserves sending', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      fixtures.app(const Locale('zh', 'CN'), ExampleDirectMessages.new),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('示例好友'));
+    await tester.pumpAndSettle();
+    final field = find.byType(TextFormField);
+    final handle = find.byKey(const Key('chat-composer-resize'));
+    TextField input() => tester.widget<TextField>(
+      find.descendant(of: field, matching: find.byType(TextField)),
+    );
+    expect(input().minLines, 3);
+    expect(input().maxLines, 4);
+    expect(input().expands, isFalse);
+    final initial = tester.getSize(field).height;
+    final drag = await tester.startGesture(tester.getCenter(handle));
+    await drag.moveBy(const Offset(0, -120));
+    await tester.pump();
+    expect(tester.getSize(field).height, closeTo(initial + 120, 2));
+    expect(input().expands, isTrue);
+    await drag.moveBy(const Offset(0, -400));
+    await tester.pump();
+    expect(tester.getSize(field).height, 360);
+    await drag.moveBy(const Offset(0, 600));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(tester.getSize(field).height, 56);
+    await tester.enterText(field, '调整后发送');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(input().controller!.text, isEmpty);
+    expect(find.text('调整后发送'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final locale in [
     const Locale('zh', 'CN'),
     const Locale('zh', 'TW'),
@@ -280,21 +321,16 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(fixtures.app(locale, ExampleDirectMessages.new));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('示例好友  @Example'));
+      await tester.tap(find.text('示例好友'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '待发送\n第二行');
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('chat-back-list')));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.tap(
-        find
-            .descendant(
-              of: find.byType(AlertDialog),
-              matching: find.byType(TextButton),
-            )
-            .first,
-      );
+      final keep = find.byKey(const ValueKey('chat-leave-keep'));
+      expect(tester.widget(keep), isA<OutlinedButton>());
+      await tester.tap(keep);
       await tester.pumpAndSettle();
       expect(find.text('待发送\n第二行'), findsOneWidget);
       await tester.tap(find.byType(TextFormField));

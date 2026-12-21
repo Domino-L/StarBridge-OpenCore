@@ -7,8 +7,8 @@ import '../../features/official_fleet/bridge_official_fleet_adapter.dart';
 import '../../features/official_fleet/bridge_official_fleet_communication_adapter.dart';
 import '../../features/official_fleet/bridge_official_fleet_hangar_sharing.dart';
 import '../../features/official_fleet/bridge_official_fleet_members_adapter.dart';
+import '../../features/official_fleet/bridge_official_fleet_overview_adapter.dart';
 import '../../features/official_fleet/bridge_official_fleet_shared_ships.dart';
-import '../../features/official_fleet/unavailable_official_fleet_overview_adapter.dart';
 import '../../features/official_fleet/unavailable_official_fleet_ships_adapter.dart';
 import '../../features/official_fleet/official_fleet_module.dart';
 import '../../features/official_fleet/official_fleet_activity_section.dart';
@@ -40,7 +40,8 @@ final class MenuFleetContent implements MenuRelayPageContent {
       ..bindConnectionMode(relay.hostMode);
     module = createOfficialFleetModule(
       _adapter,
-      UnavailableOfficialFleetOverviewAdapter(),
+      // Same r54 online and in-game counts as the client's main fleet page.
+      BridgeOfficialFleetOverviewAdapter(session),
       members,
       UnavailableOfficialFleetShipsAdapter(),
       communicationFactory: (sourceRef) =>

@@ -11,9 +11,11 @@ import 'package:starbridge_flutter/features/settings/local_privacy_controller.da
 import 'package:starbridge_flutter/features/settings/local_privacy_scope_sections.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_settings.dart';
 
+import '../../features/settings/local_privacy_page_test.dart'
+    show scopeCheckbox;
 import '../../features/settings/community_sharing_test.dart'
     show SharingFixture, target;
-import 'interaction_batch3bo_test.dart' show scopeApp, clean;
+import 'interaction_batch3bo_test.dart' show scopeApp, scopeAudience, clean;
 import 'interaction_batch3do_test.dart' show loadFonts, size;
 import 'interaction_batch3i_test.dart' show scopedApp;
 
@@ -22,8 +24,7 @@ Future<void> _twoFrames(WidgetTester t) async {
   await t.pump();
 }
 
-FocusNode _fieldFocus(WidgetTester t, String id) {
-  final row = find.byKey(Key(id));
+FocusNode _audienceFocus(WidgetTester t, Finder row) {
   expect(row, findsOneWidget);
   final target = find.descendant(
     of: row,
@@ -35,8 +36,7 @@ FocusNode _fieldFocus(WidgetTester t, String id) {
   return focus;
 }
 
-FocusNode _checkboxFocus(WidgetTester t, String id) {
-  final row = find.byKey(Key(id));
+FocusNode _fieldFocus(WidgetTester t, Finder row) {
   expect(row, findsOneWidget);
   final native = find.descendant(of: row, matching: find.byType(Checkbox));
   if (native.evaluate().isNotEmpty) {
@@ -76,7 +76,7 @@ void _keyboardFieldPresentation(
     expect(TickerMode.valuesOf(t.element(control)).enabled, isFalse);
   } else {
     expect(
-      t.widget<SuiteSwitch>(control).changeSource,
+      t.widget<SuiteCheckbox>(control).changeSource,
       InteractionSource.keyboard,
     );
   }
@@ -139,14 +139,11 @@ void main() {
           final publication = owner.publicationView;
           expect(owner.draft, same(saved));
           expect(saved.roomFields, 15);
-          expect(find.byType(StarBridgeSwitch), findsNWidgets(4));
-          expect(find.byType(StarBridgeCheckboxTile), findsOneWidget);
+          expect(find.byType(StarBridgeCheckboxTile), findsNWidgets(4));
+          expect(find.byType(StarBridgeSwitch), findsOneWidget);
           owner.addListener(observe);
 
-          await _tabSpace(
-            t,
-            _fieldFocus(t, 'privacy-scope-room-field-presence'),
-          );
+          await _tabSpace(t, _fieldFocus(t, scopeCheckbox('room', 'presence')));
           _draftOnly(
             owner,
             port,
@@ -159,8 +156,8 @@ void main() {
           expect(sources, [InteractionSource.keyboard]);
           expect(
             t
-                .widget<StarBridgeSwitch>(
-                  find.byKey(const Key('privacy-scope-room-field-presence')),
+                .widget<StarBridgeCheckboxTile>(
+                  scopeCheckbox('room', 'presence'),
                 )
                 .value,
             isFalse,
@@ -173,7 +170,7 @@ void main() {
 
           await _tabSpace(
             t,
-            _checkboxFocus(t, 'privacy-scope-room-audience-members'),
+            _audienceFocus(t, scopeAudience('room', 'members')),
           );
           _draftOnly(
             owner,
@@ -192,17 +189,11 @@ void main() {
             InteractionSource.keyboard,
           ]);
           expect(
-            t
-                .widget<StarBridgeCheckboxTile>(
-                  find.byKey(const Key('privacy-scope-room-audience-members')),
-                )
-                .value,
+            t.widget<StarBridgeSwitch>(scopeAudience('room', 'members')).value,
             !saved.roomAllMembersCanView,
           );
 
-          final row = find.byKey(
-            const Key('privacy-scope-room-field-presence'),
-          );
+          final row = scopeCheckbox('room', 'presence');
           await t.ensureVisible(row);
           await t.pump();
           await t.tapAt(t.getCenter(row));
@@ -231,7 +222,7 @@ void main() {
           expect(TickerMode.valuesOf(t.element(control)).enabled, isTrue);
           if (suite != InteractionSuite.standard) {
             expect(
-              t.widget<SuiteSwitch>(control).changeSource,
+              t.widget<SuiteCheckbox>(control).changeSource,
               InteractionSource.pointer,
             );
           }
@@ -292,10 +283,10 @@ void main() {
           final publication = owner.publicationView;
           expect(owner.dirty, isFalse);
           expect(owner.draft, same(saved));
-          expect(find.byType(StarBridgeSwitch), findsNWidgets(8));
+          expect(find.byType(StarBridgeCheckboxTile), findsNWidgets(8));
           owner.addListener(observe);
 
-          await _tabSpace(t, _fieldFocus(t, 'privacy-scope-A-field-presence'));
+          await _tabSpace(t, _fieldFocus(t, scopeCheckbox('A', 'presence')));
           _draftOnly(
             owner,
             port,
@@ -315,19 +306,12 @@ void main() {
           );
           expect(
             t
-                .widget<StarBridgeCheckboxTile>(
-                  find.byKey(
-                    const Key('privacy-scope-A-audience-administrators'),
-                  ),
-                )
+                .widget<StarBridgeSwitch>(scopeAudience('A', 'administrators'))
                 .onChanged,
             isNotNull,
           );
 
-          await _tabSpace(
-            t,
-            _checkboxFocus(t, 'privacy-scope-A-audience-members'),
-          );
+          await _tabSpace(t, _audienceFocus(t, scopeAudience('A', 'members')));
           _draftOnly(
             owner,
             port,
@@ -354,17 +338,13 @@ void main() {
           expect(scope.joinedAt, originalScope.joinedAt);
           expect(scope.visibilityGroupIds, originalScope.visibilityGroupIds);
           expect(scope.memberOverrides, originalScope.memberOverrides);
-          final admins = t.widget<StarBridgeCheckboxTile>(
-            find.byKey(const Key('privacy-scope-A-audience-administrators')),
+          final admins = t.widget<StarBridgeSwitch>(
+            scopeAudience('A', 'administrators'),
           );
           expect(admins.value, isFalse);
           expect(admins.onChanged, isNull);
           expect(
-            t
-                .widget<StarBridgeCheckboxTile>(
-                  find.byKey(const Key('privacy-scope-A-audience-members')),
-                )
-                .value,
+            t.widget<StarBridgeSwitch>(scopeAudience('A', 'members')).value,
             isTrue,
           );
           expect(owner.unconfirmedCommunities.map((choice) => choice.code), [
@@ -422,10 +402,12 @@ void main() {
           for (var i = 0; i < 12; i++) {
             await t.pump(const Duration(milliseconds: 100));
           }
-          expect(find.byType(StarBridgeSwitch), findsNWidgets(5));
+          expect(find.byType(StarBridgeCheckboxTile), findsNWidgets(5));
           expect(
             t
-                .widgetList<StarBridgeSwitch>(find.byType(StarBridgeSwitch))
+                .widgetList<StarBridgeCheckboxTile>(
+                  find.byType(StarBridgeCheckboxTile),
+                )
                 .every((control) => control.onChanged == null),
             isTrue,
           );
@@ -434,10 +416,7 @@ void main() {
 
           await _tabSpace(
             t,
-            _checkboxFocus(
-              t,
-              'privacy-scope-test-event-audience-events-enabled',
-            ),
+            _audienceFocus(t, scopeAudience('test-event', 'events-enabled')),
           );
           expect(
             choice,
@@ -448,14 +427,16 @@ void main() {
           expect(sources, [InteractionSource.keyboard]);
           expect(
             t
-                .widgetList<StarBridgeSwitch>(find.byType(StarBridgeSwitch))
+                .widgetList<StarBridgeCheckboxTile>(
+                  find.byType(StarBridgeCheckboxTile),
+                )
                 .every((control) => control.onChanged != null),
             isTrue,
           );
 
           await _tabSpace(
             t,
-            _fieldFocus(t, 'privacy-scope-test-event-field-life'),
+            _fieldFocus(t, scopeCheckbox('test-event', 'life')),
           );
           expect(
             choice,
@@ -471,10 +452,7 @@ void main() {
 
           await _tabSpace(
             t,
-            _checkboxFocus(
-              t,
-              'privacy-scope-test-event-audience-events-enabled',
-            ),
+            _audienceFocus(t, scopeAudience('test-event', 'events-enabled')),
           );
           expect(
             choice,
@@ -489,18 +467,16 @@ void main() {
           expect(sources, List.filled(3, InteractionSource.keyboard));
           expect(
             t
-                .widgetList<StarBridgeSwitch>(find.byType(StarBridgeSwitch))
+                .widgetList<StarBridgeCheckboxTile>(
+                  find.byType(StarBridgeCheckboxTile),
+                )
                 .every((control) => control.onChanged == null),
             isTrue,
           );
           expect(
             t
-                .widget<StarBridgeCheckboxTile>(
-                  find.byKey(
-                    const Key(
-                      'privacy-scope-test-event-audience-events-enabled',
-                    ),
-                  ),
+                .widget<StarBridgeSwitch>(
+                  scopeAudience('test-event', 'events-enabled'),
                 )
                 .onChanged,
             isNotNull,

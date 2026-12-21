@@ -188,7 +188,7 @@ void main() {
     await tester.pumpWidget(_privacyPage(host.social, local, sync));
     await tester.pump();
     expect(host.readCounts, [2, 1, 0]);
-    await tester.tap(find.byKey(const Key('privacy-section-account')));
+
     await tester.pumpAndSettle();
     expect(host.readCounts, [2, 1, 0]);
 
@@ -204,63 +204,56 @@ void main() {
     local.dispose();
   });
 
-  testWidgets(
-    'automatic recovery preserves the pending draft and manual save',
-    (tester) async {
-      viewport(tester, const Size(1280, 1000));
-      final host = _SocialPrivacyHost();
-      final local = LocalPrivacyController(MemoryPrivacy());
-      final sync = createSyncPrivacyModule(HostUnavailableSyncPrivacyAdapter());
-      await sync.initialize();
-      await host.social.initialize();
-      await tester.pumpWidget(_privacyPage(host.social, local, sync));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('privacy-section-account')));
-      await tester.pumpAndSettle();
+  testWidgets('automatic recovery preserves the immediately saved choice', (
+    tester,
+  ) async {
+    viewport(tester, const Size(1280, 1000));
+    final host = _SocialPrivacyHost();
+    final local = LocalPrivacyController(MemoryPrivacy());
+    final sync = createSyncPrivacyModule(HostUnavailableSyncPrivacyAdapter());
+    await sync.initialize();
+    await host.social.initialize();
+    await tester.pumpWidget(_privacyPage(host.social, local, sync));
+    await tester.pumpAndSettle();
 
-      final setting = find.byKey(
-        const Key('privacy-friend-requests-authoritative'),
-      );
-      await tester.ensureVisible(setting);
-      await tester.tap(setting);
-      await tester.pumpAndSettle();
-      expect(host.friendWrites, 0);
+    await tester.pumpAndSettle();
 
-      host.failingReads.add(_friendRead);
-      await host.social.friendRequests.refresh();
-      await tester.pump();
-      expect(setting, findsNothing);
-      host.failingReads.clear();
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
+    final setting = find.byKey(
+      const Key('privacy-friend-requests-authoritative'),
+    );
+    await tester.ensureVisible(setting);
+    await tester.tap(setting);
+    await tester.pumpAndSettle();
+    expect(host.friendWrites, 1);
 
-      expect(
-        host
-            .social
-            .friendRequests
-            .projection
-            .value
-            .snapshot
-            .allowFriendRequests,
-        isTrue,
-      );
-      final control = find.ancestor(
-        of: setting,
-        matching: find.byType(StarBridgeSwitch),
-      );
-      expect(tester.widget<StarBridgeSwitch>(control).value, isFalse);
-      expect(host.friendWrites, 0);
-      await tester.tap(find.byKey(const Key('privacy-save')));
-      await tester.pumpAndSettle();
-      expect(host.friendWrites, 1);
-      expect(host.allowFriendRequests, isFalse);
-      await tester.pumpWidget(const SizedBox.shrink());
-      // Stream cancellation can complete outside the widget test's fake zone.
-      await tester.runAsync(host.close);
-      sync.dispose();
-      local.dispose();
-    },
-  );
+    host.failingReads.add(_friendRead);
+    await host.social.friendRequests.refresh();
+    await tester.pump();
+    expect(setting, findsOneWidget);
+    host.failingReads.clear();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    expect(
+      host.social.friendRequests.projection.value.snapshot.allowFriendRequests,
+      isFalse,
+    );
+    final control = find.ancestor(
+      of: setting,
+      matching: find.byType(StarBridgeSwitch),
+    );
+    expect(tester.widget<StarBridgeSwitch>(control).value, isFalse);
+    expect(host.friendWrites, 1);
+
+    await tester.pumpAndSettle();
+    expect(host.friendWrites, 1);
+    expect(host.allowFriendRequests, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    // Stream cancellation can complete outside the widget test's fake zone.
+    await tester.runAsync(host.close);
+    sync.dispose();
+    local.dispose();
+  });
 }
 
 Widget _privacyPage(

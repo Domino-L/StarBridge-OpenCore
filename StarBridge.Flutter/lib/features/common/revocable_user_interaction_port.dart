@@ -14,7 +14,7 @@ import 'user_interaction.dart';
 /// avatar it was opened with. A revoked port never recovers; reopening the
 /// profile from a fresh directory read gets a new port.
 final class RevocableUserInteractionPort
-    implements UserInteractionPort, RsiCitizenLinkPort {
+    implements UserInteractionPort, ProfileSalutePort, RsiCitizenLinkPort {
   RevocableUserInteractionPort(this._inner) {
     _innerSubscription = _inner.invalidations.listen((_) => _changes.add(null));
   }
@@ -47,6 +47,16 @@ final class RevocableUserInteractionPort
             failureKey: 'profile.visitor.refreshMembers',
           )
         : result;
+  }
+
+  @override
+  Future<ProfileSaluteResult> salute(String businessSubjectId) async {
+    final inner = _inner;
+    if (_revoked || inner is! ProfileSalutePort) {
+      return ProfileSaluteResult.unavailable;
+    }
+    final result = await (inner as ProfileSalutePort).salute(businessSubjectId);
+    return _revoked ? ProfileSaluteResult.unavailable : result;
   }
 
   @override

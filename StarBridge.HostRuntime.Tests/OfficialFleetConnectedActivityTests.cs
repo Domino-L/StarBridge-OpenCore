@@ -8,7 +8,7 @@ using StarBridge.HostRuntime.OfficialFleet;
 using StarBridge.HostRuntime.Privacy;
 using StarBridge.NativeBridge;
 
-internal static class OfficialFleetConnectedActivityTests
+internal static partial class OfficialFleetConnectedActivityTests
 {
     private const string Fleet = "officialFleet:7";
     private static readonly BridgeAccountContext Owner = new("integration", "fixture-scm", "viewer");
@@ -31,6 +31,7 @@ internal static class OfficialFleetConnectedActivityTests
         fixture.Source = Fleet;
         fixture.Transport.Unsupported = true;
         await fixture.Poll();
+        Check(fixture.Watcher.ClientSnapshot is null, "404 exposes no current client snapshot");
         Check(fixture.Watcher.HasConsumers && fixture.Watcher.Unsupported &&
             !fixture.Activity.Owns(fixture.Viewer, Fleet), "404 leaves the existing page source eligible");
         await fixture.Poll();
@@ -42,6 +43,7 @@ internal static class OfficialFleetConnectedActivityTests
         fixture.Transport.Unsupported = false;
         await fixture.Snapshot();
         Check(fixture.Activity.Owns(fixture.Viewer, Fleet), "an accepted snapshot takes over from the page");
+        Check(fixture.Watcher.ClientSnapshot is not null, "accepted snapshot is available to client projection");
         fixture.Transport.Unsupported = true;
         await fixture.Poll();
         Check(!fixture.Activity.Owns(fixture.Viewer, Fleet), "404 after a snapshot restores page eligibility");

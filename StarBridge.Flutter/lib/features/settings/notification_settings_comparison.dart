@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import 'notification_settings_models.dart';
@@ -14,6 +16,7 @@ Object playerActivityKey(PlayerActivityNotificationSettings v) => (
   v.notifyGameStopped,
   v.backgroundOnly,
   v.reduceInGame,
+  v.targetRules == null ? null : jsonEncode(v.targetRules),
 );
 
 bool sameNotificationSettings(
@@ -21,15 +24,8 @@ bool sameNotificationSettings(
   NotificationSettingsValue b,
 ) {
   Object key(NotificationSettingsValue v) => (
-    v.channels.inAppEnabled,
-    v.channels.windowsDesktopEnabled,
-    v.channels.directMessageWindowsEnabled,
-    v.channels.tradeWindowsEnabled,
-    v.channels.overlayEnabled,
-    v.channels.rallyAlertsEnabled,
+    v.channels,
     v.rallyHotkeys,
-    v.channels.desktopPosition,
-    v.channels.sound.enabled,
     v.previewMode,
     playerActivityKey(v.playerActivity),
     v.continuousPlay.enabled,

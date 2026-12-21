@@ -35,6 +35,9 @@ abstract final class StarBridgeProfileIconGeometry {
       case StarBridgeIconSemantic.publicProfile:
         _publicProfile(g);
         return true;
+      case StarBridgeIconSemantic.localTime:
+        _localTime(g);
+        return true;
       case StarBridgeIconSemantic.generalData:
         _generalData(g);
         return true;
@@ -172,6 +175,15 @@ abstract final class StarBridgeProfileIconGeometry {
         0.68 * math.pi,
       );
     }
+  }
+
+  /// D985: a globe beside a message time — the sender's local time differs.
+  static void _localTime(StarBridgeIconCanvas g) {
+    g.circle(const Offset(12, 12), 8.5);
+    g.oval(
+      Rect.fromCenter(center: const Offset(12, 12), width: 7.6, height: 17),
+    );
+    g.line(const Offset(3.5, 12), const Offset(20.5, 12));
   }
 
   static void _generalData(StarBridgeIconCanvas g) {

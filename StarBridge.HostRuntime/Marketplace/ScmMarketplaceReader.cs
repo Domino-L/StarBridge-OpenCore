@@ -13,13 +13,16 @@ namespace StarBridge.HostRuntime.Marketplace;
 internal sealed partial class ScmMarketplaceReader : IDisposable
 {
     private readonly HttpClient _http;
-    private readonly Uri _base;
+    private readonly Lazy<Uri> _base;
+    private readonly ScmRouteState? _route;
     private readonly SemaphoreSlim _gate = new(4);
     private readonly CancellationTokenSource _lifetime = new();
-    internal ScmMarketplaceReader(Uri baseUri, HttpMessageHandler? handler = null)
+    internal ScmMarketplaceReader(Uri? baseUri, HttpMessageHandler? handler = null, ScmRouteState? route = null)
     {
-        if (baseUri.Scheme != "https" && !baseUri.IsLoopback) throw new ArgumentException("HTTPS required.");
-        _base = baseUri;
+        static Uri Validate(Uri uri) => uri.Scheme == "https" || uri.IsLoopback ? uri : throw new ArgumentException("HTTPS required.");
+        _route = route;
+        if (route is null) Validate(baseUri ?? throw new ArgumentNullException(nameof(baseUri)));
+        _base = new(() => Validate(route?.Resolved.Options.AuthorizationServerBaseUri ?? baseUri!));
         _http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = Timeout.InfiniteTimeSpan };
     }
@@ -29,6 +32,7 @@ internal sealed partial class ScmMarketplaceReader : IDisposable
         Func<JsonElement, string?>? traderReference = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
+        if (_route is not null) await _route.WaitAsync(deadline.Token).ConfigureAwait(false);
         deadline.CancelAfter(TimeSpan.FromSeconds(18));
         var ct = deadline.Token;
         object value;
@@ -383,7 +387,7 @@ internal sealed partial class ScmMarketplaceReader : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             if (admitCategory is not null && !admitCategory()) throw new CategoryBudgetUnavailableException();
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_base, "app-api/" + route));
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_base.Value, "app-api/" + route));
             using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if (admitCategory is not null && response.StatusCode == HttpStatusCode.TooManyRequests)
                 PauseCategories(response);

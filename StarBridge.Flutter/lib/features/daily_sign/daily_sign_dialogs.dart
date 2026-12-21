@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../platform/bridge/daily_sign_bridge_models.dart';
 import 'daily_sign_controller.dart';
 import 'daily_sign_points_copy.dart';
@@ -292,9 +293,10 @@ final class _DailySignOddsDialogState extends State<_DailySignOddsDialog> {
               Text(
                 copy('概率暂时用不了', '機率暫時無法使用', 'Odds are temporarily unavailable'),
               ),
-              TextButton(
-                style: TextButton.styleFrom(enableFeedback: false),
-                onPressed: () => setState(() => _response = _read()),
+              StarBridgeActionButton(
+                kind: StarBridgeActionKind.secondary,
+                nativeStyle: OutlinedButton.styleFrom(enableFeedback: false),
+                onActivate: (_) => setState(() => _response = _read()),
                 child: Text(copy('重试', '重試', 'Retry')),
               ),
             ],
@@ -444,13 +446,14 @@ final class _SignDialog extends StatelessWidget {
               Flexible(child: SingleChildScrollView(child: body)),
               Align(
                 alignment: Alignment.centerRight,
-                child: TextButton(
-                  style: TextButton.styleFrom(
+                child: StarBridgeActionButton(
+                  kind: StarBridgeActionKind.secondary,
+                  nativeStyle: OutlinedButton.styleFrom(
                     enableFeedback: false,
                     foregroundColor: DailySignPalette.text,
                     side: const BorderSide(color: DailySignPalette.line),
                   ),
-                  onPressed: () => Navigator.of(context).pop(),
+                  onActivate: (_) => Navigator.of(context).pop(),
                   child: Text(dailySignText(language, '知道了', '知道了', 'Got it')),
                 ),
               ),

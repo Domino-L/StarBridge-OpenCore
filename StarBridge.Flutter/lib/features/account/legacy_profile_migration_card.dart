@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/tokens/color_tokens.dart';
@@ -276,8 +277,9 @@ class _LegacyProfileMigrationCardState
                             _run(widget.port.migrationStatus, 'loading'),
                         child: Text(text('retryStatus')),
                       ),
-                    TextButton(
-                      onPressed: () => setState(() {
+                    StarBridgeActionButton(
+                      kind: StarBridgeActionKind.secondary,
+                      onActivate: (_) => setState(() {
                         _view = const LegacyProfileMigrationView(
                           'previewRequired',
                         );

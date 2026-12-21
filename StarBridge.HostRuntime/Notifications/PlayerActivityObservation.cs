@@ -11,9 +11,15 @@ public sealed record PlayerActivityObservation(long Generation, string Scope, st
 
 public sealed record PlayerActivityObservedMember(string MemberKey, string Callsign, string GameId,
     string Presence, bool IsSelf, bool AllowsPresenceEvents, string? AvatarImageData = null, string[]? PolicySources = null,
-    PlayerActivityOrganization[]? Organizations = null);
+    PlayerActivityOrganization[]? Organizations = null)
+{
+    internal string? PersonId { get; init; }
+}
 
-public sealed record PlayerActivityOrganization(string PolicySource, string Name);
+public sealed record PlayerActivityOrganization(string PolicySource, string Name, string Code = "", int MemberCount = 0)
+{
+    internal string Id => PolicySource["organization:".Length..];
+}
 
 // Raw identities stay inside Host and never enter the Bridge payload.
 internal sealed record PlayerActivitySourceMember(string AccountId, string Callsign, string GameId,

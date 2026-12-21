@@ -6,7 +6,7 @@ using System.Text.Json;
 public sealed class ApplicationSupportBridgeDispatcher : IBridgeRequestDispatcher
 {
     public static IReadOnlyList<string> AdvertisedCapabilities { get; } =
-        ["diagnostics.safeSummary", "diagnostics.openDataDirectory", "diagnostics.dataLocation", "diagnostics.clearImageCache", "diagnostics.openInstalledApps", "diagnostics.flutterInstallation"];
+        ["diagnostics.safeSummary", "diagnostics.getLoginReport", "diagnostics.openDataDirectory", "diagnostics.dataLocation", "diagnostics.clearImageCache", "diagnostics.openInstalledApps", "diagnostics.flutterInstallation"];
 
     private readonly IApplicationSupportInspector _inspector;
     private readonly IApplicationSupportActions _actions;
@@ -17,6 +17,7 @@ public sealed class ApplicationSupportBridgeDispatcher : IBridgeRequestDispatche
     private readonly Lifecycle.DeviceNetworkAdmission? _network;
     private FlutterInstallationMaintenance? _installation;
     private long _installationGeneration;
+    private string? _applicationExecutablePath;
 
     public ApplicationSupportBridgeDispatcher(
         string dataRoot,
@@ -33,6 +34,7 @@ public sealed class ApplicationSupportBridgeDispatcher : IBridgeRequestDispatche
         _relayUri = relayUri;
         _network = network;
         _installation = new FlutterInstallationMaintenance(applicationExecutablePath);
+        _applicationExecutablePath = applicationExecutablePath;
     }
 
     private ApplicationSupportBridgeDispatcher(
@@ -74,6 +76,10 @@ public sealed class ApplicationSupportBridgeDispatcher : IBridgeRequestDispatche
         try
         {
             Validate(request);
+            if (request.Name == ApplicationSupportRequestNames.GetLoginReport)
+                return new(BridgeEnvelope.Response(request,
+                    new { text = LoginDiagnosticsReport.Read(_applicationExecutablePath) },
+                    preserveRequestAccountContext: false), []);
             if (request.Name == "diagnostics.flutterInstallation")
             {
                 var plan = (_installation ?? throw new InvalidOperationException()).Prepare();
@@ -157,7 +163,7 @@ public sealed class ApplicationSupportBridgeDispatcher : IBridgeRequestDispatche
         BridgeEnvelopeValidator.ValidateWireShape(request);
         BridgeEnvelopeValidator.RequireCurrentVersion(request);
         if (request.MessageType != BridgeMessageTypes.Request ||
-            request.Name is not (ApplicationSupportRequestNames.Inspect or
+            request.Name is not (ApplicationSupportRequestNames.Inspect or ApplicationSupportRequestNames.GetLoginReport or
                 ApplicationSupportRequestNames.OpenDataDirectory or ApplicationSupportRequestNames.GetDataLocation or
                 ApplicationSupportRequestNames.ClearImageCache or ApplicationSupportRequestNames.OpenInstalledApps or
                 "diagnostics.flutterInstallation" or "diagnostics.flutterInstallationExecute"))

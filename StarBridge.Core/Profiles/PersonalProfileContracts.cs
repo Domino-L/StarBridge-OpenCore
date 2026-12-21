@@ -311,6 +311,10 @@ public sealed record PersonalProfileDocumentContract(
     // Missing/null/unknown status from an older server must never imply no membership.
     public string FleetAffiliationStatus { get; init; } = FleetAffiliationStatus is "shown" or "none"
         ? FleetAffiliationStatus : "unavailable";
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [System.Text.Json.Serialization.JsonConverter(typeof(ProfileBackgroundResetConverter))]
+    public ProfileBackgroundReset? BackgroundReset { get; init; }
 }
 
 public sealed record PersonalProfilePagePresentationContract(

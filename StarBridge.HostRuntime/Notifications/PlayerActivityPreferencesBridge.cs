@@ -7,7 +7,7 @@ namespace StarBridge.HostRuntime.Notifications;
 // and the delivery adapter. This adapter is not a notification implementation.
 internal sealed class PlayerActivityPreferencesBridge(
     PlayerActivityPreferencesStore store, Func<long> generation,
-    Func<bool> canWrite) : IBridgeRequestDispatcher
+    Func<bool> canWrite, Func<PlayerActivityDirectory>? directory = null) : IBridgeRequestDispatcher
 {
     private readonly object _gate = new();
     private bool _disposed;
@@ -15,6 +15,7 @@ internal sealed class PlayerActivityPreferencesBridge(
         ["playerActivity.read", "playerActivity.save"];
     // Advertised only: a client that knows the separate main fleet key. Not a request name.
     public const string OfficialFleetCapability = "playerActivity.officialFleet";
+    public const string TargetsCapability = "playerActivity.targetRules";
     private const string OfficialFleetField = "notifyOfficialFleetActivity";
     private const string OfficialFleetReadField = "includeOfficialFleetActivity";
     public event Action<BridgeEnvelope>? EventReady { add { } remove { } }
@@ -38,7 +39,13 @@ internal sealed class PlayerActivityPreferencesBridge(
                 string[] fields = save
                     ? ["schemaVersion", "expectedRevision", "enabled", "scope", "position", "online", "offline", "startedGame", "stoppedGame", "backgroundOnly", "reduceInGame"]
                     : ["schemaVersion"];
-                RequireFields(body, fleetField ? [.. fields, save ? OfficialFleetField : OfficialFleetReadField] : fields);
+                var targetField = save ? "targetRules" : "includeTargetRules";
+                var targets = body.ValueKind == JsonValueKind.Object && body.TryGetProperty(targetField, out _);
+                if (fleetField) fields = [.. fields, save ? OfficialFleetField : OfficialFleetReadField];
+                if (targets) fields = [.. fields, targetField];
+                RequireFields(body, fields);
+                if (targets && !save && body.GetProperty(targetField).ValueKind != JsonValueKind.True)
+                    return Error(request, "invalid_request");
                 if (body.GetProperty("schemaVersion").GetInt32() != 1) return Error(request, "invalid_request");
                 if (fleetField && !save && body.GetProperty(OfficialFleetReadField).ValueKind != JsonValueKind.True)
                     return Error(request, "invalid_request");
@@ -56,7 +63,16 @@ internal sealed class PlayerActivityPreferencesBridge(
                         body.GetProperty("offline").GetBoolean(), body.GetProperty("startedGame").GetBoolean(),
                         body.GetProperty("stoppedGame").GetBoolean(), body.GetProperty("backgroundOnly").GetBoolean(),
                         body.GetProperty("reduceInGame").GetBoolean(),
-                        fleetField && body.GetProperty(OfficialFleetField).GetBoolean());
+                        fleetField && body.GetProperty(OfficialFleetField).GetBoolean(),
+                        targets ? PlayerActivityTargetRule.Parse(body.GetProperty(targetField)) : null);
+                    if (value.TargetRules is { } rows)
+                    {
+                        bool On(string kind) => rows.Any(r => r.Kind == kind && r.Enabled);
+                        if (fleetField != rows.Any(r => r.Kind == "officialFleet") ||
+                            value.OfficialFleet != On("officialFleet") ||
+                            value.Scope != ((On("allFriends") ? 4 : 0) | (On("allOrganizations") ? 2 : 0) | (On("currentRoom") ? 1 : 0)))
+                            return Error(request, "invalid_request");
+                    }
                     if (value.Scope is < 0 or > 7 || value.Position is < 0 or > 3) return Error(request, "invalid_request");
                     snapshot = store.Save(value, revision, () => {
                         EnsureCurrent(request, cancellationToken);
@@ -73,6 +89,14 @@ internal sealed class PlayerActivityPreferencesBridge(
                     : new { schemaVersion = 1, snapshot.Revision, writable = canWrite(),
                         v.Enabled, v.Scope, v.Position, v.Online, v.Offline, v.StartedGame,
                         v.StoppedGame, v.BackgroundOnly, v.ReduceInGame };
+                if (targets)
+                {
+                    var fieldsOut = JsonSerializer.SerializeToNode(reply, PlayerActivityTargetRule.Json)!.AsObject();
+                    fieldsOut["targetRules"] = JsonSerializer.SerializeToNode(v.Rows(fleetField), PlayerActivityTargetRule.Json);
+                    fieldsOut["directory"] = JsonSerializer.SerializeToNode(directory?.Invoke() ?? new(), PlayerActivityTargetRule.Json);
+                    EnsureCurrent(request, cancellationToken);
+                    reply = fieldsOut;
+                }
                 return ValueTask.FromResult(new BridgeDispatchBatch(BridgeEnvelope.Response(request,
                     reply, preserveRequestAccountContext: false), []));
             }

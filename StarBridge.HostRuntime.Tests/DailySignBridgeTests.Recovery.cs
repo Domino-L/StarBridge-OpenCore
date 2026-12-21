@@ -212,9 +212,11 @@ internal static partial class DailySignBridgeTests
         // JavaScript gives ΟΣ → ος (final sigma) and ᾳ → αι (full case mapping); .NET alone gives οσ and ᾳ.
         // The host must return the generator's keys unchanged instead of computing its own.
         var presentation = new ShipPresentationCatalog(null, "英文飞船名\t中文飞船名\t规格\t定位\t隐藏标签");
+        // Key spelling only: every row counts as flyable here (the flyable rule has its own test).
+        ShipPresentation Flyable(string name) => presentation.Find(name) with { DeliveryStatus = "flyable" };
         var catalog = new DailySignShipCatalog(KeyTable(("catalog-ος", "ΟΣ", null), ("catalog-αι", "ᾳ", "combat"),
             ("catalog-grossefire300i", "Große ﬁre 300i", null), ("catalog-a1", "A-1", null), ("catalog-a1b", "A 1", null)),
-            presentation.Find);
+            Flyable);
         Check(catalog.ForHangarShip(Owned("ΟΣ"))?.Key == "catalog-ος", "final sigma key from the table");
         Check(catalog.ForHangarShip(Owned("ᾳ"))?.Key == "catalog-αι" &&
             catalog.ForHangarShip(Owned("ᾳ"))?.GameplayTag == "combat", "full case mapping key and tag from the table");

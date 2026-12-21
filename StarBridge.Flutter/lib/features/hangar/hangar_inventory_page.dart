@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 
 import '../../design_system/icons/starbridge_icon.dart';
@@ -328,8 +329,9 @@ class _HangarInventoryPageState extends State<HangarInventoryPage> {
                                   '${ship.original}\n${c.size(ship.size ?? "unknown")}\n\n${c.isolation}',
                                 ),
                                 actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(context),
+                                  StarBridgeActionButton(
+                                    kind: StarBridgeActionKind.secondary,
+                                    onActivate: (_) => Navigator.pop(context),
                                     child: Text(c.close),
                                   ),
                                 ],

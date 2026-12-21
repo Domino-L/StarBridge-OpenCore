@@ -45,6 +45,12 @@ final class ComposerDraftBinding {
   Future<void> begin(DraftSubmission token) async => _drafts?.begin(token);
   Future<void> confirm(DraftSubmission token) async {
     await _drafts?.confirm(token);
+    clearSubmitted(token);
+  }
+
+  /// A queued send owns its snapshot. The store moves the matching edit to
+  /// pending atomically, so clearing the UI must not issue a second write.
+  void clearSubmitted(DraftSubmission token) {
     if (_disposed || !matches(token)) return;
     _restoring = true;
     restore({});

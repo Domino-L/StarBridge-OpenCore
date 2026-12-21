@@ -15,7 +15,7 @@ import 'package:starbridge_flutter/app/tray/tray_surface_snapshot.dart';
 import 'package:starbridge_flutter/design_system/brand/brand_lockup_spec.dart';
 import 'package:starbridge_flutter/app/global_quiet/global_quiet_custom_dialog.dart';
 import 'package:starbridge_flutter/features/settings/global_quiet_settings_section.dart';
-import 'package:starbridge_flutter/features/settings/notification_settings_common.dart';
+import 'package:starbridge_flutter/features/settings/v2/settings_layout.dart';
 import 'package:starbridge_flutter/app/global_quiet/global_quiet_source.dart';
 import 'package:starbridge_flutter/app/global_quiet/global_quiet_ui.dart';
 import 'package:starbridge_flutter/app/routing/notification_settings_route.dart';
@@ -408,13 +408,18 @@ void main() {
     expect(find.byKey(const Key('quiet-remember')), findsNothing);
     expect(find.text('只有按时长才能设为默认。'), findsOneWidget);
     await _capture(tester, 'dnd-custom-dialog-until-dark.png');
+    // Picked from the shared hour and minute lists, never typed (D955).
+    expect(find.byType(TextField), findsNothing);
+    await pickClock(tester, 'quiet-deadline', 'hour', 8);
+    await pickClock(tester, 'quiet-deadline', 'minute', 45);
+    expect(find.text('到 明天 08:45 自动关闭 · 12 小时 25 分'), findsOneWidget);
     await _tap(tester, find.byKey(const Key('quiet-confirm')));
     expect(selected!.duration.toWire(), {
       'kind': 'until',
-      'time': '07:30',
+      'time': '08:45',
       'day': 'tomorrow',
     });
-    expect(selected!.deadline(now), DateTime(2026, 11, 27, 7, 30));
+    expect(selected!.deadline(now), DateTime(2026, 11, 27, 8, 45));
     expect(selected!.remember, isFalse);
   });
 
@@ -587,15 +592,12 @@ Future<void> _refreshHost(WidgetTester tester, _QuietHost host) async {
 
 // The trailing switch is decorative; the whole row receives the pointer.
 // Dialog switches are ListTiles; the settings card uses the page's
-// NotificationToggleRow (unified with the other cards, 11-26).
+// SettingsRow (unified with the other cards, 11-26).
 Finder _switchRow(String key) {
   final control = find.byKey(ValueKey(key));
   final tile = find.ancestor(of: control, matching: find.byType(ListTile));
   if (tile.evaluate().isNotEmpty) return tile;
-  return find.ancestor(
-    of: control,
-    matching: find.byType(NotificationToggleRow),
-  );
+  return find.ancestor(of: control, matching: find.byType(SettingsRow));
 }
 
 Future<void> _tap(WidgetTester tester, Finder target) async {

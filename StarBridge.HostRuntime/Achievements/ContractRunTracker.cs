@@ -17,7 +17,7 @@ internal sealed record ContractStageRule(string[] TravelTexts, ContractRequiredS
         text.TrimEnd(' ', ':', '：').Equals(t, StringComparison.OrdinalIgnoreCase));
 }
 
-internal sealed class ContractRunTracker(ContractAchievementStore store, Func<string?, ContractStageRule?>? rules = null,
+internal sealed partial class ContractRunTracker(ContractAchievementStore store, Func<string?, ContractStageRule?>? rules = null,
     ContractRecordStore? records = null, LocalContractHistory? history = null,
     Action<ContractObservation>? liveCompletion = null)
 {
@@ -25,17 +25,25 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
     private readonly Guid _readingPeriod = Guid.NewGuid();
     private readonly HashSet<BridgeAccountContext> _broken = [];
     private bool _historyFailed;
+    // Lets the other history writer of the same sample see that this one faulted.
+    internal int HistoryFaults { get; private set; }
     internal bool NeedsFlush(BridgeAccountContext owner) => _broken.Contains(owner);
-    internal void Break(BridgeAccountContext? owner)
+    private readonly HashSet<BridgeAccountContext> _damaged = [];
+    internal void Break(BridgeAccountContext? owner, bool damaged = true)
     {
-        if (owner is not null) _broken.Add(owner);
+        if (owner is null) return;
+        _broken.Add(owner);
+        if (damaged) _damaged.Add(owner);
     }
 
     internal bool Observe(BridgeAccountContext owner, string handleHash, IReadOnlyList<(FleetEvent Event, bool Live)> events,
-        Func<bool> current, bool ownershipCovered = false, bool continuationOnly = false, long? historyRevision = null)
+        Func<bool> current, bool ownershipCovered = false, bool continuationOnly = false, long? historyRevision = null,
+        DateTimeOffset? gapThrough = null, DateTimeOffset? replayFrom = null, DateTimeOffset? replayThrough = null,
+        IReadOnlyList<(FleetEvent Event, bool Live)>? interrupted = null)
     {
         _historyFailed = false;
-        try { return ObserveRuns(owner, handleHash, events, current, ownershipCovered, continuationOnly, historyRevision); }
+        try { return ObserveRuns(owner, handleHash, events, current, ownershipCovered, continuationOnly,
+            historyRevision, gapThrough, replayFrom, replayThrough, interrupted); }
         catch
         {
             Break(owner);
@@ -50,25 +58,34 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
     }
 
     private bool ObserveRuns(BridgeAccountContext owner, string handleHash, IReadOnlyList<(FleetEvent Event, bool Live)> events,
-        Func<bool> current, bool ownershipCovered, bool continuationOnly, long? historyRevision)
+        Func<bool> current, bool ownershipCovered, bool continuationOnly, long? historyRevision, DateTimeOffset? gapThrough,
+        DateTimeOffset? replayFrom, DateTimeOffset? replayThrough,
+        IReadOnlyList<(FleetEvent Event, bool Live)>? interrupted)
     {
         using var lease = store.Open(owner);
         var state = lease.Read(); var runs = state.Runs.ToDictionary(r => r.MissionId);
         var broken = _broken.Contains(owner); var changed = false; var queued = false;
         List<ContractObservation>? liveCompletions = null;
+        changed |= ResumeSieges(runs, handleHash, events, replayFrom, replayThrough, _damaged.Contains(owner));
         if (broken)
             foreach (var (id, run) in runs.ToArray())
                 if (run.AcceptedAt is not null && run.Outcome is null && !run.Gap)
                 { runs[id] = run with { Gap = true }; changed = true; }
-        foreach (var (e, live) in events)
+        var prefix = interrupted?.Count ?? 0;
+        for (var index = -prefix; index < events.Count; index++)
         {
+            var (e, live) = index < 0 ? interrupted![index + prefix] : events[index];
             if (!current()) throw new OperationCanceledException();
             if (e.Timestamp is not { } at || at.Offset != TimeSpan.Zero) continue;
+            if (e.Type is FleetEventType.OrisonEvidenceLost or FleetEventType.PlayerDowned or FleetEventType.PlayerRevived or FleetEventType.PlayerDied
+                or FleetEventType.PlayerRespawned or FleetEventType.OrisonSessionEnded or FleetEventType.OrisonInstanceEntered)
+                changed |= ObserveSiegeLife(runs, handleHash, e.Type, at, live);
             if (e.Type is FleetEventType.PlayerDied or FleetEventType.PlayerRespawned)
             {
+                if (index < 0) continue;
                 foreach (var (id, run) in runs.ToArray())
                 {
-                    if (run.AcceptedAt is null || at < run.AcceptedAt || run.Outcome is not null || run.HandleHash != handleHash ||
+                    if (run.OrisonCandidate || run.AcceptedAt is null || at < run.AcceptedAt || run.Outcome is not null || run.EndedAt is not null || run.HandleHash != handleHash ||
                         (!live && run.ReadingPeriod != _readingPeriod) || at <= run.LastDeathAt) continue;
                     // Died then Respawned is one death; a parser-confirmed respawn without a preceding
                     // Died is itself death evidence. Downed/Revived never enter this branch.
@@ -79,10 +96,21 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
                 continue;
             }
             if (e.Contract is not { } data) continue;
-            var exists = runs.TryGetValue(data.MissionId, out var prior);
+            runs.TryGetValue(data.MissionId, out var prior);
             var runState = prior ?? new Run(data.MissionId, handleHash, _readingPeriod);
             if (runState.HandleHash != handleHash) continue;
-            if (continuationOnly && prior?.AcceptedAt is null)
+            if (index < 0 && (runState.Outcome is not null || e.Type is FleetEventType.ContractShared or FleetEventType.ContractDefined))
+                continue;
+            // A delayed batch can touch a mission before its acceptance, or finish it in
+            // this same pass. Persist the gap before either transition can certify the run.
+            if (index >= 0 && at <= gapThrough && !runState.Gap && runState.Outcome is null)
+            {
+                runs[data.MissionId] = runState = runState with { Gap = true };
+                changed = true;
+            }
+            // A historical end still blocks replay when draining a previous source.
+            if (continuationOnly && prior?.AcceptedAt is null && prior?.Siege?.Start is null &&
+                (live || e.Type != FleetEventType.ContractEnded))
             {
                 ObserveHistory(owner, e, runState, current, live && e.Type != FleetEventType.ContractAccepted, historyRevision);
                 continue; // Achievement continuation admission remains unchanged.
@@ -94,13 +122,24 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
                 changed = true;
                 continue;
             }
+            var siege = TrackSiege(runState, e.Type, data, at, live, ownershipCovered);
+            if (index < 0 && siege.Siege is { } lost)
+                siege = siege with { Siege = lost with { Incomplete = true } };
+            if (siege != runState)
+            {
+                runs[data.MissionId] = runState = siege;
+                changed = true;
+            }
+            var siegeOnly = runState.OrisonCandidate || runState.Siege is { Start: not null } or { ReplayPhase: true };
+            if (index < 0 && (!siegeOnly || !live)) continue;
             // Historical startup acceptance only blocks a later repeated HUD acceptance. It never
             // supplies an acceptedAt, ownership, stages, or an upload. A run accepted live in this
             // Host may continue across game/process/log rotation, including its catch-up lines.
-            if (!live && (runState.AcceptedAt is null || runState.ReadingPeriod != _readingPeriod))
+            if (!live && (siegeOnly || runState.AcceptedAt is null || runState.ReadingPeriod != _readingPeriod))
             {
                 ObserveHistory(owner, e, runState, current, false, historyRevision);
-                if (!exists && e.Type is FleetEventType.ContractAccepted or FleetEventType.ContractEnded)
+                if (runState.AcceptedAt is null && !runState.Historical &&
+                    e.Type is FleetEventType.ContractAccepted or FleetEventType.ContractEnded)
                 { runs[data.MissionId] = runState with { Historical = true }; changed = true; }
                 continue;
             }
@@ -113,13 +152,17 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
             }
             if (runState.AcceptedAt is { } accepted && at < accepted) continue;
             var next = e.Type switch {
+                _ when siegeOnly => ObserveOrison(runState, e.Type, data, at, live),
                 FleetEventType.ContractShared when runState.AcceptedAt is null => runState with { Shared = true },
-                FleetEventType.ContractDefined => Objective(runState with { Contract = data.Contract, DefinitionId = data.DefinitionId }, data, at),
+                FleetEventType.ContractDefined => Objective(runState with {
+                    // The synthetic code is never sourced from a marker's contract field.
+                    Contract = data.Contract == ContractAchievementPolicy.Orison ? null : data.Contract,
+                    DefinitionId = data.DefinitionId }, data, at),
                 FleetEventType.ContractAccepted when runState.AcceptedAt is null && !runState.Historical => runState with {
-                    AcceptedAt = at, Owner = ownershipCovered && !runState.Shared && runState.ReadingPeriod == _readingPeriod,
-                    ReadingPeriod = _readingPeriod, Gap = false },
+                    AcceptedAt = at, Owner = ownershipCovered && !runState.Shared && !runState.Gap && runState.ReadingPeriod == _readingPeriod,
+                    ReadingPeriod = _readingPeriod },
                 FleetEventType.ContractObjective when runState.AcceptedAt is not null => Objective(runState, data, at),
-                FleetEventType.ContractEnded when runState.AcceptedAt is not null => End(runState, data, at),
+                FleetEventType.ContractEnded when runState.AcceptedAt is not null => End(runState, data.State, at),
                 _ => runState };
             // Optional diagnostics share the admitted evidence and computed stages.
             // They never contribute to eligibility, ownership, or the durable outbox.
@@ -137,7 +180,7 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
                         records?.Capture(owner, next.MissionId, data.Text, null, current);
                     if (next.Pending is { } observation)
                         records?.Capture(owner, next.MissionId, null, new(null, observation.AcceptedAt, observation.ArrivedAt,
-                            observation.CompletedAt, (next.Objectives ?? []).Length, observation.Owner, observation.Deaths), current);
+                            observation.CompletedAt, (next.Objectives ?? []).Length, observation.Owner, next.Deaths), current);
                 }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {
@@ -148,8 +191,12 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
                     (liveCompletions ??= []).Add(completion);
             }
         }
-        if (changed) lease.Save(new(runs.Values.ToArray()), current);
-        if (current()) _broken.Remove(owner);
+        if (changed)
+        {
+            PruneAbandonedSieges(runs);
+            lease.Save(new(runs.Values.ToArray()), current);
+        }
+        if (current()) { _broken.Remove(owner); _damaged.Remove(owner); }
         if (liveCompletions is not null)
             foreach (var completion in liveCompletions)
             {
@@ -174,9 +221,16 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
         catch (Exception error) when (!ReferenceEquals(error, authorityError))
         {
             _historyFailed = true;
+            HistoryFaults++;
             IdentityGateJournal.Changed("contract-history", $"code=observe exception={IdentityGateJournal.Type(error)}");
         }
     }
+
+    // Only a phase state from the mission stream identifies the siege. A localized
+    // "objective complete" HUD title cannot substitute for that state.
+    private static bool IsOrisonPhase(ContractLogEvidence data) =>
+        data.ObjectiveId == ContractAchievementPolicy.OrisonPhase && data.Text is null;
+
     private Run Objective(Run run, ContractLogEvidence data, DateTimeOffset at)
     {
         if (data.State == "COMPLETED" && data.Text is { } text &&
@@ -197,19 +251,36 @@ internal sealed class ContractRunTracker(ContractAchievementStore store, Func<st
             TravelClosed = closed };
     }
 
-    private Run End(Run run, ContractLogEvidence data, DateTimeOffset at)
+    // The clock starts when the thermal exhaust diagnostic is done. It is the second objective the
+    // game creates on arrival, which also identifies it where its text is not known. A run where it
+    // was not seen keeps the earlier start at the facility.
+    private static DateTimeOffset? HyperionStart(Run run)
     {
-        if (data.State is null) return run;
-        var next = run with { Outcome = data.State, EndedAt = at };
-        if (data.State != "COMPLETED") return next;
+        var goals = run.Objectives ?? [];
+        var exhaust = goals.FirstOrDefault(g => g.Text == "获取热力排放口的诊断数据");
+        if (exhaust is null && run.HyperionArrival is { } arrival)
+        {
+            var created = goals.Where(g => g.Created && g.At >= arrival).OrderBy(g => g.At).Take(2).ToArray();
+            // Only when the first one came with the arrival itself, so no objective was missed.
+            if (created.Length == 2 && created[0].At - arrival <= TimeSpan.FromSeconds(5)) exhaust = created[1];
+        }
+        return exhaust?.CompletedAt ?? run.HyperionArrival;
+    }
+
+    private Run End(Run run, string? outcome, DateTimeOffset at)
+    {
+        if (outcome is null) return run;
+        var next = run with { Outcome = outcome, EndedAt = at, Siege = outcome == "ABANDONED" ? run.Siege : null };
+        if (outcome != "COMPLETED") return next;
         var goals = run.Objectives ?? [];
         var required = _rules(run.Contract)?.RequiredStages ?? [];
-        var complete = run.ReadingPeriod == _readingPeriod && !run.Gap && goals.Any(o => o.Created) &&
+        var complete = run.ReadingPeriod == _readingPeriod && !run.Gap &&
+            goals.Any(o => o.Created) &&
             required.All(stage => goals.Any(o => o.Text is not null && stage.Texts.Contains(o.Text, StringComparer.OrdinalIgnoreCase) &&
                 o.Created && (!stage.RequireCompleted || o.CompletedAt is not null)));
         // Gauntlet has no arrival milestone. Objective states do not gate the award.
         var arrivedAt = ContractAchievementPolicy.GauntletAward(run.Contract) is not null ? null :
-            ContractAchievementPolicy.IsHyperion(run.Contract) ? run.HyperionArrival : run.ArrivedAt;
+            ContractAchievementPolicy.IsHyperion(run.Contract) ? HyperionStart(run) : run.ArrivedAt;
         var observation = new ContractObservation(1, run.HandleHash, run.MissionId,
             ContractObservation.IsValidContract(run.Contract) ? run.Contract! : "unknown", run.DefinitionId,
             "completed", run.Owner, complete, run.Deaths, run.AcceptedAt!.Value, arrivedAt, at);

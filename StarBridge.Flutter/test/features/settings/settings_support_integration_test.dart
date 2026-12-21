@@ -23,7 +23,7 @@ void main() {
         app(
           Builder(
             builder: (context) => composition.features
-                .byRoute('/settings')
+                .byRoute('/settings/data')
                 .buildDestination(context),
           ),
           const Locale('zh', 'CN'),

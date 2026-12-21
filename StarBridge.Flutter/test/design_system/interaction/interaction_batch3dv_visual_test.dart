@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/features/settings/event_scope_editor.dart';
 import 'package:starbridge_flutter/features/settings/event_sharing_page.dart';
@@ -44,10 +45,10 @@ void _titles(WidgetTester t) {
     );
     final strings = AppStrings.of(t.element(editor));
     for (final field in ['presence', 'server', 'ship', 'location', 'life']) {
-      final target = eventMotionControl(scope, field);
+      final row = find.byKey(Key('privacy-scope-event-$scope-field-$field'));
       expect(
         find.descendant(
-          of: target,
+          of: row,
           matching: find.text(strings.text('settings.privacy.events.$field')),
         ),
         findsOneWidget,
@@ -93,7 +94,7 @@ void main() {
           final name =
               '${suite.name}-$locale-${light ? 'light' : 'dark'}-${scale.toInt()}';
           testWidgets(
-            '$name last community action preserves offset before deliberate scroll and keeps fixed feedback visible',
+            '$name last community action preserves offset before deliberate scroll and keeps inline feedback visible',
             (t) async {
               size(t, const Size(430, 850));
               final bridge = EventMotionBridge();
@@ -112,67 +113,52 @@ void main() {
                 await t.pumpWidget(app());
                 final controller = await eventMotionReady(t, bridge);
                 _titles(t);
-                final scrollFinder = find.descendant(
-                  of: find.byType(EventSharingPage),
+                // The room has its own viewport. Only the outer scrollable
+                // contains the last organization's inline editor.
+                final trigger = eventMotionControl('B', 'life');
+                final scrollFinder = find.ancestor(
+                  of: trigger,
                   matching: find.byType(Scrollable),
                 );
                 expect(scrollFinder, findsOneWidget);
+                final detail = find.ancestor(
+                  of: trigger,
+                  matching: find.byType(EventSharingPage),
+                );
+                final status = find.descendant(
+                  of: detail,
+                  matching: find.byKey(const Key('event-sharing-status')),
+                );
                 final scroll = t.state<ScrollableState>(scrollFinder);
                 scroll.position.jumpTo(scroll.position.maxScrollExtent);
                 await eventMotionFrames(t, count: 2);
-                final trigger = eventMotionControl('B', 'life');
                 _visible(t, trigger);
                 final before = controller.snapshot;
                 final offset = scroll.position.pixels;
-                // Directly click the already-visible last community. Never
-                // ensureVisible or force a scroll after pending feedback adds
-                // its footer height; that would hide an anchoring regression.
+                // Check anchoring before any deliberate user scroll.
                 await t.tap(trigger);
                 await eventMotionFrames(t, count: 2);
                 expect(scroll.position.pixels, closeTo(offset, .01));
                 expect(bridge.saves, hasLength(1));
                 expect(controller.snapshot, same(before));
                 expect(controller.choice('B').selectedTypes, 47);
-                expect(t.widget<StarBridgeSwitch>(trigger).value, isTrue);
-                expect(t.widget<StarBridgeSwitch>(trigger).onChanged, isNull);
-                final wait = find.byType(HelpSupportWaiting);
-                expect(wait, findsOneWidget);
-                _visible(t, wait);
-                final strings = AppStrings.of(
-                  t.element(find.byType(EventSharingPage)),
-                );
-                final status = find.text(
-                  strings.text('settings.privacy.events.savedPaused'),
-                );
-                expect(status, findsOneWidget);
-                _visible(t, status);
-                final waitWidget = t.widget<HelpSupportWaiting>(wait);
-                expect(waitWidget.source, InteractionSource.pointer);
+                expect(controller.changes.busy, isTrue);
                 expect(
-                  waitWidget.label,
-                  contains(strings.text('settings.privacy.events.pending')),
+                  t.widget<StarBridgeCheckboxTile>(trigger).value,
+                  isFalse,
                 );
                 expect(
-                  waitWidget.label,
-                  isNot(contains(strings.text('privacy.local.saving'))),
+                  t.widget<StarBridgeCheckboxTile>(trigger).onChanged,
+                  isNotNull,
+                );
+                expect(find.byType(HelpSupportWaiting), findsNothing);
+                final strings = AppStrings.of(t.element(detail));
+                expect(
+                  t.widget<Text>(status).data,
+                  strings.text('privacy.local.saving'),
                 );
                 expect(find.byType(LinearProgressIndicator), findsNothing);
-                // The fixed feedback legitimately reduces the body's viewport
-                // at large text sizes. Only after proving no automatic jump,
-                // model an explicit user scroll and prove the triggering row
-                // remains reachable above (not behind) the feedback.
-                final overflow =
-                    t.getRect(trigger).bottom - t.getRect(scrollFinder).bottom;
-                if (overflow > 0) {
-                  await t.drag(scrollFinder, Offset(0, -overflow - 24));
-                  await eventMotionFrames(t, count: 2);
-                }
                 _visible(t, trigger);
-                expect(
-                  t.getRect(trigger).bottom,
-                  lessThanOrEqualTo(t.getRect(scrollFinder).bottom + .01),
-                );
-                _visible(t, wait);
                 _visible(t, status);
                 _titles(t);
                 await _save(t, '$name-pending');
@@ -184,18 +170,34 @@ void main() {
                 expect(
                   await _pixels(t),
                   staticPixels,
-                  reason: 'The whole real page, footer and focused control must settle.',
+                  reason: 'The page, inline status and focused control must settle.',
                 );
                 await bridge.reply(bridge.saves.single, const {}, failed: true);
                 await eventMotionFrames(t);
                 expect(controller.snapshot, same(before));
                 expect(controller.error, 'events.write_unconfirmed');
                 expect(find.byType(HelpSupportWaiting), findsNothing);
-                final failure = find.text(
+                expect(controller.changes.busy, isFalse);
+                expect(t.widget<StarBridgeCheckboxTile>(trigger).value, isTrue);
+                expect(
+                  t.widget<Text>(status).data,
                   strings.text('settings.privacy.events.unavailable'),
                 );
-                expect(failure, findsOneWidget);
+                final failure = find.descendant(
+                  of: detail,
+                  matching: find.text(
+                    strings.text('settings.v2.privacy.saveFailed'),
+                  ),
+                );
+                expect(scroll.position.pixels, closeTo(offset, .01));
+                // A wrapped error can add a line below the original bottom.
+                if (t.getRect(status).bottom > t.getRect(scrollFinder).bottom) {
+                  scroll.position.jumpTo(scroll.position.maxScrollExtent);
+                  await eventMotionFrames(t, count: 2);
+                }
+                _visible(t, trigger);
                 _visible(t, failure);
+                _visible(t, status);
                 expect(bridge.saves, hasLength(1));
                 expect(bridge.reads, hasLength(1));
                 _titles(t);
@@ -229,7 +231,8 @@ void main() {
           );
           await eventMotionReady(t, bridge);
           _titles(t);
-          expect(find.byType(StarBridgeSwitch), findsNWidgets(15));
+          expect(find.byType(StarBridgeSwitch), findsNWidgets(3));
+          expect(find.byType(StarBridgeCheckboxTile), findsNWidgets(15));
           expect(t.takeException(), isNull);
         } finally {
           await eventMotionClose(t, bridge);

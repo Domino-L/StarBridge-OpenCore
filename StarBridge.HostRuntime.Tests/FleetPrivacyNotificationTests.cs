@@ -84,6 +84,7 @@ internal static class FleetPrivacyNotificationTests
             file["snapshot"]!["futureSnapshot"] = true;
             var rule = file["snapshot"]!["rules"]![0]!;
             rule["futureRule"] = "keep";
+            rule["tasks"] = false; // An older host wrote this as extension data.
             rule["quietHours"]!["futureQuiet"] = 7;
             rule["typeRules"]![0]!["futureType"] = "keep";
         });
@@ -92,6 +93,8 @@ internal static class FleetPrivacyNotificationTests
         Check(reread.Rule(Key).TypeRules![0].Mode == "disabled" && reread.Rule(Key).QuietHours!.Enabled,
             "Old-format save merges and preserves v2 fields.");
         var future = JsonNode.Parse(File.ReadAllBytes(path))!;
+        Check(reread.Rule(Key).Tasks == false && !reread.Rule(Key).Extra!.ContainsKey("tasks"),
+            "The old extension now binds to Tasks exactly once.");
         Check(future["futureEnvelope"]!["value"]!.GetValue<int>() == 9 && future["snapshot"]!["futureSnapshot"]!.GetValue<bool>() &&
             reread.Rule(Key).Extra!["futureRule"].GetString() == "keep" && reread.Rule(Key).QuietHours!.Extra!["futureQuiet"].GetInt32() == 7 &&
             reread.Rule(Key).TypeRules![0].Extra!["futureType"].GetString() == "keep", "Unknown fields at every level survive old saves.");
@@ -107,7 +110,8 @@ internal static class FleetPrivacyNotificationTests
         File.AppendAllText(FilePath(root, 1), " ");
         var modernBytes = File.ReadAllBytes(path);
         Check(store.Read(Owner).For(Key) == NotificationSourceMode.ImportantOnly, "An old Host write supplies current base modes.");
-        Check(store.Read(Owner).Rule(Key).TypeRules![0].Mode == "enabled", "Reconciliation preserves extended choices.");
+        Check(store.Read(Owner).Rule(Key).TypeRules![0].Mode == "enabled" && store.Read(Owner).Rule(Key).Tasks == false,
+            "Reconciliation preserves extended choices.");
         Check(JsonNode.Parse(File.ReadAllBytes(path))!["futureEnvelope"]!["value"]!.GetValue<int>() == 9 &&
             store.Read(Owner).Rule(Key).TypeRules![0].Extra!["futureType"].GetString() == "keep", "Reconciliation preserves unknown envelope and extension fields.");
         Check(!File.ReadAllBytes(path).SequenceEqual(modernBytes), "Reconciliation atomically refreshes v2.");
@@ -181,19 +185,44 @@ internal static class FleetPrivacyNotificationTests
                 Guid.NewGuid().ToString("N"), 1, body, Owner))).Response;
         var first = await Send(3, new { schemaVersion = 3 }, false);
         Check(first.Status == "ok" && first.Payload.GetProperty("sources").GetArrayLength() == 2, "v3 advertises both community and official settings.");
+        Check(first.Payload.GetProperty("sources").EnumerateArray().All(row => row.GetProperty("tasks").GetBoolean() &&
+            row.GetProperty("typeRules").GetArrayLength() == 3), "Both v3 sources default tasks on outside typeRules.");
         var save = await Send(3, new { schemaVersion = 3, expectedRevision = 0, operationId = Guid.NewGuid().ToString("N"),
-            rules = new[] { new { sourceRef = Key, mode = "normal", typeRules = new[] { new { type = "chat", mode = "disabled" } },
+            rules = new[] { new { sourceRef = Key, mode = "normal", tasks = false, typeRules = new[] { new { type = "chat", mode = "disabled" } },
                 quietHours = new { enabled = true, startMinute = 1320, endMinute = 480, clock = "local" } } } });
-        Check(save.Status == "ok", "v3 persists chat and schedule.");
+        static bool CommunityTasks(BridgeEnvelope response) => response.Payload.GetProperty("sources").EnumerateArray()
+            .Single(row => row.GetProperty("sourceRef").GetString() == Key).GetProperty("tasks").GetBoolean();
+        Check(save.Status == "ok" && !CommunityTasks(save), "v3 echoes disabled tasks alongside chat and schedule.");
         foreach (var version in new[] { 1, 2 }) {
+            var rejected = await Send(version, new { schemaVersion = version, expectedRevision = version, operationId = Guid.NewGuid().ToString("N"),
+                rules = new[] { new { sourceRef = Key, mode = "normal", tasks = true } } });
+            Check(rejected.Error?.Code == "notificationPolicies.invalid_request", "Old editors cannot submit tasks.");
             var legacy = await Send(version, new { schemaVersion = version, expectedRevision = version, operationId = Guid.NewGuid().ToString("N"),
                 rules = new[] { new { sourceRef = Key, mode = "importantOnly" } } });
+            Check(legacy.Payload.GetProperty("sources").EnumerateArray().All(row => !row.TryGetProperty("tasks", out _)) &&
+                settings.ReadPolicies(Owner).Rule(Key).Tasks == false, "Legacy saves omit tasks on the wire but keep the stored value.");
             Check(legacy.Status == "ok" && settings.ReadPolicies(Owner).Rule(Key).QuietHours!.Enabled &&
                 settings.ReadPolicies(Owner).Rule(Key).TypeRules![0].Mode == "disabled", "Old bridge " + version + " keeps v2 extensions.");
         }
         var invalid = await Send(3, new { schemaVersion = 3, expectedRevision = 3, operationId = Guid.NewGuid().ToString("N"),
             rules = new[] { new { sourceRef = Key, mode = "normal", typeRules = new[] { new { type = "chat", mode = "bogus" } } } } });
         Check(invalid.Status != "ok" && settings.ReadPolicies(Owner).Revision == 3, "Invalid v3 choice cannot write.");
+        foreach (var rule in new object[] {
+            new { sourceRef = Key, mode = "normal", tasks = "false" },
+            new { sourceRef = "room", mode = "normal", tasks = false },
+            new { sourceRef = Key, mode = "normal", typeRules = new[] { new { type = "tasks", mode = "disabled" } } }
+        }) {
+            var rejected = await Send(3, new { schemaVersion = 3, expectedRevision = 3, operationId = Guid.NewGuid().ToString("N"),
+                rules = new[] { rule } });
+            Check(rejected.Error?.Code == "notificationPolicies.invalid_request", "Tasks must be an organization row boolean.");
+        }
+        var partial = await Send(3, new { schemaVersion = 3, expectedRevision = 3, operationId = Guid.NewGuid().ToString("N"),
+            rules = new[] { new { sourceRef = Key, mode = "normal" } } });
+        Check(!CommunityTasks(partial) && !CommunityTasks(await Send(3, new { schemaVersion = 3 }, false)),
+            "A v3 mode-only edit and subsequent read keep disabled tasks.");
+        var enabled = await Send(3, new { schemaVersion = 3, expectedRevision = 4, operationId = Guid.NewGuid().ToString("N"),
+            rules = new[] { new { sourceRef = Key, mode = "normal", tasks = true } } });
+        Check(CommunityTasks(enabled) && settings.ReadPolicies(Owner).Rule(Key).Tasks == true, "Explicit true re-enables tasks.");
     }
     private sealed class Clock : TimeProvider
     {
@@ -224,14 +253,77 @@ internal static class FleetPrivacyNotificationTests
         internal CommunityNotificationFeed Feed = new(Day, []);
         public Task<CommunityNotificationFeed> ReadNotificationsAsync(BridgeAccountContext owner, long generation, CancellationToken token) => Task.FromResult(Feed);
     }
+    internal static async Task OrganizationPresets()
+    {
+        _checks = 0;
+        var root = Path.Combine(Path.GetTempPath(), "sb-notify-presets-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try {
+            var store = new NotificationPolicyStore(root);
+            var normal = new NotificationPolicyRule(Key, NotificationSourceMode.Normal);
+            Check(!JsonSerializer.SerializeToElement(normal, Json).TryGetProperty("tasks", out _),
+                "Missing tasks are omitted on disk.");
+            NotificationPolicySnapshot Save(params NotificationPolicyRule[] rules) =>
+                store.Save(Owner, store.Read(Owner).Revision, Guid.NewGuid().ToString("N"), rules, () => true, extended: true);
+            var clock = new Clock();
+            var sink = new Sink();
+            using var settings = new NotificationSettingsBridgeDispatcher(root, () => 1, () => true, desktop: sink, time: clock);
+            var channels = await settings.DispatchAsync(BridgeEnvelope.Request("notificationSettings.save", Guid.NewGuid().ToString("N"), 1,
+                new { schemaVersion = 1, expectedRevision = 0, inAppEnabled = true, windowsEnabled = true, position = "bottomRight", preview = "sourceOnly" }));
+            Check(channels.Response.Status == "ok", "Desktop fixture enabled.");
+            var wave = NotificationAudioTests.Wave();
+            File.WriteAllBytes(Path.Combine(root, "soft.wav"), wave);
+            File.WriteAllText(Path.Combine(root, "cue-catalog.v1.json"), NotificationAudioTests.Manifest(wave));
+            new NotificationAudioSettingsStore(root).Save(0, true, .5);
+            var output = new Output();
+            var activity = new AchievementCelebrationActivity();
+            using var audio = new NotificationAudioBridgeDispatcher(root, NotificationAudioCatalog.Load(root), output, () => 1,
+                () => true, clock, canPlaySocial: () => true, celebration: activity);
+            var source = new CommunityNotificationSource("source", "Synthetic", Day, true, null, true, [], Key);
+            var task = new CommunityNotificationNotice(Owner, source, NotificationEventKind.OrganizationManagement, () => true);
+            var chat = task with { Kind = NotificationEventKind.OrganizationChat };
+            await settings.PresentCommunityAsync(task, default);
+            Check(sink.Notices.Single().IsCurrent() && audio.TryPlayCommunity(task), "Tasks default to cards and sound.");
+            clock.Now = clock.Now.AddSeconds(2);
+            activity.Report(true);
+            Check(!audio.TryPlayCommunity(task) && output.Count == 1, "Celebration defers the next task.");
+            var muted = Save(normal with { Tasks = false });
+            Check(muted.SuppressionRevision(Key) == 1 && !sink.Notices.Single().IsCurrent(),
+                "Missing to false advances the source suppression revision and retires the card.");
+            await settings.PresentCommunityAsync(task, default);
+            Check(sink.Notices.Count == 1, "Disabled tasks cannot show a new card.");
+            var omitted = Save();
+            Check(omitted.Rules.Single().Tasks == false && omitted.SuppressionRevision(Key) == 1,
+                "A tasks-only row survives omission without a new suppression.");
+            var unmuted = Save(normal with { Tasks = true });
+            activity.Report(false);
+            audio.DrainDeferred();
+            Check(output.Count == 1 && !sink.Notices.Single().IsCurrent() && unmuted.SuppressionRevision(Key) == 1,
+                "Re-enabling tasks cannot revive queued sound or cards.");
+            Check(audio.TryPlayCommunity(task), "A fresh task can sound after re-enabling.");
+            clock.Now = clock.Now.AddSeconds(2);
+            var again = Save(normal with { Tasks = false });
+            Check(again.SuppressionRevision(Key) == again.Revision && !audio.TryPlayCommunity(task),
+                "True to false advances suppression and blocks immediate sound.");
+            await settings.PresentCommunityAsync(chat, default);
+            Check(sink.Notices.Count == 2 && audio.TryPlayCommunity(chat), "Disabling tasks leaves default chat on.");
+            clock.Now = clock.Now.AddSeconds(2);
+            Save(normal with { TypeRules = [new("chat", "disabled")] });
+            await settings.PresentCommunityAsync(chat, default);
+            Check(sink.Notices.Count == 2 && !audio.TryPlayCommunity(chat) && output.Count == 3,
+                "Explicitly disabled chat cannot show a card or play sound.");
+            Check(store.Read(Owner).Rule(Key).Tasks == false, "A chat-only edit keeps tasks disabled.");
+            Console.WriteLine($"PASS organization presets: {_checks} assertions, 0 failed");
+        } finally { Directory.Delete(root, true); }
+    }
+
     private static async Task Delivery(string root)
     {
         Directory.CreateDirectory(root);
         var clock = new Clock { Now = Day.AddHours(21).AddMinutes(59) }; var sink = new Sink(); var store = new NotificationPolicyStore(root);
         var q = new NotificationQuietHours(true, 1320, 480);
-        // 0.7.3: chat cards only when turned on for the source.
-        store.Save(Owner, 0, Guid.NewGuid().ToString("N"), [new(Key, NotificationSourceMode.Normal) { QuietHours = q, TypeRules = [new("chat", "enabled")] },
-            new(Official, NotificationSourceMode.Normal) { QuietHours = q, TypeRules = [new("chat", "enabled")] }], () => true, true);
+        store.Save(Owner, 0, Guid.NewGuid().ToString("N"), [new(Key, NotificationSourceMode.Normal) { QuietHours = q },
+            new(Official, NotificationSourceMode.Normal) { QuietHours = q }], () => true, true);
         using var settings = new NotificationSettingsBridgeDispatcher(root, () => 1, () => true, desktop: sink, time: clock);
         var channels = await settings.DispatchAsync(BridgeEnvelope.Request("notificationSettings.save", Guid.NewGuid().ToString("N"), 1,
             new { schemaVersion = 1, expectedRevision = 0, inAppEnabled = true, windowsEnabled = true, position = "bottomRight", preview = "sourceOnly" }));

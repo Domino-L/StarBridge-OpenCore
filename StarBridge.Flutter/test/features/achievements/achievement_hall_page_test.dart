@@ -26,6 +26,7 @@ import 'package:starbridge_flutter/features/achievements/achievement_hall_object
 import 'package:starbridge_flutter/features/achievements/achievement_presentation.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_hall_view.dart';
 import 'package:starbridge_flutter/features/achievements/achievements_page.dart';
+import 'package:starbridge_flutter/features/achievements/achievement_hall_density.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_hall_scene_card.dart';
 
 import 'package:starbridge_flutter/features/achievements/scm_achievement_wire.dart';
@@ -365,7 +366,10 @@ void main() {
       matching: find.byType(AchievementHallSceneCard),
     );
     expect(cards, findsNWidgets(5));
-    expect(tester.getSize(cards.first).width, 200);
+    expect(
+      tester.getSize(cards.first).width,
+      AchievementHallDensity.medium.rail,
+    );
     expect(tester.getSize(cards.first).height, greaterThanOrEqualTo(112));
     final journey = find.byKey(
       const Key('achievement-hall-group-bridge:journey'),
@@ -392,12 +396,12 @@ void main() {
     expect(
       find.descendant(
         of: panel,
-        matching: find.text('0 / 11', findRichText: true),
+        matching: find.text('0 / 19 · 0%', findRichText: true),
       ),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: panel, matching: find.text('未收入 · 11')),
+      find.descendant(of: panel, matching: find.text('未收入 · 19')),
       findsOneWidget,
     );
     _focusOf(tester, contract).requestFocus();
@@ -408,7 +412,7 @@ void main() {
     expect(
       find.descendant(
         of: panel,
-        matching: find.text('1 / 10', findRichText: true),
+        matching: find.text('1 / 10 · 10%', findRichText: true),
       ),
       findsOneWidget,
     );
@@ -431,7 +435,11 @@ void main() {
       const Key('achievement-hall-group-bridge:hangar'),
     );
     expect(
-      find.descendant(of: sidebar, matching: find.text('已收入 0 / 15')),
+      find.descendant(of: sidebar, matching: find.text('已收入 0 / 19 · 0%')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: sidebar, matching: find.text('已收入 0 / 15 · 0%')),
       findsOneWidget,
     );
     await tester.ensureVisible(hangar);
@@ -516,6 +524,7 @@ void main() {
     );
     // Totals now belong to the hall toolbar.
     expect(summary, findsOneWidget);
+    expect(tester.widget<Text>(summary).textSpan!.toPlainText(), contains('%'));
     expect(hall, findsOneWidget);
     expect(find.byKey(const Key('achievement-hall-group-all')), findsOneWidget);
 
@@ -524,7 +533,7 @@ void main() {
     expect(
       find.descendant(
         of: panel,
-        matching: find.text('1 / 10', findRichText: true),
+        matching: find.text('1 / 10 · 10%', findRichText: true),
       ),
       findsOneWidget,
     );

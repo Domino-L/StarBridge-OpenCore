@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/preferences/in_memory_app_preferences.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
@@ -16,6 +17,7 @@ import 'package:starbridge_flutter/features/personal_profile/in_memory_personal_
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_module.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_page.dart';
 import 'package:starbridge_flutter/features/settings/general_settings_page.dart';
+import 'package:starbridge_flutter/features/settings/settings_models.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
@@ -580,6 +582,7 @@ void main() {
             SizedBox(
               height: 850,
               child: GeneralSettingsPage(
+                section: SettingsSection.dataRecords,
                 preferences: InMemoryAppPreferences(),
                 gameplayTime: h.controller,
               ),
@@ -632,6 +635,7 @@ void main() {
           SizedBox(
             height: 850,
             child: GeneralSettingsPage(
+              section: SettingsSection.dataRecords,
               preferences: InMemoryAppPreferences(),
               gameplayTime: h.controller,
             ),
@@ -667,6 +671,7 @@ void main() {
               SizedBox(
                 height: 850,
                 child: GeneralSettingsPage(
+                  section: SettingsSection.dataRecords,
                   preferences: InMemoryAppPreferences(),
                   gameplayTime: h.controller,
                   openAccountAndIdentity: wired ? (_) async => opened++ : null,
@@ -775,6 +780,7 @@ void main() {
                 child: SizedBox(
                   height: 850,
                   child: GeneralSettingsPage(
+                    section: SettingsSection.dataRecords,
                     preferences: InMemoryAppPreferences(),
                     gameplayTime: h.controller,
                   ),
@@ -792,13 +798,17 @@ void main() {
             find.byKey(const Key('gameplay-time-profile-switch')),
             findsNothing,
           );
-          expect(tester.widget<Switch>(recording).value, isTrue);
+          final valueOwner = find.ancestor(
+            of: recording,
+            matching: find.byType(StarBridgeSwitch),
+          );
+          expect(tester.widget<StarBridgeSwitch>(valueOwner).value, isTrue);
           expect(tester.takeException(), isNull);
           await tester.ensureVisible(recording);
           await tester.pumpAndSettle();
           await tester.tap(recording);
           await tester.pumpAndSettle();
-          expect(tester.widget<Switch>(recording).value, isFalse);
+          expect(tester.widget<StarBridgeSwitch>(valueOwner).value, isFalse);
           h.error = 'gameplay.write_failed';
           await tester.tap(recording);
           await tester.pumpAndSettle();

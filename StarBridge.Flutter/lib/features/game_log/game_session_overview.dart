@@ -9,25 +9,32 @@ import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../account/account_models.dart';
+import '../settings/v2/settings_layout.dart';
 import 'game_log_controller.dart';
 
 class GameSessionOverview extends StatelessWidget {
-  const GameSessionOverview({this.controller, super.key});
+  const GameSessionOverview({this.controller, this.grouped = false, super.key});
 
   final GameLogController? controller;
+
+  /// Drawn as a settings group (title above the card, description below)
+  /// instead of a stand-alone card with an icon heading.
+  final bool grouped;
 
   @override
   Widget build(BuildContext context) {
     final source = controller;
     if (source == null) {
-      return const _GameSessionOverviewBody(
-        value: GameLogView(visible: true, error: 'unsupported'),
+      return _GameSessionOverviewBody(
+        value: const GameLogView(visible: true, error: 'unsupported'),
+        grouped: grouped,
       );
     }
     return ValueListenableBuilder<GameLogView>(
       valueListenable: source,
       builder: (context, value, _) => _GameSessionOverviewBody(
         value: value,
+        grouped: grouped,
         blockedMessage: switch (source.account.value.sessionState) {
           AccountSessionState.reauthorizationRequired => 'sessionSignIn',
           AccountSessionState.credentialTemporarilyUnavailable ||
@@ -40,10 +47,15 @@ class GameSessionOverview extends StatelessWidget {
 }
 
 class _GameSessionOverviewBody extends StatelessWidget {
-  const _GameSessionOverviewBody({required this.value, this.blockedMessage});
+  const _GameSessionOverviewBody({
+    required this.value,
+    this.blockedMessage,
+    this.grouped = false,
+  });
 
   final GameLogView value;
   final String? blockedMessage;
+  final bool grouped;
 
   @override
   Widget build(BuildContext context) {
@@ -52,6 +64,13 @@ class _GameSessionOverviewBody extends StatelessWidget {
     final locale = Localizations.localeOf(context);
     String text(String key) => strings.text('gameLog.$key');
 
+    if (blockedMessage case final message? when grouped) {
+      return SettingsGroupCard(
+        key: const Key('game-session-overview'),
+        title: text('sessionTitle'),
+        child: Text(text(message)),
+      );
+    }
     if (blockedMessage case final message?) {
       return StarBridgeSurface(
         key: const Key('game-session-overview'),
@@ -149,6 +168,45 @@ class _GameSessionOverviewBody extends StatelessWidget {
       ),
     ];
 
+    final Widget body = idle
+        ? _SessionIdle(
+            lead: facts.take(2).toList(),
+            waiting: facts.skip(2).toList(),
+            title: text('sessionIdleTitle'),
+            body: text('sessionIdleBody'),
+          )
+        : LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth >= 900
+                  ? 3
+                  : constraints.maxWidth >= 500
+                  ? 2
+                  : 1;
+              final gap = tokens.space.md;
+              final itemWidth =
+                  (constraints.maxWidth - gap * (columns - 1)) / columns;
+              return Wrap(
+                spacing: gap,
+                runSpacing: tokens.space.md,
+                children: [
+                  for (final fact in facts)
+                    SizedBox(
+                      width: itemWidth,
+                      child: _SessionFact(fact: fact),
+                    ),
+                ],
+              );
+            },
+          );
+    if (grouped) {
+      // The state is the first fact, so no badge in the group form.
+      return SettingsGroupCard(
+        key: const Key('game-session-overview'),
+        title: text('sessionTitle'),
+        footnote: text('sessionDescription'),
+        child: body,
+      );
+    }
     return StarBridgeSurface(
       key: const Key('game-session-overview'),
       role: SurfaceRole.status,
@@ -166,37 +224,7 @@ class _GameSessionOverviewBody extends StatelessWidget {
             ),
           ),
           SizedBox(height: tokens.space.lg),
-          if (idle)
-            _SessionIdle(
-              lead: facts.take(2).toList(),
-              waiting: facts.skip(2).toList(),
-              title: text('sessionIdleTitle'),
-              body: text('sessionIdleBody'),
-            )
-          else
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final columns = constraints.maxWidth >= 900
-                    ? 3
-                    : constraints.maxWidth >= 500
-                    ? 2
-                    : 1;
-                final gap = tokens.space.md;
-                final itemWidth =
-                    (constraints.maxWidth - gap * (columns - 1)) / columns;
-                return Wrap(
-                  spacing: gap,
-                  runSpacing: tokens.space.md,
-                  children: [
-                    for (final fact in facts)
-                      SizedBox(
-                        width: itemWidth,
-                        child: _SessionFact(fact: fact),
-                      ),
-                  ],
-                );
-              },
-            ),
+          body,
         ],
       ),
     );

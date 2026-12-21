@@ -21,8 +21,20 @@
       "licenseFile": "StarBridge.Flutter/assets/brand/LICENSE.txt"
     },
     {
+      "path": "StarBridge.Flutter/windows/runner/resources/app_icon_spring_dark_surface.ico",
+      "sha256": "9261fb326926d58c79d3f56d601f79f18e88f541b87e1e290006363d405dce53",
+      "license": "StarBridge limited unmodified-build permission",
+      "licenseFile": "StarBridge.Flutter/assets/brand/LICENSE.txt"
+    },
+    {
       "path": "StarBridge.Flutter/windows/runner/resources/app_icon_newyear_light_surface.ico",
       "sha256": "06e4d4858a45d0dc10a3a42cc5ae07ffb9f3593765bd06a70ee7dede174e5222",
+      "license": "StarBridge limited unmodified-build permission",
+      "licenseFile": "StarBridge.Flutter/assets/brand/LICENSE.txt"
+    },
+    {
+      "path": "StarBridge.Flutter/windows/runner/resources/app_icon_spring_light_surface.ico",
+      "sha256": "241f386b5b6851679cc432096682139d65af4ab5ab260d0031ccdf9550b5b47c",
       "license": "StarBridge limited unmodified-build permission",
       "licenseFile": "StarBridge.Flutter/assets/brand/LICENSE.txt"
     },
@@ -64,13 +76,13 @@
     },
     {
       "path": "StarBridge.Flutter/test/features/overlay_settings/goldens/overlay-import-1280.png",
-      "sha256": "701d35ecc944df22d725385bfdb6b0976ea4be6346015f6edbbb9f8a1ac22f70",
+      "sha256": "4981071f305410dd686ab1f8c9cb9898979912edfb3b42bf8653e38b7d55f604",
       "license": "StarBridge-authored synthetic UI fixture; bundled fonts retain OFL",
       "licenseFile": "docs/UI_TEST_FIXTURES.md"
     },
     {
       "path": "StarBridge.Flutter/test/features/overlay_settings/goldens/overlay-import-1440.png",
-      "sha256": "c7d93351e813b3e810a50879a5db9eba907930ad914ff04156b1e5eea2b378cd",
+      "sha256": "79d14e4d62a59484593872f3f97cb2c133297c1e60644eaffea8931ed06807e6",
       "license": "StarBridge-authored synthetic UI fixture; bundled fonts retain OFL",
       "licenseFile": "docs/UI_TEST_FIXTURES.md"
     },
@@ -118,13 +130,25 @@
     },
     {
       "path": "StarBridge.Flutter/assets/brand/holiday/newyear_chrome_dark.png",
-      "sha256": "995912685ba63b7593280dd7fb3f46a9a36c758cc9f3625208b91fd813111f62",
+      "sha256": "bf094f1ab3d50d123c1e78c737182cf122576230bfb2af93ba0e2c26d62ebcd2",
+      "license": "StarBridge limited unmodified-build permission",
+      "licenseFile": "StarBridge.Flutter/assets/brand/LICENSE.txt"
+    },
+    {
+      "path": "StarBridge.Flutter/assets/brand/holiday/spring_chrome_dark.png",
+      "sha256": "437b79cd0c8da55410694b5038909005dd3f098da11d616e70d18b831f711a8e",
       "license": "StarBridge limited unmodified-build permission",
       "licenseFile": "StarBridge.Flutter/assets/brand/LICENSE.txt"
     },
     {
       "path": "StarBridge.Flutter/assets/brand/holiday/newyear_chrome_light.png",
-      "sha256": "6677be947f5f795782555e0b6611588012ab8473217875d763c5cb1b6ffb85f8",
+      "sha256": "fca8621b0623a29cc619e5d9c86f3ed1b2e09dd9bcc8fa938aaa525eef1dffed",
+      "license": "StarBridge limited unmodified-build permission",
+      "licenseFile": "StarBridge.Flutter/assets/brand/LICENSE.txt"
+    },
+    {
+      "path": "StarBridge.Flutter/assets/brand/holiday/spring_chrome_light.png",
+      "sha256": "31bc86c3f3191107e66e5cab3df55eb234b1b6cf4d9f899d7ffc06bc7d389eba",
       "license": "StarBridge limited unmodified-build permission",
       "licenseFile": "StarBridge.Flutter/assets/brand/LICENSE.txt"
     },
@@ -135,8 +159,20 @@
       "licenseFile": "StarBridge.Flutter/assets/brand/LICENSE.txt"
     },
     {
+      "path": "StarBridge.Flutter/assets/brand/holiday/spring_mark_dark_surface.png",
+      "sha256": "4c67245dc3344272e28f09b1c3d9e06f40f3c7b9c26d24f1a194797b674cd810",
+      "license": "StarBridge limited unmodified-build permission",
+      "licenseFile": "StarBridge.Flutter/assets/brand/LICENSE.txt"
+    },
+    {
       "path": "StarBridge.Flutter/assets/brand/holiday/newyear_mark_light_surface.png",
       "sha256": "5d8d40d5e0783b897cea4412680bcecca10346b263551180ebc38ee050a39a36",
+      "license": "StarBridge limited unmodified-build permission",
+      "licenseFile": "StarBridge.Flutter/assets/brand/LICENSE.txt"
+    },
+    {
+      "path": "StarBridge.Flutter/assets/brand/holiday/spring_mark_light_surface.png",
+      "sha256": "7c4368162e1f940e27e42c266e9c5895208db5d721bc11c423349bf9df103f35",
       "license": "StarBridge limited unmodified-build permission",
       "licenseFile": "StarBridge.Flutter/assets/brand/LICENSE.txt"
     },
@@ -395,6 +431,12 @@
     {
       "path": "StarBridge.Flutter/assets/fonts/Saira-VF.ttf",
       "sha256": "98f97d8a1f2cdb4a652b802504a795dc7a8153c45368e985512037cde5d59b4b",
+      "license": "OFL-1.1",
+      "licenseFile": "StarBridge.Flutter/assets/font-licenses/LICENSE-Saira.txt"
+    },
+    {
+      "path": "StarBridge.Flutter/assets/fonts/Saira-Italic-VF.ttf",
+      "sha256": "c781c4c4724d467f68c521d342e3ec600a8a9d44afc237bd133460c550e1d9b2",
       "license": "OFL-1.1",
       "licenseFile": "StarBridge.Flutter/assets/font-licenses/LICENSE-Saira.txt"
     },

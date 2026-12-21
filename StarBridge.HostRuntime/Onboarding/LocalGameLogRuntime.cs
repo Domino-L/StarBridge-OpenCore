@@ -6,7 +6,7 @@ namespace StarBridge.HostRuntime.Onboarding;
 // Raw paths, process IDs, GEIDs and profile IDs never enter this projection.
 internal sealed record LocalGameLogView(string State, string? SourceKey = null, string? Version = null,
     bool? ListeningEnabled = null, DateTimeOffset? ObservedAt = null, string? Handle = null,
-    GameLogSessionSnapshot? Session = null, bool IdentityConfirmed = false)
+    GameLogSessionSnapshot? Session = null, bool IdentityConfirmed = false, string? LocalIdentityBlocked = null)
 {
     internal GameLogSessionSnapshot LocalSession => Session ?? GameLogSessionSnapshot.Empty;
 }
@@ -33,6 +33,21 @@ internal sealed class LocalGameLogRuntime(LocalFirstUseStore store,
     private Observation? _published;
     private Owner? _readerOwner;
     private LocalGameplayTimeRuntime? _statistics;
+    // Projection readers must not acquire the sampler/IO gate: statistics can
+    // read Current while holding its own gate. This lock only protects fields.
+    private readonly object _autoStateGate = new();
+    private Func<string, CancellationToken, (bool Confirmed, string? BlockedReason)>? _autoConfirm;
+    private string? _autoSourceKey;
+    private DateTimeOffset? _autoAttemptAt;
+    private string? _identityBlocked;
+    internal void AttachAutoConfirm(Func<string, CancellationToken, (bool Confirmed, string? BlockedReason)> value)
+    {
+        lock (_gate)
+        {
+            if (_work.IsClosed) return;
+            _autoConfirm = value; // Latest owner wins; see AccountBridgeRuntime.AttachFirstUseAutoConfirm.
+        }
+    }
     internal void AttachStatistics(LocalGameplayTimeRuntime value)
     {
         lock (_gate)
@@ -107,6 +122,7 @@ internal sealed class LocalGameLogRuntime(LocalFirstUseStore store,
             if (mode.Generation < 0) return new("unavailable");
             var snapshot = store.Read();
             var source = Selected(snapshot);
+            SyncAutoSource(source);
             if (source is null) return new("unselected");
             // Report the same selected-source/profile gate used by the sampler;
             // recognizing a Handle in the status reader alone is not confirmation.
@@ -156,6 +172,27 @@ internal sealed class LocalGameLogRuntime(LocalFirstUseStore store,
             var mode = ReadMode();
             if (!mode.Active || mode.Generation < 0) { Suspend(); return; }
             var before = store.Read(); var source = Selected(before); var owner = Resolve(before, mode.Generation);
+            SyncAutoSource(source);
+            if (owner is null && source is { ConfirmedProfileId: null } && source.ListeningEnabled != false &&
+                _autoConfirm is { } autoConfirm)
+            {
+                var at = _clock.GetUtcNow();
+                if (FreshGameEvidenceReader.Matches(_probe(), source.LogPath, at) && TryBeginAutoAttempt(source, at))
+                {
+                    var result = autoConfirm(source.SourceKey, work.Token);
+                    var saved = store.Read();
+                    var selected = Selected(saved);
+                    SyncAutoSource(selected);
+                    if (ReadMode() != mode || selected is null || selected.SourceKey != source.SourceKey) { Suspend(); return; }
+                    before = saved; source = selected; owner = Resolve(saved, mode.Generation);
+                    lock (_autoStateGate)
+                    {
+                        if (_autoSourceKey == source.SourceKey)
+                            _identityBlocked = !result.Confirmed && owner is null && result.BlockedReason is ("handleChanged" or "confirmRequired")
+                                ? result.BlockedReason : null;
+                    }
+                }
+            }
             if (owner != _readerOwner) { _reader.Reset(); _readerOwner = owner; Volatile.Write(ref _published, null); }
             if (owner is null || source!.ListeningEnabled != true) { Suspend(); return; }
             var process = _probe(); var now = _clock.GetUtcNow();
@@ -200,9 +237,42 @@ internal sealed class LocalGameLogRuntime(LocalFirstUseStore store,
         Volatile.Write(ref _published, new(owner, View(state, owner.Source, at,
             state == "ready" ? owner.Profile.Handle : null, session), at));
     }
-    private static LocalGameLogView View(string state, LocalFirstUseSource? source, DateTimeOffset? at = null,
-        string? handle = null, GameLogSessionSnapshot? session = null) =>
-        new(state, source?.SourceKey, source?.Version, source?.ListeningEnabled, at, handle, session);
+    private void SyncAutoSource(LocalFirstUseSource? source)
+    {
+        lock (_autoStateGate)
+        {
+            if (_autoSourceKey != source?.SourceKey)
+            {
+                _autoSourceKey = source?.SourceKey;
+                _autoAttemptAt = null;
+                _identityBlocked = null;
+            }
+            if (source?.ConfirmedProfileId is not null) _identityBlocked = null;
+        }
+    }
+
+    private bool TryBeginAutoAttempt(LocalFirstUseSource source, DateTimeOffset at)
+    {
+        lock (_autoStateGate)
+        {
+            SyncAutoSource(source);
+            if (_autoAttemptAt is { } previous && at - previous < TimeSpan.FromSeconds(15)) return false;
+            _autoAttemptAt = at;
+            _identityBlocked = null;
+            return true;
+        }
+    }
+
+    private LocalGameLogView View(string state, LocalFirstUseSource? source, DateTimeOffset? at = null,
+        string? handle = null, GameLogSessionSnapshot? session = null)
+    {
+        lock (_autoStateGate)
+        {
+            SyncAutoSource(source);
+            return new(state, source?.SourceKey, source?.Version, source?.ListeningEnabled, at, handle, session,
+                LocalIdentityBlocked: _identityBlocked);
+        }
+    }
     private static Owner? Resolve(LocalFirstUseSnapshot snapshot, long generation)
     {
         var source = Selected(snapshot);

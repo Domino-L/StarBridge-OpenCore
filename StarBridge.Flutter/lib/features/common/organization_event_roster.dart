@@ -222,7 +222,7 @@ class _EventRosterDialogState extends State<EventRosterDialog> {
                     if (_after != null)
                       StarBridgeActionButton(
                         controlKey: const Key('activity-event-roster-next'),
-                        kind: StarBridgeActionKind.quiet,
+                        kind: StarBridgeActionKind.secondary,
                         onActivate: _busy ? null : (_) => _next(),
                         child: Text(
                           _busy

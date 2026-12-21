@@ -98,7 +98,7 @@ void main() {
     final noticeFinder = find.byKey(const Key('connection-status-notice'));
     expect(noticeFinder, findsOneWidget);
     expect(find.text('客户端连接中断'), findsOneWidget);
-    expect(find.text('Native Host 暂时不可用，应用正在自动重连。'), findsOneWidget);
+    expect(find.text('本机服务暂时不可用，正在自动重新连接。'), findsOneWidget);
 
     final notice = tester.widget<Container>(noticeFinder);
     final decoration = notice.decoration! as BoxDecoration;

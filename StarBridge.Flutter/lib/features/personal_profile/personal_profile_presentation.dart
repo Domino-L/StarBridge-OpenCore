@@ -129,6 +129,7 @@ final class PersonalProfilePresentation {
       'modules',
       'showcases',
       'achievementShowcase',
+      'achievementShowcaseExtras',
       'favoriteShowcaseExtra',
       'favoriteShowcaseExtras',
     },

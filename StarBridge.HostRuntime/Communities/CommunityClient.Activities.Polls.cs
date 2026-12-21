@@ -64,7 +64,7 @@ internal sealed partial class CommunityClient
 
     internal Task<JsonElement> WriteActivityPollAsync(string bearer, string action, string type, string id,
         string operationId, JsonElement command, Action current, ActivityRequestFence fence, CancellationToken token) =>
-        SendActivitiesAsync(bearer, (ActivityResourceBaseUri is null ? ActivitiesPath : NativeActivitiesPath) + "/polls/" + action,
+        SendActivitiesAsync(bearer, (UsesNativeActivities ? NativeActivitiesPath : ActivitiesPath) + "/polls/" + action,
             new { schemaVersion = 1, scope = new { scopeType = type, scopeId = id }, operationId, command }, current, fence, token,
             row =>
             {

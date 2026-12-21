@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import 'overlay_workspace_models.dart';
 import 'overlay_workspace_port.dart';
 
@@ -117,9 +118,10 @@ class _LivePreviewState extends State<_LivePreview> {
                   : 'Preview is open in a separate window. The cat acts on its own.\nIt uses your current scene arrangement without saving, applying the appearance or reading your messages.\nPreview stays open for up to 10 minutes; you can open it again.'),
       ),
       actions: [
-        TextButton(
-          key: const Key('overlay-live-preview-close'),
-          onPressed: _closing ? null : _close,
+        StarBridgeActionButton(
+          kind: StarBridgeActionKind.secondary,
+          controlKey: const Key('overlay-live-preview-close'),
+          onActivate: _closing ? null : (_) => _close(),
           child: Text(
             zh
                 ? (_failed && _session != null ? '重试关闭' : '关闭预览')

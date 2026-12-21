@@ -26,9 +26,9 @@ internal static class RoomLobbyTests
         tagCatalogVersion = 1, language = "zh-en", voice = "suggested", recruitmentClosesAt = closes
     };
 
-    private static object Room(string? expiresAt) => new
+    private static object Room(string? expiresAt, string? ownerAvatar = null) => new
     {
-        spaceKey = Key, name = "Fixture room", ownerDisplayName = "", ownerAvatar = (string?)null, memberCount = 2,
+        spaceKey = Key, name = "Fixture room", ownerDisplayName = "", ownerAvatar, memberCount = 2,
         capacity = 8, admission = "approval", eligibility = "friends", gameplayTagIds = new[] { "combat.bounty" },
         contextTagIds = Array.Empty<string>(), tagCatalogVersion = 1, language = "any", voice = "none",
         recruitmentClosesAt = (string?)null, expiresAt, updatedAt = "2026-11-29T10:00:00Z"
@@ -123,6 +123,21 @@ internal static class RoomLobbyTests
         await client.Expect(AccountBridgeRequestNames.JoinRoomLobby, new { spaceKey = Key }, "bridge.invalid_envelope",
             "schema version 2", schemaVersion: 2);
         Check(java.Calls == 0, "Invalid payloads fail before any HTTP");
+    }
+
+    internal static async Task OwnerAvatars()
+    {
+        const string rsi = "https://cdn.robertsspaceindustries.com/avatar.png";
+        var java = new Java();
+        using var client = new Client(java);
+        java.Reply = _ => Json(200, new
+        {
+            items = new[] { Room(null, "https://avatar.example.test/pilot.png"), Room(null, rsi) },
+            nextCursor = (string?)null
+        });
+        var items = (await client.Data(AccountBridgeRequestNames.DiscoverRoomLobby, new { limit = 20 })).GetProperty("items");
+        Check(items[0].GetProperty("ownerAvatar").ValueKind == JsonValueKind.Null &&
+            items[1].GetProperty("ownerAvatar").GetString() == rsi, "Only an RSI owner avatar is projected");
     }
 
     private static async Task Projections()

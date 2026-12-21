@@ -116,7 +116,23 @@ internal static class GameplayTimeRuntimeTests
         cancelled.Cancel();
         Require(h.Runtime.Dispatch(h.Request("setConsent", false), cancelled.Token).Response.Status == "error", "Cancelled write not applied.");
         h.Current = (null, 99); h.Runtime.Suspend(); h.Time.Tick(5);
-        Require(h.Runtime.Dispatch(h.Request()).Response.Error?.Code == "gameplay.account_changed", "Signed-out projection has no data.");
+        Require(h.Runtime.Dispatch(h.Request()).Response.Error?.Code == "gameplay.owner_pending", "Signed-out projection has no data.");
+        return Task.CompletedTask;
+    }
+
+    internal static Task MissingRecordingOwnerIsPending()
+    {
+        using var h = new Harness { Current = (null, 1) };
+        // A signed-in caller can reach the runtime before its recording owner exists.
+        foreach (var request in new[] { h.Request(owner: Owner), h.Request("setConsent", false, Owner) })
+        {
+            var reply = h.Runtime.Dispatch(request).Response;
+            Require(reply.Error?.Code == "gameplay.owner_pending", "An empty owner is not an identity refusal.");
+        }
+        h.Current = (Owner, 1);
+        Require(h.Call().GetProperty("consent").GetString() == "allowed", "Pending writes were not applied.");
+        Require(h.Runtime.Dispatch(h.Request(generation: 2)).Response.Error?.Code == "gameplay.account_changed",
+            "A stale generation with a resolved owner still fails the identity check.");
         return Task.CompletedTask;
     }
 

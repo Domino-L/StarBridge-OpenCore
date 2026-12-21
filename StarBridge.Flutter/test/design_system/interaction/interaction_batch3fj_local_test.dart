@@ -2,12 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/design_system/controls/semantic_action_style.dart';
 import 'package:starbridge_flutter/design_system/icons/standard_icon.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_expansion_tile.dart';
-import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
 import 'package:starbridge_flutter/features/communities/community_local_message_tile.dart';
 import 'package:starbridge_flutter/features/communities/community_ship_loaners.dart';
 import 'package:starbridge_flutter/features/communities/community_ships_copy.dart';
@@ -123,28 +121,17 @@ CommunityLocalMessageTile _tile({
   onRestore: restore,
 );
 
-Finder get _progress => find.descendant(
+Finder get _clock => find.descendant(
   of: find.byType(CommunityLocalMessageTile),
-  matching: find.byType(CircularProgressIndicator),
+  matching: find.byWidgetPredicate(
+    (w) => w is StandardIcon && w.semantic == StandardIconSemantic.schedule,
+  ),
 );
 
-void _expectWaiting(WidgetTester t, {required bool animated}) {
-  expect(_progress, findsOneWidget);
-  final indicator = t.widget<CircularProgressIndicator>(_progress);
-  expect(indicator.strokeWidth, 2);
-  expect(indicator.value, animated ? isNull : .5);
-  expect(t.getSize(_progress), const Size(12, 12));
-  final frame = find.descendant(
-    of: find.byType(CommunityLocalMessageTile),
-    matching: find.byType(SuiteBusyFrame),
-  );
-  expect(frame, findsOneWidget);
-  expect(InteractionScope.of(t.element(frame)).reduceMotion, !animated);
-  // The half arc is a static waiting mark, never numeric completion progress.
-  expect(
-    exposedNodes(t).where((n) => n.getSemanticsData().value == '50%'),
-    isEmpty,
-  );
+void _expectWaiting(WidgetTester t) {
+  expect(_clock, findsOneWidget);
+  expect(t.widget<StandardIcon>(_clock).size, 12);
+  expect(find.byType(CircularProgressIndicator), findsNothing);
 }
 
 void main() {
@@ -174,16 +161,8 @@ void main() {
           final retry = _action('Retry');
           final restore = _action('Move back to composer');
           expect(
-            t.widget<StarBridgeActionButton>(retry).tone,
-            ActionTone.warning,
-          );
-          expect(
-            t
-                .widget<StarBridgeActionButton>(retry)
-                .nativeStyle!
-                .foregroundColor!
-                .resolve({}),
-            t.element(retry).tokens.colors.warning,
+            t.widget<StarBridgeActionButton>(retry).kind,
+            StarBridgeActionKind.quiet,
           );
           for (final target in [retry, restore]) {
             final rect = t.getRect(target);
@@ -194,7 +173,7 @@ void main() {
           await _activate(t, restore, input, 'Move back to composer');
           expect(calls, [('retry', source), ('restore', source)]);
           expect(find.text('Retained local message'), findsOneWidget);
-          expect(find.text('Not sent; message kept'), findsOneWidget);
+          expect(find.text("Couldn't send. Draft kept"), findsOneWidget);
           await _mount(
             t,
             _tile(state: 'unknown', check: () => record('check')),
@@ -281,7 +260,7 @@ void main() {
       final semantics = t.ensureSemantics();
       try {
         await _mount(t, _tile(occupied: true), suite);
-        expect(find.text('Not sent; message kept'), findsOneWidget);
+        expect(find.text("Couldn't send. Draft kept"), findsOneWidget);
         expect(
           find.text(
             'The composer has a draft. Clear it before moving this message back.',
@@ -317,7 +296,7 @@ void main() {
         await _mount(t, _tile(state: 'sent'), suite);
         expect(find.text('Sent'), findsOneWidget);
         expect(find.byType(StarBridgeActionButton), findsNothing);
-        expect(_progress, findsNothing);
+        expect(_clock, findsNothing);
         expect(t.takeException(), isNull);
       } finally {
         semantics.dispose();
@@ -325,19 +304,19 @@ void main() {
     }, timeout: const Timeout(Duration(seconds: 45)));
 
     testWidgets(
-      '$suite local wait distinguishes known source and unknown menu work',
+      '$suite local send clock is static for all activation sources',
       (t) async {
         size(t, const Size(700, 850));
         final semantics = t.ensureSemantics();
         try {
           for (final source in InteractionSource.values) {
             await _mount(t, _tile(state: 'sending', source: source), suite);
-            _expectWaiting(t, animated: source == InteractionSource.pointer);
-            expect(find.text('Sending'), findsOneWidget);
+            _expectWaiting(t);
+            expect(find.text('Sending'), findsNothing);
             expect(find.byType(StarBridgeActionButton), findsNothing);
           }
           await _mount(t, _tile(state: 'sending'), suite);
-          _expectWaiting(t, animated: false);
+          _expectWaiting(t);
           expect(t.takeException(), isNull);
         } finally {
           semantics.dispose();
@@ -363,7 +342,7 @@ void main() {
             ],
           );
           await _mount(t, content(), suite);
-          _expectWaiting(t, animated: true);
+          _expectWaiting(t);
           await _activate(
             t,
             find.byType(StarBridgeExpansionTile),
@@ -381,14 +360,10 @@ void main() {
             isTrue,
           );
           expect(find.text('Replacement Test'), findsNWidgets(2));
-          _expectWaiting(t, animated: false);
-          expect(
-            InteractionScope.of(t.element(find.byType(SuiteBusyFrame))).suite,
-            switched,
-          );
-          expect(Theme.of(t.element(_progress)).brightness, Brightness.light);
+          _expectWaiting(t);
+          expect(Theme.of(t.element(_clock)).brightness, Brightness.light);
           await _mount(t, content(), switched);
-          _expectWaiting(t, animated: true);
+          _expectWaiting(t);
           expect(t.takeException(), isNull);
         } finally {
           semantics.dispose();

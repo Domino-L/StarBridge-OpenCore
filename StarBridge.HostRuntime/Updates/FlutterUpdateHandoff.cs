@@ -13,6 +13,9 @@ internal static class FlutterUpdateHandoff
     private const string PipeVariable = "STARBRIDGE_UPDATE_HANDOFF_PIPE";
     private const string NonceVariable = "STARBRIDGE_UPDATE_HANDOFF_NONCE";
     private const string Prefix = "starbridge-update-handoff-";
+    internal static bool HasContext => HasHandoffContext(Environment.GetEnvironmentVariable(PipeVariable),
+        Environment.GetEnvironmentVariable(NonceVariable));
+    internal static bool HasHandoffContext(string? name, string? nonce) => name is not null || nonce is not null;
     private sealed record Receipt(int SchemaVersion, string Nonce, int HelperPid);
 
     internal static Task<Process> StartIsolatedAsync(string helper, string plan, CancellationToken cancellation = default) =>
@@ -21,8 +24,13 @@ internal static class FlutterUpdateHandoff
     internal static Task<Process> StartInstalledAsync(string helper, string plan, CancellationToken cancellation = default) =>
         StartAsync(helper, plan, "--installed-plan", cancellation);
 
+    internal static Task<Process> StartRecoveryAsync(string helper, string plan, CancellationToken cancellation = default) =>
+        StartAsync(helper, plan, "--installed-recover", cancellation);
+
     private static async Task<Process> StartAsync(string helper, string plan, string command, CancellationToken cancellation)
     {
+        using var permission = new UpdateStartPermission(cancellation, command == "--installed-recover"
+            ? TimeSpan.FromSeconds(150) : SilentUpdatePolicy.HandoffBudget);
         if (!Path.IsPathFullyQualified(helper) || !Path.IsPathFullyQualified(plan))
             throw new InvalidDataException("Handoff requires Host-owned absolute paths.");
         cancellation.ThrowIfCancellationRequested();
@@ -36,11 +44,12 @@ internal static class FlutterUpdateHandoff
         start.ArgumentList.Add(plan);
         start.Environment[PipeVariable] = name;
         start.Environment[NonceVariable] = nonce;
-        var process = Process.Start(start) ?? throw new IOException("Update helper did not start.");
+        var process = permission.Start(cancellation, () => Process.Start(start)) ?? throw new IOException("Update helper did not start.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        timeout.CancelAfter(command == "--installed-recover" ? TimeSpan.FromSeconds(150) : TimeSpan.FromSeconds(30));
         try
         {
+            permission.RequireCurrent(cancellation);
             var receive = ReceiveAsync(pipe, timeout.Token);
             var exited = process.WaitForExitAsync(timeout.Token);
             if (await Task.WhenAny(receive, exited) == exited)
@@ -67,11 +76,13 @@ internal static class FlutterUpdateHandoff
     // flushed and before waiting for the original owners or changing directories.
     internal static Task ReportPreparedAsync(CancellationToken cancellation) => ReportPreparedAsync(cancellation, false);
 
-    internal static async Task ReportPreparedAsync(CancellationToken cancellation, bool required)
+    internal static Task ReportPreparedAsync(CancellationToken cancellation, bool required) =>
+        ReportPreparedAsync(cancellation, required, Environment.GetEnvironmentVariable(PipeVariable),
+            Environment.GetEnvironmentVariable(NonceVariable));
+
+    internal static async Task ReportPreparedAsync(CancellationToken cancellation, bool required, string? name, string? nonce)
     {
-        var name = Environment.GetEnvironmentVariable(PipeVariable);
-        var nonce = Environment.GetEnvironmentVariable(NonceVariable);
-        if (name is null && nonce is null && !required) return; // Existing isolated CLI tests only.
+        if (name is null && nonce is null && !required) return; // Standalone recovery and isolated CLI.
         if (name is null || !name.StartsWith(Prefix, StringComparison.Ordinal) ||
             !Guid.TryParseExact(name[Prefix.Length..], "N", out _) || nonce is null ||
             nonce.Length != 64 || nonce.Any(value => !Uri.IsHexDigit(value)))

@@ -13,6 +13,14 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 void main() {
+  test('login report is readable without account context', () async {
+    final host = _ApplicationSupportHostHarness(payload: const {'text': 'fixture report'});
+    addTearDown(host.close);
+    expect(await BridgeApplicationSupport(host.session).readLoginReport(), 'fixture report');
+    expect(host.requests.single.name, 'diagnostics.getLoginReport');
+    expect(host.requests.single.accountContext, isNull);
+    expect(host.requests.single.payload, {'schemaVersion': 1});
+  });
   for (final extra in <Map<String, Object?>>[
     {},
     {'refusalCode': null},

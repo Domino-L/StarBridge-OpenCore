@@ -358,6 +358,63 @@ void main() {
     });
   }
   testWidgets(
+    'avatar menu scrolls to social actions after profile facts load',
+    (tester) async {
+      final profile = Completer<PersonalProfileSnapshot>();
+      final p = WallpaperMenuPort()..heldProfile = profile;
+      addTearDown(p.changes.close);
+      await tester.pumpWidget(
+        app(
+          UserInteractionScope(
+            navigation: UserPageNavigation()..open = (_, _, _) async {},
+            port: p,
+            child: const Center(
+              child: UserAvatarMenu(
+                name: 'Peer',
+                target: target,
+                child: SizedBox(width: 48, height: 48),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(UserAvatarMenu), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      final add = find.widgetWithText(MenuItemButton, '添加好友');
+      expect(add.hitTestable(), findsOneWidget);
+      profile.complete(
+        parsePersonalProfileSnapshot({
+          ...visitorPayload,
+          'profile': {
+            ...(visitorPayload['profile']! as Map<String, Object?>),
+            'salute': {'count': 5, 'thisWeek': 1, 'salutedToday': false},
+            'achievementProgress': [
+              {'groupId': 'journey', 'earned': 1, 'total': 3},
+            ],
+          },
+        }),
+      );
+      await tester.pumpAndSettle();
+      final facts = find.byKey(const ValueKey('profile-mini-progress'));
+      expect(facts.hitTestable(), findsOneWidget);
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(facts),
+          scrollDelta: const Offset(0, 120),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(p.writes, 0);
+      expect(add.hitTestable(), findsOneWidget);
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(p.writes, 1);
+      expect(p.lastAction, 'send');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
     'avatar menu never writes until explicitly selected; self has no social actions',
     (tester) async {
       final p = MenuPort();

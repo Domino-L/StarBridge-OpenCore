@@ -209,7 +209,7 @@ class _CommunityLogoCropState extends State<CommunityLogoCrop> {
               spacing: 8,
               children: [
                 StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   controlKey: const Key('community-crop-cancel'),
                   onActivate: busy
                       ? null

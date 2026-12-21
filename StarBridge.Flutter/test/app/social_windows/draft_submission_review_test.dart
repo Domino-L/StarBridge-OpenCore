@@ -408,8 +408,10 @@ void main() {
     await t.tap(find.byKey(const Key('social-spaces-send')));
     await t.pumpAndSettle();
     expect(fixture.pendingSend, isNotNull);
-    // Remove the reply while leaving exactly the same text in the composer.
-    await t.tap(find.byKey(const Key('chat-reply-cancel')));
+    // User 12-13: the text leaves the box at once (with its reply) and waits
+    // as a sending bubble. Type exactly the same text again, unreplied.
+    expect(find.byKey(const Key('chat-reply-cancel')), findsNothing);
+    await t.enterText(find.byKey(const Key('social-spaces-draft')), 'same');
     await t.pump();
     fixture.finishSend();
     await t.pumpAndSettle();

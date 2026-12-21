@@ -126,6 +126,7 @@ internal sealed partial class AchievementRuntime
                 : !JourneyAchievementPolicy.IsStationMarker(id) ? null
                 : JourneyAchievementPolicy.PyroMajorStations.Contains(place) &&
                   Count(JourneyAchievementPolicy.PyroMajorsId, JourneyAchievementPolicy.PyroMajorStations) is { } majors ? majors
+                : !JourneyAchievementPolicy.PyroStations.Contains(place) ? null
                 : Count(JourneyAchievementPolicy.PyroAllId, JourneyAchievementPolicy.PyroStations);
             if (progress is { } step) _progressObserved(generation, step.Id, receipt.EarnedAt[id], new(step.Done, step.Total, place));
 

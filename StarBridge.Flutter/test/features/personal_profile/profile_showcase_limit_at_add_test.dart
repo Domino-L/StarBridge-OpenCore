@@ -49,6 +49,7 @@ class _Slots extends ValueNotifier<int?> implements PointsSlotTotals {
 
   @override
   int? totalOf(String itemId) {
+    if (itemId == achievementShowcaseSlotItemId) return null;
     expect(itemId, favoriteShowcaseSlotItemId);
     return value;
   }
@@ -307,6 +308,72 @@ StarBridgeMenuEntry? _entry(WidgetTester tester, String id) => tester
 
 void main() {
   setUpAll(loadFonts);
+  testWidgets(
+    'achievement slots use free plus bought, remove and focus the exact item',
+    (tester) async {
+      final fixture = _Fixture();
+      final port = FakePointsShopPort()
+        ..catalogRead = const PointsReadOk(
+          PointsCatalog(
+            quality: {},
+            milestones: {},
+            items: [
+              showcase,
+              PointsCatalogItem(
+                id: achievementShowcaseSlotItemId,
+                kind: PointsItemKind.slot,
+                free: 1,
+                max: 5,
+                priceSteps: [
+                  PointsPriceStep(2, 2, 450),
+                  PointsPriceStep(3, 3, 900),
+                ],
+              ),
+            ],
+          ),
+        );
+      final controller = PointsShopController(port);
+      addTearDown(controller.dispose);
+      await fixture.mount(tester, saved: 1, controller: controller);
+      await _tap(tester, _anchor);
+      await _tap(tester, _row('achievements'));
+      expect(
+        find.byKey(const Key('profile-achievement-limit')),
+        findsOneWidget,
+      );
+      await _tap(tester, find.byKey(const Key('profile-achievement-unlock')));
+      expect(fixture.focus.value, achievementShowcaseSlotItemId);
+      expect(fixture.routes, ['/points-shop']);
+      port.ownedRead = const PointsReadOk([
+        PointsOwnedItem(
+          itemId: achievementShowcaseSlotItemId,
+          source: 'redeem',
+          quantity: 1,
+        ),
+      ]);
+      await controller.refreshOwned();
+      await _frames(tester);
+      expect(controller.slotTotal(achievementShowcaseSlotItemId), 2);
+      expect(controller.stateFor(controller.catalog!.items.last).price, 900);
+      expect(find.byKey(const Key('profile-achievement-limit')), findsNothing);
+      await _tap(tester, _anchor);
+      await _tap(tester, _row('achievements-2'));
+      expect(
+        fixture.draft.any(
+          (item) => item.moduleId == 'achievements-2' && item.isVisible,
+        ),
+        isTrue,
+      );
+      await _tap(
+        tester,
+        find.byKey(const Key('profile-module-remove-achievements-2')),
+      );
+      expect(
+        fixture.draft.any((item) => item.moduleId == 'achievements-2'),
+        isFalse,
+      );
+    },
+  );
 
   testWidgets('owned limit disables adding and opens the focused exchange', (
     tester,

@@ -12,6 +12,8 @@ import 'achievement_art.dart';
 import 'swift_leaderboard.dart';
 import 'swift_leaderboard_page.dart';
 import 'achievement_catalog.dart';
+import 'achievement_checklist.dart';
+import 'achievement_checklist_data.dart';
 import 'achievement_collection_port.dart';
 import 'achievement_entry.dart';
 import 'achievement_presentation.dart';
@@ -82,7 +84,13 @@ class AchievementDetail extends StatelessWidget {
         const SizedBox(height: 6),
         Text(p.condition),
         const SizedBox(height: 10),
-        AchievementProgress(presentation: p, showStations: true),
+        if (achievementChecklists.containsKey(definition.id) && !p.concealed)
+          AchievementChecklist(
+            key: ValueKey('achievement-checklist-of-${definition.id}'),
+            presentation: p,
+          )
+        else
+          AchievementProgress(presentation: p, showStations: true),
         if (definition.seriesId != null) ...[
           const SizedBox(height: 10),
           if (p.fraction case final fraction?) ...[

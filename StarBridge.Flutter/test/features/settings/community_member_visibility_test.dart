@@ -196,7 +196,7 @@ void main() {
             .onPressed,
         isNull,
       );
-      await tester.tap(find.widgetWithText(TextButton, '转换旧范围'));
+      await tester.tap(find.widgetWithText(OutlinedButton, '转换旧范围'));
       await tester.pumpAndSettle();
       expect(controller.draft!.communities!.single.visibilityGroupIds, [
         'legacy',

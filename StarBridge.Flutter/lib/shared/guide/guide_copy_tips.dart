@@ -92,9 +92,9 @@ const guideTipWords = <String, (String, String, String)>{
     'Appearance, language, startup and privacy are all here',
   ),
   'tip.settings.points': (
-    '共享与隐私：别人能看到你多少|账号与识别：在线账号、本地模式、游戏识别',
-    '共享與隱私：別人能看到你多少|帳號與識別：線上帳號、本機模式、遊戲識別',
-    'Sharing and privacy: how much others can see|Account and recognition: online account, local mode, game recognition',
+    '共享与隐私：别人能看到你多少|账号与识别：在线账号、游戏识别',
+    '共享與隱私：別人能看到你多少|帳號與識別：線上帳號、遊戲識別',
+    'Sharing and privacy: how much others can see|Account and recognition: online account, game recognition',
   ),
   'tip.friends.title': (
     '加了好友，谁上线、谁进游戏一目了然',

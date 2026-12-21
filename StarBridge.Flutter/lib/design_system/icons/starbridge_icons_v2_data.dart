@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'starbridge_icons_v2_pen.dart';
 import 'starbridge_icons_v2_spec.dart';
 
@@ -66,6 +68,19 @@ final List<IconSpec> dataIconsV2 = [
     g.p([7, 16, 10.5, 11.5, 14, 14.5, 18.5, 8]);
     if (g.fine) g.spark(19, 7.2, 2.4);
   }),
+  IconSpec('localTime', '对方当地时间', iconGroups[4], ['SB.localTime'], (g) {
+    g.circle(12, 12, 8.5);
+    g.path(
+      Path()..addOval(
+        Rect.fromCenter(center: const Offset(12, 12), width: 7.6, height: 17),
+      ),
+    );
+    g.l(3.5, 12, 20.5, 12);
+    if (g.fine) {
+      g.l(5.2, 7.6, 18.8, 7.6);
+      g.l(5.2, 16.4, 18.8, 16.4);
+    }
+  }, note: '地球 = 对方当地时间'),
   IconSpec('generalData', '通用数据', iconGroups[4], ['SB.generalData'], (g) {
     g.p([5, 3, 14.5, 3, 19, 7.5, 19, 21, 5, 21], close: true);
     if (g.fine) g.p([14.5, 3, 14.5, 7.5, 19, 7.5]);

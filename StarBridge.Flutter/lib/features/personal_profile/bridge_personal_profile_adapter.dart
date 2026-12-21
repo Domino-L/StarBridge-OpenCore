@@ -205,8 +205,9 @@ final class BridgePersonalProfileAdapter
   @override
   Future<PersonalProfileActionResult> savePresentation(
     PersonalProfilePresentation expected,
-    Map<String, Map<String, Object?>> edits,
-  ) async {
+    Map<String, Map<String, Object?>> edits, {
+    bool Function()? canDispatch,
+  }) async {
     final lease = _editLease;
     var attempted = false;
     if (lease == null ||
@@ -238,6 +239,8 @@ final class BridgePersonalProfileAdapter
         _editLease = null;
         return _refreshBeforeSave;
       }
+      // Automatic edits can become inapplicable during the account check.
+      if (canDispatch != null && !canDispatch()) return _refreshBeforeSave;
       attempted = true;
       final response = await _session.request(
         'personalProfile.updatePresentation',

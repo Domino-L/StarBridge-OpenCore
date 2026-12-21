@@ -16,11 +16,11 @@ internal static class LocalMissionRecordsTests
     internal static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     internal static string Accepted(string mission = Mission, int seconds = 0) =>
         $"<{At.AddSeconds(seconds):O}> <SHUDEvent_OnNotification> Added notification \"Contract Accepted: [Synthetic]示例合约\" MissionId: {mission}";
-    private static string[] AcceptedMultiline(string mission = Mission) =>
+    internal static string[] AcceptedMultiline(string mission = Mission) =>
         [$"<{At:O}> [Notice] <SHUDEvent_OnNotification> Added notification \"已接受合约：需要战术打击群",
          $"<{At.AddSeconds(5):O}> [互安防务 - 战术打击群]<EM4>[蓝图]</EM4>: \" [10] to queue. New queue size: 1, MissionId: [{mission}], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]"];
-    internal static string Defined(string mission = Mission) =>
-        $"<{At.AddSeconds(1):O}> <CLocalMissionPhaseMarker::CreateMarker> contract[{Code}][{Definition}] missionId [{mission}]";
+    internal static string Defined(string mission = Mission, int seconds = 1) =>
+        $"<{At.AddSeconds(seconds):O}> <CLocalMissionPhaseMarker::CreateMarker> contract[{Code}][{Definition}] missionId [{mission}]";
     internal static string Ended(string mission = Mission, string state = "COMPLETED", int seconds = 60) =>
         $"<{At.AddSeconds(seconds):O}> <MissionEnded> mission_id [{mission}] mission_state MISSION_STATE_{state}";
     private static string Identity(string name = "Pilot_A") => $"<{At:O}> [Notice] nickname=\"{name}\" playerGEID=12345";
@@ -33,7 +33,7 @@ internal static class LocalMissionRecordsTests
         $"<{At.AddSeconds(seconds):O}> [Notice] <PlayerJoined> Received PlayerJoined push message for: mission_id {mission} - player_id {player} [Team_GameServices][Missions]";
     private static string Objective(string state = "INPROGRESS", int created = 1, int seconds = 0, string prefix = "") =>
         $"<{At.AddSeconds(seconds):O}> [Notice] <ObjectiveUpserted> Received ObjectiveUpserted push message for: mission_id {Mission} - objective_id {prefix}{Definition} - state MISSION_OBJECTIVE_STATE_{state} - created {created} [Team_GameServices][Missions]";
-    internal static string LiveObjective() => Objective(seconds: 2);
+    internal static string LiveObjective(int seconds = 2) => Objective(seconds: seconds);
 
     private static Task Participation()
     {

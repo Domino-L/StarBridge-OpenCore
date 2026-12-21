@@ -9,6 +9,8 @@ import 'personal_profile_models.dart';
 import 'personal_profile_module_surface.dart';
 import 'personal_profile_showcase_frame.dart';
 import 'personal_profile_showcases.dart';
+import 'profile_showcase_extensions.dart';
+import '../achievements/achievement_catalog.dart';
 
 /// Builds a showcase-only item of the single column. Null when there is
 /// nothing to show this viewer outside editing (the column skips it).
@@ -22,6 +24,7 @@ Widget? buildProfileShowcaseItem(
   bool visitorView = false,
   GameplayTimeController? gameplayTime,
   List<String>? achievementPicks,
+  ValueChanged<int>? onEmpty,
   Widget? controls,
 }) {
   final strings = AppStrings.of(context);
@@ -33,14 +36,24 @@ Widget? buildProfileShowcaseItem(
         child: child,
       );
   switch (id) {
-    case PersonalProfileShowcaseIds.achievements:
+    case final key when ProfileAchievementSlots.ids.contains(key):
+      final extra = ProfileAchievementSlots.isExtra(key);
       if (isVisitor) {
         // Only what the server returned for this viewer; never local data.
-        final items = projection.showcaseData.publicAchievements;
-        if (items == null || items.isEmpty) return null;
+        final items = extra
+            ? <ProfileShownAchievement>[
+                for (final pick in achievementPicks ?? const <String>[])
+                  if (achievementCatalog.where((d) => d.id == pick).firstOrNull
+                      case final definition?)
+                    (definition: definition, earnedAt: null),
+              ]
+            : profileVisitorAchievements(
+                projection.showcaseData.publicAchievements ?? const [],
+              );
+        if (items.isEmpty) return null;
         return band(
           'profile.showcase.achievements',
-          ProfileAchievementShowcase(items: profileVisitorAchievements(items)),
+          ProfileAchievementShowcase(items: items),
           icon: StarBridgeIconSemantic.achievement,
         );
       }
@@ -57,45 +70,38 @@ Widget? buildProfileShowcaseItem(
             : null;
       }
       return ValueListenableBuilder<AchievementCollection>(
-        valueListenable: scope.countedOrCollection,
-        builder: (context, counted, _) =>
-            ValueListenableBuilder<AchievementCollection>(
-              valueListenable: scope.collection,
-              builder: (context, collection, _) => PersonalProfileModuleSurface(
-                icon: StarBridgeIconSemantic.achievement,
-                titleKey: 'profile.showcase.achievements',
-                // The owner's count is not part of what visitors see (or preview).
-                headerTrailing:
-                    controls ??
-                    // Shown when the achievements page shows its number too.
-                    (counted.isReady &&
-                            counted.unknownIds.isEmpty &&
-                            !visitorView
-                        ? Text(
-                            strings
-                                .text('profile.achievements.earnedCount')
-                                .replaceAll(
-                                  '{earned}',
-                                  '${counted.catalog.where((d) => counted.isEarned(d.id)).length}',
-                                )
-                                .replaceAll(
-                                  '{total}',
-                                  '${counted.catalog.length}',
-                                ),
-                          )
-                        : null),
-                child: collection.isReady
-                    ? ProfileAchievementShowcase(
-                        items: profileOwnerAchievements(
-                          collection,
-                          achievementPicks,
+        valueListenable: scope.collection,
+        builder: (context, collection, _) {
+          final items = extra && (achievementPicks?.isEmpty ?? true)
+              ? const <ProfileShownAchievement>[]
+              : profileOwnerAchievements(collection, achievementPicks);
+          if (visitorView && items.isEmpty) return const SizedBox.shrink();
+          return band(
+            'profile.showcase.achievements',
+            collection.isReady
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!visitorView)
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: Text(
+                            '${items.length} / ${PersonalProfileShowcases.maximumAchievements}',
+                          ),
                         ),
-                      )
-                    : ProfileCaption(
-                        strings.text('profile.achievements.unavailable'),
+                      ProfileAchievementShowcase(
+                        items: items,
+                        isSelf: !visitorView,
+                        onEmpty: onEmpty,
                       ),
-              ),
-            ),
+                    ],
+                  )
+                : ProfileCaption(
+                    strings.text('profile.achievements.unavailable'),
+                  ),
+            icon: StarBridgeIconSemantic.achievement,
+          );
+        },
       );
   }
   return null;

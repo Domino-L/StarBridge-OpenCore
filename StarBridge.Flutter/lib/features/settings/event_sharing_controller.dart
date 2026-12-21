@@ -14,6 +14,8 @@ import 'event_conflict_settlement.dart';
 export 'event_save_settlement.dart' show EventSaveBasis, EventSaveOutcome;
 import 'sharing_consent_view.dart';
 import 'event_sharing_payload.dart';
+import 'privacy_editor_queue.dart';
+export 'event_instant_editor.dart';
 export 'event_sharing_payload.dart';
 
 final class EventSharingController extends ChangeNotifier {
@@ -22,6 +24,7 @@ final class EventSharingController extends ChangeNotifier {
     _subscription = session.events.listen((event) {
       if (event.name == 'account.changed' ||
           event.name == 'bootstrap.invalidated') {
+        changes.retire();
         _epoch++;
         eventSaveLedgers[session] = null;
         eventSettlementNotices[session] = null;
@@ -43,6 +46,7 @@ final class EventSharingController extends ChangeNotifier {
     });
     unawaited(refresh());
   }
+  final changes = PrivacyEditorQueue<Map<String?, EventSharingChoice>>();
   final BridgeClientSession session;
 
   /// True for a SCM account without a linked legacy account.
@@ -783,6 +787,7 @@ final class EventSharingController extends ChangeNotifier {
   );
   @override
   void dispose() {
+    changes.dispose();
     _closed = true;
     _epoch++;
     _timer.cancel();

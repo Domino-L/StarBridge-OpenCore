@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../design_system/scrolling/starbridge_edge_scroll.dart';
@@ -20,6 +19,8 @@ import 'achievement_hall_locked_item.dart';
 import 'achievement_hall_points_row.dart';
 import 'achievement_hall_scene_card.dart';
 import 'achievement_hall_rows.dart';
+import 'achievement_hall_density.dart';
+import 'achievement_hall_tab.dart';
 import 'achievement_hall_toolbar.dart';
 import 'achievement_entry.dart' show achievementPointsText;
 import 'achievement_points.dart';
@@ -77,6 +78,21 @@ class _AchievementHallViewState extends State<AchievementHallView> {
   String _filter = 'all';
   AchievementHallOrder _order = AchievementHallOrder.recent;
   String get _query => _search.text.trim().toLowerCase();
+
+  int? _columns;
+
+  /// A new column count moves cards to other rows; the focused one stays so.
+  void _keepCardFocus(int columns) {
+    final changed = _columns != null && _columns != columns;
+    _columns = columns;
+    if (!changed) return;
+    for (final node in widget.focusNodes.values.where((n) => n.hasFocus)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && node.context != null) node.requestFocus();
+      });
+      break;
+    }
+  }
 
   void _change(VoidCallback update) {
     widget.onViewChanged?.call();
@@ -363,10 +379,8 @@ class _AchievementHallViewState extends State<AchievementHallView> {
       builder: (context, viewport) {
         final sidebar = viewport.maxWidth >= 900;
         _carryCategoryFocus(sidebar, selected);
-        // User 12-02: a narrower category rail in smaller windows.
-        final sidebarWidth = viewport.maxWidth < 1280
-            ? AchievementHallSceneCard.width - 36
-            : AchievementHallSceneCard.width;
+        final density = AchievementHallDensity.forWidth(viewport.maxWidth);
+        final sidebarWidth = density.rail;
         const sidebarGap = 16.0;
         final sceneWidth = sidebar
             ? viewport.maxWidth -
@@ -383,15 +397,15 @@ class _AchievementHallViewState extends State<AchievementHallView> {
         final side = tokens.density.pagePadding;
         // The side rail already leaves a gap before the grid.
         final start = sidebar ? 0.0 : side;
-        const gap = 16.0;
-        const minItem = 168.0;
-        const maxItem = 248.0;
+        final gap = density.gap;
+        final minItem = density.minItem, maxItem = density.maxItem;
         final available = math.max(0.0, sceneWidth - start - side);
         var columns = math.max(1, ((available + gap) / (maxItem + gap)).ceil());
         if (columns > 1 &&
             (available - gap * (columns - 1)) / columns < minItem) {
           columns = math.max(1, ((available + gap) / (minItem + gap)).floor());
         }
+        _keepCardFocus(columns);
         final itemWidth = math.max(
           0.0,
           (available - gap * (columns - 1)) / columns - .5,
@@ -502,7 +516,7 @@ class _AchievementHallViewState extends State<AchievementHallView> {
                                 GlobalKey.new,
                               ),
                               padding: const EdgeInsetsDirectional.only(end: 8),
-                              child: _HallTab(
+                              child: AchievementHallTab(
                                 buttonKey: Key(
                                   'achievement-hall-group-${group.key}',
                                 ),
@@ -580,7 +594,7 @@ class _AchievementHallViewState extends State<AchievementHallView> {
                   if (earned.isNotEmpty) rows('earned', earned, earnedTile),
                   if (locked.isNotEmpty) ...[
                     SliverPadding(
-                      padding: const EdgeInsets.only(bottom: gap),
+                      padding: EdgeInsets.only(bottom: gap),
                       sliver: SliverToBoxAdapter(child: lockedHeading),
                     ),
                     rows('locked', lockedDefinitions, lockedTile),
@@ -590,8 +604,10 @@ class _AchievementHallViewState extends State<AchievementHallView> {
             ),
           ],
         );
-        if (!sidebar) return scene;
-        return Column(
+        if (!sidebar) {
+          return AchievementHallDensityScope(density: density, child: scene);
+        }
+        final body = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             toolbar,
@@ -616,53 +632,8 @@ class _AchievementHallViewState extends State<AchievementHallView> {
             ),
           ],
         );
+        return AchievementHallDensityScope(density: density, child: body);
       },
-    );
-  }
-}
-
-/// A category in the narrow strip: marked by its fill and outline, never by a
-/// check mark (user 12-04).
-class _HallTab extends StatelessWidget {
-  const _HallTab({
-    required this.buttonKey,
-    required this.focus,
-    required this.selected,
-    required this.label,
-    required this.onSelected,
-  });
-
-  final Key buttonKey;
-  final FocusNode focus;
-  final bool selected;
-  final String label;
-  final VoidCallback onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.tokens.colors;
-    return MergeSemantics(
-      child: Semantics(
-        selected: selected,
-        child: StarBridgeActionButton(
-          controlKey: buttonKey,
-          focusNode: focus,
-          // One kind for both states: only colours change, so selecting never
-          // resizes the tab.
-          nativeStyle: ButtonStyle(
-            backgroundColor: WidgetStatePropertyAll(
-              selected
-                  ? colors.accent.withValues(alpha: .18)
-                  : Colors.transparent,
-            ),
-            side: WidgetStatePropertyAll(
-              BorderSide(color: selected ? colors.accent : Colors.transparent),
-            ),
-          ),
-          onActivate: (_) => onSelected(),
-          child: Text(label),
-        ),
-      ),
     );
   }
 }
@@ -704,19 +675,20 @@ class _HallItemState extends State<_HallItem> {
     final points = achievementEarnedPoints(definition, earned: item.earned);
     final date = item.collection.dateFor(definition.id);
 
+    final density = AchievementHallDensity.of(context);
     final name = Text(
       item.name,
       textAlign: TextAlign.center,
       style: TextStyle(
         color: widget.primary,
-        fontSize: 19,
+        fontSize: density.name,
         fontWeight: FontWeight.w600,
       ),
     );
     final dateLabel = Text(
       date == null ? '—' : achievementDate(context, date),
       textAlign: TextAlign.center,
-      style: TextStyle(color: widget.secondary, fontSize: 14),
+      style: TextStyle(color: widget.secondary, fontSize: density.meta),
     );
     final reduceMotion = resolveStarBridgeInteraction(context).reduceMotion;
     final rarity =
@@ -756,7 +728,10 @@ class _HallItemState extends State<_HallItem> {
           ].join('. '),
           child: ExcludeSemantics(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+              padding: EdgeInsets.symmetric(
+                horizontal: 4,
+                vertical: density.tilePadding,
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -782,13 +757,22 @@ class _HallItemState extends State<_HallItem> {
                   ),
                   const SizedBox(height: 6),
                   name,
-                  const SizedBox(height: 4),
-                  SizedBox(width: widget.objectWidth, child: dateLabel),
-                  Text(
-                    rarity,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: widget.secondary, fontSize: 14),
-                  ),
+                  SizedBox(height: density.oneLineMeta ? 1 : 4),
+                  if (density.oneLineMeta)
+                    // The rarity placeholder stays in the detail view.
+                    Text(
+                      [?dateLabel.data, ?item.rarityTextFor()].join(' · '),
+                      textAlign: TextAlign.center,
+                      style: dateLabel.style,
+                    )
+                  else ...[
+                    SizedBox(width: widget.objectWidth, child: dateLabel),
+                    Text(
+                      rarity,
+                      textAlign: TextAlign.center,
+                      style: dateLabel.style,
+                    ),
+                  ],
                 ],
               ),
             ),

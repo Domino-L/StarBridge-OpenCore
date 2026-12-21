@@ -78,7 +78,7 @@ public sealed partial class AccountBridgeRuntime
                     () => !owner._disposed && !owner._localBusinessRetired && !owner.FirstUseBusinessUnavailable,
                     _notifications.PresentActivityReminderAsync,
                     eventRemindersEnabled: _notifications.EventRemindersEnabled);
-            Current(); owner.ConfigureAchievementCelebration(_celebration);
+            Current(); owner.ConfigureAchievementCelebration(_celebration, _notifications.AchievementReminders);
             Current();
             if (!owner.ConfigureCommunityNotifications(_notifications, _audio))
                 throw new InvalidOperationException("Community notification observer is unavailable.");

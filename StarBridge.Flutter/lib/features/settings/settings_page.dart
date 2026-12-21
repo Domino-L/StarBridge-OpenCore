@@ -15,6 +15,9 @@ import 'help_support_settings_page.dart';
 import 'settings_capability_overview.dart';
 import 'settings_feature.dart';
 import 'settings_models.dart';
+import 'v2/settings_layout.dart';
+import 'v2/settings_search_field.dart';
+import 'v2/settings_search_index.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -28,6 +31,9 @@ class SettingsPage extends StatefulWidget {
     this.diagnosticsBuilder,
     this.helpSupportBuilder,
     this.screenReadingBuilder,
+    this.personalizationBuilder,
+    this.dataRecordsBuilder,
+    this.searchResultsBuilder,
     super.key,
   });
 
@@ -39,6 +45,17 @@ class SettingsPage extends StatefulWidget {
   final SettingsContentBuilder? diagnosticsBuilder;
   final SettingsContentBuilder? helpSupportBuilder;
   final SettingsContentBuilder? screenReadingBuilder;
+  final SettingsContentBuilder? personalizationBuilder;
+  final SettingsContentBuilder? dataRecordsBuilder;
+
+  /// Shown in place of the page while the rail search has text. [open]
+  /// switches to a section and hands it the row id to scroll to.
+  final Widget Function(
+    BuildContext context,
+    String query,
+    void Function(SettingsSection section, String? rowId) open,
+  )?
+  searchResultsBuilder;
   final DestinationLeaveGuard? confirmPrivacyLeave;
   final DestinationLeaveGuard? confirmNotificationsLeave;
 
@@ -66,6 +83,38 @@ class _SettingsPageState extends State<SettingsPage> {
   InteractionSource _selectionSource = InteractionSource.programmatic;
   bool _openingResolved = false;
   final _pickerKey = GlobalKey<FormFieldState<SettingsSection>>();
+  final _search = TextEditingController();
+  final _searchFocus = FocusNode(debugLabel: 'settings-search');
+  String? _highlightRow;
+  Timer? _highlightTimer;
+
+  @override
+  void dispose() {
+    _highlightTimer?.cancel();
+    _search.dispose();
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openFromSearch(SettingsSection section, String? rowId) async {
+    await _select(section);
+    if (!mounted || _selected != section) return;
+    _search.clear();
+    setState(() => _highlightRow = rowId);
+    if (rowId == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final row = settingsRowContext(context, rowId);
+      if (row != null) {
+        Scrollable.ensureVisible(row, alignment: 0.1);
+      }
+    });
+    _highlightTimer?.cancel();
+    _highlightTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted && _highlightRow == rowId) {
+        setState(() => _highlightRow = null);
+      }
+    });
+  }
 
   Future<void> _select(
     SettingsSection section, {
@@ -101,6 +150,12 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _selected = widget.initialSection;
+    // The rail drops its selection while results show.
+    var searching = false;
+    _search.addListener(() {
+      final now = _search.text.trim().isNotEmpty;
+      if (now != searching && mounted) setState(() => searching = now);
+    });
   }
 
   @override
@@ -115,10 +170,25 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  Widget _viewport() => starBridgeInitialReadViewport(
-    context,
-    source: _selectionSource,
-    child: _content(),
+  Widget _viewport() => ValueListenableBuilder<TextEditingValue>(
+    valueListenable: _search,
+    builder: (context, value, _) {
+      final query = value.text.trim();
+      final results = widget.searchResultsBuilder;
+      if (query.isNotEmpty && results != null) {
+        return results(context, query, (section, rowId) {
+          unawaited(_openFromSearch(section, rowId));
+        });
+      }
+      return SettingsRowHighlight(
+        rowId: _highlightRow,
+        child: starBridgeInitialReadViewport(
+          context,
+          source: _selectionSource,
+          child: _content(),
+        ),
+      );
+    },
   );
 
   @override
@@ -170,23 +240,53 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           );
         }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              width: constraints.maxWidth < 960 ? 196 : 276,
-              child: _SettingsRail(
-                selected: _selected,
-                compact: constraints.maxWidth < 960,
-                changeSource: _selectionSource,
-                onSelect: (section, source) => unawaited(
-                  runStarBridgeActivation<void>(source, () => _select(section)),
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+                _searchFocus.requestFocus(),
+          },
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                // Narrow windows keep the 0.7.4 compact rail width.
+                width: constraints.maxWidth < 960 ? 196 : 232,
+                child: _SettingsRail(
+                  selected: _selected,
+                  search: widget.searchResultsBuilder == null
+                      ? null
+                      : SettingsSearchField(
+                          controller: _search,
+                          focusNode: _searchFocus,
+                          onSubmitted: (query) {
+                            final hits = searchSettings(
+                              query,
+                              AppStrings.of(context),
+                            );
+                            if (hits.isNotEmpty) {
+                              unawaited(
+                                _openFromSearch(
+                                  hits.first.section,
+                                  hits.first.rowId,
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                  searching: _search.text.trim().isNotEmpty,
+                  changeSource: _selectionSource,
+                  onSelect: (section, source) => unawaited(
+                    runStarBridgeActivation<void>(
+                      source,
+                      () => _select(section),
+                    ),
+                  ),
                 ),
               ),
-            ),
-            VerticalDivider(width: tokens.stroke.hairline),
-            Expanded(child: _viewport()),
-          ],
+              VerticalDivider(width: tokens.stroke.hairline),
+              Expanded(child: _viewport()),
+            ],
+          ),
         );
       },
     );
@@ -198,6 +298,14 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     if (_selected == SettingsSection.generalData) {
       return widget.generalDataBuilder(context);
+    }
+    if (_selected == SettingsSection.personalization &&
+        widget.personalizationBuilder != null) {
+      return widget.personalizationBuilder!(context);
+    }
+    if (_selected == SettingsSection.dataRecords &&
+        widget.dataRecordsBuilder != null) {
+      return widget.dataRecordsBuilder!(context);
     }
     if (_selected == SettingsSection.syncPrivacy) {
       return widget.syncPrivacyBuilder(context);
@@ -225,12 +333,16 @@ class _SettingsRail extends StatelessWidget {
   const _SettingsRail({
     required this.selected,
     required this.onSelect,
-    required this.compact,
     required this.changeSource,
+    this.search,
+    this.searching = false,
   });
 
   final SettingsSection selected;
-  final bool compact;
+  final Widget? search;
+
+  /// While results show, no section reads as selected.
+  final bool searching;
   final void Function(SettingsSection, InteractionSource) onSelect;
   final InteractionSource changeSource;
 
@@ -271,27 +383,36 @@ class _SettingsRail extends StatelessWidget {
             layoutBuilder: (context, layout) => ListView(
               key: layout.viewportKey,
               controller: layout.scrollController,
-              padding: EdgeInsets.all(tokens.space.md),
+              padding: EdgeInsetsDirectional.fromSTEB(
+                tokens.space.md,
+                tokens.space.lg,
+                tokens.space.md,
+                tokens.space.md,
+              ),
               children: [
                 Padding(
-                  padding: EdgeInsetsDirectional.only(
-                    start: tokens.space.sm,
-                    bottom: tokens.space.sm,
-                  ),
-                  child: Text(
-                    strings.text('settings.sections.title'),
-                    style: Theme.of(context).textTheme.labelMedium,
+                  padding: EdgeInsetsDirectional.only(start: tokens.space.xs),
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      strings.text('settings.title'),
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
                   ),
                 ),
+                SizedBox(height: tokens.space.md),
+                if (search case final field?) ...[
+                  field,
+                  SizedBox(height: tokens.space.md),
+                ],
                 for (final section in visibleSettingsSections)
                   Padding(
-                    padding: EdgeInsets.only(bottom: tokens.space.xs),
+                    padding: EdgeInsets.only(bottom: tokens.space.xxs),
                     child: layout.anchor(
                       section.name,
                       _SettingsRailItem(
                         section: section,
-                        selected: selected == section,
-                        compact: compact,
+                        selected: !searching && selected == section,
                         focusNode: layout.focusNode(section.name),
                         onActivate: (source) =>
                             _activate(section, source, layout),
@@ -313,7 +434,6 @@ class _SettingsRailItem extends StatelessWidget {
   const _SettingsRailItem({
     required this.section,
     required this.selected,
-    required this.compact,
     required this.onActivate,
     required this.focusNode,
     required this.onPrevious,
@@ -322,7 +442,6 @@ class _SettingsRailItem extends StatelessWidget {
 
   final SettingsSection section;
   final bool selected;
-  final bool compact;
   final ValueChanged<InteractionSource> onActivate;
   final FocusNode focusNode;
   final VoidCallback onPrevious, onNext;
@@ -354,49 +473,37 @@ class _SettingsRailItem extends StatelessWidget {
           excludeChildSemantics: true,
           semanticSelected: selected,
           onActivate: onActivate,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: tokens.space.sm,
-              vertical: tokens.space.sm,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                StarBridgeIcon(
-                  section.icon,
-                  size: tokens.icons.medium,
-                  color: selected
-                      ? tokens.colors.accent
-                      : tokens.colors.textSecondary,
-                ),
-                SizedBox(width: tokens.space.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        strings.text(section.labelKey),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: selected
-                              ? tokens.colors.accent
-                              : tokens.colors.textPrimary,
-                        ),
-                      ),
-                      if (!compact) ...[
-                        SizedBox(height: tokens.space.xxs),
-                        Text(
-                          strings.text(section.descriptionKey),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ],
+          // One line per section: icon + name, 38 high. The section's
+          // description moved into its page.
+          child: SizedBox(
+            height: 38,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: tokens.space.sm),
+              child: Row(
+                children: [
+                  StarBridgeIcon(
+                    section.icon,
+                    size: 18,
+                    color: selected
+                        ? tokens.colors.accent
+                        : tokens.colors.textSecondary,
                   ),
-                ),
-              ],
+                  SizedBox(width: tokens.space.sm),
+                  Expanded(
+                    child: Text(
+                      strings.text(section.labelKey),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: selected
+                            ? tokens.colors.textPrimary
+                            : tokens.colors.textSecondary,
+                        fontWeight: selected ? FontWeight.w600 : null,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

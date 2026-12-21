@@ -496,7 +496,7 @@ void main() {
       expect(find.text('SCM 补充介绍'), findsOneWidget);
       expect(find.text('主要方向'), findsOneWidget);
       expect(find.text('探索'), findsOneWidget);
-      expect(find.text('StarBridge 角色 · 行动协调员'), findsOneWidget);
+      expect(find.text('星海舰桥角色 · 行动协调员'), findsOneWidget);
       expect(find.text('officialFleet:7'), findsNothing);
       expect(find.text('舰队资源版本'), findsNothing);
 
@@ -691,7 +691,7 @@ void main() {
       find.byKey(const Key('official-fleet-members-unavailable')),
       findsOneWidget,
     );
-    expect(find.text('成员名单与在线状态即将推出。'), findsOneWidget);
+    expect(find.text('暂时无法读取成员名单与在线状态。'), findsOneWidget);
     expect(find.text('多米诺'), findsNothing);
   });
 

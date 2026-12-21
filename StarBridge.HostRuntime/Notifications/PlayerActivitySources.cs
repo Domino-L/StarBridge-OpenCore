@@ -59,8 +59,12 @@ internal static class PlayerActivitySources
                 !string.IsNullOrWhiteSpace(Text(fleet, "code"))
                 ? [NotificationPolicyStore.Organization(Text(fleet, "code"), joinedAt)] : [];
             var withinFleet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var organizations = policy.Select(key => new PlayerActivityOrganization(key, Text(fleet, "name")))
-                .Where(row => !string.IsNullOrWhiteSpace(row.Name)).ToArray();
+            var organizations = policy.Select(key => {
+                var code = Text(fleet, "code");
+                var name = Text(fleet, "name");
+                return new PlayerActivityOrganization(key, string.IsNullOrWhiteSpace(name) ? code : name,
+                    code, roster.GetArrayLength());
+            }).ToArray();
             foreach (var member in roster.EnumerateArray())
             {
                 var id = Text(member, "accountId");

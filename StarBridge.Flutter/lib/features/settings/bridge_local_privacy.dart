@@ -13,11 +13,14 @@ import 'privacy_publication_port.dart';
 import 'community_sharing.dart';
 import 'community_member_sharing.dart';
 import 'official_runtime_privacy_port.dart';
+import 'organization_privacy_default.dart';
+import 'organization_privacy_default_store.dart';
 
 /// Local settings and an independently consented, Host-owned publication channel.
 final class BridgeLocalPrivacy
     implements
         LocalPrivacyPort,
+        OrganizationPrivacyDefaultPort,
         GuardedLocalPrivacyPort,
         LocationConfidencePrivacyPort,
         PrivacyPublicationPort,
@@ -55,6 +58,40 @@ final class BridgeLocalPrivacy
     _sourceRevision = officialContextRevision?.call();
   }
   final BridgeClientSession _session;
+  OrganizationPrivacyDefaultStore? _defaultStore() {
+    final lease = _lease;
+    if (lease == null) {
+      throw const BridgeClientException('privacy_local.refresh_required');
+    }
+    _requireCurrent(lease.epoch, lease.generation);
+    return OrganizationPrivacyDefaultStore.forOwner([
+      lease.owner.environment,
+      lease.owner.authority,
+      lease.owner.subject,
+    ]);
+  }
+
+  @override
+  Future<int?> readOrganizationDefault() async {
+    final lease = _lease;
+    final value = await _defaultStore()?.read();
+    _requireCurrent(lease!.epoch, lease.generation);
+    if (!_sameOwner(_lease?.owner, lease.owner)) {
+      throw const BridgeClientException('privacy_local.account_changed');
+    }
+    return value;
+  }
+
+  @override
+  Future<void> writeOrganizationDefault(int fields) async {
+    final lease = _lease;
+    await _defaultStore()?.write(fields);
+    _requireCurrent(lease!.epoch, lease.generation);
+    if (!_sameOwner(_lease?.owner, lease.owner)) {
+      throw const BridgeClientException('privacy_local.account_changed');
+    }
+  }
+
   final Listenable? officialSourceChanges;
   final Object? Function()? officialContextRevision;
   Object? _sourceRevision;

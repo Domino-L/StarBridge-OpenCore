@@ -41,7 +41,12 @@ internal sealed class DailySignShipCatalog
                 names[2].ValueKind == JsonValueKind.String ? names[2].GetString() : null;
             var tag = row[2].ValueKind == JsonValueKind.String ? row[2].GetString() : null;
             if (string.IsNullOrEmpty(key) || string.IsNullOrWhiteSpace(english)) continue;
-            if (!_ships.TryAdd(key, new Ship(key, tag, SizeRank(_lookup(english).SizeClass)))) continue;
+            // 12-11: only ships already flyable in the game may be today's ride. The ship catalog's 官网状态
+            // column decides (可飞 → "flyable"); concept ships and rows without a status stay out of every
+            // pool, so an owned concept pledge is never picked from the hangar either.
+            var presentation = _lookup(english);
+            if (presentation.DeliveryStatus != "flyable") continue;
+            if (!_ships.TryAdd(key, new Ship(key, tag, SizeRank(presentation.SizeClass)))) continue;
             _byName.TryAdd(english.Trim(), key);
             // Loose spelling only helps find the row; the key itself always comes from the table.
             if (Loose(english) is { } loose && !_byLoose.TryAdd(loose, key)) _byLoose[loose] = null;

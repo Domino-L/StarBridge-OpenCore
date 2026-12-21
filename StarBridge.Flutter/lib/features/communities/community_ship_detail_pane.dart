@@ -302,9 +302,7 @@ class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
 
   Widget _reportAction() => StarBridgeActionButton(
     controlKey: const Key('community-ship-report-image'),
-    kind: widget.inline
-        ? StarBridgeActionKind.secondary
-        : StarBridgeActionKind.quiet,
+    kind: StarBridgeActionKind.secondary,
     onActivate: _reportOpen ? null : (_) => _openReport(),
     child: Text(t('reportTitle')),
   );
@@ -313,18 +311,14 @@ class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
     if (model.error == 'shipsChanged')
       StarBridgeActionButton(
         controlKey: const Key('community-ship-detail-refresh-library'),
-        kind: widget.inline
-            ? StarBridgeActionKind.secondary
-            : StarBridgeActionKind.quiet,
+        kind: StarBridgeActionKind.secondary,
         onActivate: (source) => widget.onRefreshLibrary?.call(source),
         child: Text(t('refreshLibrary')),
       )
     else if (!model.invalidated)
       StarBridgeActionButton(
         controlKey: const Key('community-ship-detail-retry'),
-        kind: widget.inline
-            ? StarBridgeActionKind.secondary
-            : StarBridgeActionKind.quiet,
+        kind: StarBridgeActionKind.secondary,
         onActivate: model.busy ? null : (_) => unawaited(model.load()),
         child: Text(t('imageRetry')),
       ),

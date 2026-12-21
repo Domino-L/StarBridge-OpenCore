@@ -96,7 +96,7 @@ class _LocalHistoryPanelState extends State<LocalHistoryPanel> {
         actions: [
           StarBridgeActionButton(
             controlKey: const Key('history-reset-keep'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (source) =>
                 dismissStarBridgeDialog(context, source: source, result: false),
             child: Text(copy.text('history.reset.keep')),
@@ -256,7 +256,7 @@ class _LocalHistoryPanelState extends State<LocalHistoryPanel> {
                 if (!view.imported && !view.skipped)
                   StarBridgeActionButton(
                     controlKey: const Key('history-skip'),
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     onActivate: _tap(
                       active && view.canSkip ? widget.controller.skip : null,
                     ),
@@ -265,7 +265,7 @@ class _LocalHistoryPanelState extends State<LocalHistoryPanel> {
                 else if (view.skipped && !view.imported)
                   StarBridgeActionButton(
                     controlKey: const Key('history-undo-skip'),
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     onActivate: _tap(
                       active && !view.busy ? widget.controller.undoSkip : null,
                     ),
@@ -275,8 +275,8 @@ class _LocalHistoryPanelState extends State<LocalHistoryPanel> {
                     s.state != LocalHistoryState.scanning)
                   StarBridgeActionButton(
                     controlKey: const Key('history-reset'),
-                    kind: StarBridgeActionKind.quiet,
-                    nativeStyle: TextButton.styleFrom(
+                    kind: StarBridgeActionKind.secondary,
+                    nativeStyle: OutlinedButton.styleFrom(
                       foregroundColor: t.colors.danger,
                     ),
                     onActivate: active && !view.busy ? _reset : null,
@@ -285,7 +285,7 @@ class _LocalHistoryPanelState extends State<LocalHistoryPanel> {
                 if (s.state != LocalHistoryState.scanning)
                   StarBridgeActionButton(
                     controlKey: const Key('history-refresh'),
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     onActivate: _tap(
                       active && !view.busy ? widget.controller.refresh : null,
                     ),

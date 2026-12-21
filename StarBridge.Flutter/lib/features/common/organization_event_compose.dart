@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/bridge/activity_protocol.dart';
 import '../../shared/clock_field.dart';
@@ -641,10 +642,11 @@ class _EventComposeState extends State<OrganizationEventCompose> {
                         ),
                       ),
                     ),
-                    TextButton(
-                      onPressed: blocked
+                    StarBridgeActionButton(
+                      kind: StarBridgeActionKind.secondary,
+                      onActivate: blocked
                           ? null
-                          : () => setState(() => _cancelling = false),
+                          : (_) => setState(() => _cancelling = false),
                       child: Text(
                         activityString(_locale, 'activity.compose.keepEvent'),
                       ),
@@ -713,8 +715,9 @@ class _EventComposeState extends State<OrganizationEventCompose> {
             ? activityString(_locale, 'activity.compose.createNote')
             : activityString(_locale, 'activity.compose.editNote'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
+          StarBridgeActionButton(
+            kind: StarBridgeActionKind.secondary,
+            onActivate: (_) => Navigator.of(context).pop(),
             child: Text(
               !valid
                   ? activityString(_locale, 'activity.common.dismiss')

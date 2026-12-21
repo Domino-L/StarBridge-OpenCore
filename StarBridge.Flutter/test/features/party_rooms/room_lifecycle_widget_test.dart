@@ -66,7 +66,7 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, '退出房间'));
     await tester.pumpAndSettle();
     expect(find.textContaining('自动移交房主'), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.tap(find.widgetWithText(OutlinedButton, '取消'));
     await tester.pumpAndSettle();
     expect(composition.partyRooms.directory!.currentRoomId, 'example-created');
     await tester.tap(find.widgetWithText(OutlinedButton, '退出房间'));

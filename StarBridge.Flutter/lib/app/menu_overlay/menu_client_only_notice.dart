@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../localization/app_strings.dart';
 import 'menu_tool_page.dart';
@@ -21,8 +22,9 @@ Future<void> showMenuClientOnlyNotice(
       title: Text(strings.text('menu.overlay.clientOnly.title')),
       content: Text(strings.text('menu.overlay.clientOnly.body')),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialog).pop(),
+        StarBridgeActionButton(
+          kind: StarBridgeActionKind.secondary,
+          onActivate: (_) => Navigator.of(dialog).pop(),
           child: Text(strings.text('menu.overlay.clientOnly.close')),
         ),
         if (opener != null)

@@ -8,7 +8,7 @@ using TextLayout = AchievementCelebrationCard.TextLayout;
 internal sealed record CelebrationCardContent(bool Light, bool Reduced, bool English, bool Traditional,
     string Name, string Memory, string RarityLine, ImageSource? Earned, ImageSource? Locked,
     int SummaryCount, Func<int, string> SummaryName, AchievementQuality? Quality, int? CitizenPoints,
-    CelebrationProgress? Progress = null);
+    CelebrationProgress? Progress = null, bool Mirrored = false);
 
 /// D503: a sub-goal step of an unfinished achievement (e.g. 巡礼斯坦顿 1 / 4).
 internal sealed record CelebrationProgress(int Done, int Total);

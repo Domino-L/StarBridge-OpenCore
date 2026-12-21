@@ -12,18 +12,22 @@ import 'package:starbridge_flutter/features/personal_profile/personal_profile_wa
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_wallpaper_catalog.dart';
 import 'package:starbridge_flutter/shared/profile_card_header.dart';
 
+import 'package:starbridge_flutter/features/personal_profile/personal_profile_showcases.dart';
+import 'package:starbridge_flutter/features/personal_profile/profile_wallpaper_decoration.dart';
+
 import 'social_layout_test.dart' show app, loadFonts;
 
 PersonalProfileSnapshot _snapshot({
   bool restricted = false,
   bool masked = false,
   bool editable = false,
+  bool? reveal,
 }) => PersonalProfileSnapshot.available(
   callSign: 'Peer',
   gameHandle: 'Profile_Handle',
   about: '',
   avatarStyle: 0,
-  wallpaperId: 'formation-flight',
+  wallpaperId: reveal == null ? 'formation-flight' : 'w55',
   visibility: PersonalProfileVisibility.everyone,
   presenceIntent: PersonalProfilePresenceIntent.none,
   affiliations: const [],
@@ -35,9 +39,47 @@ PersonalProfileSnapshot _snapshot({
   participationInterests: const [],
   supportCapabilities: const [],
   shipWishlist: const [],
-  favoriteShips: const [],
+  favoriteShips: reveal == null
+      ? const []
+      : const [
+          PersonalProfileShipSummary(
+            identity: PersonalProfileShipIdentity(
+              runtimeId: 'ship',
+              englishName: 'Test ship',
+              simplifiedChineseName: '测试船',
+              traditionalChineseName: '測試船',
+            ),
+            manufacturer: '',
+            imageAsset: '',
+            roleKey: '',
+            crewLabel: '',
+            sizeKey: '',
+            valueLabel: '',
+          ),
+        ],
   hangarSummary: const PersonalProfileHangarSummary.empty(),
-  moduleLayout: const [],
+  moduleLayout: reveal == null
+      ? const []
+      : [
+          for (final id in ['favorite-ships', 'achievements'])
+            PersonalProfileModuleLayoutItem(
+              moduleId: id,
+              size: PersonalProfileModuleSize.three,
+              // The achievement showcase is independent of progress.
+              isVisible: id == 'achievements' ? !reveal : reveal,
+              position: 0,
+            ),
+        ],
+  showcaseData: reveal == null
+      ? PersonalProfileShowcaseData.none
+      : PersonalProfileShowcaseData(
+          saluteVisible: reveal,
+          achievementProgressVisible: reveal,
+          salute: (count: 12, thisWeek: 2, salutedToday: false),
+          achievementProgress: const [
+            (groupId: 'journey', earned: 1, total: 4),
+          ],
+        ),
   allowEditing: editable,
   restricted: restricted,
   nameMasked: masked,
@@ -102,6 +144,7 @@ Future<void> _mount(
   UserTarget target = _target,
   String? presence,
   bool excluded = true,
+  bool nameLink = false,
   List<AvatarMenuAction> actions = const [],
   VoidCallback? onViewProfile,
 }) async {
@@ -120,7 +163,9 @@ Future<void> _mount(
               includeSocialActions: !excluded,
               onViewProfile: onViewProfile,
               actions: actions,
-              child: const SizedBox(width: 48, height: 48),
+              child: nameLink
+                  ? const Text('Peer')
+                  : const SizedBox(width: 48, height: 48),
             ),
           ),
         ),
@@ -171,6 +216,51 @@ void _noSocialActions(WidgetTester t) {
 
 void main() {
   setUpAll(loadFonts);
+  for (final reveal in [true, false]) {
+    testWidgets('name hover waits 500 ms and respects visible rows: $reveal', (
+      tester,
+    ) async {
+      final port = _Port()..snapshot = _snapshot(reveal: reveal);
+      await _mount(tester, port, nameLink: true);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.text('Peer')));
+      await tester.pump(const Duration(milliseconds: 499));
+      expect(find.byType(ProfileCardHeader), findsNothing);
+      expect(port.reads, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileCardHeader), findsOneWidget);
+      expect(port.reads, ['social', 'profile']);
+      expect(
+        tester
+            .widget<WallpaperPickerThumbnail>(
+              find.byType(WallpaperPickerThumbnail),
+            )
+            .id,
+        'w55',
+      );
+      for (final key in ['flagship', 'progress', 'saluteCount']) {
+        expect(
+          find.byKey(ValueKey('profile-mini-$key')),
+          reveal ? findsOneWidget : findsNothing,
+        );
+      }
+      if (reveal) {
+        expect(find.text('1 / 4 · 25%'), findsOneWidget);
+        final art = tester.getRect(find.byType(WallpaperPickerThumbnail));
+        final row = tester.getRect(
+          find.byKey(const ValueKey('profile-mini-flagship')),
+        );
+        expect(art.bottom, lessThan(row.top));
+      }
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileCardHeader), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   test('friend list maps invisible to offline before forwarding', () {
     expect(
@@ -405,13 +495,6 @@ void main() {
     await t.pumpAndSettle();
     expect(opened, 1);
     expect(port.reads.length, reads);
-  });
-
-  testWidgets('public RSI target reads no visitor profile', (t) async {
-    final port = _Port();
-    await _mount(t, port, target: const UserTarget.publicRsi('Public_Handle'));
-    await _open(t);
-    expect(port.reads, ['social']);
   });
 
   testWidgets('profile timeout keeps default and ignores late completion', (

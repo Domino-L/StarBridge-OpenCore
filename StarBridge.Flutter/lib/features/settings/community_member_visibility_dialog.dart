@@ -347,7 +347,8 @@ class _CommunityMemberVisibilityDialogState
                   ),
                 ),
               ),
-              if (_error != null)
+              // With no list the message sits in the middle instead; once.
+              if (_error != null && rows != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(text(_error!)),
@@ -360,7 +361,7 @@ class _CommunityMemberVisibilityDialogState
                     children: [
                       Text(text('legacy')),
                       StarBridgeActionButton(
-                        kind: StarBridgeActionKind.quiet,
+                        kind: StarBridgeActionKind.secondary,
                         controlKey: const Key('privacy-member-convert'),
                         onActivate: _members == null || !_editable
                             ? null
@@ -381,7 +382,25 @@ class _CommunityMemberVisibilityDialogState
                                   InteractionSource.programmatic,
                                 ),
                               )
-                            : Text(text(_error ?? 'retrying')),
+                            : Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(text(_error ?? 'retrying')),
+                                  if (_error == 'retrying') ...[
+                                    const SizedBox(height: 12),
+                                    StarBridgeActionButton(
+                                      controlKey: const Key(
+                                        'privacy-member-retry',
+                                      ),
+                                      onActivate: (_) {
+                                        _retry?.cancel();
+                                        unawaited(_read());
+                                      },
+                                      child: Text(text('retry')),
+                                    ),
+                                  ],
+                                ],
+                              ),
                       )
                     : rows.isEmpty
                     ? Center(child: Text(text('empty')))
@@ -398,7 +417,7 @@ class _CommunityMemberVisibilityDialogState
                 spacing: 8,
                 children: [
                   StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     controlKey: const Key('privacy-member-cancel'),
                     onActivate: (source) {
                       _closing = true;
@@ -513,7 +532,7 @@ class _CommunityMemberVisibilityDialogState
                 Text(strings.text('privacy.member.self'))
               else
                 StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   controlKey: Key('privacy-member-${member.accountId}-reset'),
                   onActivate: inherited || !_editable
                       ? null

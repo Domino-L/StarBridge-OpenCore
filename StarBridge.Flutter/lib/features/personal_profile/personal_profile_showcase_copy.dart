@@ -12,10 +12,53 @@ String profileShowcaseCopy(BuildContext context, String key) {
       ? 1
       : 0;
   return const {
+    'empty': ['空位', '空位', 'Empty'],
+    'heroEmpty': ['选一个最想展示的成就', '選一個最想展示的成就', 'Choose a featured achievement'],
+    'achievementLimit': [
+      '已达到成就展柜上限（{n} 个）',
+      '已達到成就展櫃上限（{n} 個）',
+      'Achievement showcase limit reached ({n})',
+    ],
+    'achievementRejected': [
+      '成就展柜数量超出可用上限，请移除多余展柜。',
+      '成就展櫃數量超出可用上限，請移除多餘展櫃。',
+      'Remove extra achievement showcases to stay within your limit.',
+    ],
+    'redeem': ['去兑换', '去兌換', 'Redeem'],
+    'salute': ['致敬', '致敬', 'Salutes'],
+    'week': ['本周', '本週', 'This week'],
+    'received': ['收到的敬礼', '收到的敬禮', 'Salutes received'],
+    'saluteOwner': [
+      '每位访客每天可以向你敬礼一次。',
+      '每位訪客每天可以向你敬禮一次。',
+      'Each visitor can salute you once a day.',
+    ],
+    'send': ['o7 敬礼', 'o7 敬禮', 'o7 Salute'],
+    'sent': ['o7 已敬礼', 'o7 已敬禮', 'o7 Saluted'],
+    'today': [
+      '今天已经敬过礼了，明天还能再敬',
+      '今天已經敬過禮了，明天還能再敬',
+      'Already saluted today. Come back tomorrow.',
+    ],
+    'login': ['登录后可用', '登入後可用', 'Sign in to use'],
+    'denied': ['你没有向此人敬礼的权限', '你沒有向此人敬禮的權限', 'You cannot salute this person.'],
+    'self': ['不能向自己敬礼', '不能向自己敬禮', 'You cannot salute yourself.'],
+    'unavailable': [
+      '敬礼服务暂不可用，请稍后再试',
+      '敬禮服務暫不可用，請稍後再試',
+      'Salutes are unavailable. Try again later.',
+    ],
+    'sending': ['正在敬礼…', '正在敬禮…', 'Sending salute…'],
+    'progress': ['成就进度', '成就進度', 'Achievement progress'],
+    'complete': ['全收集', '全收集', 'Complete'],
+    'other': ['其他', '其他', 'Other'],
+    'flagship': ['主力舰', '主力艦', 'Flagship'],
+    'saluteCount': ['致敬次数', '致敬次數', 'Salutes'],
     'mainRole': ['主岗位', '主崗位', 'Main role'],
     'setMainRole': ['设为主岗位', '設為主崗位', 'Set as main role'],
     'mainRoleMark': ['（主岗位）', '（主崗位）', ' (main role)'],
     'noneChosen': ['还没有选', '還沒有選', 'None chosen yet'],
+    'editBasics': ['基本资料', '基本資料', 'Basics'],
     'mainRoleCancel': ['主岗位 · 取消', '主崗位 · 取消', 'Main role · Remove'],
     'mainRoleWhere': [
       '在编辑个人页面中填写游戏偏好。',

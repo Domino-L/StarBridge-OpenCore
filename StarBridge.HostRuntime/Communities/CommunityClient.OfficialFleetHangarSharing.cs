@@ -249,7 +249,8 @@ internal sealed partial class CommunityClient
             }
             if (images?.ClearOnly == true)
                 return await ClearOfficialImages(bearer, reference, edit, ScopeCurrent, () => sent = true, token);
-            if (images is not null && (edit.Images?.Upload != true || strategy != "organizationPool")) return new("rejected", "upgradeRequired");
+            if (images is not null && edit.Images?.Upload != true) return new("rejected", "imageSharingUnavailable");
+            if (images is not null && strategy != "organizationPool") return new("rejected", "upgradeRequired");
             var mapped = edit.Options.ToDictionary(option => option.Ref, option => option.InstanceId, StringComparer.Ordinal);
             if (selectedRefs.Any(value => !mapped.ContainsKey(value))) return new("rejected", "invalidDraft");
             var selected = selectedRefs.Select(value => mapped[value]).Order(StringComparer.Ordinal).ToArray();
@@ -334,7 +335,7 @@ internal sealed partial class CommunityClient
                     HttpStatusCode.Unauthorized => new("rejected", "identityUnavailable"),
                     HttpStatusCode.PreconditionRequired => new("rejected", "localHangarRequired"),
                     HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge => new("rejected", "invalidDraft"),
-                    HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed => new("rejected", "upgradeRequired"),
+                    HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed => new("rejected", "hangarSharingUnavailable"),
                     _ => new("unknown", "outcomeUnknown")
                 };
                 var root = await ReadOfficialHangarJson(response, token);

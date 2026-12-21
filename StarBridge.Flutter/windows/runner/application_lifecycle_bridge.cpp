@@ -1,3 +1,4 @@
+#include "silent_update_exit.h"
 #include "application_lifecycle_bridge.h"
 
 #include <flutter/encodable_value.h>
@@ -21,6 +22,7 @@
 #include "taskbar_attention.h"
 #include "draft_exit_confirmation.h"
 #include "draft_exit_notice.h"
+#include "launch_health.h"
 
 namespace {
 
@@ -28,6 +30,7 @@ constexpr UINT kTrayCallbackMessage = WM_APP + 0x54;
 constexpr UINT_PTR kStartupFallbackTimer = 0x5342;
 constexpr UINT_PTR kStartupAttentionTimer = 0x5352;
 constexpr UINT_PTR kDraftExitTimer = 0x5362;
+constexpr UINT_PTR kSilentUpdateTimer = 0x5363;
 constexpr UINT kStartupFallbackMilliseconds = 10000;
 constexpr UINT kOpenCommand = 41001;
 constexpr UINT kExitCommand = 41002;
@@ -192,6 +195,18 @@ class ApplicationLifecycleBridge::Impl {
   bool HandleWindowMessage(UINT message,
                            WPARAM wparam,
                            LPARAM lparam) noexcept {
+    if (message == WM_QUERYENDSESSION || message == WM_ENDSESSION) {
+      launch_health::SessionMessage(message, wparam);
+      session_ending_ = message == WM_QUERYENDSESSION || wparam != FALSE;
+      if (session_ending_) silent_update_exit::Revoke();
+    }
+    if (message == WM_TIMER && wparam == kSilentUpdateTimer) {
+      KillTimer(window_, kSilentUpdateTimer);
+      if (silent_update_pending_ && draft_exit_.saved()) {
+        silent_update_exit::Revoke(); ConfirmExit();
+      }
+      return true;
+    }
     if (message == WM_TIMER && wparam == kDraftExitTimer) {
       KillTimer(window_, kDraftExitTimer);
       if (draft_exit_.Timeout()) ShowDraftExitNotice(false);
@@ -250,10 +265,8 @@ class ApplicationLifecycleBridge::Impl {
       FlashStartup(FLASHW_TRAY | FLASHW_TIMERNOFG);
     if (!startup_flash_ && attention_ && attention_->HandleMessage(message, wparam))
       return true;
-    if ((IsSmallIconThemeMessage(message) || message == WM_DPICHANGED ||
-         message == WM_DISPLAYCHANGE) && tray_icon_added_) {
-      RefreshTrayIcon();
-    }
+    RefreshTrayApplicationIconForMessage(message, tray_icon_added_,
+                                         [this] { RefreshTrayIcon(); });
     if (message == taskbar_created_message_) {
       tray_icon_added_ = false;
       tray_click_ = {};
@@ -609,6 +622,21 @@ class ApplicationLifecycleBridge::Impl {
       result->Success();
       return;
     }
+    if (method == "allowsSilentUpdate") {
+      result->Success(flutter::EncodableValue(!session_ending_ &&
+          GetPropW(window_, L"StarBridge.SessionEnding") == nullptr));
+      return;
+    }
+    if (method == "revokeSilentUpdate") {
+      silent_update_exit::Revoke();
+      result->Success();
+      return;
+    }
+    if (method == "beginSilentUpdate") {
+      result->Success(flutter::EncodableValue(draft_exit_.saved() && !session_ending_ &&
+          GetPropW(window_, L"StarBridge.SessionEnding") == nullptr && silent_update_exit::Begin()));
+      return;
+    }
     if (method == "beginDraftExit") {
       if (!draft_exit_.pending()) {
         NotifyDraftExitVoided(draft_exit_.epoch());
@@ -640,7 +668,7 @@ class ApplicationLifecycleBridge::Impl {
       return;
     }
     if (method == "exitApplication") {
-      result->Success();
+      result->Success(flutter::EncodableValue(draft_exit_.saved()));
       if (draft_exit_.saved()) ConfirmExit();
       return;
     }
@@ -856,7 +884,19 @@ class ApplicationLifecycleBridge::Impl {
       if (!*alive) return;
       if (saved ? !draft_exit_.Reply(epoch) : !draft_exit_.Fail(epoch)) return;
       KillTimer(window_, kDraftExitTimer);
-      if (saved) ConfirmExit();
+      if (saved) {
+        // Draft saving has its own three-second budget. The update stage starts
+        // only after it is settled and has an independent Host/Dart deadline.
+        silent_update_pending_ = true;
+        if (!SetTimer(window_, kSilentUpdateTimer, 18000, nullptr)) {
+          silent_update_exit::Revoke(); ConfirmExit(); return;
+        }
+        channel_->InvokeMethod("silentUpdateRequested", nullptr,
+          std::make_unique<flutter::MethodResultFunctions<flutter::EncodableValue>>(
+            [this, alive, epoch](const flutter::EncodableValue*) { if (*alive && draft_exit_.epoch() == epoch && draft_exit_.saved()) ConfirmExit(); },
+            [this, alive, epoch](const std::string&, const std::string&, const flutter::EncodableValue*) { if (*alive && draft_exit_.epoch() == epoch && draft_exit_.saved()) ConfirmExit(); },
+            [this, alive, epoch]() { if (*alive && draft_exit_.epoch() == epoch && draft_exit_.saved()) ConfirmExit(); }));
+      }
       else { close_request_pending_ = false; ShowDraftExitNotice(true); }
     };
     channel_->InvokeMethod("fullExitRequested", nullptr,
@@ -904,13 +944,17 @@ class ApplicationLifecycleBridge::Impl {
         std::make_unique<flutter::EncodableValue>(args));
   }
   void VoidDraftExit() {
+    silent_update_pending_ = false; KillTimer(window_, kSilentUpdateTimer);
+    silent_update_exit::Revoke();
     const auto epoch = draft_exit_.epoch();
     draft_exit_.Cancel();
     NotifyDraftExitVoided(epoch);
   }
   void ConfirmExit() {
+    silent_update_pending_ = false; KillTimer(window_, kSilentUpdateTimer);
+    launch_health::NormalUserExit();
     draft_notice_.Hide();
-    VoidDraftExit();
+    draft_exit_.Cancel();
     KillTimer(window_, kDraftExitTimer);
     allow_exit_ = true; close_request_pending_ = false;
     PostMessageW(window_, WM_CLOSE, 0, 0);
@@ -941,6 +985,8 @@ class ApplicationLifecycleBridge::Impl {
   }
 
   HWND window_ = nullptr;
+  bool session_ending_ = false;
+  bool silent_update_pending_ = false;
   DraftExitConfirmation draft_exit_;
   DraftExitNotice draft_notice_;
   bool draft_saving_ = false;

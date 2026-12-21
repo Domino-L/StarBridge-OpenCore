@@ -378,7 +378,7 @@ void main() {
             .capacity,
         remotePage ? 4 : 3,
       );
-      expect(find.textContaining(remotePage ? '4/4' : '3/3'), findsOneWidget);
+      expect(find.text(remotePage ? '4 / 4' : '3 / 3'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });

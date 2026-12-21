@@ -12,58 +12,81 @@ import 'package:starbridge_flutter/features/settings/official_runtime_privacy_po
 import 'package:starbridge_flutter/features/settings/privacy_publication_port.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 
-import 'local_privacy_page_test.dart' show app, viewport;
+import 'local_privacy_page_test.dart' show app, scopeCheckbox, viewport;
 
 void main() {
-  testWidgets('official owner unavailable shows recovery instead of read failure', (
-    tester,
-  ) async {
-    viewport(tester, const Size(1440, 1100));
-    final port = OfficialPrivacyFixture()
-      ..scopeError = const BridgeClientException('privacy_local.owner_unavailable');
-    final model = LocalPrivacyController(port);
-    addTearDown(model.dispose);
-    await model.refresh();
-    await tester.pumpWidget(app(MainFleetRuntimeSharing(
-      controller: model,
-      onSave: model.save,
-    )));
-    await tester.pump();
-    final strings = AppStrings.of(tester.element(find.byType(MainFleetRuntimeSharing)));
-    expect(model.officialModule.ownerPending, true);
-    expect(find.text(strings.text('privacy.notice.localRecovering.title')), findsOneWidget);
-    expect(find.text(strings.text('privacy.official.workspace.readFailed')), findsNothing);
-    port.scopeError = null;
-    await model.refreshOfficialRuntimePrivacy();
-    await tester.pump();
-    expect(model.officialModule.ownerPending, false);
-    expect(model.officialScopeFailed, false);
-    port.scopeError = const BridgeClientException('privacy_local.read_failed');
-    await model.refreshOfficialRuntimePrivacy();
-    await tester.pump();
-    expect(model.officialModule.ownerPending, false);
-    expect(find.text(strings.text('privacy.official.workspace.readFailed')), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  for (final action in ['status', 'apply', 'stop']) {
-    test('publication owner unavailable $action reports local recovery', () async {
-      final port = OfficialPrivacyFixture();
+  testWidgets(
+    'official owner unavailable shows recovery instead of read failure',
+    (tester) async {
+      viewport(tester, const Size(1440, 1100));
+      final port = OfficialPrivacyFixture()
+        ..scopeError = const BridgeClientException(
+          'privacy_local.owner_unavailable',
+        );
       final model = LocalPrivacyController(port);
       addTearDown(model.dispose);
       await model.refresh();
-      port.anyPublicationError = const BridgeClientException('privacy_local.owner_unavailable');
-      if (action == 'status') {
-        await model.refreshPublication();
-      } else if (action == 'apply') {
-        await model.applyPublication();
-      } else {
-        await model.stopPublication();
-      }
-      expect(model.publicationView.state, 'reconnecting');
-      expect(model.publicationView.errorCode, 'privacy_local.owner_unavailable');
-      expect(model.publicationReadFailures, 0);
-    });
+      await tester.pumpWidget(
+        app(MainFleetRuntimeSharing(controller: model, onSave: model.save)),
+      );
+      await tester.pump();
+      final strings = AppStrings.of(
+        tester.element(find.byType(MainFleetRuntimeSharing)),
+      );
+      expect(model.officialModule.ownerPending, true);
+      expect(
+        find.text(strings.text('privacy.notice.localRecovering.title')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(strings.text('privacy.official.workspace.readFailed')),
+        findsNothing,
+      );
+      port.scopeError = null;
+      await model.refreshOfficialRuntimePrivacy();
+      await tester.pump();
+      expect(model.officialModule.ownerPending, false);
+      expect(model.officialScopeFailed, false);
+      port.scopeError = const BridgeClientException(
+        'privacy_local.read_failed',
+      );
+      await model.refreshOfficialRuntimePrivacy();
+      await tester.pump();
+      expect(model.officialModule.ownerPending, false);
+      expect(
+        find.text(strings.text('privacy.official.workspace.readFailed')),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final action in ['status', 'apply', 'stop']) {
+    test(
+      'publication owner unavailable $action reports local recovery',
+      () async {
+        final port = OfficialPrivacyFixture();
+        final model = LocalPrivacyController(port);
+        addTearDown(model.dispose);
+        await model.refresh();
+        port.anyPublicationError = const BridgeClientException(
+          'privacy_local.owner_unavailable',
+        );
+        if (action == 'status') {
+          await model.refreshPublication();
+        } else if (action == 'apply') {
+          await model.applyPublication();
+        } else {
+          await model.stopPublication();
+        }
+        expect(model.publicationView.state, 'reconnecting');
+        expect(
+          model.publicationView.errorCode,
+          'privacy_local.owner_unavailable',
+        );
+        expect(model.publicationReadFailures, 0);
+      },
+    );
   }
 
   test(
@@ -264,33 +287,30 @@ void main() {
     expect(port.applies, 1);
   });
 
-  testWidgets(
-    'same settings card edits fields and existing save action commits',
-    (tester) async {
-      viewport(tester, const Size(1280, 1000));
-      final port = OfficialPrivacyFixture();
-      final model = LocalPrivacyController(port);
-      addTearDown(model.dispose);
-      await tester.pumpWidget(app(LocalPrivacyPage(controller: model)));
-      await tester.pumpAndSettle();
-      final field = find.byKey(
-        const Key('privacy-scope-official-fleet-field-presence'),
-      );
-      await tester.ensureVisible(field);
-      await tester.tap(field);
-      await tester.pumpAndSettle();
-      expect(model.officialDraftFields, 1);
-      await tester.tap(find.byKey(const Key('privacy-save')));
-      await tester.pumpAndSettle();
-      expect(port.savedFields, 1);
-      expect(port.applies, 1);
-      expect(
-        find.byKey(const Key('privacy-official-save-stage')),
-        findsOneWidget,
-      );
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+  testWidgets('fleet checkbox edits fields and existing save action commits', (
+    tester,
+  ) async {
+    viewport(tester, const Size(1280, 1000));
+    final port = OfficialPrivacyFixture();
+    final model = LocalPrivacyController(port);
+    addTearDown(model.dispose);
+    await tester.pumpWidget(app(LocalPrivacyPage(controller: model)));
+    await tester.pumpAndSettle();
+    final field = scopeCheckbox('official-fleet', 'presence');
+    await tester.ensureVisible(field);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    expect(model.officialDraftFields, 1);
+    await tester.tap(find.byKey(const Key('privacy-save')));
+    await tester.pumpAndSettle();
+    expect(port.savedFields, 1);
+    expect(port.applies, 1);
+    expect(
+      find.byKey(const Key('privacy-official-save-stage')),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 final class OfficialPrivacyFixture
@@ -319,6 +339,7 @@ final class OfficialPrivacyFixture
   OfficialFleetAudience? lastAudience;
   String sourceRef = 'officialFleet:7';
   int failLocalReads = 0;
+
   /// Reads that fail as if the Host has not settled this computer's account.
   int accountNotReadyReads = 0;
   Object? officialError;

@@ -11,6 +11,13 @@ enum PrivacyDraftConflict {
 
 /// One editor transaction; domain writes remain independently acknowledged.
 class PrivacyPageDrafts extends ChangeNotifier {
+  PrivacyPageDrafts({this.applyImmediately = false});
+  final bool applyImmediately;
+  Future<bool>? _immediateWrite;
+  Future<void> get settled async {
+    await _immediateWrite;
+  }
+
   final _entries = <String, _Draft>{};
   final _conflicts = <String, PrivacyDraftConflict>{};
   bool saving = false;
@@ -57,6 +64,15 @@ class PrivacyPageDrafts extends ChangeNotifier {
     failed = false;
     saveConflicted = false;
     _notify();
+    if (applyImmediately && dirty) {
+      _immediateWrite = save().then((ok) {
+        if (!ok && !_disposed) {
+          _entries.clear();
+          _notify();
+        }
+        return ok;
+      });
+    }
   }
 
   void discard() {

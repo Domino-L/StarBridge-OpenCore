@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/bridge/activity_protocol.dart';
 import 'organization_activity_strings.dart';
@@ -57,6 +58,7 @@ class OrganizationPollView extends StatefulWidget {
     required this.now,
     this.actions,
     this.shelf = false,
+    this.inDialog = false,
     this.readOnly = false,
     this.open,
     this.leaderBackground,
@@ -68,7 +70,7 @@ class OrganizationPollView extends StatefulWidget {
   final OrganizationPoll poll;
   final DateTime now;
   final PollActions? actions;
-  final bool shelf, readOnly;
+  final bool shelf, readOnly, inDialog;
   final VoidCallback? open, onDeleted;
   final Widget? leaderBackground, scheduleConversion;
 
@@ -79,6 +81,26 @@ class OrganizationPollView extends StatefulWidget {
 class _PollViewState extends State<OrganizationPollView> {
   Set<String>? _editing;
   String? _expanded;
+
+  Widget _pollAction({
+    required VoidCallback? onPressed,
+    required Widget child,
+    Key? controlKey,
+    ButtonStyle? style,
+  }) => widget.inDialog
+      ? StarBridgeActionButton(
+          kind: StarBridgeActionKind.secondary,
+          controlKey: controlKey,
+          nativeStyle: style,
+          onActivate: onPressed == null ? null : (_) => onPressed(),
+          child: child,
+        )
+      : TextButton(
+          key: controlKey,
+          style: style,
+          onPressed: onPressed,
+          child: child,
+        );
 
   @override
   void didUpdateWidget(OrganizationPollView oldWidget) {
@@ -106,12 +128,14 @@ class _PollViewState extends State<OrganizationPollView> {
           title: Text(label),
           content: Text(widget.poll.title),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog),
+            StarBridgeActionButton(
+              kind: StarBridgeActionKind.secondary,
+              onActivate: (_) => Navigator.pop(dialog),
               child: Text(activityStringOf(dialog, 'activity.compose.cancel')),
             ),
-            TextButton(
-              onPressed: () => Navigator.pop(dialog, true),
+            StarBridgeActionButton(
+              kind: StarBridgeActionKind.secondary,
+              onActivate: (_) => Navigator.pop(dialog, true),
               child: Text(label),
             ),
           ],
@@ -363,8 +387,8 @@ class _PollViewState extends State<OrganizationPollView> {
                     for (final (index, (label, method, confirmation))
                         in management.indexed) ...[
                       if (index > 0) Text('·', style: muted),
-                      TextButton(
-                        key: ValueKey('poll-manage:$method'),
+                      _pollAction(
+                        controlKey: ValueKey('poll-manage:$method'),
                         style:
                             TextButton.styleFrom(
                               padding: const EdgeInsets.symmetric(
@@ -490,7 +514,7 @@ class _PollViewState extends State<OrganizationPollView> {
               if (_editing != null && !closed)
                 Wrap(
                   children: [
-                    TextButton(
+                    _pollAction(
                       onPressed: enabled && _editing!.isNotEmpty
                           ? () => _ballot(_editing!)
                           : null,
@@ -498,7 +522,7 @@ class _PollViewState extends State<OrganizationPollView> {
                         activityString(locale, 'activity.common.confirm'),
                       ),
                     ),
-                    TextButton(
+                    _pollAction(
                       onPressed: writing
                           ? null
                           : () => setState(() => _editing = null),
@@ -509,7 +533,7 @@ class _PollViewState extends State<OrganizationPollView> {
                   ],
                 )
               else if (poll.multiple && !closed)
-                TextButton(
+                _pollAction(
                   onPressed: enabled
                       ? () => setState(() => _editing = {...poll.selected})
                       : null,

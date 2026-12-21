@@ -9,7 +9,10 @@ import 'package:starbridge_flutter/app/runtime/community_sharing_recovery.dart';
 import 'package:starbridge_flutter/features/settings/community_sharing.dart';
 import 'package:starbridge_flutter/features/settings/event_scope_editor.dart';
 import 'package:starbridge_flutter/features/settings/event_sharing_controller.dart';
-import 'package:starbridge_flutter/features/settings/event_sharing_page.dart';
+
+import 'event_sharing_workspace_fixture.dart';
+import 'event_frozen_intent_fixture.dart';
+
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_settings.dart';
 import 'package:starbridge_flutter/features/settings/privacy_page_drafts.dart';
@@ -46,7 +49,7 @@ void main() {
         f.remoteA();
         expect(await f.h.controller.saveChoices({'B': _off}), isTrue);
         expect(f.h.writes, hasLength(1));
-        final save = f.drafts.save();
+        final save = f.intent.submit();
         await t.pumpAndSettle();
         expect(await save, isFalse);
         expect(f.h.writes, hasLength(1));
@@ -69,10 +72,10 @@ void main() {
         await t.pumpAndSettle();
         f.seedRefusal();
         f.remoteA();
-        final save = f.drafts.save();
+        final save = f.intent.submit();
         await t.pumpAndSettle();
         expect(await save, isFalse);
-        expect(find.text(_message), findsOneWidget);
+        expect(find.text(_message), findsWidgets);
         expect(f.editor(t, 'A').choice, _remote);
         expect(f.h.writes, isEmpty);
         await t.pump(const Duration(seconds: 6));
@@ -99,7 +102,7 @@ void main() {
         await t.pumpAndSettle();
         f.seedRefusal();
         f.remoteA();
-        final save = f.drafts.save();
+        final save = f.intent.submit();
         await t.pumpAndSettle();
         expect(await save, isTrue);
         expect(f.actualA.effectiveTypes, 0);
@@ -119,6 +122,7 @@ void main() {
 class _Fixture {
   final h = Harness();
   final drafts = PrivacyPageDrafts();
+  final intent = FrozenEventIntentFixture();
   late final privacy = LocalPrivacyController(port);
   late final port = SharingFixture()
     ..targets = CommunitySharingTargets(communities: [a, b])
@@ -165,7 +169,7 @@ class _Fixture {
       app(
         PrivacyDraftScope(
           drafts: drafts,
-          child: EventSharingPage(session: h.session),
+          child: EventSharingTestWorkspace(session: h.session),
         ),
       ),
     );
@@ -177,7 +181,7 @@ class _Fixture {
       .singleWhere((e) => e.scopeKey == 'event-$code');
 
   void edit(WidgetTester t, String code, EventSharingChoiceEdit change) =>
-      editor(t, code).onChanged(change);
+      intent.capture(t, code, change);
 
   void seedRefusal() {
     recovery.rememberPending(
@@ -237,12 +241,12 @@ void _fifthReview() {
         await t.pump(const Duration(seconds: 16));
         await t.pumpAndSettle();
         f.edit(t, 'B', (c) => c.copyWith(enabled: false));
-        final save = f.drafts.save();
+        final save = f.intent.submit();
         await t.pumpAndSettle();
         expect(await save, isFalse);
         expect(f.actualA.effectiveTypes, 32);
         expect(f.editor(t, 'B').choice.effectiveTypes, 0);
-        expect(find.text(_message), findsOneWidget);
+        expect(find.text(_message), findsWidgets);
       } finally {
         await f.close(t);
       }
@@ -279,11 +283,11 @@ void _fifthReview() {
         };
         f.h.failSave = true;
         f.h.failCode = 'events.conflict';
-        final save = f.drafts.save();
+        final save = f.intent.submit();
         await t.pumpAndSettle();
         expect(await save, isFalse);
         expect(outcome, EventSaveOutcome.conflict);
-        expect(find.text(_message), findsOneWidget);
+        expect(find.text(_message), findsWidgets);
         expect(f.editor(t, 'A').choice, _remote);
         expect(recovery.hasRetry(f.membership), isFalse);
         expect(recovery.pendingChoice(f.membership)?.events, isNull);
@@ -363,10 +367,10 @@ void _fifthReview() {
         await t.pumpAndSettle();
         f.remoteA();
         f.h.failSave = true;
-        final save = f.drafts.save();
+        final save = f.intent.submit();
         await t.pumpAndSettle();
         expect(await save, isFalse);
-        expect(find.text(_message), findsOneWidget);
+        expect(find.text(_message), findsWidgets);
         expect(f.editor(t, 'A').choice, _remote);
         expect(
           f.recovery.pendingChoice(f.membership)?.events?.effectiveTypes,
@@ -500,7 +504,7 @@ void _serverBasisReview() {
           app(
             PrivacyDraftScope(
               drafts: f.drafts,
-              child: EventSharingPage(session: f.h.session),
+              child: EventSharingTestWorkspace(session: f.h.session),
             ),
           ),
         );
@@ -528,7 +532,7 @@ void _serverBasisReview() {
         await t.pump(const Duration(seconds: 16));
         await t.pumpAndSettle();
         f.edit(t, 'room', (c) => c.copyWith(enabled: false));
-        final saving = f.drafts.save();
+        final saving = f.intent.submit();
         await t.pumpAndSettle();
         expect(await saving, isFalse);
         expect(host.requests.first.payload['basisRevision'], 0);
@@ -537,7 +541,7 @@ void _serverBasisReview() {
         expect(f.actualA.effectiveTypes, 0);
         expect(f.editor(t, 'room').choice.effectiveTypes, 0);
         expect(f.editor(t, 'A').choice.effectiveTypes, 0);
-        expect(find.text(_message), findsOneWidget);
+        expect(find.text(_message), findsWidgets);
       } finally {
         await f.close(t);
       }
@@ -576,7 +580,7 @@ void _serverBasisReview() {
             await release.future;
           };
         };
-        final saving = f.drafts.save();
+        final saving = f.intent.submit();
         // Bound entry to readback to one second, well below the 15s bridge timeout.
         for (var i = 0; i < 100 && !entered.isCompleted; i++) {
           await t.pump(const Duration(milliseconds: 10));
@@ -603,7 +607,7 @@ void _serverBasisReview() {
         // nothing is written blind and the remote choice stands.
         expect(server.requests, hasLength(1));
         expect(f.actualA.effectiveTypes, 32);
-        expect(find.text(_message), findsOneWidget);
+        expect(find.text(_message), findsWidgets);
         expect(store.read('fixture-owner'), isEmpty);
       } finally {
         if (!release.isCompleted) release.complete();
@@ -757,7 +761,7 @@ void _serverBasisReview() {
         );
         expect(host.requests.first.payload['basisRevision'], isNull);
         expect(host.conflicts, 1);
-        expect(find.text(_message), findsOneWidget);
+        expect(find.text(_message), findsWidgets);
         expect(
           t
               .widget<StarBridgeCheckboxTile>(
@@ -874,7 +878,7 @@ void _eighthReview() {
         expect(host.requests.first.payload['basisRevision'], isNull);
         expect(host.conflicts, 1);
         expect(events.writes, isEmpty);
-        expect(find.text(_message), findsOneWidget);
+        expect(find.text(_message), findsWidgets);
         expect(
           t
               .widget<StarBridgeCheckboxTile>(

@@ -714,7 +714,7 @@ class _OverlayWorkspacePresetBarState extends State<OverlayWorkspacePresetBar> {
         ),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (source) =>
                 dismissStarBridgeDialog<String>(context, source: source),
             child: Text(_copy(context, 'overlay.workspace.cancel')),
@@ -750,7 +750,7 @@ class _OverlayWorkspacePresetBarState extends State<OverlayWorkspacePresetBar> {
           content: Text(message),
           actions: [
             StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: (source) => dismissStarBridgeDialog(
                 context,
                 source: source,

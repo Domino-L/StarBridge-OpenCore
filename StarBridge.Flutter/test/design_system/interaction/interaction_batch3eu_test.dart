@@ -144,8 +144,12 @@ Future<void> removeTag(WidgetTester t, String id, String source) async {
 
 Finder tagsCancel() => find.descendant(
   of: find.byType(AlertDialog).last,
+  // The picker keys its cancel. The room form keys the tag chooser instead.
   matching: find.byWidgetPredicate(
-    (w) => w is StarBridgeActionButton && w.kind == StarBridgeActionKind.quiet,
+    (w) =>
+        w is StarBridgeActionButton &&
+        w.kind == StarBridgeActionKind.secondary &&
+        (w.controlKey == const Key('room-tags-cancel') || w.controlKey == null),
   ),
 );
 
@@ -193,8 +197,8 @@ void main() {
         for (final id in ['combat', 'industry', 'support']) {
           await t.enterText(key('tag-catalog-search'), '');
           await t.pumpAndSettle();
+          // User 12-13: activating the name chooses it.
           await activate(t, key('browse-tag-$id'), 'keyboard');
-          await activate(t, key('room-tag-add-current'), 'keyboard');
           await t.pumpAndSettle();
         }
         expect(shown(t), {'combat', 'industry', 'support'});

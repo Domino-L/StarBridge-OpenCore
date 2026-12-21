@@ -16,8 +16,6 @@ internal sealed record ScmEnvironmentSettings(
     Uri RelayBaseUri,
     IReadOnlySet<string> TrustedRegionHosts,
     TimeSpan RegionRequestTimeout,
-    TimeSpan RegionCacheDuration,
-    Uri? RegionFallbackApiUri = null,
     Uri? WebSocketBaseUri = null,
     bool HasExplicitRouteOverride = false, bool HasExplicitWebBaseOverride = false)
 {
@@ -29,12 +27,6 @@ internal sealed record ScmEnvironmentSettings(
         StringComparison.Ordinal)
         ? "scm-token-vault.json"
         : $"scm-token-vault.{EnvironmentName}.json";
-
-    internal string RegionCacheFileName => EnvironmentName.Equals(
-        "production",
-        StringComparison.Ordinal)
-        ? "scm-region-cache.json"
-        : $"scm-region-cache.{EnvironmentName}.json";
 
     internal string LegacyMigrationCredentialFileName => EnvironmentName.Equals(
         "production",
@@ -62,14 +54,10 @@ internal sealed record ScmEnvironmentSettings(
             !isDevelopment);
         var regionApi = ReadOptionalSecureUri("STARBRIDGE_SCM_REGION_API_URL", isDevelopment) ??
             (isDevelopment ? null : new Uri("https://scms.flowcld.com/app-api/region"));
-        var regionFallbackApi = ReadOptionalSecureUri("STARBRIDGE_SCM_REGION_FALLBACK_API_URL", isDevelopment) ??
-            (isDevelopment ? null : new Uri("https://flowcld.xyz/app-api/region"));
         var webBase = ReadRuntimeUri(
             "STARBRIDGE_SCM_WEB_BASE_URL",
             isDevelopment ? "http://127.0.0.1:3000/" : "https://scm.flowcld.com/",
             isDevelopment);
-        // Trusted discovery/cache still selects the region. When discovery is unavailable,
-        // default to the SCM backend rather than silently selecting the domestic proxy.
         var apiBase = ReadRuntimeUri(
             "STARBRIDGE_SCM_API_BASE_URL",
             isDevelopment ? "http://127.0.0.1:18080/" : "https://scm.flowcld.com/",
@@ -88,19 +76,18 @@ internal sealed record ScmEnvironmentSettings(
                 "STARBRIDGE_SCM_WS_BASE_URL",
                 resourceBase.AbsoluteUri)),
             isDevelopment);
-        // Only a positive domestic classification can select the domestic endpoints.
+        webSocketBase = NormalizeWebSocketBase(webSocketBase);
         var trustedHosts = Read(
                 "STARBRIDGE_SCM_TRUSTED_REGION_HOSTS",
                 isDevelopment
                     ? string.Empty
-                    : "scm.flowcld.com,scmk.flowcld.com,scms.flowcld.com,origin.flowcld.top,flowcld.xyz,ws.flowcld.xyz")
+                    : "scm.flowcld.com,scmk.flowcld.com,scms.flowcld.com,origin.flowcld.top,flowcld.xyz")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(host => host.ToLowerInvariant())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         trustedHosts.Add(apiBase.Host);
         trustedHosts.Add(resourceBase.Host);
         trustedHosts.Add(webSocketBase.Host);
-        webSocketBase = NormalizeWebSocketBase(webSocketBase);
 
         return new ScmEnvironmentSettings(
             environmentName,
@@ -113,18 +100,19 @@ internal sealed record ScmEnvironmentSettings(
             relayBase,
             trustedHosts,
             TimeSpan.FromMilliseconds(ReadPositiveInt("STARBRIDGE_SCM_REGION_TIMEOUT_MS", 5000)),
-            TimeSpan.FromSeconds(ReadPositiveInt("STARBRIDGE_SCM_REGION_CACHE_SECONDS", 86400)),
-            regionFallbackApi,
             webSocketBase,
             new[] { "STARBRIDGE_SCM_API_BASE_URL", "STARBRIDGE_SCM_RESOURCE_BASE_URL", "STARBRIDGE_SCM_WS_BASE_URL" }
                 .Any(name => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name))),
             !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("STARBRIDGE_SCM_WEB_BASE_URL")));
     }
 
-    internal static Uri NormalizeWebSocketBase(Uri uri) =>
-        uri.Host.Equals("flowcld.xyz", StringComparison.OrdinalIgnoreCase)
-            ? new Uri("https://ws.flowcld.xyz/")
-            : uri;
+    internal static Uri NormalizeWebSocketBase(Uri uri)
+    {
+        var host = uri.Host.TrimEnd('.');
+        return host.Equals("flowcld.xyz", StringComparison.OrdinalIgnoreCase) ||
+            host.Equals("ws.flowcld.xyz", StringComparison.OrdinalIgnoreCase)
+            ? ScmWebsiteRouting.DomesticRoot : uri;
+    }
 
     private static string NormalizeEnvironmentName(string value) =>
         value.Trim().ToLowerInvariant() switch
@@ -207,194 +195,73 @@ internal sealed record ScmRegionRoute(
     string Source,
     DateTimeOffset ResolvedAt,
     Uri? WebSocketBaseUri = null,
-    bool? IsCN = null,
-    DateTimeOffset? ConfirmedAt = null)
+    bool? IsCN = null)
 {
     internal Uri EffectiveWebSocketBaseUri => ScmEnvironmentSettings.NormalizeWebSocketBase(WebSocketBaseUri ?? ResourceBaseUri);
 }
 
-internal sealed class ScmRegionRouter(HttpClient httpClient, string cachePath, Action<string>? diagnostic = null,
-    Func<Uri, CancellationToken, Task<ScmWebSocketProbeResult>>? webSocketProbe = null,
+internal sealed class ScmRegionRouter(HttpClient httpClient, Action<string>? diagnostic = null,
     Func<DateTimeOffset>? utcNow = null)
 {
-    // Keep v4 compatible: ConfirmedAt is optional and old readers ignore unknown JSON fields.
-    private const int CacheSchemaVersion = 4;
     private DateTimeOffset UtcNow => utcNow?.Invoke() ?? DateTimeOffset.UtcNow;
 
-    // Read classification only. Update mirrors must never discover/preflight a region or consume cached URLs.
-    internal static bool? ReadCachedClassification(string path, DateTimeOffset now)
-    {
-        try
-        {
-            if (!File.Exists(path)) return null;
-            Updates.InstalledUpdateFiles.Plain(path);
-            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            if (input.Length > 4096) return null;
-            var cache = JsonSerializer.Deserialize<ScmRegionCache>(input);
-            return cache is not null && cache.SchemaVersion == CacheSchemaVersion &&
-                cache.ResolvedAt <= now && now - cache.ResolvedAt <= TimeSpan.FromDays(1) ? cache.IsCN : null;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
-    }
     internal async Task<ScmRegionRoute> ResolveAsync(
         ScmEnvironmentSettings settings,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        ScmRegionRoute route;
+        string? failure = null;
         if (!settings.AccountAccessEnabled || !settings.RegionDiscoveryEnabled || settings.IsDevelopment ||
             settings.HasExplicitRouteOverride || settings.RegionApiUri is null)
         {
-            return CreateFallback(settings, "environment");
+            route = EnvironmentRoute(settings);
         }
-
-        var cached = TryLoadCache(settings);
-        if (cached is not null)
+        else
         {
-            return await PreflightAsync(cached, settings, cancellationToken);
-        }
-
-        foreach (var endpoint in new[] { settings.RegionApiUri, settings.RegionFallbackApiUri }
-                     .OfType<Uri>().Distinct())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(settings.RegionRequestTimeout);
-                using var response = await httpClient.GetAsync(endpoint, timeout.Token);
+                using var response = await httpClient.GetAsync(settings.RegionApiUri, timeout.Token);
                 if (!response.IsSuccessStatusCode)
                 {
-                    ScmRegionDiagnostics.Write($"failure=http status={(int)response.StatusCode} cf-mitigated={response.Headers.Contains("cf-mitigated").ToString().ToLowerInvariant()}", diagnostic);
-                    continue;
+                    failure = "http";
+                    route = Domestic("fallback-domestic", UtcNow);
                 }
-                using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
-                var payload = ReadResponse(document.RootElement);
-                var route = CreateDiscoveredRoute(payload, settings);
-                if (route.IsCN == true) SaveCache(route);
-                // Overseas users keep today's start-up: one classification per cache period, then no request.
-                else SaveOverseas(settings, UtcNow);
-                var selected = await PreflightAsync(route, settings, cancellationToken);
-                if (selected.Source == "fallback-preflight") return selected;
-                return route with { WebSocketBaseUri = ScmEnvironmentSettings.NormalizeWebSocketBase(route.EffectiveWebSocketBaseUri),
-                    IsCN = payload.IsCN };
+                else
+                {
+                    using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
+                    var payload = ReadResponse(document.RootElement);
+                    route = CreateDiscoveredRoute(payload, settings);
+                }
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested &&
-                exception is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+                exception is HttpRequestException or IOException or OperationCanceledException or TimeoutException
+                    or JsonException or InvalidOperationException)
             {
-                var category = exception switch
+                failure = exception switch
                 {
-                    TaskCanceledException => "timeout",
+                    OperationCanceledException or TimeoutException => "timeout",
                     JsonException => "invalid-json",
                     InvalidOperationException => "untrusted-host",
                     _ => "transport"
                 };
-                ScmRegionDiagnostics.Write($"failure={category}", diagnostic);
-                // Try the configured secondary discovery endpoint before the environment fallback.
+                route = Domestic("fallback-domestic", UtcNow);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
-        var retained = TryLoadCache(settings, expiredDomesticOnly: true);
-        if (retained is not null)
-        {
-            // Retry in an hour without extending the age of the actual domestic confirmation.
-            retained = retained with { ResolvedAt = UtcNow - settings.RegionCacheDuration + TimeSpan.FromHours(1) };
-            ScmRegionDiagnostics.Write("failure=all-classifiers retained=domestic", diagnostic);
-            // Preflight first: a caller cancellation during it must leave the cache untouched.
-            var selected = await PreflightAsync(retained, settings, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            SaveCache(retained);
-            return selected;
-        }
-        // An unreachable classifier must not delay every start-up: remember the overseas fallback for an hour.
-        SaveOverseas(settings, UtcNow - settings.RegionCacheDuration + TimeSpan.FromHours(1));
-        return CreateFallback(settings, "fallback");
+        ScmRegionDiagnostics.WriteRoute(route, diagnostic, failure);
+        return route;
     }
 
-    private void SaveOverseas(ScmEnvironmentSettings settings, DateTimeOffset resolvedAt) =>
-        SaveCache(new ScmRegionRoute(settings.ApiBaseUri, settings.ResourceBaseUri, "environment",
-            resolvedAt, settings.EffectiveWebSocketBaseUri, false));
+    internal static ScmRegionRoute ForcedDomestic() => Domestic("user-domestic", DateTimeOffset.UtcNow);
 
-    internal static ScmRegionRoute ForcedDomestic() =>
-        new(new Uri("https://flowcld.xyz/"), new Uri("https://flowcld.xyz/"),
-            "user-domestic", DateTimeOffset.UtcNow, new Uri("https://ws.flowcld.xyz/"), true);
-
-    internal async Task<ScmRegionRoute> PreflightAsync(
-        ScmRegionRoute route, ScmEnvironmentSettings settings, CancellationToken cancellationToken)
+    private static ScmRegionRoute Domestic(string source, DateTimeOffset now)
     {
-        if (route.Source is not ("region-api" or "cache" or "user-domestic") || route.IsCN != true)
-            return route;
-
-        string? failure = null;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(4));
-        try
-        {
-            // This discovery client carries no account/session credentials.
-            using var response = await httpClient.GetAsync(
-                new Uri(route.ApiBaseUri, "app-api/member/timezone/list"), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            var status = (int)response.StatusCode;
-            if (status != 200)
-                failure = $"http status={status}";
-            else
-            {
-                using var document = JsonDocument.Parse(
-                    await response.Content.ReadAsStringAsync(timeout.Token));
-                if (!IsTimeZoneDirectory(document.RootElement)) failure = "contract";
-            }
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            failure = "timeout";
-        }
-        catch (HttpRequestException)
-        {
-            failure = "transport";
-        }
-        catch (JsonException)
-        {
-            failure = "invalid-json";
-        }
-        // Any other preflight failure (e.g. an invalid charset) also falls back to overseas for this
-        // run and keeps the domestic cache; start-up never fails on the preflight.
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            failure = "transport";
-        }
-        cancellationToken.ThrowIfCancellationRequested();
-        if (failure is null)
-        {
-            using var wsTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            wsTimeout.CancelAfter(TimeSpan.FromSeconds(4));
-            try
-            {
-                var result = await (webSocketProbe ?? ScmWebSocketProbe.ConnectAsync)(
-                    new Uri("wss://ws.flowcld.xyz/infra/ws/chat"), wsTimeout.Token).WaitAsync(wsTimeout.Token);
-                failure = result.Failure;
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            { failure = "ws-timeout"; }
-            // Any other probe failure falls back to overseas; start-up never fails on the probe.
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
-            { failure = "ws-transport"; }
-        }
-        cancellationToken.ThrowIfCancellationRequested();
-        if (failure is null) return route;
-        ScmRegionDiagnostics.Write($"failure={failure}", diagnostic);
-        if (route.Source == "user-domestic")
-            return route with { Source = "user-domestic-unavailable" };
-        // Keep the cached discovery result intact; fallback applies only to this process.
-        return CreateFallback(settings, "fallback-preflight") with { IsCN = route.IsCN };
+        var root = ScmWebsiteRouting.DomesticRoot;
+        return new(root, root, source, now, root, true);
     }
-
-    // Match the public timezone directory contract before selecting any account endpoints.
-    private static bool IsTimeZoneDirectory(JsonElement root) =>
-        root.ValueKind == JsonValueKind.Object &&
-        root.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number &&
-        code.TryGetInt32(out var status) && status == 0 &&
-        root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array &&
-        data.EnumerateArray().Any(item =>
-            item.ValueKind == JsonValueKind.Object &&
-            item.TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.String &&
-            !string.IsNullOrWhiteSpace(value.GetString()));
 
     private static ScmRegionResponse ReadResponse(JsonElement root)
     {
@@ -404,7 +271,7 @@ internal sealed class ScmRegionRouter(HttpClient httpClient, string cachePath, A
         }
         if (root.TryGetProperty("code", out var code))
         {
-            if (!code.TryGetInt32(out var status) || status != 0 ||
+            if (code.ValueKind != JsonValueKind.Number || !code.TryGetInt32(out var status) || status != 0 ||
                 !root.TryGetProperty("data", out root) || root.ValueKind != JsonValueKind.Object)
             {
                 throw new JsonException("地域识别 API 未返回成功的地域数据。");
@@ -414,65 +281,7 @@ internal sealed class ScmRegionRouter(HttpClient httpClient, string cachePath, A
             ?? throw new JsonException("地域识别 API 返回了空响应。");
     }
 
-    private ScmRegionRoute? TryLoadCache(ScmEnvironmentSettings settings, bool expiredDomesticOnly = false)
-    {
-        try
-        {
-            if (!File.Exists(cachePath))
-            {
-                return null;
-            }
-
-            var cache = JsonSerializer.Deserialize<ScmRegionCache>(File.ReadAllText(cachePath));
-            var now = UtcNow;
-            if (cache is null || cache.ResolvedAt > now || cache.ConfirmedAt > now)
-                return null;
-            var expired = now - cache.ResolvedAt > settings.RegionCacheDuration;
-            // Legacy v4 caches recorded the real classification time in ResolvedAt.
-            var confirmedAt = cache.ConfirmedAt ?? cache.ResolvedAt;
-            if (expiredDomesticOnly)
-            {
-                if (!expired || cache.IsCN != true || now - confirmedAt > TimeSpan.FromDays(30))
-                    return null;
-            }
-            else if (expired) return null;
-            // Old overseas routes never become authoritative, even when they were trusted.
-            if (cache.IsCN != true) return CreateFallback(settings, "environment") with { IsCN = cache.IsCN };
-            if (cache.SchemaVersion != CacheSchemaVersion ||
-                string.IsNullOrWhiteSpace(cache.ApiBaseUri) ||
-                string.IsNullOrWhiteSpace(cache.ResourceBaseUri) ||
-                string.IsNullOrWhiteSpace(cache.WebSocketBaseUri))
-            {
-                return null;
-            }
-
-            var apiBaseUri = new Uri(cache.ApiBaseUri);
-            var resourceBaseUri = new Uri(cache.ResourceBaseUri);
-            var webSocketBaseUri = new Uri(cache.WebSocketBaseUri);
-            if (!IsTrustedCachedUri(apiBaseUri, settings) ||
-                !IsTrustedCachedUri(resourceBaseUri, settings) ||
-                !IsTrustedCachedUri(webSocketBaseUri, settings))
-            {
-                return null;
-            }
-
-            if (apiBaseUri != new Uri("https://flowcld.xyz/") ||
-                resourceBaseUri != apiBaseUri || webSocketBaseUri != new Uri("https://ws.flowcld.xyz/"))
-                return null;
-            return new ScmRegionRoute(
-                apiBaseUri,
-                resourceBaseUri,
-                "cache",
-                cache.ResolvedAt,
-                ScmEnvironmentSettings.NormalizeWebSocketBase(webSocketBaseUri), cache.IsCN, confirmedAt);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or UriFormatException)
-        {
-            return null;
-        }
-    }
-
-    private static bool IsTrustedCachedUri(Uri uri, ScmEnvironmentSettings settings) =>
+    private static bool IsTrustedUri(Uri uri, ScmEnvironmentSettings settings) =>
         uri.IsAbsoluteUri && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo) &&
         uri.AbsolutePath == "/" && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment) &&
         uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
@@ -484,58 +293,19 @@ internal sealed class ScmRegionRouter(HttpClient httpClient, string cachePath, A
     {
         if (payload.IsCN == true)
         {
-            var domesticApi = new Uri("https://flowcld.xyz/");
-            var domesticWs = new Uri("https://ws.flowcld.xyz/");
-            if (!IsTrustedCachedUri(domesticApi, settings) || !IsTrustedCachedUri(domesticWs, settings))
+            if (!IsTrustedUri(ScmWebsiteRouting.DomesticRoot, settings))
                 throw new InvalidOperationException("Domestic route hosts are not trusted.");
-            var now = UtcNow;
-            return new ScmRegionRoute(domesticApi, domesticApi, "region-api",
-                now, domesticWs, payload.IsCN, now);
+            return Domestic("region-api", UtcNow);
         }
-        return CreateFallback(settings, "environment");
+        return EnvironmentRoute(settings) with { IsCN = payload.IsCN };
     }
 
-    private ScmRegionRoute CreateFallback(ScmEnvironmentSettings settings, string source) =>
-        new(settings.ApiBaseUri, settings.ResourceBaseUri, source, UtcNow,
+    private ScmRegionRoute EnvironmentRoute(ScmEnvironmentSettings settings) =>
+        new(settings.ApiBaseUri, settings.ResourceBaseUri, "environment", UtcNow,
             settings.EffectiveWebSocketBaseUri);
-
-    private void SaveCache(ScmRegionRoute route)
-    {
-        try
-        {
-            var directory = Path.GetDirectoryName(cachePath);
-            if (!string.IsNullOrWhiteSpace(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            File.WriteAllText(
-                cachePath,
-                JsonSerializer.Serialize(new ScmRegionCache(
-                    route.ApiBaseUri.AbsoluteUri,
-                    route.ResourceBaseUri.AbsoluteUri,
-                    route.ResolvedAt,
-                    // Persist only the fixed approved domestic endpoints.
-                    (route.WebSocketBaseUri ?? route.ResourceBaseUri).AbsoluteUri,
-                    CacheSchemaVersion, route.IsCN, route.ConfirmedAt)));
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // A cache write failure must not block SCM login.
-        }
-    }
 
     private sealed record ScmRegionResponse(
         [property: JsonPropertyName("isCN")] bool? IsCN);
-
-    private sealed record ScmRegionCache(
-        string ApiBaseUri,
-        string ResourceBaseUri,
-        DateTimeOffset ResolvedAt,
-        string? WebSocketBaseUri,
-        int SchemaVersion,
-        bool? IsCN = null,
-        DateTimeOffset? ConfirmedAt = null);
 }
 
 internal static class StarBridgeDotEnv

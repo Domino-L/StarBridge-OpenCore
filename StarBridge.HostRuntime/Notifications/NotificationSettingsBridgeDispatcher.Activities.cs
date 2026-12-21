@@ -21,7 +21,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
     {
         try
         {
-            var original = ReadEventRemindersFile(EventRemindersPath(root));
+            var original = ReadReminderFile(EventRemindersPath(root));
             if (original is null) return true;
             using var json = JsonDocument.Parse(original);
             var settings = json.RootElement;
@@ -42,7 +42,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
     {
         if (!settings.TryGetProperty("revision", out var saved)) return true;
         if (saved.ValueKind != JsonValueKind.Number || !saved.TryGetInt32(out var revision) || revision < 0) return false;
-        var main = ReadEventRemindersFile(Path.Combine(Path.GetFullPath(root), "notification-settings.v1.json"));
+        var main = ReadReminderFile(Path.Combine(Path.GetFullPath(root), "notification-settings.v1.json"));
         if (main is null) return revision == 0;
         using var json = JsonDocument.Parse(main);
         return json.RootElement.ValueKind == JsonValueKind.Object &&
@@ -50,7 +50,7 @@ public sealed partial class NotificationSettingsBridgeDispatcher
             current.TryGetInt32(out var mainRevision) && revision <= mainRevision;
     }
 
-    private static byte[]? ReadEventRemindersFile(string path)
+    private static byte[]? ReadReminderFile(string path)
     {
         try
         {
@@ -62,13 +62,12 @@ public sealed partial class NotificationSettingsBridgeDispatcher
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return null; }
     }
 
-    private void WriteWithEventReminders(LocalNotificationSettings settings, bool enabled)
+    private static void WriteReminderFile(string path, byte[] contents, Action commit, Action rollbackFailed)
     {
-        var path = EventRemindersPath(Path.GetDirectoryName(_path)!);
-        var original = ReadEventRemindersFile(path);
-        WriteSettingsFile(path, JsonSerializer.SerializeToUtf8Bytes(new { schemaVersion = 1, enabled, revision = settings.Revision }));
-        try { Write(settings); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        var original = ReadReminderFile(path);
+        WriteSettingsFile(path, contents);
+        try { commit(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
         {
             try
             {
@@ -77,8 +76,8 @@ public sealed partial class NotificationSettingsBridgeDispatcher
             }
             catch (Exception rollbackError) when (rollbackError is IOException or UnauthorizedAccessException)
             {
-                _eventRemindersEnabled = false;
-                throw new IOException("Activity reminder settings could not be restored.", new AggregateException(error, rollbackError));
+                rollbackFailed();
+                throw new IOException("Reminder settings could not be restored.", new AggregateException(error, rollbackError));
             }
             throw;
         }

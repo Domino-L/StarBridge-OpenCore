@@ -182,6 +182,10 @@ class _OnlineMembersState extends State<CommunityOnlineMembersPane>
         VisibleSurface<CommunityOnlineMembersPane>,
         CommunityVisibleRefresh<CommunityOnlineMembersPane> {
   late CommunityOnlineMembersController model;
+  StarBridgeActionKind get _memberActionKind =>
+      context.findAncestorWidgetOfExactType<Dialog>() == null
+      ? StarBridgeActionKind.quiet
+      : StarBridgeActionKind.secondary;
   late SocialReadActivityBinding _readActivity;
   @override
   void initState() {
@@ -379,7 +383,7 @@ class _OnlineMembersState extends State<CommunityOnlineMembersPane>
             ),
             if (model.next != null && !model.loading)
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
+                kind: _memberActionKind,
                 onActivate: (_) => model.loadMore(),
                 child: Text(t('loadMoreMembers')),
               ),
@@ -497,7 +501,7 @@ extension on _OnlineMembersState {
           Text(t(model.error!)),
         if (model.next != null && !model.loading)
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: _memberActionKind,
             onActivate: (_) => model.loadMore(),
             child: Text(t('loadMoreMembers')),
           ),

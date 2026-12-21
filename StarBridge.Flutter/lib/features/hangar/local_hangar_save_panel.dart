@@ -260,7 +260,7 @@ class _LocalHangarSavePanelState extends State<LocalHangarSavePanel> {
                 alignment: Alignment.centerLeft,
                 child: StarBridgeActionButton(
                   controlKey: const Key('local-hangar-save-retry'),
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   onActivate: (source) {
                     _waitFrom(source);
                     setState(() => _confirmed = false);

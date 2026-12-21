@@ -9,6 +9,11 @@ import 'package:starbridge_flutter/design_system/style_registry.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_segmented_control.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
+import 'package:starbridge_flutter/features/account/account_login_dialog.dart';
+import 'package:starbridge_flutter/features/account/account_models.dart';
+import 'package:starbridge_flutter/features/account/account_module.dart';
+import 'package:starbridge_flutter/features/account/bridge_account_adapter.dart';
+import 'package:starbridge_flutter/platform/window/menu_window_preferences.dart';
 import 'package:starbridge_flutter/features/settings/scm_route_port.dart';
 import 'package:starbridge_flutter/features/settings/scm_route_settings.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
@@ -99,8 +104,376 @@ Widget _app(Widget home, {Locale locale = const Locale('zh', 'CN')}) {
   );
 }
 
+enum _RouteProtocol { current, legacy, unconditionalChecking }
+
+class _CheckingHost {
+  _CheckingHost([this.protocol = _RouteProtocol.current]) {
+    _incoming = _pair.host.incoming.listen(_reply);
+  }
+
+  final _pair = InMemoryBridgeConnection.createPair();
+  late final StreamSubscription<BridgeEnvelope> _incoming;
+  late final session = BridgeClientSession(
+    connection: _pair.client,
+    sessionGeneration: 3,
+  )..acceptHostCapabilities(const [
+    BridgeScmRoute.readRequest,
+    'applicationPreferences.menu',
+  ]);
+  late final route = BridgeScmRoute(session);
+  final _RouteProtocol protocol;
+  final readPayloads = <Map<String, Object?>>[];
+  int get reads => readPayloads.length;
+  bool checking = true;
+  int menus = 0, logins = 0;
+
+  void _reply(BridgeEnvelope request) {
+    if (request.name == 'account.login') {
+      logins++;
+      return; // Keep the dialog waiting until the test closes the session.
+    }
+    final read = request.name == BridgeScmRoute.readRequest;
+    if (read) readPayloads.add(request.payload);
+    final rejected = read &&
+        protocol != _RouteProtocol.current &&
+        request.payload.length != 1;
+    final roots = MenuWindowPreferences.scmWebsiteRoots;
+    final payload = switch (request.name) {
+      BridgeScmRoute.readRequest => <String, Object?>{
+        'mode': 'auto',
+        'active': 'overseas',
+        'reason': null,
+        'restartRequired': false,
+        if (protocol == _RouteProtocol.unconditionalChecking ||
+            request.payload['acceptsChecking'] == true)
+          'checking': checking,
+      },
+      'applicationPreferences.menu.get' => {
+        ...MenuWindowPreferences.defaults.toMap(),
+        'scmWebsiteRoot': ++menus == 1 ? roots.first : roots.last,
+      },
+      _ => <String, Object?>{'schemaVersion': 1, 'state': 'signedOut'},
+    };
+    unawaited(
+      _pair.host.send(
+        BridgeEnvelope(
+          protocolVersion: 1,
+          messageType: 'response',
+          name: request.name,
+          correlationId: request.correlationId,
+          sessionGeneration: request.sessionGeneration,
+          status: rejected ? 'error' : 'ok',
+          error: rejected
+              ? const BridgeErrorBody(
+                  code: 'scmRoute.invalid_request',
+                  message: 'Route preference request rejected.',
+                  retryable: false,
+                )
+              : null,
+          payload: rejected ? const {} : payload,
+        ),
+      ),
+    );
+  }
+
+  // Run the entire shutdown in tester.runAsync: subscription cancellation
+  // can resume on the root clock, after the last fake pump.
+  Future<void> close() async {
+    await session.close();
+    await _incoming.cancel();
+    await _pair.host.close();
+  }
+}
+
 void main() {
-  testWidgets('local mode disables routes and sign-in enables them live', (
+  for (final (locale, text) in [
+    (const Locale('zh', 'CN'), '正在检查线路…'),
+    (const Locale('zh', 'TW'), '正在檢查線路…'),
+    (const Locale('en'), 'Checking the route…'),
+  ]) {
+    testWidgets(
+      'checking in login and settings refreshes menu once $locale',
+      (tester) async {
+        final host = _CheckingHost();
+        final module = createAccountModule(BridgeAccountAdapter(host.session));
+        final route = host.route;
+        final roots = MenuWindowPreferences.scmWebsiteRoots;
+        try {
+          AccountActionResult? initialized;
+          unawaited(
+            module.initialize().then<void>((result) {
+              initialized = result;
+            }),
+          );
+          await tester.pump();
+          expect(initialized?.outcome, AccountActionOutcome.completed);
+          expect(module.projection.value.canLogin, isTrue);
+
+          String? early;
+          unawaited(
+            BridgeMenuWindowPreferences(host.session).read().then<void>((menu) {
+              early = menu.scmWebsiteRoot;
+            }),
+          );
+          await tester.pump();
+          expect(early, roots.first);
+
+          String? resolved;
+          unawaited(
+            route.startupRoot.then<void>((root) {
+              resolved = root;
+            }),
+          );
+          await tester.pumpWidget(
+            _app(ScmRouteSettings(port: route), locale: locale),
+          );
+          // Mount the localized settings, then render the Bridge reply.
+          await tester.pump();
+          await tester.pump();
+          final current = find.byKey(const Key('settings-scm-route-active'));
+          final dialog = find.byKey(const Key('account-login-dialog'));
+          expect(route.checking.value, isTrue);
+          expect(tester.widget<Text>(current).data, text);
+          expect(host.reads, 2); // One startup read and one settings read.
+          unawaited(
+            showAccountLoginDialog(
+              tester.element(find.byType(ScmRouteSettings)),
+              module,
+            ),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(tester.takeException(), isNull);
+          expect(find.byKey(const Key('account-login-stages')), findsOneWidget);
+          expect(host.logins, 1);
+          expect(tester.widget<Text>(current).data, text);
+          expect(
+            find.descendant(of: dialog, matching: find.text(text)),
+            findsOneWidget,
+          );
+          expect(host.menus, 1);
+          host.checking = false;
+          await tester.pump(const Duration(milliseconds: 699));
+          expect(host.reads, 2);
+          await tester.pump(const Duration(milliseconds: 1));
+          await tester.pump();
+          expect(route.checking.value, isFalse);
+          expect(dialog, findsOneWidget);
+          expect(find.text(text), findsNothing);
+          final waiting = AppStrings.resolve(
+            locale,
+          ).text('account.login.waiting');
+          expect(
+            find.descendant(of: dialog, matching: find.text(waiting)),
+            findsOneWidget,
+          );
+          expect(
+            tester.widget<Text>(current).data,
+            scmRouteCopy(tester.element(current), 'overseasRoute'),
+          );
+          expect(resolved, roots.last);
+          expect(host.reads, 4);
+          await tester.pump(const Duration(seconds: 2));
+          expect(host.reads, 4);
+          expect(
+            host.readPayloads,
+            everyElement(equals({'schemaVersion': 1, 'acceptsChecking': true})),
+          );
+          expect(host.menus, 2);
+          expect(tester.takeException(), isNull);
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          module.dispose();
+          await tester.pump();
+          await tester.runAsync(host.close);
+          await tester.pump();
+        }
+      },
+      timeout: const Timeout(Duration(seconds: 60)),
+    );
+  }
+
+  testWidgets(
+    'legacy Host retries route read once and hides checking for the session',
+    (tester) async {
+      final host = _CheckingHost(_RouteProtocol.legacy);
+      final module = createAccountModule(BridgeAccountAdapter(host.session));
+      const legacyRead = {'schemaVersion': 1};
+      try {
+        await tester.pumpWidget(_app(ScmRouteSettings(port: host.route)));
+        await tester.pump();
+        await tester.pump();
+        expect(host.readPayloads, [
+          {'schemaVersion': 1, 'acceptsChecking': true},
+          legacyRead,
+        ]);
+        final settings = tester.element(find.byType(ScmRouteSettings));
+        final checking = AppStrings.of(
+          settings,
+        ).text('settings.scmRoute.checking');
+        final current = find.byKey(const Key('settings-scm-route-active'));
+        expect(find.text(scmRouteCopy(settings, 'failed')), findsNothing);
+        expect(find.byKey(const Key('settings-scm-route-failed')), findsNothing);
+        expect(find.byKey(const Key('settings-scm-route-retry')), findsNothing);
+        expect(
+          tester.widget<Text>(current).data,
+          scmRouteCopy(settings, 'overseasRoute'),
+        );
+        expect(find.text(checking), findsNothing);
+
+        unawaited(module.initialize());
+        await tester.pump();
+        expect(module.projection.value.canLogin, isTrue);
+        unawaited(showAccountLoginDialog(settings, module));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        final dialog = find.byKey(const Key('account-login-dialog'));
+        expect(dialog, findsOneWidget);
+        expect(host.logins, 1);
+        expect(
+          find.descendant(of: dialog, matching: find.text(checking)),
+          findsNothing,
+        );
+        expect(host.route.checking.value, isFalse);
+        expect(host.readPayloads.skip(2), [legacyRead]);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        module.dispose();
+        await tester.pump();
+        await tester.runAsync(host.close);
+        await tester.pump();
+      }
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+
+  test('fallback ignores unsolicited checking from transitional Hosts', () async {
+    final host = _CheckingHost(_RouteProtocol.unconditionalChecking);
+    try {
+      expect((await host.route.read()).checking, isFalse);
+      expect((await host.route.read()).checking, isFalse);
+      expect(host.readPayloads, [
+        {'schemaVersion': 1, 'acceptsChecking': true},
+        {'schemaVersion': 1},
+        {'schemaVersion': 1},
+      ]);
+    } finally {
+      await host.close();
+    }
+  });
+
+  testWidgets(
+    'checking stops on settings disposal and session close before the tick',
+    (tester) async {
+      final host = _CheckingHost();
+      final route = host.route;
+      var finished = false;
+      unawaited(
+        route.startupRoot.then<void>((root) {
+          expect(root, isNull);
+          finished = true;
+        }),
+      );
+      try {
+        await tester.pumpWidget(_app(ScmRouteSettings(port: route)));
+        await tester.pump();
+        await tester.pump();
+        expect(host.reads, 2);
+        expect(route.checking.value, isTrue);
+        expect(finished, isFalse);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(host.close);
+      }
+      // No elapsed time: the binding also rejects any leftover timers.
+      await tester.pump();
+      expect(finished, isTrue);
+      expect(route.checking.value, isFalse);
+      expect(host.reads, 2);
+      expect(host.menus, 0);
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+
+  testWidgets('signed-out settings read, save and redetect without an account', (
+    tester,
+  ) async {
+    final pair = InMemoryBridgeConnection.createPair();
+    final session = BridgeClientSession(
+      connection: pair.client,
+      sessionGeneration: 3,
+    )..acceptHostCapabilities(const [
+      BridgeScmRoute.readRequest,
+      BridgeScmRoute.saveRequest,
+      BridgeScmRoute.redetectRequest,
+    ]);
+    final seen = <BridgeEnvelope>[];
+    var mode = 'auto';
+    final incoming = pair.host.incoming.listen((request) {
+      seen.add(request);
+      if (request.name == BridgeScmRoute.saveRequest) {
+        mode = request.payload['mode'] as String;
+      }
+      final status = {
+        'mode': mode,
+        'active': 'overseas',
+        'reason': null,
+        'restartRequired': mode != 'auto',
+      };
+      unawaited(
+        pair.host.send(
+          BridgeEnvelope(
+            protocolVersion: 1,
+            messageType: 'response',
+            name: request.name,
+            correlationId: request.correlationId,
+            sessionGeneration: request.sessionGeneration,
+            status: 'ok',
+            payload: request.name == BridgeScmRoute.redetectRequest
+                ? {
+                    'status': status,
+                    'isDomestic': true,
+                    'domesticPreflightFailed': false,
+                  }
+                : status,
+          ),
+        ),
+      );
+    });
+    addTearDown(() async {
+      await incoming.cancel();
+      await session.close();
+      await pair.host.close();
+    });
+
+    await tester.pumpWidget(
+      _app(ScmRouteSettings(port: BridgeScmRoute(session))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('登录后可用'), findsNothing);
+    expect(find.text('海外线'), findsOneWidget);
+    await tester.tap(find.text('国内'));
+    await tester.pumpAndSettle();
+    expect(mode, 'domestic');
+    expect(find.text('改动会在重启应用后生效。'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('settings-scm-route-redetect')));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择国内线路。'), findsOneWidget);
+    expect(find.text('改动会在重启应用后生效。'), findsOneWidget);
+    expect(find.text('登录后可用'), findsNothing);
+    expect(seen.map((r) => r.name), [
+      BridgeScmRoute.readRequest,
+      BridgeScmRoute.saveRequest,
+      BridgeScmRoute.redetectRequest,
+    ]);
+    expect(seen.every((r) => r.accountContext == null), isTrue);
+    expect(seen.first.payload, {'schemaVersion': 1, 'acceptsChecking': true});
+    expect(seen[1].payload, {'schemaVersion': 1, 'mode': 'domestic'});
+    expect(seen.last.payload, {'schemaVersion': 1});
+  });
+
+  testWidgets('account.local_mode fallback disables routes until refreshed', (
     tester,
   ) async {
     final port = _DetectingRoute(_status(ScmRouteActive.overseas))
@@ -482,7 +855,7 @@ void main() {
     );
   });
 
-  test('the Host response must be exactly the four closed fields', () {
+  test('only route reads accept an optional boolean checking', () {
     final good = {
       'mode': 'auto',
       'active': 'domestic',
@@ -490,6 +863,9 @@ void main() {
       'restartRequired': false,
     };
     final parsed = BridgeScmRoute.parse(good);
+    expect(parsed.checking, isFalse);
+    expect(() => BridgeScmRoute.parse({...good, 'checking': null}, reading: true),
+        throwsA(isA<BridgeFormatException>()));
     expect(parsed.mode, ScmRouteMode.auto);
     expect(parsed.active, ScmRouteActive.domestic);
     expect(parsed.reason, isNull);
@@ -498,6 +874,7 @@ void main() {
       ScmRouteReason.domesticLoginFailed,
     );
     for (final bad in <Map<String, Object?>>[
+      {...good, 'checking': true},
       {...good, 'host': 'flowcld.xyz'},
       {'mode': 'auto', 'active': 'domestic', 'restartRequired': false},
       {...good, 'mode': 'unknown'},

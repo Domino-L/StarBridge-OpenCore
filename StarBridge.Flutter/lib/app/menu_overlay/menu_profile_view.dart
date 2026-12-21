@@ -11,10 +11,12 @@ final class MenuProfileView {
     this.state, {
     this.snapshot,
     this.autoImportPending = false,
+    this.ownerReset,
     this.social,
   });
   static const _maxShips = 64;
   final bool autoImportPending;
+  final ProfileBackgroundReset? ownerReset;
 
   /// D117: relationship and command names for a visitor window, if read.
   final MenuProfileSocial? social;
@@ -26,7 +28,7 @@ final class MenuProfileView {
     String? avatar,
   }) {
     if (p.allowEditing || p.local != null) throw const FormatException();
-    return encodeSelf(p, avatar: avatar);
+    return _encode(p, avatar: avatar);
   }
 
   /// Called only for the authenticated local owner's read. The same display
@@ -34,6 +36,12 @@ final class MenuProfileView {
   static Map<String, Object?> encodeSelf(
     PersonalProfileSnapshot p, {
     String? avatar,
+  }) => _encode(p, avatar: avatar, reset: p.backgroundReset);
+
+  static Map<String, Object?> _encode(
+    PersonalProfileSnapshot p, {
+    String? avatar,
+    ProfileBackgroundReset? reset,
   }) {
     if (p.availability != PersonalProfileAvailability.available) {
       return {
@@ -82,6 +90,11 @@ final class MenuProfileView {
       'avatar': inlineImage(p.avatarImageData) ?? inlineImage(avatar),
       'avatarStyle': p.avatarStyle,
       'wallpaper': p.wallpaperId,
+      if (reset != null)
+        'backgroundReset': {
+          'previousWallpaperId': reset.previousWallpaperId,
+          'setId': reset.setId,
+        },
       'visibility': p.visibility.name,
       'intent': p.presenceIntent.name,
       'affiliations': [
@@ -117,7 +130,7 @@ final class MenuProfileView {
             'valueKey': s.valueLabelKey,
             'icon': s.catalogIconKey,
             'former': s.formerlyOwned,
-              'delivery': ?s.deliveryStatus,
+            'delivery': ?s.deliveryStatus,
           },
       ],
       'hangar': {
@@ -222,6 +235,9 @@ final class MenuProfileView {
       return MenuProfileView(
         'ready',
         autoImportPending: d['autoImportPending'] == true,
+        ownerReset: d['wallpaper'] == 'none'
+            ? ProfileBackgroundReset.tryParse(d['backgroundReset'])
+            : null,
         social: MenuProfileSocial.parse(d),
         snapshot: PersonalProfileSnapshot.available(
           allowEditing: false,
@@ -281,7 +297,7 @@ final class MenuProfileView {
                 valueLabelKey: _text(s, 'valueKey'),
                 catalogIconKey: _optional(s, 'icon'),
                 formerlyOwned: _bool(s, 'former'),
-                  deliveryStatus: _optional(s, 'delivery'),
+                deliveryStatus: _optional(s, 'delivery'),
               ),
           ],
           hangarSummary: PersonalProfileHangarSummary(

@@ -2,8 +2,11 @@ import 'package:flutter/foundation.dart';
 
 @immutable
 final class UpdateHighlight {
-  const UpdateHighlight(this.label, this.text);
+  const UpdateHighlight(this.label, this.text, {this.image});
   final String label, text;
+
+  /// 这张卡片自带的图（安装包里的资源路径）；没有就照旧。
+  final String? image;
 }
 
 /// 更新说明开头的标题和亮点。
@@ -28,6 +31,7 @@ final class UpdateAnnouncement {
     required this.isTestVersion,
     required this.highlights,
     required this.fullNotes,
+    this.heroAsset,
   });
 
   static const minHighlights = 3, maxHighlights = 4;
@@ -40,6 +44,9 @@ final class UpdateAnnouncement {
 
   /// 第一个 `##` 起的全部内容；没有就是 null，也就没有“查看完整更新内容”。
   final String? fullNotes;
+
+  /// 这一版自带的主图（安装包里的资源路径）；没有就用默认主图。
+  final String? heroAsset;
 
   /// 不够格式（没有标题，或亮点少于 [minHighlights] 条）时返回 null，走普通说明。
   static UpdateAnnouncement? parse(String? notes) {
@@ -83,6 +90,9 @@ final class UpdateAnnouncement {
 /// 按发布工具写进更新说明开头的同一格式拼成文字，再交给 [UpdateAnnouncement.parse]，
 /// 和更新弹窗走同一个解析函数：要点 3 到 4 条、标签和文字都有，才算有摘要；否则返回 null，
 /// 版本记录照旧只显示原来的内容。
+///
+/// 配图只从版本记录读：`poster.hero` 和 `poster.cards[].image`。更新服务器发来的
+/// 说明文字带不了图。
 UpdateAnnouncement? releaseKeyPoints(Map<dynamic, dynamic> entry) {
   final poster = entry['poster'];
   if (poster is! Map) return null;
@@ -91,9 +101,7 @@ UpdateAnnouncement? releaseKeyPoints(Map<dynamic, dynamic> entry) {
   // Each part must stay on one line: any line break would let a part add or
   // hide summary lines (review CX-NOTES-074-SUMMARY-R P2).
   // Invisible characters count as breaks too: they make "empty" parts look filled.
-  final lineBreak = RegExp(
-    '[\r\n\u000B\u000C\u0085  ﻿​‌‍⁠­]',
-  );
+  final lineBreak = RegExp('[\r\n\u000B\u000C\u0085  ﻿​‌‍⁠­]');
   if (headline is! String || cards is! List || headline.contains(lineBreak)) {
     return null;
   }
@@ -114,8 +122,39 @@ UpdateAnnouncement? releaseKeyPoints(Map<dynamic, dynamic> entry) {
     lines.add('- 【${card['label']}】${card['text']}');
   }
   if (cards.length > UpdateAnnouncement.maxHighlights) return null;
-  return UpdateAnnouncement.parse(lines.join('\n'));
+  final parsed = UpdateAnnouncement.parse(lines.join('\n'));
+  if (parsed == null) return null;
+  return UpdateAnnouncement._(
+    headline: parsed.headline,
+    subline: parsed.subline,
+    isTestVersion: parsed.isTestVersion,
+    fullNotes: parsed.fullNotes,
+    heroAsset: _bundledPicture(switch (poster['hero']) {
+      // 出包脚本要的对象写法 {file: release-notes/art/…}（更新前从更新服务器下载）；
+      // 更新后的摘要不联网，用 `asset` 指向安装包里同一张图（D1021）。
+      final Map hero => hero['asset'],
+      final other => other,
+    }),
+    highlights: [
+      for (final (index, item) in parsed.highlights.indexed)
+        UpdateHighlight(
+          item.label,
+          item.text,
+          image: _bundledPicture((cards[index] as Map)['image']),
+        ),
+    ],
+  );
 }
+
+/// 只认安装包里自带的图：版本记录专用目录，或首页场景图（海报常用同一张）。
+/// 不联网，也不指向别处；开源导出里没有这些图，读不到时用默认主图。
+String? _bundledPicture(Object? value) =>
+    value is String &&
+        (value.startsWith('assets/release-notes/') ||
+            value.startsWith('assets/home-scenes/')) &&
+        !value.contains('..')
+    ? value
+    : null;
 
 /// 大更新是三段版本号（0.7.3），小更新和修复是四段（0.7.3.1）。只有大更新用海报。
 bool isMajorUpdateVersion(String version) => version.split('.').length == 3;

@@ -23,6 +23,7 @@ internal static class NotificationOrganizationPolicy
     }
     internal static bool Allows(NotificationPolicyRule rule, NotificationEventKind kind, DateTimeOffset utc, TimeZoneInfo zone) =>
         NotificationSourcePolicy.Allows(rule.Mode, kind) &&
+        (kind != NotificationEventKind.OrganizationManagement || rule.Tasks != false) &&
         (kind != NotificationEventKind.OrganizationChat || rule.TypeRules?.FirstOrDefault(t => t.Type == "chat")?.Mode != "disabled") &&
         (kind != NotificationEventKind.OrganizationAnnouncement ||
             (rule.TypeRules?.FirstOrDefault(t => t.Type == "announcement")?.Mode ?? "inherit") is "inherit" or "enabled") &&
@@ -46,15 +47,18 @@ internal static class NotificationOrganizationPolicy
         return false;
     }
     /// <summary>
-    /// 0.7.3 reminder-card defaults (user): chat raises no card unless the user turned chat on for that
-    /// source; an unconfigured announcement row follows the source mode for both cards and sound.
-    /// A choice the user saved is kept either way. Allows also owns this default without CardRule.
+    /// Project missing card choices without changing the saved rule. As with sound,
+    /// both chat and announcements still respect the source mode and quiet hours.
     /// </summary>
     internal static NotificationPolicyRule? CardRule(NotificationPolicyRule rule, NotificationEventKind kind)
     {
         var types = rule.TypeRules ?? [];
         if (kind == NotificationEventKind.OrganizationChat)
-            return types.FirstOrDefault(t => t.Type == "chat")?.Mode is "inherit" or "enabled" ? rule : null;
+            return types.FirstOrDefault(t => t.Type == "chat")?.Mode switch {
+                null => rule with { TypeRules = [.. types, new NotificationTypeRule("chat", "enabled")] },
+                "inherit" or "enabled" => rule,
+                _ => null
+            };
         if (kind == NotificationEventKind.OrganizationAnnouncement && !types.Any(t => t.Type == "announcement"))
             return rule with { TypeRules = [.. types, new NotificationTypeRule("announcement", "inherit")] };
         return rule;
@@ -70,8 +74,10 @@ internal static class NotificationOrganizationPolicy
             var nowZone = LocalZone(time);
             if (!zone.Equals(nowZone) || !zone.HasSameRules(nowZone)) return false;
             var saved = store.Read(owner); var rule = saved.Rule(source);
-            if (card && CardRule(rule, kind) is not { } cardRule) return false;
-            else if (card) rule = CardRule(rule, kind)!;
+            if (card) {
+                if (CardRule(rule, kind) is not { } cardRule) return false;
+                rule = cardRule;
+            }
             var now = time.GetUtcNow();
             return saved.SuppressionRevision(source) == revision && Allows(rule, kind, now, nowZone) &&
                 !CrossedQuiet(rule.QuietHours, admittedAt, now, nowZone);

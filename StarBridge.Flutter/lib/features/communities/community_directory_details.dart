@@ -118,7 +118,7 @@ class _CommunityDirectoryDetailsState extends State<CommunityDirectoryDetails> {
                       runSpacing: 8,
                       children: [
                         StarBridgeActionButton(
-                          kind: StarBridgeActionKind.quiet,
+                          kind: StarBridgeActionKind.secondary,
                           controlKey: const Key('community-details-close'),
                           onActivate: (_) => widget.onClose(),
                           child: Text(t('card.close')),

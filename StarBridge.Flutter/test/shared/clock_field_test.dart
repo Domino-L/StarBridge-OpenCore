@@ -140,4 +140,38 @@ void main() {
     await pickClock(tester, 'range-start', 'hour', 9);
     expect(clockShown(tester, 'range-start'), '09:00');
   });
+
+  testWidgets('a list opened by pointer starts at the chosen hour (D955)', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 420);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      scopedApp(
+        const Material(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: _Range('19:00', '22:00'),
+          ),
+        ),
+        InteractionSuite.scan,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('range-start-hour-control')));
+    await tester.pumpAndSettle();
+    Finder row(int hour) =>
+        find.byKey(ValueKey<Object>(('range-start-hour', hour)));
+    // The chosen row is on screen without scrolling; the top of the list
+    // is scrolled away.
+    expect(row(19).hitTestable(), findsOneWidget);
+    expect(row(0).hitTestable(), findsNothing);
+    // Focus stays on the field; only the list moved.
+    expect(
+      FocusManager.instance.primaryFocus?.context?.widget,
+      isNot(isA<KeyedSubtree>()),
+    );
+  });
 }

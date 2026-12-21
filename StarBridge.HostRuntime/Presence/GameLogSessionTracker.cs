@@ -104,7 +104,11 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
     private string? _serverRegion;
     private string? _publishedServerShard;
     internal event Action<FleetEvent, bool>? ContractEvidence;
+    internal event Action<FleetEvent, bool>? OrisonEvidence;
     internal event Action<Exception, string>? ContractFault;
+    // What the reader saw for the local player, for the local event log only. No connection
+    // or handle gate: the log must never show less than what was actually read.
+    internal event Action<FleetEvent, bool>? ContractLogEvidenceRead;
     internal Func<bool>? ContractReadingBlocked { get; set; }
     internal Action<string>? ContractLineSkipped { get; set; }
     internal bool SkipBlockedContractLine(string line)
@@ -125,11 +129,17 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
 
     private void EmitContractEvidence(FleetEvent e, bool live)
     {
-        if (_localHandle is not null && _serverState == "connected" &&
+        // Shard evidence can lag the local HUD. Keep contract and life evidence
+        // together so a missing connection signal cannot hide a death.
+        if (_localHandle is not null &&
             (e.Player.Equals("LocalPlayer", StringComparison.OrdinalIgnoreCase) ||
              e.Player.Equals(_localHandle, StringComparison.OrdinalIgnoreCase)) &&
             (e.Contract is not null || e.Type is FleetEventType.PlayerDied or FleetEventType.PlayerRespawned))
             ContractEvidence?.Invoke(e with { SourceLine = null }, live);
+        else if (live && e.Type is FleetEventType.ContractAccepted or FleetEventType.ContractEnded)
+            // No names: only why an accepted or ended contract was left out of the records.
+            Support.IdentityGateJournal.Changed("gamelog-contract-skip",
+                $"server={_serverState} handle={(_localHandle is null ? "missing" : "known")} event={e.Type}");
     }
 
     internal static bool MightContainEvidence(string line) =>
@@ -227,6 +237,22 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
         }
         if (gameEvent is null)
         {
+            if (OrisonEvidence is not null && _localHandle is not null && stamp is { } at)
+            {
+                try
+                {
+                    if (RegexLogEventParser.OrisonEvidence(line, _localHandle, at) is { } evidence)
+                        OrisonEvidence.Invoke(evidence, live);
+                    else if (line.Contains("<ObjectiveUpserted> Received ObjectiveUpserted push message for:", StringComparison.Ordinal) ||
+                        line.Contains("<EndMission> Ending mission for player.", StringComparison.Ordinal) ||
+                        ContractNotificationLines.IsContractNotification(line) && !ContractNotificationLines.CompleteContractNotification(line))
+                        OrisonEvidence.Invoke(new(FleetEventType.OrisonEvidenceLost, "LocalPlayer", Timestamp: at), live);
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    OrisonEvidence.Invoke(new(FleetEventType.OrisonEvidenceLost, "LocalPlayer", Timestamp: at), live);
+                }
+            }
             RecordDetails(line, offset, stamp, record, region: detailedRegion);
             return;
         }
@@ -254,6 +280,9 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
             (gameEvent.Player == "LocalPlayer" ||
              gameEvent.Player.Equals(_localHandle, StringComparison.OrdinalIgnoreCase)))
             ContractCollaboration?.Observe(gameEvent, live, _collaborationSelf, _serverState == "connected");
+        if (gameEvent.Contract is not null && (gameEvent.Player == "LocalPlayer" ||
+            gameEvent.Player.Equals(_localHandle, StringComparison.OrdinalIgnoreCase)))
+            ContractLogEvidenceRead?.Invoke(gameEvent with { SourceLine = null }, live);
 
         // Local notification evidence stops before fleet state, journals and other consumers.
         if (gameEvent.Type is FleetEventType.ContractPlayerLeft or FleetEventType.ContractLimitReached) return;
@@ -264,7 +293,15 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
         // FleetState.Apply or any downstream observer can see the arrival.
         if (gameEvent.Type == FleetEventType.PlayerLocationChanged &&
             gameEvent.LocationEvidence == "Quantum arrival" && !IsLocalQuantumArrival(gameEvent))
+        {
+            // Presence stays strict (a channel drop can revoke the ship in
+            // flight), but the local record still counts a jump on a route
+            // this player selected. Nothing else sees the arrival.
+            if (gameEvent.ShipInstanceId is { } routed &&
+                DetailedRecords?.SelectedRoute(routed, gameEvent.Timestamp ?? stamp) == true)
+                RecordDetails(line, offset, stamp, record, gameEvent);
             return;
+        }
 
         var isLocalActor = _localHandle is not null &&
             (gameEvent.Player.Equals("LocalPlayer", StringComparison.OrdinalIgnoreCase) ||
@@ -278,7 +315,12 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
             RevokeQuantumOccupancy();
         // Channel joins still reach FleetState below, but prove no instance.
 
-        try { EmitContractEvidence(gameEvent, live); }
+        try
+        {
+            if (isLocalActor && gameEvent.Type is FleetEventType.PlayerDowned or FleetEventType.PlayerRevived)
+                OrisonEvidence?.Invoke(gameEvent with { SourceLine = null }, live);
+            EmitContractEvidence(gameEvent, live);
+        }
         catch (Exception error) { ReportContractFault(error, line); }
 
         // MainWindow resolves this same bounded navigation context before both
@@ -637,5 +679,6 @@ internal sealed class GameLogSessionTracker(Support.GameLogJournalBatch? journal
 
     internal static ShipDisplayName? FindSharedShipName(string raw) => GameShipNames.Find(raw);
     internal static GameLogLocationName? FindSharedLocationName(string raw) => LocationNames.Value.FindDisplay(raw);
+    internal static string? FindSharedLocationCity(string raw) => LocationNames.Value.FindCity(raw);
 
 }

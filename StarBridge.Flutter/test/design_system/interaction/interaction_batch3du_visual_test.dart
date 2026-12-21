@@ -10,6 +10,7 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.d
 import 'package:starbridge_flutter/features/settings/friend_sharing_setting.dart';
 import 'package:starbridge_flutter/features/settings/game_id_visibility_setting.dart';
 import 'package:starbridge_flutter/features/settings/help_support_waiting.dart';
+import 'package:starbridge_flutter/features/settings/v2/settings_layout.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_connection.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
@@ -289,13 +290,16 @@ void main() {
                   await _frames(t, count: 2);
                   expect(scroll.offset, closeTo(offsetBefore, .01));
                   expect(bridge.saves, hasLength(1));
-                  expect(find.byType(HelpSupportWaiting), findsOneWidget);
+                  final wait = kind == 'game'
+                      ? find.byKey(const Key('game-id-status'))
+                      : find.byType(HelpSupportWaiting);
+                  expect(wait, findsOneWidget);
                   expect(find.byType(LinearProgressIndicator), findsNothing);
                   _actualTitles(t, bridge);
                   // The footer legitimately lengthens the page. Explicitly
                   // model the user's additional scroll only after the no-jump
                   // check, retaining every field at its real text size.
-                  final wait = find.byType(HelpSupportWaiting);
+                  // Game ID uses the instant editor's inline status.
                   final overflow = t.getRect(wait).bottom - 838;
                   if (overflow > 0) {
                     scroll.jumpTo(
@@ -307,9 +311,18 @@ void main() {
                   }
                   _visible(t, row);
                   _visible(t, wait);
-                  final waiting = t.widget<HelpSupportWaiting>(wait);
-                  expect(waiting.source, InteractionSource.pointer);
-                  expect(waiting.label, contains(' · '));
+                  if (kind == 'game') {
+                    expect(find.byType(HelpSupportWaiting), findsNothing);
+                    expect(
+                      t.widget<Text>(wait).data,
+                      AppStrings.of(t.element(wait))
+                          .text('privacy.local.saving'),
+                    );
+                  } else {
+                    final waiting = t.widget<HelpSupportWaiting>(wait);
+                    expect(waiting.source, InteractionSource.pointer);
+                    expect(waiting.label, contains(' · '));
+                  }
                   await _save(t, '$name-$kind-pending');
                   await t.pumpWidget(app(reduce: true));
                   await _frames(t);
@@ -324,6 +337,9 @@ void main() {
                   );
                   await _frames(t);
                   expect(find.byType(HelpSupportWaiting), findsNothing);
+                  if (kind == 'game') {
+                    expect(t.widget<Text>(wait).data, isEmpty);
+                  }
                   expect(t.takeException(), isNull);
                 } finally {
                   await _close(t, bridge, scroll);
@@ -373,7 +389,7 @@ void main() {
   for (final locale in _locales) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
-        '$locale $scale Standard native row and title geometry stays unchanged',
+        '$locale $scale Standard friend and game ID rows match their title geometry',
         (t) async {
           size(t, const Size(430, 850));
           for (final kind in ['friend', 'game']) {
@@ -394,8 +410,24 @@ void main() {
               // online merge), so its native reference carries it too.
               final measurements = <(String, String?, Size, Rect)>[];
               for (final field in bridge.fields) {
-                final target = find.byKey(bridge.control(field));
-                expect(t.widget(target), isA<SwitchListTile>());
+                final control = find.byKey(bridge.control(field));
+                final target = kind == 'game'
+                    ? find.ancestor(
+                        of: control,
+                        matching: find.byType(SettingsRow),
+                      )
+                    : control;
+                if (kind == 'game') {
+                  expect(t.widget(control), isA<Switch>());
+                  expect(
+                    t
+                        .widget<StarBridgeSwitch>(_outer(bridge, field))
+                        .controlKey,
+                    bridge.control(field),
+                  );
+                } else {
+                  expect(t.widget(target), isA<SwitchListTile>());
+                }
                 final row = t.getRect(target);
                 final strings = AppStrings.of(t.element(target));
                 final text = strings.text(bridge.titleKey(field));
@@ -418,25 +450,41 @@ void main() {
                   row.size,
                   _relative(t.getRect(title), row),
                 ));
-                if (kind == 'game') expect(row.width, closeTo(160, .01));
+                if (kind == 'game') {
+                  // The 430px viewport stacks the switch below its title.
+                  final width = t
+                      .getSize(find.byType(GameIdVisibilitySetting))
+                      .width;
+                  expect(row.width, closeTo(width, .01));
+                  expect(
+                    t.getRect(control).top,
+                    greaterThanOrEqualTo(t.getRect(title).bottom),
+                  );
+                }
               }
-              // Dispose the real Setting before rendering a pure native
-              // reference. No second controller or hidden duplicate is used.
+              // Compare the native controls in their respective row layouts
+              // after disposing the live setting and its controller.
               for (final measurement in measurements) {
                 final reference = Align(
                   alignment: Alignment.topLeft,
                   child: SizedBox(
                     width: measurement.$3.width,
-                    child: SwitchListTile.adaptive(
-                      key: const Key('3du-native-reference'),
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(measurement.$1),
-                      subtitle: measurement.$2 == null
-                          ? null
-                          : Text(measurement.$2!),
-                      value: false,
-                      onChanged: (_) {},
-                    ),
+                    child: kind == 'game'
+                        ? SettingsRow(
+                            key: const Key('3du-native-reference'),
+                            title: measurement.$1,
+                            trailing: Switch(value: false, onChanged: (_) {}),
+                          )
+                        : SwitchListTile.adaptive(
+                            key: const Key('3du-native-reference'),
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(measurement.$1),
+                            subtitle: measurement.$2 == null
+                                ? null
+                                : Text(measurement.$2!),
+                            value: false,
+                            onChanged: (_) {},
+                          ),
                   ),
                 );
                 await t.pumpWidget(

@@ -2,11 +2,12 @@ namespace StarBridge.HostRuntime.Auth;
 
 internal static class ScmRegionDiagnostics
 {
-    internal static void WriteRoute(ScmRegionRoute route, Action<string>? sink = null)
+    internal static void WriteRoute(ScmRegionRoute route, Action<string>? sink = null, string? failure = null)
     {
         var detail = $"source={route.Source} apiHost={route.ApiBaseUri.Host} resourceHost={route.ResourceBaseUri.Host} wsHost={route.EffectiveWebSocketBaseUri.Host}";
-        if (route.Source is "region-api" or "cache" or "fallback-preflight")
+        if (route.Source == "region-api")
             detail += $" isCN={route.IsCN?.ToString().ToLowerInvariant() ?? "unknown"}";
+        if (failure is not null) detail += $" failure={failure}";
         Write(detail, sink);
     }
 

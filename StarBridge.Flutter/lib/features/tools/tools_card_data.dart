@@ -221,6 +221,7 @@ class ToolsCardData extends StatelessWidget {
               key: const Key('tools-hangar-retry'),
               label: t('retry'),
               onPressed: onHangarRetry,
+              outlined: true,
             ),
           ],
         );

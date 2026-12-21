@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 import 'legacy_profile_migration.dart';
 
 Future<LegacyProfileImportSelection?> showLegacyProfileImportDialog(
@@ -98,9 +99,10 @@ Future<LegacyProfileImportSelection?> showLegacyProfileImportDialog(
           ),
         ),
         actions: [
-          TextButton(
-            key: const Key('import-select-cancel'),
-            onPressed: () => Navigator.pop(dialogContext),
+          StarBridgeActionButton(
+            kind: StarBridgeActionKind.secondary,
+            controlKey: const Key('import-select-cancel'),
+            onActivate: (_) => Navigator.pop(dialogContext),
             child: Text(text('cancel')),
           ),
           FilledButton(

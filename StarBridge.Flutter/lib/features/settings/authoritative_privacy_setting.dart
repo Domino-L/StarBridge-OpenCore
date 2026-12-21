@@ -11,6 +11,10 @@ import 'help_support_action.dart';
 import 'help_support_waiting.dart';
 import 'sync_privacy_page_components.dart';
 import 'privacy_page_drafts.dart';
+import 'privacy_v2_scope.dart';
+import 'v2/settings_layout.dart';
+import '../../design_system/interaction/starbridge_switch.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 
 class AuthoritativePrivacySetting extends StatefulWidget {
   const AuthoritativePrivacySetting({
@@ -26,6 +30,8 @@ class AuthoritativePrivacySetting extends StatefulWidget {
     required this.savingKey,
     required this.onChanged,
     this.presentationChanges,
+    this.failureKey,
+    this.confirmedValue,
     this.onRetry,
     super.key,
   });
@@ -46,6 +52,8 @@ class AuthoritativePrivacySetting extends StatefulWidget {
   /// Observe the existing owner's notifications only for input provenance.
   /// This does not initialize, read, save, cancel or dispose that owner.
   final Listenable? presentationChanges;
+  final String Function()? failureKey;
+  final bool Function()? confirmedValue;
 
   @override
   State<AuthoritativePrivacySetting> createState() =>
@@ -183,6 +191,64 @@ class _AuthoritativePrivacySettingState
         ? null
         : (source) => _retry(originalRetry, owner, source);
     final drafts = PrivacyDraftScope.of(context);
+    final queue = PrivacyV2Scope.of(context);
+    if (queue != null) {
+      final id = switch (titleKey) {
+        'settings.privacy.social.friendRequests' => 'privacy-friend-requests',
+        'settings.privacy.social.strangerMessages' => 'privacy-direct-messages',
+        _ => 'privacy-recently-played',
+      };
+      final strings = AppStrings.of(context);
+      final pending = queue.pending(id);
+      final reason = statusKey.isEmpty ? null : strings.text(statusKey);
+      return SettingsRow(
+        id: id,
+        title: strings.text('settings.v2.$id.title'),
+        hint: strings.text('settings.v2.$id.hint'),
+        trailing: StarBridgeSwitch(
+          controlKey: settingKey,
+          label: strings.text('settings.v2.$id.title'),
+          value: queue.value(id, value ?? false),
+          onChanged: value != null && (enabled || pending)
+              ? (next) => queue.change(
+                  field: id,
+                  group: 'contact',
+                  value: next,
+                  confirmed:
+                      widget.confirmedValue ?? () => widget.value ?? false,
+                  submit: onChanged,
+                  failure: () {
+                    final key = widget.failureKey?.call() ?? widget.statusKey;
+                    return key.isEmpty ? 'settings.v2.privacy.saveFailed' : key;
+                  },
+                )
+              : null,
+        ),
+        below: pending || saving || loading || reason != null || onRetry != null
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (pending || saving)
+                    Text(strings.text('privacy.local.saving'), key: savingKey)
+                  else if (loading)
+                    Text(
+                      strings.text('settings.privacy.loading'),
+                      key: loadingKey,
+                    )
+                  else if (reason != null)
+                    Text(reason),
+                  if (onRetry != null && !pending && !saving)
+                    StarBridgeActionButton(
+                      controlKey: const Key('authoritative-privacy-retry'),
+                      kind: StarBridgeActionKind.secondary,
+                      onActivate: onRetry,
+                      child: Text(strings.text('settings.privacy.retry')),
+                    ),
+                ],
+              )
+            : null,
+      );
+    }
     if (loading) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
@@ -284,6 +350,7 @@ class _UnavailablePrivacySetting extends StatelessWidget {
           if (onRetry != null)
             HelpSupportAction(
               controlKey: const Key('authoritative-privacy-retry'),
+              kind: StarBridgeActionKind.secondary,
               onActivate: onRetry,
               icon: StarBridgeIconSemantic.refresh,
               child: Text(strings.text('settings.privacy.retry')),
@@ -324,6 +391,7 @@ class _PrivacySettingStatus extends StatelessWidget {
           if (onRetry != null)
             HelpSupportAction(
               controlKey: const Key('authoritative-privacy-status-retry'),
+              kind: StarBridgeActionKind.secondary,
               onActivate: onRetry,
               child: Text(strings.text('settings.privacy.retry')),
             ),

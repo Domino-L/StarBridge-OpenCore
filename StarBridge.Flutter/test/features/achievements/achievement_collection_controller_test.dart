@@ -136,6 +136,7 @@ void main() {
         generation: 1,
         status: AchievementCollectionStatus.ready,
         earnedAt: {'first-entry': DateTime.utc(2026, 10, 9)},
+        completedContracts: 12,
       ),
     );
     await Future<void>.delayed(Duration.zero);
@@ -146,6 +147,19 @@ void main() {
     await refresh;
     expect(controller.value.isReady, isTrue);
     expect(controller.value.refreshFailed, isTrue);
+    expect(controller.value.isEarned('first-entry'), isTrue);
+    expect(controller.value.completedContracts, 12);
+
+    // A successful legacy response, unlike a failed refresh, has no counter.
+    final legacy = controller.refresh();
+    port.requests.last.completion.complete(
+      AchievementCollection(
+        generation: 1,
+        status: AchievementCollectionStatus.ready,
+      ),
+    );
+    await legacy;
+    expect(controller.value.completedContracts, isNull);
     expect(controller.value.isEarned('first-entry'), isTrue);
   });
 

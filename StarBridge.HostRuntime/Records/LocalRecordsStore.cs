@@ -327,7 +327,11 @@ internal sealed class LocalRecordsStore : IDisposable
                 records.Instances.Count <= LocalShipRecords.InstanceLimit &&
                 records.Instances.Values.Concat(records.Others.Values).All(row => row is { Places: not null, DestructionReasons: not null }) &&
                 records.GameplayDays.Values.All(row => row is { Counts: not null, Places: not null, Ships: not null } &&
-                    row.Places.Values.All(visit => visit is not null)) &&
+                    row.Places.Values.All(visit => visit is not null) &&
+                    (row.ShipBreakdown is null || row.ShipBreakdown.Models is not null &&
+                        row.ShipBreakdown.Models.Values.All(ship => ship is not null &&
+                            ship.SecondsEstimate >= 0 && ship.OthersSecondsEstimate >= 0 &&
+                            ship.OthersSecondsEstimate <= ship.SecondsEstimate && ship.Boardings >= 0 && ship.OwnDestroyed >= 0))) &&
                 records.Legs.All(leg => leg is not null) ? records : null;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or

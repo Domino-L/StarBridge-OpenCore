@@ -71,7 +71,7 @@ void main() {
       expect(
         find.descendant(
           of: card,
-          matching: find.widgetWithText(TextButton, '拒绝'),
+          matching: find.widgetWithText(OutlinedButton, '拒绝'),
         ),
         findsOneWidget,
       );
@@ -87,11 +87,11 @@ void main() {
       await tester.tap(find.text('邀请好友'));
       await tester.pumpAndSettle();
       expect(find.text('示例好友 (Example_Friend)'), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, '邀请'));
+      await tester.tap(find.widgetWithText(OutlinedButton, '邀请'));
       await tester.pumpAndSettle();
       expect(module.directory!.sentInvitations, hasLength(1));
-      await tester.ensureVisible(find.widgetWithText(TextButton, '撤回'));
-      await tester.tap(find.widgetWithText(TextButton, '撤回'));
+      await tester.ensureVisible(find.widgetWithText(OutlinedButton, '撤回'));
+      await tester.tap(find.widgetWithText(OutlinedButton, '撤回'));
       await tester.pumpAndSettle();
       expect(module.directory!.sentInvitations, isEmpty);
       await tester.tap(find.text('完成'));

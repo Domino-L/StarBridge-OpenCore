@@ -242,7 +242,9 @@ class _OfficialRankLine extends StatelessWidget {
     final tokens = context.tokens;
     final rankName =
         fleet.officialRankName ?? strings.text('officialFleet.rank.unknown');
-    final rank = fleet.officialRankValue;
+    // SCM rank value: 1 is the leader; stars = 6 - value.
+    final value = fleet.officialRankValue;
+    final rank = value == null ? null : 6 - value;
     // The Host never has a verified RSI star count for SCM ranks, so a missing
     // value is the normal case: show the official title alone, no star bar.
     if (rank == null) {

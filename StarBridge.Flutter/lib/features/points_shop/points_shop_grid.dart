@@ -1,84 +1,98 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
-/// Shop shelf grid that leaves no holes: the column count follows the item
-/// count and the space, rows share one height, and a short last row widens
-/// its cards when [fillLastRow] is set.
+import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
+import 'points_shop_models.dart';
+import 'points_shop_presentation.dart';
+
+/// Keep the final row aligned with the first. Build only visible rows.
 class PointsShopGrid extends StatelessWidget {
   const PointsShopGrid({
+    required this.kind,
+    required this.width,
     required this.count,
     required this.itemBuilder,
-    required this.minWidth,
-    required this.maxColumns,
-    required this.gap,
-    this.fillLastRow = false,
+    this.onViewAll,
+    this.showTitle = false,
     super.key,
   });
-
+  final PointsItemKind kind;
+  final double width;
   final int count;
-  final Widget Function(BuildContext context, int index, double width)
-  itemBuilder;
-  final double minWidth;
-  final int maxColumns;
-  final double gap;
-  final bool fillLastRow;
-
-  /// Widest count that fits; from four down to three when that leaves
-  /// fewer holes (9 bubbles: 3 × 3, not 4 + 4 + 1). The last row stretches.
-  static int columnsFor({
-    required int count,
-    required double width,
-    required double minWidth,
-    required int maxColumns,
-    required double gap,
-  }) {
-    if (count <= 0) return 1;
-    final fit = ((width + gap) / (minWidth + gap)).floor().clamp(1, maxColumns);
-    var best = fit;
-    int holes(int columns) => (columns - count % columns) % columns;
-    if (fit > 3 && holes(fit - 1) < holes(fit)) best = fit - 1;
-    return best.clamp(1, count);
+  final IndexedWidgetBuilder itemBuilder;
+  final VoidCallback? onViewAll;
+  final bool showTitle;
+  static int columnsFor(PointsItemKind kind, double width, double gap) {
+    final (minimum, limit) = switch (kind) {
+      PointsItemKind.visor => (300, 2),
+      PointsItemKind.chatBubble => (170, 4),
+      _ => (230, 3),
+    };
+    return ((width + gap) / (minimum + gap)).floor().clamp(1, limit);
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final width = constraints.maxWidth;
-      final columns = columnsFor(
-        count: count,
-        width: width,
-        minWidth: minWidth,
-        maxColumns: maxColumns,
-        gap: gap,
-      );
-      final cell = (width - gap * (columns - 1)) / columns;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: gap,
-        children: [
-          for (var start = 0; start < count; start += columns)
-            IntrinsicHeight(
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final gap = tokens.space.md;
+    final columns = columnsFor(kind, width, gap);
+    final rows = onViewAll != null ? 1 : (count + columns - 1) ~/ columns;
+    return SliverMainAxisGroup(
+      slivers: [
+        if (showTitle)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: gap),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: gap,
+                spacing: tokens.space.sm,
                 children: [
-                  for (
-                    var index = start;
-                    index < count && index < start + columns;
-                    index++
-                  )
-                    itemBuilder(
-                      context,
-                      index,
-                      fillLastRow && count - start < columns
-                          ? (width - gap * (count - start - 1)) /
-                                (count - start)
-                          : cell,
+                  Flexible(
+                    fit: FlexFit.tight,
+                    child: Row(
+                      spacing: tokens.space.sm,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            pointsShelfTitle(context, kind),
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        Text(
+                          shopText(context, 'itemCount', {'n': count}),
+                          style: TextStyle(color: tokens.colors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (onViewAll != null)
+                    StarBridgeActionButton(
+                      controlKey: ValueKey('points-view-all-${kind.name}'),
+                      onActivate: (_) => onViewAll!(),
+                      child: Text(shopText(context, 'viewAllShort')),
                     ),
                 ],
               ),
             ),
-        ],
-      );
-    },
-  );
+          ),
+        SliverList.builder(
+          itemCount: rows,
+          itemBuilder: (context, row) => Padding(
+            padding: EdgeInsets.only(top: row == 0 ? 0 : gap),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: gap,
+              children: [
+                for (var i = row * columns; i < (row + 1) * columns; i++)
+                  Expanded(
+                    child: i < count
+                        ? itemBuilder(context, i)
+                        : const SizedBox.shrink(),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }

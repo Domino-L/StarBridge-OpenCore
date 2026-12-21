@@ -149,7 +149,7 @@ class AccountMigrationResult extends StatelessWidget {
                 children: [
                   if (retryable) ...[
                     StarBridgeActionButton(
-                      kind: StarBridgeActionKind.quiet,
+                      kind: StarBridgeActionKind.secondary,
                       controlKey: const Key('account-migrate-later'),
                       onActivate: onClose,
                       child: Text(strings.text('account.migrate.later')),

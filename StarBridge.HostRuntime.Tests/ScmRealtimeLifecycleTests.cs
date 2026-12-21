@@ -15,6 +15,13 @@ internal static class ScmRealtimeLifecycleTests
 {
     internal static async Task Verify()
     {
+        await VerifyStartup();
+        await VerifySocketLifecycle();
+        await VerifySocketLifecycle(corruptVault: true);
+    }
+
+    internal static async Task VerifyStartup()
+    {
         var root = Directory.CreateTempSubdirectory("starbridge-scm-realtime-").FullName;
         try
         {
@@ -44,8 +51,6 @@ internal static class ScmRealtimeLifecycleTests
             Console.WriteLine("PASS SCM signed-in Host starts authoritative presence without legacy account");
         }
         finally { Directory.Delete(root, true); }
-        await VerifySocketLifecycle();
-        await VerifySocketLifecycle(corruptVault: true);
     }
 
     private static async Task VerifySocketLifecycle(bool corruptVault = false)

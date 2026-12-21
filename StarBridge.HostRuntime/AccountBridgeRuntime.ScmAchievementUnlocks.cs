@@ -9,7 +9,11 @@ public sealed partial class AccountBridgeRuntime
     private readonly HashSet<(long Generation, string Receipt)> _scmPublishedReceipts = [];
     private void ConfirmOfflineScmAchievements(StarBridge.NativeBridge.BridgeAccountContext owner, ScmAchievementCatalog catalog, Func<bool> current)
     {
-        try { _scmAchievementUnlockStore?.ConfirmOffline(owner, catalog, () => !_disposed && current()); }
+        try
+        {
+            _scmAchievementUnlockStore?.ConfirmOffline(owner, catalog, () => !_disposed && current(),
+                cardsEnabled: _achievementCelebration?.CardsEnabled != false);
+        }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or OperationCanceledException) { }
     }
     private void PublishScmAchievementEarned(long generation, ScmAchievementItem item, string receipt)

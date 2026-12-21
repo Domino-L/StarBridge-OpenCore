@@ -10,8 +10,9 @@ void main() {
       HomeScenes.area18Dusk,
       HomeScenes.lorvilleSkyline,
       HomeScenes.lorvillePort,
+      HomeScenes.newBabbagePeaks,
     ]);
-    expect(HomeScenes.values.map((scene) => scene.id).toSet(), hasLength(4));
+    expect(HomeScenes.values.map((scene) => scene.id).toSet(), hasLength(5));
     for (final scene in HomeScenes.values) {
       expect(scene.videoAsset, startsWith('assets/home-scenes/'));
       expect(scene.posterAsset, startsWith('assets/home-scenes/'));
@@ -22,10 +23,10 @@ void main() {
   });
 
   test('one uniform draw reaches every scene without extra random draws', () {
-    for (var index = 0; index < 4; index++) {
+    for (var index = 0; index < 5; index++) {
       final random = _IndexRandom(index);
       expect(HomeScenes.choose(random), same(HomeScenes.values[index]));
-      expect(random.bounds, [4]);
+      expect(random.bounds, [5]);
     }
   });
 

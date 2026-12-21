@@ -66,5 +66,6 @@ final class _ControllerSlotTotals implements PointsSlotTotals {
   int? totalOf(String itemId) => controller.slotTotal(itemId);
 
   @override
-  void refresh() => unawaited(controller.refreshOwned());
+  void refresh() =>
+      unawaited(controller.refreshOwned(includeSlotCatalog: true));
 }

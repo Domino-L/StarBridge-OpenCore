@@ -6,14 +6,18 @@ import 'package:starbridge_flutter/features/settings/host_unavailable_sync_priva
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_page.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_port.dart';
+import 'package:starbridge_flutter/features/settings/local_privacy_scoped_save.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_settings.dart';
+import 'package:starbridge_flutter/features/settings/organization_notification_leave_guard.dart';
 import 'package:starbridge_flutter/features/settings/organization_privacy_pane.dart';
 import 'package:starbridge_flutter/features/settings/privacy_publication_port.dart';
 import 'package:starbridge_flutter/features/settings/privacy_settings_page.dart';
 import 'package:starbridge_flutter/features/settings/sync_privacy_module.dart';
+import 'package:starbridge_flutter/features/settings/v2/settings_layout.dart';
 
 import 'local_privacy_page_test.dart' show app, viewport;
 import 'official_runtime_privacy_test.dart' show OfficialPrivacyFixture;
+import 'privacy_preview_test.dart' show fleetPrivacyTile;
 import 'privacy_settings_page_test.dart' show MemoryDirectMessagePrivacy;
 
 CommunitySharingScope _scope(String code, int fields) => CommunitySharingScope(
@@ -38,7 +42,8 @@ LocalPrivacySettings _unshared() => LocalPrivacySettings(
 class _Privacy
     implements LocalPrivacyPort, CommunitySharingPort, PrivacyPublicationPort {
   LocalPrivacySettings? settings;
-  int writes = 0;
+  final history = <LocalPrivacySettings>[];
+  int get writes => history.length;
   // The Flutter publication contract represents paused sharing as withdrawn.
   String state = 'withdrawn';
   final actions = <String>[];
@@ -65,8 +70,9 @@ class _Privacy
       LocalPrivacySnapshot(revision: writes, settings: settings);
   @override
   Future<LocalPrivacySnapshot> save(LocalPrivacySettings next) async {
-    writes++;
-    settings = LocalPrivacySettings.fromJson(next.toJson());
+    final snapshot = LocalPrivacySettings.fromJson(next.toJson());
+    history.add(snapshot);
+    settings = snapshot;
     return read();
   }
 
@@ -92,87 +98,15 @@ class _Privacy
 
 void main() {
   for (final consent in <bool?>[null, false, true]) {
-    testWidgets(
-      'remote failure saves explicit fields and applies saved consent: consent=$consent',
-      (tester) async {
-        viewport(tester, const Size(1280, 1000));
-        final baseline = _unshared();
-        final saved = consent == null
-            ? null
-            : baseline.copyWith(
-                publicationEnabled: consent,
-                fleetFields: LocalPrivacySettings.location,
-                fleetAdministratorsCanView: true,
-              );
-        final port = _Privacy()..settings = saved;
-        final local = LocalPrivacyController(port);
-        final sync = createSyncPrivacyModule(
-          HostUnavailableSyncPrivacyAdapter(),
-        );
-        final accountPort = _FailingAccountPrivacy();
-        final account = DirectMessagePrivacyModule(accountPort);
-        addTearDown(local.dispose);
-        addTearDown(sync.dispose);
-        addTearDown(account.dispose);
-        await sync.initialize();
-        await account.initialize();
-        await tester.pumpWidget(
-          app(
-            PrivacySettingsPage(
-              localPrivacy: local,
-              syncPrivacy: sync,
-              directMessagePrivacy: account,
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(local.hasSaved, consent != null);
-        local.edit(
-          local.draft!.copyWith(fleetFields: LocalPrivacySettings.ship),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('privacy-section-account')));
-        await tester.pumpAndSettle();
-        final toggle = find.byKey(
-          const Key('privacy-stranger-messages-authoritative'),
-        );
-        await tester.ensureVisible(toggle);
-        await tester.tap(toggle);
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('privacy-save')));
-        await tester.pumpAndSettle();
-        expect(accountPort.writes, 1);
-        expect(accountPort.value, isFalse);
-        expect(port.writes, 1);
-        // Compare the entire serialized storage contract, including absent
-        // optional defaults, rather than merely observing that a write happened.
-        final expected = (saved ?? baseline).copyWith(
-          fleetFields: LocalPrivacySettings.ship,
-        );
-        expect(port.settings!.toJson(), expected.toJson());
-        expect(local.savedSettings!.toJson(), expected.toJson());
-        expect(local.dirty, isFalse);
-        final expectedState = consent == true ? 'applied' : 'withdrawn';
-        expect(port.state, expectedState);
-        expect(local.publicationView.state, expectedState);
-        expect(port.actions.where((action) => action != 'status'), [
-          consent == true ? 'apply' : 'stop',
-        ]);
-        expect(find.text('部分更改未能确认保存，草稿已保留。'), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      },
-    );
-  }
-  for (final enabled in [true, false]) {
-    for (final leaveSave in [false, true]) {
+    for (final editLocal in [false, true]) {
       testWidgets(
-        'remote failure commits explicit consent and runs publication once: enabled=$enabled/leave=$leaveSave',
+        'remote failure is isolated from immediate local changes: $consent/$editLocal',
         (tester) async {
           viewport(tester, const Size(1280, 1000));
-          final saved = _unshared().copyWith(publicationEnabled: !enabled);
-          final port = _Privacy()
-            ..settings = saved
-            ..state = enabled ? 'withdrawn' : 'applied';
+          final saved = consent == null
+              ? null
+              : _unshared().copyWith(publicationEnabled: consent);
+          final port = _Privacy()..settings = saved;
           final local = LocalPrivacyController(port);
           final sync = createSyncPrivacyModule(
             HostUnavailableSyncPrivacyAdapter(),
@@ -182,8 +116,6 @@ void main() {
           addTearDown(local.dispose);
           addTearDown(sync.dispose);
           addTearDown(account.dispose);
-          await sync.initialize();
-          await account.initialize();
           await tester.pumpWidget(
             app(
               PrivacySettingsPage(
@@ -194,105 +126,113 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          // Use the page's actual consent control, then stage a remote edit.
-          final consentToggle = find.byKey(const Key('privacy-publication'));
-          await tester.ensureVisible(consentToggle);
-          await tester.tap(consentToggle);
-          await tester.pumpAndSettle();
-          expect(local.draft!.publicationEnabled, enabled);
-          await tester.tap(find.byKey(const Key('privacy-section-account')));
-          await tester.pumpAndSettle();
-          final toggle = find.byKey(
-            const Key('privacy-stranger-messages-authoritative'),
-          );
+          // Only an active saved configuration receives new membership defaults.
+          final initialized = consent == true
+              ? saved!.copyWith(communities: [_scope('A', 0), _scope('B', 0)])
+              : saved;
+          final fills = consent == true ? 2 : 0;
+          expect(port.writes, fills);
+          expect(port.settings?.toJson(), initialized?.toJson());
+          if (editLocal) {
+            local.edit(
+              local.draft!.copyWith(fleetFields: LocalPrivacySettings.ship),
+            );
+            await tester.pumpAndSettle();
+            expect(local.dirty, isFalse);
+          }
+          final beforeFailure = port.actions.toList();
+          final toggle = find.byKey(settingsRowKey('privacy-direct-messages'));
           await tester.ensureVisible(toggle);
           await tester.tap(toggle);
           await tester.pumpAndSettle();
-          Future<bool>? leave;
-          if (leaveSave) {
-            leave = confirmLocalPrivacyLeave(
-              tester.element(find.byType(PrivacySettingsPage)),
-              local,
-            );
-            await tester.pumpAndSettle();
-            await tester.tap(find.byKey(const Key('privacy-leave-save')));
-          } else {
-            await tester.tap(find.byKey(const Key('privacy-save')));
-          }
-          await tester.pumpAndSettle();
-          if (leaveSave) expect(await leave, isFalse);
           expect(accountPort.writes, 1);
           expect(accountPort.value, isFalse);
-          expect(port.writes, 1);
-          final expected = saved.copyWith(publicationEnabled: enabled);
-          expect(port.settings!.toJson(), expected.toJson());
-          expect(local.savedSettings!.toJson(), expected.toJson());
-          expect(local.dirty, isFalse);
-          expect(port.actions.where((a) => a != 'status'), [
-            enabled ? 'apply' : 'stop',
-          ]);
           expect(
-            local.publicationView.state,
-            enabled ? 'applied' : 'withdrawn',
+            account.projection.value.failure,
+            DirectMessagePrivacyFailure.writeFailed,
           );
-          expect(find.text('部分更改未能确认保存，草稿已保留。'), findsOneWidget);
-          expect(tester.takeException(), isNull);
+          expect(port.writes, fills + (editLocal ? 1 : 0));
+          expect(port.actions, beforeFailure);
+          final expected = editLocal
+              ? (initialized ?? _unshared()).copyWith(
+                  fleetFields: LocalPrivacySettings.ship,
+                )
+              : initialized;
+          expect(port.settings?.toJson(), expected?.toJson());
+          expect(find.byKey(const Key('privacy-save')), findsNothing);
+          expect(
+            await confirmLocalPrivacyLeave(
+              tester.element(find.byType(PrivacySettingsPage)),
+              local,
+            ),
+            isTrue,
+          );
+          expect(find.byKey(const Key('privacy-leave-dialog')), findsNothing);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
         },
       );
     }
   }
-  for (final consent in <bool?>[null, false, true]) {
-    testWidgets(
-      'remote-only failure never submits local settings: consent=$consent',
-      (tester) async {
-        viewport(tester, const Size(1280, 1000));
-        final saved = consent == null
-            ? null
-            : _unshared().copyWith(publicationEnabled: consent);
-        final port = _Privacy()..settings = saved;
-        final local = LocalPrivacyController(port);
-        final sync = createSyncPrivacyModule(
-          HostUnavailableSyncPrivacyAdapter(),
-        );
-        final accountPort = _FailingAccountPrivacy();
-        final account = DirectMessagePrivacyModule(accountPort);
-        addTearDown(local.dispose);
-        addTearDown(sync.dispose);
-        addTearDown(account.dispose);
-        await sync.initialize();
-        await account.initialize();
-        await tester.pumpWidget(
-          app(
-            PrivacySettingsPage(
-              localPrivacy: local,
-              syncPrivacy: sync,
-              directMessagePrivacy: account,
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('privacy-section-account')));
-        await tester.pumpAndSettle();
-        final toggle = find.byKey(
-          const Key('privacy-stranger-messages-authoritative'),
-        );
-        await tester.ensureVisible(toggle);
-        await tester.tap(toggle);
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('privacy-save')));
-        await tester.pumpAndSettle();
-        expect(accountPort.writes, 1);
-        expect(accountPort.value, isFalse);
-        expect(port.writes, 0);
-        expect(port.settings?.toJson(), saved?.toJson());
-        expect(local.hasSaved, consent != null);
-        expect(local.dirty, isFalse);
-        expect(port.state, 'withdrawn');
-        expect(port.actions.where((a) => a != 'status'), isEmpty);
-        expect(find.text('部分更改未能确认保存，草稿已保留。'), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      },
-    );
+  for (final enabled in [false, true]) {
+    for (final missing in [false, true]) {
+      testWidgets(
+        'master change publishes exactly once: $enabled, missing=$missing',
+        (tester) async {
+          viewport(tester, const Size(1280, 1000));
+          final scopes = [_scope('A', 0), _scope('B', 0)];
+          final saved = _unshared().copyWith(
+            publicationEnabled: !enabled,
+            communities: missing ? [] : scopes,
+          );
+          final port = _Privacy()
+            ..settings = saved
+            ..state = enabled ? 'withdrawn' : 'applied';
+          final local = LocalPrivacyController(port);
+          final sync = createSyncPrivacyModule(
+            HostUnavailableSyncPrivacyAdapter(),
+          );
+          addTearDown(local.dispose);
+          addTearDown(sync.dispose);
+          await tester.pumpWidget(
+            app(PrivacySettingsPage(localPrivacy: local, syncPrivacy: sync)),
+          );
+          await tester.pumpAndSettle();
+          // Filling happens on load when active, or after switching on when paused.
+          expect(port.writes, missing && !enabled ? 2 : 0);
+          await tester.tap(find.byKey(settingsRowKey('privacy-live-sharing')));
+          await tester.pumpAndSettle();
+          final active = saved.copyWith(publicationEnabled: true);
+          final fills = [
+            active.copyWith(communities: scopes.take(1).toList()),
+            active.copyWith(communities: scopes),
+          ];
+          final expected = [
+            if (missing && !enabled) ...fills,
+            enabled
+                ? active
+                : saved.copyWith(
+                    publicationEnabled: false,
+                    communities: scopes,
+                  ),
+            if (missing && enabled) ...fills,
+          ];
+          expect(
+            port.history.map((s) => s.toJson()),
+            expected.map((s) => s.toJson()),
+          );
+          final scopedActions = List.filled(2, 'applyPreservingPause');
+          expect(port.actions.where((a) => a != 'status'), [
+            if (missing && !enabled) ...scopedActions,
+            enabled ? 'apply' : 'stop',
+            if (missing && enabled) ...scopedActions,
+          ]);
+          expect(local.dirty, isFalse);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+        },
+      );
+    }
   }
   testWidgets('old leave dialog cannot save after the organization changes', (
     tester,
@@ -356,7 +296,7 @@ void main() {
 
   for (final official in [false, true]) {
     testWidgets(
-      'close save uses organization button action: official=$official',
+      'leaving an organization keeps other pending drafts scoped: official=$official',
       (tester) async {
         viewport(tester, const Size(1280, 1000));
         final initial = _unshared().copyWith(
@@ -377,13 +317,17 @@ void main() {
               builder: (context) => Column(
                 children: [
                   TextButton(
-                    onPressed: () =>
-                        leave = confirmLocalPrivacyLeave(context, c),
+                    onPressed: () => leave = official
+                        ? confirmOrganizationNotificationLeave()
+                        : confirmLocalPrivacyLeave(context, c),
                     child: const Text('close'),
                   ),
-                  OrganizationPrivacyPane(
-                    controller: c,
-                    communityCode: official ? null : 'A',
+                  Expanded(
+                    child: OrganizationPrivacyPane(
+                      controller: c,
+                      mainFleet: official,
+                      communityCode: official ? null : 'A',
+                    ),
                   ),
                 ],
               ),
@@ -397,11 +341,24 @@ void main() {
             communities: [_scope('A', 1), _scope('B', 7)],
           ),
         );
-        if (official) c.editOfficialFields(3);
+        if (official) {
+          for (final field in ['presence', 'ship']) {
+            await tester.tap(fleetPrivacyTile(field));
+            await tester.pumpAndSettle();
+          }
+        }
         await tester.tap(find.text('close'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('privacy-leave-save')));
-        await tester.pumpAndSettle();
+        if (official) {
+          expect(find.byKey(const Key('privacy-leave-dialog')), findsNothing);
+          expect(
+            officialPort.calls.where((call) => call == 'officialSave'),
+            hasLength(2),
+          );
+        } else {
+          await tester.tap(find.byKey(const Key('privacy-leave-save')));
+          await tester.pumpAndSettle();
+        }
         expect(await leave, isTrue);
         final saved = official ? officialPort.settings : port.settings!;
         expect(saved.publicationEnabled, isTrue);
@@ -461,12 +418,22 @@ void main() {
         );
         await tester.pumpAndSettle();
         c.enableCommunityChoices();
-        c.editCommunity(_scope('A', 1));
+        expect(port.writes, 0, reason: 'Binding a draft is not a save');
+        expect(c.editCommunity(_scope('A', 1)), isTrue);
         if (editRoom) c.edit(c.draft!.copyWith(roomFields: 3));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('organization-privacy-save')));
+        expect(
+          find.byKey(const Key('organization-privacy-save')),
+          findsNothing,
+        );
+        expect(port.writes, 0);
+        expect(await c.saveOrganization('A'), isTrue);
         await tester.pumpAndSettle();
         expect(port.writes, 1);
+        expect(
+          port.settings!.communities!.single.toJson(),
+          _scope('A', 1).toJson(),
+        );
         expect(c.dirty, editRoom);
         expect(c.draft!.publicationEnabled, isFalse);
         expect(c.draft!.roomFields, editRoom ? 3 : 0);
@@ -484,15 +451,9 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('privacy-section-account')));
-        await tester.pumpAndSettle();
-        final toggle = find.byKey(
-          const Key('privacy-stranger-messages-authoritative'),
-        );
+        final toggle = find.byKey(settingsRowKey('privacy-direct-messages'));
         await tester.ensureVisible(toggle);
         await tester.tap(toggle);
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('privacy-save')));
         await tester.pumpAndSettle();
         expect(accountPort.value, isTrue);
         expect(

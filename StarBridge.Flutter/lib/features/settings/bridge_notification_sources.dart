@@ -163,7 +163,8 @@ class BridgeNotificationSources implements OrganizationNotificationSourcesPort {
         {
           'sourceRef': key,
           'mode': modes[key]!.name,
-          if (options[key] case final value?) ...value.toWire(),
+          // Mode-only edits omit all organization fields, including tasks.
+          if (_schemaVersion == 3) ...?options[key]?.toWire(),
         },
     ];
     final signature = jsonEncode(rules);

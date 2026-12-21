@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
+import 'package:starbridge_flutter/features/personal_profile/profile_picker_widgets.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
@@ -154,13 +154,16 @@ void main() {
     expect(shown[0].favoriteShipIds, [ravenOne, idris]);
     expect(shown[0].showcaseExtra, [customAgain]);
     expect(shown[1].favoriteShipIds, ['unknown-ship']);
-    expect(shown[1].showcaseExtra, isEmpty, reason: 'slot stays, repeat hidden');
+    expect(
+      shown[1].showcaseExtra,
+      isEmpty,
+      reason: 'slot stays, repeat hidden',
+    );
     expect(shown[2].favoriteShipIds, isEmpty);
     expect(shown[2].showcaseExtra, isEmpty);
     expect(
-      ProfileFavoriteModules.firstShipOfEachModel(ships).map(
-        (e) => e.identity.runtimeId,
-      ),
+      ProfileFavoriteModules.firstShipOfEachModel(ships)
+          .map((e) => e.identity.runtimeId),
       [ravenOne, idris, custom],
     );
   });
@@ -200,23 +203,26 @@ void main() {
     );
   });
 
-  test('a saved repeat is hidden on read; the saved page stays as it was', () async {
-    // The default harness hangar holds two Carracks (same model).
-    final h = Harness();
-    addTearDown(h.close);
-    await h.port.save(edit(await h.port.read(), ids: [shipA, shipB]));
-    final saved = jsonEncode(h.connection.content);
-    final shown = await h.port.read();
-    expect(
-      shown.moduleLayout
-          .singleWhere((e) => e.moduleId == 'favorite-ships')
-          .favoriteShipIds,
-      [shipA],
-    );
-    expect(shown.favoriteShips.map((e) => e.identity.runtimeId), [shipA]);
-    expect(jsonEncode(h.connection.content), saved);
-    expect(saved, contains(shipB));
-  });
+  test(
+    'a saved repeat is hidden on read; the saved page stays as it was',
+    () async {
+      // The default harness hangar holds two Carracks (same model).
+      final h = Harness();
+      addTearDown(h.close);
+      await h.port.save(edit(await h.port.read(), ids: [shipA, shipB]));
+      final saved = jsonEncode(h.connection.content);
+      final shown = await h.port.read();
+      expect(
+        shown.moduleLayout
+            .singleWhere((e) => e.moduleId == 'favorite-ships')
+            .favoriteShipIds,
+        [shipA],
+      );
+      expect(shown.favoriteShips.map((e) => e.identity.runtimeId), [shipA]);
+      expect(jsonEncode(h.connection.content), saved);
+      expect(saved, contains(shipB));
+    },
+  );
 
   test('a visitor read shows each model once (catalog ID from the Host)', () {
     final snapshot = parsePersonalProfileSnapshot(
@@ -228,38 +234,41 @@ void main() {
       ),
     );
     expect(picks(snapshot, 'favorite-ships'), [ravenOne]);
-    expect(
-      snapshot.favoriteShips.map((e) => e.identity.runtimeId),
-      [ravenOne, idris],
-    );
+    expect(snapshot.favoriteShips.map((e) => e.identity.runtimeId), [
+      ravenOne,
+      idris,
+    ]);
   });
 
-  test('an earlier 4th ship wins over a later module pick, and stays shown', () {
-    // CX-FAV-MODEL-DEDUPE-073: the flat list puts module picks before the
-    // 4th ships, the layout does not; the visitor must still see the model.
-    final snapshot = parsePersonalProfileSnapshot(
-      page(
-        modules: {
-          'favorite-ships': [idris, custom, other],
-          'favorite-ships-1': [ravenTwo],
-        },
-        extras: {'favorite-ships': ravenOne},
-      ),
-    );
-    final first = snapshot.moduleLayout.singleWhere(
-      (e) => e.moduleId == 'favorite-ships',
-    );
-    expect(first.showcaseExtra, [ravenOne]);
-    expect(picks(snapshot, 'favorite-ships-1'), isEmpty);
-    expect(
-      snapshot.favoriteShips.map((e) => e.identity.runtimeId),
-      containsAll([ravenOne, idris, custom, other]),
-    );
-    expect(
-      snapshot.favoriteShips.map((e) => e.identity.runtimeId),
-      isNot(contains(ravenTwo)),
-    );
-  });
+  test(
+    'an earlier 4th ship wins over a later module pick, and stays shown',
+    () {
+      // CX-FAV-MODEL-DEDUPE-073: the flat list puts module picks before the
+      // 4th ships, the layout does not; the visitor must still see the model.
+      final snapshot = parsePersonalProfileSnapshot(
+        page(
+          modules: {
+            'favorite-ships': [idris, custom, other],
+            'favorite-ships-1': [ravenTwo],
+          },
+          extras: {'favorite-ships': ravenOne},
+        ),
+      );
+      final first = snapshot.moduleLayout.singleWhere(
+        (e) => e.moduleId == 'favorite-ships',
+      );
+      expect(first.showcaseExtra, [ravenOne]);
+      expect(picks(snapshot, 'favorite-ships-1'), isEmpty);
+      expect(
+        snapshot.favoriteShips.map((e) => e.identity.runtimeId),
+        containsAll([ravenOne, idris, custom, other]),
+      );
+      expect(
+        snapshot.favoriteShips.map((e) => e.identity.runtimeId),
+        isNot(contains(ravenTwo)),
+      );
+    },
+  );
 
   test('a layout save clears a hidden 4th ship; other saves leave it', () {
     // CX-FAV-MODEL-DEDUPE-073: the saved map still holds the hidden repeat.
@@ -290,12 +299,15 @@ void main() {
       request(displayed.moduleLayout),
     );
     expect(untouched.containsKey('layout'), isFalse);
-    final swapped = personalProfileEditGroups(displayed, request([
-      for (final item in displayed.moduleLayout)
-        item.moduleId == 'favorite-ships'
-            ? item.copyWith(favoriteShipIds: [idris, custom, other])
-            : item,
-    ]));
+    final swapped = personalProfileEditGroups(
+      displayed,
+      request([
+        for (final item in displayed.moduleLayout)
+          item.moduleId == 'favorite-ships'
+              ? item.copyWith(favoriteShipIds: [idris, custom, other])
+              : item,
+      ]),
+    );
     expect(swapped['layout']!['favoriteShowcaseExtras'], <String, String>{});
   });
   for (final locale in AppStrings.supportedLocales) {
@@ -332,34 +344,36 @@ void main() {
       await tester.pumpAndSettle();
       final element = tester.element(find.byType(ProfileFavoriteDialog));
       final strings = AppStrings.of(element);
-      StarBridgeCheckboxTile tile(String id) => tester.widget(
+      ProfilePickerCard tile(String id) => tester.widget(
         find.byWidgetPredicate(
           (w) =>
-              w is StarBridgeCheckboxTile &&
+              w is ProfilePickerCard &&
               w.controlKey == Key('profile-favorite-$id'),
         ),
       );
 
-      expect(tile(idris).onChanged, isNull);
-      expect(tile(idris).subtitle, strings.text('profile.favorites.used'));
-      expect(tile(ravenTwo).onChanged, isNotNull);
+      expect(tile(idris).enabled, isFalse);
+      expect(tile(idris).reason, strings.text('profile.favorites.used'));
+      expect(tile(ravenTwo).enabled, isTrue);
 
       await tester.tap(find.byKey(const Key('profile-favorite-$ravenOne')));
       await tester.pumpAndSettle();
-      expect(tile(ravenTwo).onChanged, isNull);
+      expect(tile(ravenTwo).enabled, isFalse);
       expect(
-        tile(ravenTwo).subtitle,
+        tile(ravenTwo).reason,
         strings.text('profile.favorites.sameModel'),
       );
-      expect(tile(ravenOne).onChanged, isNotNull, reason: 'can be unpicked');
+      expect(tile(ravenOne).enabled, isTrue, reason: 'still selected');
 
       await tester.tap(find.byKey(const Key('profile-favorite-$custom')));
       await tester.pumpAndSettle();
-      expect(tile(customAgain).onChanged, isNull);
+      expect(tile(customAgain).enabled, isFalse);
 
-      await tester.tap(find.byKey(const Key('profile-favorite-$ravenOne')));
+      await tester.tap(find.byKey(const Key('profile-favorite-slot-0')));
       await tester.pumpAndSettle();
-      expect(tile(ravenTwo).onChanged, isNotNull);
+      await tester.tap(find.byKey(const Key('profile-favorite-slot-remove-0')));
+      await tester.pumpAndSettle();
+      expect(tile(ravenTwo).enabled, isTrue);
     });
   }
 }

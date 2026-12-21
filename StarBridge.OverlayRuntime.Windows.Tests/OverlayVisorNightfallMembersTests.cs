@@ -184,25 +184,25 @@ internal static partial class OverlayVisorTests
 
     private static readonly IReadOnlyDictionary<string, string> NightfallGoldenSha256 = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["background-00"] = "35BB5CD79C6FA7D141BD19E24FFBBB3386B2F79CABDA0229BCCBDE8E2E1E6807",
-        ["background-100"] = "8D21EA0C74E8B7A7D99D2411686D8DC93C277437EDFF41A8A22B19E3948559B9",
-        ["bpm-estimating"] = "418FA92138B45819403EFF82FFE2371A8641ED65FBE19EAB9A5A6DE0F3209777",
-        ["bpm-locked"] = "18C6B25D58E943E501D2412604C275B6EDABDD41DA99FF0D396DED0D49243E89",
-        ["bpm-two-digits"] = "BBC3436B766A199758E9B3D388BEC2CA9E191CF48FA93042232073450343924A",
-        ["bpm-unstable"] = "C8D2C9211955DC48F68E718AF9F256AA2AAA3AF844451F73BE8002305373980B",
-        ["game-sound"] = "B4294509EE9FFD3ACD1FE0B82BCCA9DE2842D12E7BC13A1E509CE787A863D970",
-        ["hologram-above"] = "D6D8B82C86C750EAF30C950F2D5CC6D510A251990BD8B7CE81F2F7588608C374",
-        ["hologram-below"] = "5B9CCF52D191BE34B1E2038DE4AF40C2B4CA9309BED3E629AEA1868168463458",
-        ["left-dark-playing"] = "C7D4425D8343E88E3D6BF1D0402587881B715E12C8ED13A8EFC65E7CF20E166C",
-        ["left-light-playing"] = "85FF83B218541486331495AFB3EB48548A05CA64CCBBD2D02300DC4CDF210E8B",
-        ["lightbox-2"] = "2C30935680611781AA08C43D882EDB6D93FA5FA725B52067E789EC0BFA29ACCA",
-        ["lightbox-3"] = "C527EEE270B1FA15932BE26E695710BCDC253FDBCE53C1D092D0AB1DF398F70F",
-        ["lightbox-4"] = "7B0281C8225F5D3D412FE61BF851CA6F36A66891034EEDF756E815174CAF3CF1",
-        ["lightbox-7"] = "4ABCF403D5602ED3352167C037AEA9F67A6F2CA68AF71781D24CC6392C7B55DF",
-        ["lightbox-8"] = "E2DF0E183343690B71F59418B480585AFCC039932A6410EA724845D1EDE3BABE",
+        ["background-00"] = "0BA00D54120D629814864B8D8349B85723B83C0C54C58E4153A0A96056A9CE80",
+        ["background-100"] = "031C02CAD7F9063BDED6670F051158B580E02E08725EAE67008EAEEAE288C9F2",
+        ["bpm-estimating"] = "E922D94F928A23519C99EFD660B9E877DD59A9C9CAAEA20F51535F8F37CEB3E1",
+        ["bpm-locked"] = "328013EEF38E07AFD636B03F200421D6A7E4E598595BA6C0430EBCCA51B2A8C4",
+        ["bpm-two-digits"] = "8C5A77415EAF479932F5659989EF8E09A36CAF7B223F27C97746CA09AB6D805D",
+        ["bpm-unstable"] = "B71EB1D8051A9D905475E8734901F28BED89D0C5F39D813024A6728980F9DE95",
+        ["game-sound"] = "8AD8E6C6E3870E986ED29C0AFF0AF7B9F7B513BF581A22DB09E7561C7C1B0884",
+        ["hologram-above"] = "DBF7A30CF6E98199C689ADE06FFF303A8772AB36E7EC0280D9C2421A3AAEA836",
+        ["hologram-below"] = "7384D047FAA43F9278597DE68C0C8B4CD9DB420D79C8A9B04862EBD6AF0BED37",
+        ["left-dark-playing"] = "4EFCDC0690C5D7CAC99EEF89A8514D4FF92B35329F1E2B4716FE9B5B8FA7659A",
+        ["left-light-playing"] = "EA1A05A7992469D1224B282E3BB143C4BF9BC6965AA312506687305E45ECEE46",
+        ["lightbox-2"] = "84D02136FE4690C350BFFCC0813E287C9466C7335D576822FC20F338629DD1AB",
+        ["lightbox-3"] = "F05380A5C462795B9EEE3834EE94F499CCDECCD4171F93326783A5DF9FE98948",
+        ["lightbox-4"] = "30A614A06555A916C67DDFD80808A5EF5AE9C158B69657BF782647CBBC844A45",
+        ["lightbox-7"] = "DC1BEC05A3F593472999D14B8589BFFABDEF0B48A316CE5C2E7BC97A17170B70",
+        ["lightbox-8"] = "9BF6DA2D9F5B5EFDCFAF9A7F4279F77512D3D955A91CCA10275E946A895CAD1D",
         ["no-media"] = "27075B74788A67767E1FAE4B11BD03C54E1B4559D7A767C1A3E612AC1A51065D",
-        ["paused"] = "DFDD8EBE921BBE8974EFA6D9D0BBC38F23C9835F52D464B9632873C867F617CF",
-        ["right-dark-playing"] = "499C65AA08ADFE9CD397D2C4D4330E88A4EBE3B7870654126416E146B6FCF409",
+        ["paused"] = "8DEEFAD380DC976C5D3B1C27804529D7ED402DC6D7A2F2E572A1F594C8521A51",
+        ["right-dark-playing"] = "D377964861BE66541BCE30ECF12F1C9D3689BC1AE6B14F617D77301A7FAED11B",
     };
 
     private static void CheckNightfallPictures(AppearanceSurface surface, OverlayVisorScene seed, bool updateGoldens)
@@ -323,8 +323,24 @@ internal static partial class OverlayVisorTests
             {
                 var reused = Frame(shared, scene);
                 using var fresh = NightfallRenderer(surface, new());
-                RequireAppearance(reused.AsSpan().SequenceEqual(Frame(fresh, scene)),
-                    $"bpm static layer: {label} matches a fresh render");
+                // 0.7.4.2 (调度 12-10, only this check): a reused renderer recomputes its retained bloom/blur chain
+                // (OverlayVisorRenderer.cs:957-963) only over the invalidated area, a fresh one over the whole frame;
+                // once the stereo meter's top cells light, the bloom reaching the head clamp's edge rounds 1 level
+                // apart (7 pixels). The 4614d7018 meter fails the same way with the fixture levels at 0.90/0.95.
+                // Evidence: release-074/nightfall-vu-0742/STATIC-LAYER-1LSB.md. Still red on any difference of 2+
+                // or on more than 64 differing pixels, so a stale readout still fails.
+                var freshFrame = Frame(fresh, scene);
+                var (differing, largest) = (0, 0);
+                for (var px = 0; px < reused.Length; px += 4)
+                {
+                    var worst = 0;
+                    for (var c = 0; c < 4; c++) worst = Math.Max(worst, Math.Abs(reused[px + c] - freshFrame[px + c]));
+                    if (worst == 0) continue;
+                    differing++;
+                    largest = Math.Max(largest, worst);
+                }
+                RequireAppearance(largest <= 1 && differing <= 64,
+                    $"bpm static layer: {label} matches a fresh render (differing pixels {differing}, largest {largest})");
             }
         }
     }

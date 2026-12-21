@@ -38,6 +38,7 @@ internal sealed partial class CommunityClient
         string accountScope, Action current, CancellationToken token)
     {
         var intent = ParseOfficialAnnouncementIntent(body);
+        if (ActivityRoute is not null) await ActivityRoute.WaitAsync(token).ConfigureAwait(false);
         var native = ActivityResourceBaseUri is not null;
         var dayStatus = "unchanged";
         object Receipt(AnnouncementWriteResult result) => new

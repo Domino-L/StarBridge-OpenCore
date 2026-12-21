@@ -10,10 +10,11 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_models.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
+import 'package:starbridge_flutter/features/settings/v2/settings_layout.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_scope_sections.dart';
 import 'package:starbridge_flutter/features/settings/event_scope_editor.dart';
 import 'package:starbridge_flutter/features/settings/event_sharing_page.dart';
-import 'package:starbridge_flutter/features/settings/privacy_page_drafts.dart';
+
 import 'package:starbridge_flutter/features/settings/local_privacy_settings.dart';
 import 'package:starbridge_flutter/design_system/icons/native_dropdown_indicator_icon.dart';
 import 'package:starbridge_flutter/design_system/icons/starbridge_icon.dart';
@@ -21,6 +22,8 @@ import 'package:starbridge_flutter/design_system/icons/icon_semantic.dart';
 
 import 'dart:async';
 
+import '../../features/settings/local_privacy_page_test.dart'
+    show scopeCheckbox;
 import '../../features/settings/community_sharing_test.dart'
     show SharingFixture, target;
 import 'interaction_batch3i_test.dart' show scopedApp;
@@ -47,14 +50,18 @@ Widget scopeApp(
   light: light,
 );
 
+Finder scopeAudience(String scope, String id) => find.byWidgetPredicate(
+  (w) =>
+      w is StarBridgeSwitch &&
+      w.controlKey == Key('privacy-scope-$scope-checkbox-$id'),
+);
+
 Future<void> toggle(
   WidgetTester t,
-  String id,
+  Finder row,
   String source, {
-  bool checkbox = false,
   bool settle = true,
 }) async {
-  final row = find.byKey(Key(id));
   await t.ensureVisible(row);
   await t.pump();
   if (source == 'pointer') {
@@ -66,7 +73,7 @@ Future<void> toggle(
       node.id,
       SemanticsAction.tap,
     );
-  } else if (checkbox) {
+  } else if (t.widget(row) is StarBridgeCheckboxTile) {
     final native = find.descendant(of: row, matching: find.byType(Checkbox));
     final suite = find.descendant(
       of: row,
@@ -124,18 +131,13 @@ void main() {
             await c.refresh();
             await t.pumpWidget(scopeApp(c, suite, 'room'));
             await t.pumpAndSettle();
-            expect(find.byType(StarBridgeSwitch), findsNWidgets(4));
-            expect(find.byType(StarBridgeCheckboxTile), findsOneWidget);
+            expect(find.byType(StarBridgeCheckboxTile), findsNWidgets(4));
+            expect(find.byType(StarBridgeSwitch), findsOneWidget);
             final fields = c.draft!.roomFields,
                 audience = c.draft!.roomAllMembersCanView;
-            await toggle(t, 'privacy-scope-room-field-presence', source);
+            await toggle(t, scopeCheckbox('room', 'presence'), source);
             expect(c.draft!.roomFields, fields ^ 1);
-            await toggle(
-              t,
-              'privacy-scope-room-audience-members',
-              source,
-              checkbox: true,
-            );
+            await toggle(t, scopeAudience('room', 'members'), source);
             expect(c.draft!.roomAllMembersCanView, !audience);
             expect(c.draft!.roomFields, fields ^ 1);
             expect(p.writes, 0);
@@ -165,21 +167,16 @@ void main() {
             );
             await t.pumpWidget(scopeApp(c, suite, 'organization'));
             await t.pumpAndSettle();
-            expect(find.byType(StarBridgeSwitch), findsNWidgets(8));
-            await toggle(t, 'privacy-scope-A-field-presence', source);
+            expect(find.byType(StarBridgeCheckboxTile), findsNWidgets(8));
+            await toggle(t, scopeCheckbox('A', 'presence'), source);
             expect(c.draft!.communities!.single.fields, 2);
-            await toggle(
-              t,
-              'privacy-scope-A-audience-members',
-              source,
-              checkbox: true,
-            );
+            await toggle(t, scopeAudience('A', 'members'), source);
             final value = c.draft!.communities!.single;
             expect(value.allMembersCanView, isTrue);
             expect(value.administratorsCanView, isFalse);
             expect(value.fields, 2);
-            final admins = t.widget<StarBridgeCheckboxTile>(
-              find.byKey(const Key('privacy-scope-A-audience-administrators')),
+            final admins = t.widget<StarBridgeSwitch>(
+              scopeAudience('A', 'administrators'),
             );
             expect(admins.onChanged, isNull);
             expect(p.writes, 0);
@@ -225,28 +222,28 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
-            expect(find.byType(StarBridgeSwitch), findsNWidgets(5));
+            expect(find.byType(StarBridgeCheckboxTile), findsNWidgets(5));
             expect(
               t
-                  .widgetList<StarBridgeSwitch>(find.byType(StarBridgeSwitch))
+                  .widgetList<StarBridgeCheckboxTile>(
+                    find.byType(StarBridgeCheckboxTile),
+                  )
                   .every((w) => w.onChanged == null),
               isTrue,
             );
             await toggle(
               t,
-              'privacy-scope-test-event-audience-events-enabled',
+              scopeAudience('test-event', 'events-enabled'),
               source,
-              checkbox: true,
             );
             expect(choice.enabled, isTrue);
             expect(choice.selectedTypes, 36);
-            await toggle(t, 'privacy-scope-test-event-field-life', source);
+            await toggle(t, scopeCheckbox('test-event', 'life'), source);
             expect(choice.selectedTypes, 4);
             await toggle(
               t,
-              'privacy-scope-test-event-audience-events-enabled',
+              scopeAudience('test-event', 'events-enabled'),
               source,
-              checkbox: true,
             );
             expect(choice.enabled, isFalse);
             expect(choice.selectedTypes, 4);
@@ -392,16 +389,18 @@ void adjacent(InteractionSuite suite) {
         await c.refresh();
         await t.pumpWidget(scopeApp(c, suite, 'room'));
         await t.pumpAndSettle();
-        await toggle(t, 'privacy-scope-room-field-presence', 'keyboard');
-        await toggle(t, 'privacy-scope-room-field-ship', 'keyboard');
+        await toggle(t, scopeCheckbox('room', 'presence'), 'keyboard');
+        await toggle(t, scopeCheckbox('room', 'ship'), 'keyboard');
         final fields = c.draft!.roomFields;
-        final row = find.byKey(const Key('privacy-scope-room-field-presence'));
+        final row = scopeCheckbox('room', 'presence');
+        await t.ensureVisible(row);
+        await t.pump();
         final gesture = await t.startGesture(t.getCenter(row));
         await t.pump(const Duration(milliseconds: 16));
         await gesture.cancel();
         await t.pumpAndSettle();
         expect(c.draft!.roomFields, fields);
-        await toggle(t, 'privacy-scope-room-field-presence', 'pointer');
+        await toggle(t, scopeCheckbox('room', 'presence'), 'pointer');
         expect(c.draft!.roomFields, fields ^ 1);
         expect(p.writes, 0);
       } finally {
@@ -417,10 +416,12 @@ void adjacent(InteractionSuite suite) {
         await c.refresh();
         await t.pumpWidget(scopeApp(c, suite, 'room'));
         await t.pumpAndSettle();
-        await toggle(t, 'privacy-scope-room-field-presence', 'keyboard');
-        await toggle(t, 'privacy-scope-room-field-ship', 'keyboard');
+        await toggle(t, scopeCheckbox('room', 'presence'), 'keyboard');
+        await toggle(t, scopeCheckbox('room', 'ship'), 'keyboard');
         final fields = c.draft!.roomFields;
-        final row = find.byKey(const Key('privacy-scope-room-field-presence'));
+        final row = scopeCheckbox('room', 'presence');
+        await t.ensureVisible(row);
+        await t.pump();
         final gesture = await t.startGesture(t.getCenter(row));
         await t.pump(const Duration(milliseconds: 16));
         await gesture.up();
@@ -436,7 +437,7 @@ void adjacent(InteractionSuite suite) {
   );
   for (final source in ['keyboard', 'reader']) {
     testWidgets(
-      '$suite $source field and checkbox complete without animation tail',
+      '$suite $source field and audience complete without animation tail',
       (t) async {
         final p = SharingFixture(),
             c = LocalPrivacyController(p),
@@ -449,7 +450,7 @@ void adjacent(InteractionSuite suite) {
               audience = c.draft!.roomAllMembersCanView;
           await toggle(
             t,
-            'privacy-scope-room-field-presence',
+            scopeCheckbox('room', 'presence'),
             source,
             settle: false,
           );
@@ -457,9 +458,8 @@ void adjacent(InteractionSuite suite) {
           expect(t.binding.hasScheduledFrame, isFalse);
           await toggle(
             t,
-            'privacy-scope-room-audience-members',
+            scopeAudience('room', 'members'),
             source,
-            checkbox: true,
             settle: false,
           );
           expect(c.draft!.roomAllMembersCanView, !audience);
@@ -474,89 +474,50 @@ void adjacent(InteractionSuite suite) {
   }
   for (final source in ['pointer', 'keyboard', 'reader']) {
     testWidgets(
-      '$suite $source real event page edits drafts and saves only explicitly',
+      '$suite $source real event page saves every gesture independently',
       (t) async {
-        final h = events.Harness(),
-            drafts = PrivacyPageDrafts(),
-            semantics = t.ensureSemantics();
+        final h = events.Harness(), semantics = t.ensureSemantics();
         try {
           await t.runAsync(h.ready);
           await t.pumpWidget(
             scopedApp(
-              PrivacyDraftScope(
-                drafts: drafts,
-                child: EventSharingPage(session: h.session),
+              EventSharingPage(
+                session: h.session,
+                controllerFactory: () => h.controller,
               ),
               suite,
             ),
           );
           await t.pumpAndSettle();
-          expect(find.byType(StarBridgeSwitch), findsNWidgets(15));
-          final before = drafts.value(
-            'event-choices',
-            <String?, EventSharingChoice>{},
-          );
-          expect(before, isEmpty);
-          expect(drafts.dirty, isFalse);
+          expect(find.byType(StarBridgeCheckboxTile), findsNWidgets(5));
           expect(h.writes, isEmpty);
-          final life = find.byKey(
-            const Key('privacy-scope-event-room-field-life'),
-          );
-          // JOIN-SHARING FIX3: 子项在总开关开启后才显示所选值并可编辑。
-          expect(t.widget<StarBridgeSwitch>(life).value, isFalse);
-          await toggle(
-            t,
-            'privacy-scope-event-room-audience-events-enabled',
-            source,
-            checkbox: true,
-          );
-          expect(t.widget<StarBridgeSwitch>(life).value, isTrue);
-          await toggle(t, 'privacy-scope-event-room-field-life', source);
-          expect(t.widget<StarBridgeSwitch>(life).value, isFalse);
-          await toggle(
-            t,
-            'privacy-scope-event-room-audience-events-enabled',
-            source,
-            checkbox: true,
-          );
-          var value = drafts.value(
-            'event-choices',
-            <String?, EventSharingChoice>{},
-          );
-          expect(value[null]!.enabled, isFalse);
-          expect(value[null]!.selectedTypes, 15);
-          expect(t.widget<StarBridgeSwitch>(life).value, isFalse);
-          expect(value['A'], EventSharingChoice.unconfirmed);
-          expect(value['B'], EventSharingChoice.unconfirmed);
-          expect(h.writes, isEmpty);
-          await toggle(
-            t,
-            'privacy-scope-event-room-audience-events-enabled',
-            source,
-            checkbox: true,
-          );
-          value = drafts.value(
-            'event-choices',
-            <String?, EventSharingChoice>{},
-          );
-          expect(value[null]!.selectedTypes, 15);
-          final save = drafts.save();
-          await t.pumpAndSettle();
-          expect(await save, isTrue);
-          expect(h.writes, hasLength(1));
+          for (final control in [
+            scopeAudience('event-room', 'events-enabled'),
+            scopeCheckbox('event-room', 'life'),
+            scopeAudience('event-room', 'events-enabled'),
+            scopeAudience('event-room', 'events-enabled'),
+          ]) {
+            await toggle(t, control, source);
+          }
+          expect(h.writes, hasLength(4));
+          expect(h.writes.map((w) => w.payload['expectedRevision']), [
+            0,
+            1,
+            2,
+            3,
+          ]);
+          expect(h.controller.choice(null).enabled, isTrue);
+          expect(h.controller.choice(null).selectedTypes, 15);
           expect(
-            (h.writes.single.payload['settings'] as Map)['communities'],
+            (h.writes.last.payload['settings'] as Map)['communities'],
             isEmpty,
           );
-          expect(
-            (h.writes.single.payload['settings'] as Map)['room'],
-            value[null]!.toJson(),
-          );
-          expect(drafts.dirty, isFalse);
+          expect((h.writes.last.payload['settings'] as Map)['room'], {
+            'enabled': true,
+            'selectedTypes': 15,
+          });
         } finally {
           await t.pumpWidget(const SizedBox());
-          await t.pump();
-          drafts.dispose();
           await t.runAsync(h.close);
           semantics.dispose();
         }
@@ -572,23 +533,21 @@ void adjacent(InteractionSuite suite) {
           await c.refresh();
           await t.pumpWidget(scopeApp(c, suite, 'room'));
           await t.pumpAndSettle();
-          await toggle(t, 'privacy-scope-room-field-presence', source);
+          await toggle(t, scopeCheckbox('room', 'presence'), source);
           final draft = c.draft;
           p.held = Completer<LocalPrivacySnapshot>();
           final save = c.save();
           await t.pump();
           expect(
             t
-                .widgetList<StarBridgeSwitch>(find.byType(StarBridgeSwitch))
+                .widgetList<StarBridgeCheckboxTile>(
+                  find.byType(StarBridgeCheckboxTile),
+                )
                 .every((w) => w.onChanged == null),
             isTrue,
           );
           expect(
-            t
-                .widget<StarBridgeCheckboxTile>(
-                  find.byType(StarBridgeCheckboxTile),
-                )
-                .onChanged,
+            t.widget<StarBridgeSwitch>(find.byType(StarBridgeSwitch)).onChanged,
             isNull,
           );
           p.held!.completeError(StateError('refused'));
@@ -610,37 +569,32 @@ void adjacent(InteractionSuite suite) {
   }
   for (final light in [false, true]) {
     testWidgets(
-      '$suite light=$light preserves domain accent and compact geometry',
+      '$suite light=$light preserves theme accent and compact geometry',
       (t) async {
         final p = SharingFixture(), c = LocalPrivacyController(p);
         try {
           await c.refresh();
           await t.pumpWidget(scopeApp(c, suite, 'room', light: light));
           await t.pumpAndSettle();
-          final control = t.widget<StarBridgeSwitch>(
-            find.byKey(const Key('privacy-scope-room-field-presence')),
+          final row = find.byKey(
+            const Key('privacy-scope-room-field-presence'),
           );
+          final field = scopeCheckbox('room', 'presence');
           final raw = find.byKey(
             const Key('privacy-scope-room-switch-presence'),
           );
-          expect(
-            t
-                .getRect(
-                  find.byKey(const Key('privacy-scope-room-field-presence')),
-                )
-                .height,
-            inInclusiveRange(48, 52),
-          );
-          expect(control.activeTrackColor, isNotNull);
+          final rect = t.getRect(row);
+          final hit = t.getRect(field);
+          expect(rect.height, inInclusiveRange(settingsRowMinHeight, 72));
+          expect(hit.shortestSide, greaterThanOrEqualTo(32));
+          expect(rect.contains(hit.center), isTrue);
+          expect(t.widget<StarBridgeCheckboxTile>(field).activeColor, isNull);
           if (suite == InteractionSuite.standard) {
-            expect(
-              t.widget<Switch>(raw).activeTrackColor,
-              control.activeTrackColor,
-            );
+            expect(t.widget<Checkbox>(raw).activeColor, isNull);
           } else {
             expect(
               InteractionScope.of(t.element(raw)).palette.accent,
-              control.activeTrackColor,
+              InteractionScope.of(t.element(field)).palette.accent,
             );
           }
         } finally {
@@ -660,12 +614,14 @@ void adjacent(InteractionSuite suite) {
         await t.pumpAndSettle();
         expect(
           t
-              .widgetList<StarBridgeSwitch>(find.byType(StarBridgeSwitch))
+              .widgetList<StarBridgeCheckboxTile>(
+                find.byType(StarBridgeCheckboxTile),
+              )
               .every((w) => w.onChanged == null),
           isTrue,
         );
         final node = t.getSemantics(
-          find.byKey(const Key('privacy-scope-official-fleet-field-presence')),
+          scopeCheckbox('official-fleet', 'presence'),
         );
         expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
       } finally {
@@ -683,8 +639,11 @@ void adjacent(InteractionSuite suite) {
         await c.refresh();
         await t.pumpWidget(scopeApp(c, suite, 'room'));
         await t.pumpAndSettle();
+        final row = scopeCheckbox('room', 'presence');
+        // SuiteCheckbox animates only the check, so end the burst checked.
+        await toggle(t, row, 'keyboard');
+        expect(t.widget<StarBridgeCheckboxTile>(row).value, isFalse);
         final fields = c.draft!.roomFields;
-        final row = find.byKey(const Key('privacy-scope-room-field-presence'));
         for (var i = 0; i < 5; i++) {
           await t.tapAt(t.getCenter(row));
           await t.pump(const Duration(milliseconds: 20));

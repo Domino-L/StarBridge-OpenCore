@@ -235,7 +235,7 @@ internal sealed partial class OverlayCompositionHudWindow
           SourceLabels = sourceLabels, EmptyStates = _viewModel.ModuleEmptyStates, MemberPaging = _viewModel.MemberPaging,
           OverviewFacts = _viewModel.OverviewFacts, RoomSameServerCount = _viewModel.RoomSameServerCount,
           OfficialFleetSameServerSummary = _viewModel.OfficialFleetSameServerSummary,
-          RealtimeStatusUnknown = _viewModel.RealtimeStatusUnknown,
+          RealtimeStatusUnknown = _viewModel.RealtimeStatusUnknown, EventMemberNames = _viewModel.EventMemberNames,
           EmptyNoticeTitle = VisorText("召集与提醒", "召集與提醒", "RALLIES & REMINDERS"),
           EmptyEventsTitle = VisorText("事件", "事件", "EVENTS") }));
     }

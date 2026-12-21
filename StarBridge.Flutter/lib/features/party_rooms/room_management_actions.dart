@@ -74,7 +74,7 @@ Future<void> _closeRoom(
       content: Text('${room.title}\n\n${roomActionText(context, 'closeHint')}'),
       actions: [
         StarBridgeActionButton(
-          kind: StarBridgeActionKind.quiet,
+          kind: StarBridgeActionKind.secondary,
           onActivate: (source) =>
               dismissStarBridgeDialog(context, source: source, result: false),
           child: Text(roomActionText(context, 'cancel')),
@@ -170,7 +170,7 @@ Future<void> _applications(
                             ),
                             StarBridgeActionButton(
                               controlKey: ValueKey('decline-${item.id}'),
-                              kind: StarBridgeActionKind.quiet,
+                              kind: StarBridgeActionKind.secondary,
                               tone: ActionTone.danger,
                               onActivate: module.canManage
                                   ? (_) => module.execute(
@@ -211,7 +211,7 @@ Future<void> _applications(
             ),
             actions: [
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 onActivate: module.writing
                     ? null
                     : (source) =>

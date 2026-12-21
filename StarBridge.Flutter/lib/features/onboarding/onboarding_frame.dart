@@ -27,6 +27,9 @@ class OnboardingFrame extends StatelessWidget {
     this.verifyStatus,
     this.nextLabelKey,
     this.setupStep,
+    this.onSkip,
+    this.nextIsPrimary = true,
+    this.windowBar,
     super.key,
   });
   final OnboardingView view;
@@ -45,6 +48,52 @@ class OnboardingFrame extends StatelessWidget {
   final String? nextLabelKey;
   final int? setupStep;
 
+  /// Two-step setup: 跳过此步 sits in the footer next to 继续 (WG1-7).
+  final VoidCallback? onSkip;
+
+  /// False when the footer's main action is only a skip; the step's own
+  /// action (登录) is then the one primary button on the page.
+  final bool nextIsPrimary;
+
+  /// Wraps the page header (brand + 保存进度并关闭) in the window's own
+  /// caption: drag, double-click, minimise / maximise / close. Supplied by the
+  /// app: this page covers the shell and its top bar, so without it the
+  /// window could not be moved or maximised (WG1-7).
+  final Widget Function(Widget header)? windowBar;
+
+  /// Two-step setup: the step marker sits above the title, in the content
+  /// column, with a two-part bar (WG1-7).
+  Widget _setupMarker(BuildContext context, int step) {
+    final t = context.tokens;
+    return Padding(
+      padding: EdgeInsets.only(bottom: t.space.md),
+      child: Row(
+        children: [
+          Text(
+            copy.text('setupStep').replaceAll('{step}', '$step'),
+            key: const Key('onboarding-setup-step'),
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: t.colors.accent, fontWeight: FontWeight.w600),
+          ),
+          SizedBox(width: t.space.md),
+          for (var i = 1; i <= 2; i++) ...[
+            Container(
+              width: 32,
+              height: 3,
+              decoration: BoxDecoration(
+                color: i <= step
+                    ? t.colors.accent
+                    : t.colors.textSecondary.withValues(alpha: .25),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            if (i == 1) const SizedBox(width: 4),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _content(BuildContext context) {
     final t = context.tokens;
     return SingleChildScrollView(
@@ -53,11 +102,13 @@ class OnboardingFrame extends StatelessWidget {
       child: Align(
         alignment: AlignmentDirectional.topCenter,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 820),
+          constraints: BoxConstraints(maxWidth: setupStep == null ? 820 : 640),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(height: t.space.xl),
+              SizedBox(height: setupStep == null ? t.space.xl : t.space.xxl),
+              if (setupStep case final step? when !view.completed)
+                _setupMarker(context, step),
               Semantics(
                 header: true,
                 child: Text(
@@ -142,39 +193,47 @@ class OnboardingFrame extends StatelessWidget {
                     steps: steps,
                     verifyStatus: verifyStatus,
                   )
-                : Text(copy.text('setupStep').replaceAll('{step}', '$step'));
+                : const SizedBox.shrink();
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: EdgeInsets.all(t.space.lg),
-                  child: Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: t.space.md,
-                    runSpacing: t.space.sm,
-                    children: [
-                      // Same mark + wordmark as the app shell navigation.
-                      Semantics(
-                        label: copy.text('brand'),
-                        child: const BrandLockup(
-                          scale: BrandLockupScale.navigationExpanded,
+                (windowBar ?? (Widget header) => header)(
+                  Padding(
+                    padding: EdgeInsets.all(t.space.lg),
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: t.space.md,
+                      runSpacing: t.space.sm,
+                      children: [
+                        // Same mark + wordmark as the app shell navigation.
+                        Semantics(
+                          label: copy.text('brand'),
+                          child: const BrandLockup(
+                            scale: BrandLockupScale.navigationExpanded,
+                          ),
                         ),
-                      ),
-                      StarBridgeActionButton(
-                        controlKey: const Key('onboarding-close'),
-                        kind: StarBridgeActionKind.quiet,
-                        onActivate: _tap(
-                          view.busy || interactionBlocked ? null : onClose,
-                        ),
-                        child: Text(
-                          copy.text(view.completed ? 'closePlain' : 'close'),
-                        ),
-                      ),
-                    ],
+                        // User 12-12 (survey1-firstrun-fix-3 B): in the
+                        // first-use window the window close key saves and
+                        // closes, so the page has no close button of its own.
+                        if (windowBar == null)
+                          StarBridgeActionButton(
+                            controlKey: const Key('onboarding-close'),
+                            kind: StarBridgeActionKind.secondary,
+                            onActivate: _tap(
+                              view.busy || interactionBlocked ? null : onClose,
+                            ),
+                            child: Text(
+                              copy.text(
+                                view.completed ? 'closePlain' : 'close',
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-                if (kind != OnboardingProgressKind.rail)
+                if (kind != OnboardingProgressKind.rail && step == null)
                   Padding(
                     padding: EdgeInsets.symmetric(horizontal: t.space.lg),
                     child: progress,
@@ -208,9 +267,20 @@ class OnboardingFrame extends StatelessWidget {
                           ),
                           child: Text(copy.text('back')),
                         ),
+                      if (onSkip case final skip? when !view.completed)
+                        StarBridgeActionButton(
+                          controlKey: const Key('onboarding-skip-log'),
+                          kind: StarBridgeActionKind.secondary,
+                          onActivate: _tap(
+                            view.busy || interactionBlocked ? null : skip,
+                          ),
+                          child: Text(copy.text('skipStep')),
+                        ),
                       StarBridgeActionButton(
                         controlKey: const Key('onboarding-next'),
-                        kind: StarBridgeActionKind.primary,
+                        kind: nextIsPrimary || view.completed
+                            ? StarBridgeActionKind.primary
+                            : StarBridgeActionKind.secondary,
                         onActivate: _tap(
                           view.completed
                               ? onClose

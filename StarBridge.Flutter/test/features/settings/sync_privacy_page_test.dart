@@ -27,7 +27,7 @@ void main() {
     await tester.pumpWidget(_app(SyncPrivacyPage(module: module)));
     await tester.pumpAndSettle();
 
-    expect(find.text('决定谁能看到什么'), findsOneWidget);
+    expect(find.text('隐私'), findsOneWidget);
     expect(find.byKey(const Key('privacy-visibility-map')), findsOneWidget);
     expect(find.text('好友'), findsOneWidget);
     expect(find.text('当前房间或行动'), findsOneWidget);
@@ -42,7 +42,7 @@ void main() {
 
     expect(adapter.current.settings!.friendDefaults.ship, isTrue);
 
-    final strangerMessages = find.text('允许非好友发起私信');
+    final strangerMessages = find.text('允许非好友给我发私信');
     await tester.ensureVisible(strangerMessages);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('privacy-stranger-messages')), findsNothing);
@@ -85,7 +85,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('sync-privacy-unavailable')), findsOneWidget);
-    expect(find.textContaining('没有显示或保存任何模拟开关'), findsOneWidget);
+    expect(find.textContaining('连接后可以在这里设置隐私'), findsOneWidget);
     expect(find.byType(Switch), findsNothing);
   });
 

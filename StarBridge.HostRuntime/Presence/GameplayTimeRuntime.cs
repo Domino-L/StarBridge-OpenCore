@@ -295,7 +295,7 @@ public sealed partial class GameplayTimeRuntime : IDisposable
                         : request.SessionGeneration != owner.Generation ? "generation"
                         : request.AccountContext != owner.Context ? "context" : "message";
                     _store.Journal.Record("gameplay-runtime", "code=refused reason=" + reason, "code=refused reason=" + reason);
-                    return Error(request, "gameplay.account_changed");
+                    return Error(request, reason == "no-owner" ? "gameplay.owner_pending" : "gameplay.account_changed");
                 }
                 var body = request.Payload;
                 if (body.GetRawText().Length > 1024 || body.GetProperty("schemaVersion").GetInt32() != 1)

@@ -13,7 +13,10 @@ namespace StarBridge.HostRuntime.Account;
 
 internal sealed partial class AccountSafetyClient
 {
-    internal Uri? ActivityResourceBaseUri { get; init; }
+    internal Auth.ScmRouteState? ActivityRoute { get; init; }
+    private readonly Uri? _activityRoot;
+    internal bool UsesNativeActivities => ActivityRoute is not null || _activityRoot is not null;
+    internal Uri? ActivityResourceBaseUri { get => ActivityRoute?.Resolved.Options.ResourceServerBaseUri ?? _activityRoot; init => _activityRoot = value; }
     private const int NativeFactsRequestVersion = 3;
     private const int LegacyNativeFactsRequestVersion = 2;
     private static readonly TimeSpan NativeNoticeProbeInterval = TimeSpan.FromMinutes(10);

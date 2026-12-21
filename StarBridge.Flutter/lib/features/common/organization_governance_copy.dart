@@ -55,11 +55,11 @@ const organizationGovernanceCopy = <String, (String, String, String)>{
   ),
 
   'fleet.permissions': ('我的身份', '我的身分', 'My identity'),
-  'fleet.refreshEvidence.refresh': ('刷新我的等级', '重新整理我的等級', 'Refresh my rank'),
+  'fleet.refreshEvidence.refresh': ('刷新', '重新整理', 'Refresh'),
   'fleet.stale': (
-    '成员资料超过 48 小时未更新。刷新等级后可以重新核对权限。',
-    '成員資料超過 48 小時未更新。重新整理等級後可以再次核對權限。',
-    'Your member record is over 48 hours old. Refresh your rank to check your permissions again.',
+    '等级待刷新',
+    '等級待重新整理',
+    'Rank refresh needed',
   ),
   'fleet.readUnavailable': (
     '暂时读不到你的舰队身份。',
@@ -125,9 +125,9 @@ const organizationGovernanceCopy = <String, (String, String, String)>{
   'notGranted': ('尚未授予此能力', '尚未授予此能力', 'Not granted'),
   'rootAuthority': ('负责人管理', '負責人管理', 'Leader management'),
   'unconfigured': (
-    'SCM 舰队等级验证尚未开放',
-    'SCM 艦隊等級驗證尚未開放',
-    'SCM fleet rank verification is not yet available',
+    'SCM 舰队等级验证暂未开放',
+    'SCM 艦隊等級驗證暫未開放',
+    'SCM fleet rank verification is not available yet',
   ),
   'role.leader': (
     '你是舰队负责人（RSI 等级 1）',

@@ -235,6 +235,10 @@ final class BridgeNotificationSettingsAdapter
         (data.containsKey('rallyAlerts') && data['rallyAlerts'] is! bool) ||
         (data.containsKey('eventRemindersEnabled') &&
             data['eventRemindersEnabled'] is! bool) ||
+        (data.containsKey('achievementCard') &&
+            data['achievementCard'] is! bool) ||
+        (data.containsKey('achievementSound') &&
+            data['achievementSound'] is! bool) ||
         (data.containsKey('tradeWindowsEnabled') &&
             data['tradeWindowsEnabled'] is! bool)) {
       throw const FormatException();
@@ -242,10 +246,17 @@ final class BridgeNotificationSettingsAdapter
     final positions = DesktopNotificationPosition.values.where(
       (v) => v.name == data['position'],
     );
+    final achievementPosition = data.containsKey('achievementPosition')
+        ? DesktopNotificationPosition.values
+              .where((v) => v.name == data['achievementPosition'])
+              .firstOrNull
+        : DesktopNotificationPosition.bottomRight;
     final previews = NotificationPreviewMode.values.where(
       (v) => v.name == data['preview'],
     );
-    if (positions.length != 1 || previews.length != 1) {
+    if (positions.length != 1 ||
+        achievementPosition == null ||
+        previews.length != 1) {
       throw const FormatException();
     }
     return NotificationSettingsSnapshot.available(
@@ -263,6 +274,10 @@ final class BridgeNotificationSettingsAdapter
             : null,
         rallyHotkeysInUse: inUse,
         tradeDeliveryAvailable: data.containsKey('tradeWindowsEnabled'),
+        achievementRemindersAvailable:
+            data.containsKey('achievementCard') ||
+            data.containsKey('achievementSound') ||
+            data.containsKey('achievementPosition'),
         channels: NotificationChannelSettings(
           inAppEnabled: enabled,
           windowsDesktopEnabled: data['windowsEnabled'] == true,
@@ -275,6 +290,9 @@ final class BridgeNotificationSettingsAdapter
           // Missing means an older Host: the Host default (on) applies.
           tradeWindowsEnabled: data['tradeWindowsEnabled'] != false,
           eventRemindersEnabled: data['eventRemindersEnabled'] != false,
+          achievementCard: data['achievementCard'] != false,
+          achievementSound: data['achievementSound'] != false,
+          achievementPosition: achievementPosition,
         ),
         sourceRules: const [],
         previewMode: previews.single,
@@ -306,6 +324,11 @@ final class BridgeNotificationSettingsAdapter
         'expectedRevision': expectedRevision,
         'inAppEnabled': value.channels.inAppEnabled,
         'position': value.channels.desktopPosition.name,
+        if (value.achievementRemindersAvailable) ...{
+          'achievementCard': value.channels.achievementCard,
+          'achievementSound': value.channels.achievementSound,
+          'achievementPosition': value.channels.achievementPosition.name,
+        },
         'preview': value.previewMode.name,
         if (value.desktopDeliveryAvailable)
           'windowsEnabled': value.channels.windowsDesktopEnabled,

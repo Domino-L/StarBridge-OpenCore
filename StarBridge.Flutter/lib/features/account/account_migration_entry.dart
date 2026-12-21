@@ -43,6 +43,9 @@ class _AccountMigrationEntryState extends State<AccountMigrationEntry> {
         builder: (context, view, _) => view.offered
             ? AccountMigrationCard(
                 view: view,
+                onRefresh: widget.controller.busy || _asking
+                    ? null
+                    : (_) => unawaited(widget.controller.load(refresh: true)),
                 onMigrate: _asking || widget.controller.busy ? null : _migrate,
                 onRetry: widget.controller.busy ? null : _retry,
                 onShowResult: (source) => unawaited(_showResult(source)),

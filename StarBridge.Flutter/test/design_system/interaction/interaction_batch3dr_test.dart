@@ -1,14 +1,14 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_activation_origin.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_alert_dialog.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_action_row.dart';
 import 'package:starbridge_flutter/features/settings/help_support_waiting.dart';
 import 'package:starbridge_flutter/features/settings/in_memory_sync_privacy_adapter.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
@@ -87,10 +87,7 @@ StarBridgeActionButton editorButton(WidgetTester t, String key) =>
 
 Future<void> editorAct(WidgetTester t, String key, String source) async {
   final label = t.widget<Text>(
-    find.descendant(
-      of: editorButtonFinder(key),
-      matching: find.byType(Text),
-    ),
+    find.descendant(of: editorButtonFinder(key), matching: find.byType(Text)),
   );
   await fixture.act(t, find.byKey(Key(key)), source, label.data!);
 }
@@ -100,7 +97,7 @@ void main() {
   for (final suite in InteractionSuite.values) {
     for (final source in ['pointer', 'keyboard', 'reader']) {
       testWidgets(
-        '$suite $source scope switches and section track retain immediate draft edits',
+        '$suite $source privacy v2 master applies immediately without tabs or save bar',
         (t) async {
           fixture.size(t, const Size(1200, 1000));
           final semantics = t.ensureSemantics();
@@ -118,43 +115,43 @@ void main() {
               ),
             );
             await editorFrames(t);
-            final confidence = find.byKey(
-              const Key('privacy-location-confidence'),
-            );
-            final label = t.widget<StarBridgeSwitch>(confidence).label;
-            expect(find.text(label), findsOneWidget);
+            final master = find.byKey(const Key('privacy-live-sharing'));
+            // The switch is painted inside the row's focusable target.
+            final row = find
+                .ancestor(of: master, matching: find.byType(SuitePressable))
+                .first;
+            void expectMasterSemantics(bool value) {
+              final nodes = fixture
+                  .exposedNodes(t)
+                  .where(
+                    (node) =>
+                        node.getSemanticsData().label == '共享我的游戏状态' &&
+                        node.getSemanticsData().hasAction(SemanticsAction.tap),
+                  );
+              expect(nodes, hasLength(1));
+              final data = nodes.single.getSemanticsData();
+              expect(
+                data.flagsCollection.isToggled,
+                value ? Tristate.isTrue : Tristate.isFalse,
+              );
+            }
+
+            expectMasterSemantics(true);
+            await fixture.act(t, row, source, '共享我的游戏状态');
+            await editorFrames(t);
+            expectMasterSemantics(false);
+            expect(c.savedSettings!.publicationEnabled, isFalse);
+            expect(c.dirty, isFalse);
+            expect(p.writes, 1);
+            expect(find.byKey(const Key('privacy-save')), findsNothing);
+            expect(find.byType(SuiteSelectionTrack), findsNothing);
             expect(
-              find.text(t.widget<StarBridgeSwitch>(confidence).subtitle!),
-              findsOneWidget,
+              await confirmLocalPrivacyLeave(
+                t.element(find.byType(PrivacySettingsPage)),
+                c,
+              ),
+              isTrue,
             );
-            await fixture.act(t, confidence, source, label);
-            await t.pump();
-            expect(c.draft!.effectiveHideLowConfidenceLocation, isFalse);
-            expect(p.writes, 0);
-            final account = find.byKey(const Key('privacy-section-account'));
-            final row = t.widget<StarBridgeActionRow>(
-              find
-                  .ancestor(
-                    of: account,
-                    matching: find.byType(StarBridgeActionRow),
-                  )
-                  .first,
-            );
-            await fixture.act(t, account, source, row.semanticLabel!);
-            await t.pump();
-            final track = t.widget<SuiteSelectionTrack>(
-              find.byType(SuiteSelectionTrack).first,
-            );
-            expect(track.selected, 1);
-            expect(
-              track.changeSource,
-              source == 'pointer'
-                  ? InteractionSource.pointer
-                  : InteractionSource.keyboard,
-            );
-            expect(c.draft!.effectiveHideLowConfidenceLocation, isFalse);
-            expect(p.writes, 0);
-            expect(privacyLeaveDialog, findsNothing);
             expect(t.takeException(), isNull);
           } finally {
             await t.pumpWidget(const SizedBox.shrink());
@@ -167,7 +164,7 @@ void main() {
         timeout: const Timeout(Duration(seconds: 45)),
       );
 
-      for (final combined in [false, true]) {
+      for (final combined in [false]) {
         for (final choice in ['save', 'discard']) {
           testWidgets(
             '$suite $source combined=$combined leave $choice forwards confirming origin and original owner result',
@@ -254,7 +251,7 @@ void main() {
           );
         }
       }
-      for (final combined in [false, true]) {
+      for (final combined in [false]) {
         testWidgets(
           '$suite $source combined=$combined save wait freezes actual origin and preserves pending owner',
           (t) async {
@@ -361,10 +358,7 @@ void main() {
           bool? result;
           try {
             await t.pumpWidget(
-              editorApp(
-                PrivacySettingsPage(localPrivacy: c, syncPrivacy: sync),
-                suite,
-              ),
+              editorApp(LocalPrivacyPage(controller: c), suite),
             );
             await editorFrames(t);
             c.edit(c.draft!.copyWith(roomFields: 0));

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'shell_frame_fireworks.dart';
 import 'shell_frame_snow.dart';
+import 'shell_frame_spring.dart';
 
 /// 整个窗口共用的一幅外框背景：顶栏、logo 区和侧栏从同一窗口坐标取色。
 /// 节日只是一个来源。以后用户背景可把本地 FileImage 分别传给 dark/light，
@@ -18,6 +19,7 @@ class ShellFrameBackdrop {
     this.scrim = const ShellFrameScrim(),
     this.randomFireworks = false,
     this.randomSnow = false,
+    this.springFestival = false,
   }) : assert((dark != null && light != null) || randomSnow);
 
   /// ImageProvider 是图片来源接口，支持资产或将来的本地用户文件。
@@ -32,6 +34,9 @@ class ShellFrameBackdrop {
 
   /// 圣诞：底色、光斑、雪花、灯串、松枝全部由 ShellFrameSnowPainter 绘制，每次启动随机。
   final bool randomSnow;
+
+  /// 春节：在位图上画灯笼、梅花和鞭炮（ShellFrameSpringPainter）。
+  final bool springFestival;
 }
 
 /// 靠近文字的一端较浓，向外框内沿渐淡。深色用黑，浅色用白。
@@ -118,6 +123,20 @@ class _ShellFrameBackdropLayerState extends State<ShellFrameBackdropLayer> {
                     painter: ShellFrameFireworksPainter(
                       seed: config?.seed ?? _seed,
                       dark: dark,
+                      collapsed:
+                          widget.navigationWidth <
+                          ShellFrameFireworksPainter.collapsedBelowWidth,
+                      cache: _cache,
+                      devicePixelRatio: ratio,
+                    ),
+                  ),
+                if (backdrop.springFestival && (config?.enabled ?? true))
+                  CustomPaint(
+                    painter: ShellFrameSpringPainter(
+                      dark: dark,
+                      collapsed:
+                          widget.navigationWidth <
+                          ShellFrameSpringPainter.collapsedBelowWidth,
                       cache: _cache,
                       devicePixelRatio: ratio,
                     ),

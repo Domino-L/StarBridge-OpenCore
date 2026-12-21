@@ -5,7 +5,9 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.d
 import 'package:starbridge_flutter/features/settings/privacy_sharing_suggestion.dart';
 import 'package:starbridge_flutter/features/settings/privacy_page_drafts.dart';
 import 'package:starbridge_flutter/features/settings/event_scope_editor.dart';
-import 'package:starbridge_flutter/features/settings/event_sharing_page.dart';
+
+import 'event_sharing_workspace_fixture.dart';
+
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
 import 'package:starbridge_flutter/features/settings/privacy_publication_port.dart';
 import 'package:starbridge_flutter/features/settings/sharing_consent_view.dart';
@@ -18,7 +20,7 @@ void main() {
   for (final widening in ['available', 'serverUpgradeRequired']) {
     for (final consentBlocked in [false, true]) {
       testWidgets(
-        '$widening consent=$consentBlocked keeps withdrawal editable',
+        '$widening consent=$consentBlocked keeps withdrawal editable unless live sharing is paused',
         (tester) async {
           viewport(tester, const Size(1280, 1100));
           final h = Harness()..widening = widening;
@@ -36,25 +38,25 @@ void main() {
           });
           await tester.pumpWidget(
             app(
-              EventSharingPage(session: h.session),
+              EventSharingTestWorkspace(session: h.session),
               locale: const Locale('en'),
             ),
           );
           await tester.pumpAndSettle();
           final blocked = consentBlocked || widening == 'serverUpgradeRequired';
-          final open = find.byKey(
-            const Key('privacy-scope-event-room-audience-events-enabled'),
-          );
-          final close = find.byKey(
-            const Key('privacy-scope-event-A-audience-events-enabled'),
+          Finder audience(String scope) => find.descendant(
+            of: find.byKey(
+              Key('privacy-scope-event-$scope-audience-events-enabled'),
+            ),
+            matching: find.byType(StarBridgeSwitch),
           );
           expect(
-            tester.widget<StarBridgeCheckboxTile>(open).onChanged,
+            tester.widget<StarBridgeSwitch>(audience('room')).onChanged,
             blocked ? isNull : isNotNull,
           );
           expect(
-            tester.widget<StarBridgeCheckboxTile>(close).onChanged,
-            isNotNull,
+            tester.widget<StarBridgeSwitch>(audience('A')).onChanged,
+            consentBlocked ? isNull : isNotNull,
           );
           final roomEditor = tester.widget<EventScopeEditor>(
             find.byWidgetPredicate(
@@ -70,18 +72,16 @@ void main() {
                 ? 'settings.privacy.events.serverUpgradeRequired'
                 : null,
           );
-          final selectedType = find.byKey(
-            const Key('privacy-scope-event-A-field-presence'),
-          );
-          final newType = find.byKey(
-            const Key('privacy-scope-event-A-field-life'),
+          Finder field(String id) => find.descendant(
+            of: find.byKey(Key('privacy-scope-event-A-field-$id')),
+            matching: find.byType(StarBridgeCheckboxTile),
           );
           expect(
-            tester.widget<StarBridgeSwitch>(selectedType).onChanged,
-            isNotNull,
+            tester.widget<StarBridgeCheckboxTile>(field('presence')).onChanged,
+            consentBlocked ? isNull : isNotNull,
           );
           expect(
-            tester.widget<StarBridgeSwitch>(newType).onChanged,
+            tester.widget<StarBridgeCheckboxTile>(field('life')).onChanged,
             blocked ? isNull : isNotNull,
           );
           final upgradeNotice = find.byKey(
@@ -118,7 +118,7 @@ void main() {
         app(
           PrivacyDraftScope(
             drafts: drafts,
-            child: EventSharingPage(session: h.session),
+            child: EventSharingTestWorkspace(session: h.session),
           ),
           locale: const Locale('en'),
         ),

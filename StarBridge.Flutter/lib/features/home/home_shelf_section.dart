@@ -15,6 +15,8 @@ class HomeShelfSection extends StatelessWidget {
   const HomeShelfSection({
     super.key,
     required this.data,
+    required this.cards,
+    required this.onSwapCards,
     required this.inset,
     required this.compact,
     required this.reduceMotion,
@@ -25,6 +27,8 @@ class HomeShelfSection extends StatelessWidget {
   });
 
   final HomeShelfData data;
+  final List<HomeShelfCard> cards;
+  final void Function(String first, String second)? onSwapCards;
   final double inset;
   final bool compact, reduceMotion, canMoveUp, canMoveDown, canHide;
   final ValueChanged<HomeShelfAction> onArrange;
@@ -33,7 +37,6 @@ class HomeShelfSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
     final colors = context.tokens.colors;
-    final cards = data.previewCards;
     final important = data.importantCount;
     // The signs row draws its own rarity edges and counts (activity line);
     // its important cards only lead the row.
@@ -56,17 +59,33 @@ class HomeShelfSection extends StatelessWidget {
     final textStyle = TextStyle(fontSize: 12, color: colors.textSecondary);
     final scale = compact ? .85 : 1.0;
     var highlights = 0;
+    Widget frame(int index, HomeShelfCard card) {
+      final child = _ShelfCardFrame(
+        card: card,
+        square: signs,
+        highlight: card.important && !signs && highlights++ < 3,
+      );
+      if (data.id != HomeShelfId.today) return child;
+      final swap = onSwapCards;
+      return HomeShelfCardMenu(
+        id: card.id,
+        onLeft: swap == null || index == 0
+            ? null
+            : () => swap(card.id, cards[index - 1].id),
+        onRight: swap == null || index == cards.length - 1
+            ? null
+            : () => swap(card.id, cards[index + 1].id),
+        child: child,
+      );
+    }
+
     final entries = [
-      for (final card in cards)
+      for (final (index, card) in cards.indexed)
         (
           id: card.id,
           important: card.important,
           width: (card.width ?? data.cardWidth) * scale,
-          child: _ShelfCardFrame(
-            card: card,
-            square: signs,
-            highlight: card.important && !signs && highlights++ < 3,
-          ),
+          child: frame(index, card),
         ),
     ];
 
@@ -227,7 +246,11 @@ class HomeShelfSection extends StatelessWidget {
   }
 
   Widget _carouselAtHeight(double height, Widget Function(double) carousel) {
-    if (data.id != HomeShelfId.today) return carousel(height);
+    // 社交 carries today's sign (12-12), which shrinks from 300 to 252 on
+    // the draw as it did in 动态.
+    if (data.id != HomeShelfId.today && data.id != HomeShelfId.social) {
+      return carousel(height);
+    }
     return _TodayHeight(
       height: height,
       reduceMotion: reduceMotion,

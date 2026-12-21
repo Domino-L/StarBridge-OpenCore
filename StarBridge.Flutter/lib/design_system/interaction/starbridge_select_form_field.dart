@@ -97,6 +97,7 @@ class _FormSelectProjection<T> extends StatefulWidget {
 
 class _FormSelectProjectionState<T> extends State<_FormSelectProjection<T>> {
   int _nativeEpoch = 0;
+  final _selectedRow = GlobalKey();
   StarBridgeSelectFormField<T> get config =>
       widget.field.widget as StarBridgeSelectFormField<T>;
 
@@ -151,6 +152,14 @@ class _FormSelectProjectionState<T> extends State<_FormSelectProjection<T>> {
       enabled: enabled,
       retainExitContent: enabled,
       matchAnchorWidth: !c.menuFitsContent,
+      // A long list opens at the chosen row, not at the top (D955: the hour
+      // list opened at 00 with 19 chosen).
+      onOpen: () => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final row = _selectedRow.currentContext;
+        if (row != null && row.mounted) {
+          Scrollable.ensureVisible(row, alignment: 0.5);
+        }
+      }),
       // Like the Material dropdown's modal barrier: the tap that closes the
       // list must not also press what is underneath (e.g. Save).
       consumeOutsideTaps: true,
@@ -163,9 +172,12 @@ class _FormSelectProjectionState<T> extends State<_FormSelectProjection<T>> {
             onActivate: enabled && item.enabled
                 ? (source) => _choose(item.value, source)
                 : null,
-            child: item.key == null
-                ? item.child
-                : KeyedSubtree(key: item.key, child: item.child),
+            child: KeyedSubtree(
+              key: item.value == field.value ? _selectedRow : null,
+              child: item.key == null
+                  ? item.child
+                  : KeyedSubtree(key: item.key, child: item.child),
+            ),
           ),
       ],
       builder: (_, _, focus, toggle) {

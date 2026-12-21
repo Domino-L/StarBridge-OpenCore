@@ -29,6 +29,7 @@ internal sealed class AchievementCelebrationPlayback(
     private double _elapsed, _gap;
     private double _sinceBacklog = ForegroundBacklogGapMilliseconds;
     private bool _wasPaused;
+    private bool _soundEnabled;
     private bool _disposed;
     private bool _protectedGap;
     private readonly HashSet<string> _receipts = new(StringComparer.Ordinal);
@@ -138,11 +139,21 @@ internal sealed class AchievementCelebrationPlayback(
                 _pending.Remove(retired);
                 continue;
             }
+            // A queued card may have waited through a settings change or a locked desktop.
+            var reminders = next.Reminders;
+            if (!reminders.Card)
+            {
+                var suppressed = node;
+                node = node.Next;
+                _pending.Remove(suppressed);
+                next.MarkSuppressed();
+                continue;
+            }
             if (waitForBacklog && next.Backlog) { node = node.Next; continue; }
             var surface = create(next);
             if (surface is null) { _protectedGap = false; _gap = 250; return; }
             if (!next.IsCurrent() || !allowed()) { _protectedGap = false; surface.Dispose(); return; }
-            _surface = surface; _notice = next; _elapsed = 0;
+            _surface = surface; _notice = next; _elapsed = 0; _soundEnabled = reminders.Sound;
             _protectedGap = false; activity?.Report(true);
             surface.Advance(0, _pending.Count - 1); surface.Show();
             _pending.Remove(node); // Commit only after presentation actually started.
@@ -152,7 +163,7 @@ internal sealed class AchievementCelebrationPlayback(
     }
     private void Play()
     {
-        if (_notice is not { } notice) return;
+        if (!_soundEnabled || _notice is not { } notice) return;
         play(notice, () => !_disposed && notice.IsCurrent() && allowed());
     }
     private void Pause()

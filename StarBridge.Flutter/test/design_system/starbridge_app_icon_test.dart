@@ -313,6 +313,14 @@ void main() {
       );
       expect(rc, contains('app_icon_newyear_dark_surface.ico'));
       expect(rc, contains('app_icon_newyear_light_surface.ico'));
+      expect(helper, contains('"spring"'));
+      expect(helper, contains('kSpring = 4'));
+      expect(cache, contains('&spring_'));
+      for (final surface in ['dark', 'light']) {
+        final name = 'app_icon_spring_${surface}_surface.ico';
+        expect(File('windows/runner/resources/$name').existsSync(), isTrue);
+        expect(rc, contains(name));
+      }
       expect(rc, contains('app_icon_halloween_dark_surface.ico'));
       expect(rc, contains('app_icon_halloween_light_surface.ico'));
       expect(

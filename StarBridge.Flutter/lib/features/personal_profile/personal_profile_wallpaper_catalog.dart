@@ -46,7 +46,9 @@ abstract final class PersonalProfileWallpaperCatalog {
 
   /// Compact profile headers always have a picture, including unset IDs.
   static String cardWallpaperId(String? id) =>
-      id != null && id != noneId && contains(id) ? id : pageDefaultId;
+      id != null && id != noneId && (contains(id) || isPackWallpaper(id))
+      ? id
+      : pageDefaultId;
   static final _packId = RegExp(r'^w[0-9]+$');
 
   static bool isPackWallpaper(String id) => _packId.hasMatch(id);

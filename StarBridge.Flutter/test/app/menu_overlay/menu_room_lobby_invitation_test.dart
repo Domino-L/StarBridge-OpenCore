@@ -249,7 +249,7 @@ void main() {
       await tester.tap(join);
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNWidgets(2));
-      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.tap(find.widgetWithText(OutlinedButton, '取消'));
       await tester.pumpAndSettle();
       expect(
         port.calls.where((c) => c.operation == RoomOperation.inviteJoin),
@@ -317,7 +317,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('房间邀请 · 1'));
       await tester.pumpAndSettle();
-      final decline = find.widgetWithText(TextButton, '拒绝');
+      final decline = find.widgetWithText(OutlinedButton, '拒绝');
       await tester.ensureVisible(decline);
       await tester.tap(decline);
       await tester.pumpAndSettle();

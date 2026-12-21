@@ -37,7 +37,7 @@ String _text(BuildContext context, String key) {
     'overview': ('概览', '概覽', 'Overview'),
     'announcements': ('公告中心', '公告中心', 'Announcements'),
     'rally': ('召集', '召集', 'Rally'),
-    'sharing': ('我的共享', '我的共享', 'My sharing'),
+    'sharing': ('隐私', '隱私', 'Privacy'),
     'teamGroup': ('团队管理', '團隊管理', 'Team management'),
     'mineGroup': ('我自己', '我自己', 'For me'),
     'notifications': ('通知', '通知', 'Notifications'),
@@ -214,7 +214,7 @@ class _ManageWorkspaceState extends State<OfficialFleetManageWorkspace> {
                 if (privacy != null || sharing != null)
                   OrganizationGovernancePane(
                     id: 'sharing',
-                    icon: StandardIconSemantic.visibility,
+                    icon: StandardIconSemantic.verifiedUser,
                     group: 'mineGroup',
                     ownsScroll: privacy != null,
                     confirmLeave: privacy == null
@@ -234,6 +234,7 @@ class _ManageWorkspaceState extends State<OfficialFleetManageWorkspace> {
                               key: _privacy,
                               controller: privacy,
                               mainFleet: true,
+                              fleet: fleet,
                               hangar: hangar,
                             )
                           : Column(

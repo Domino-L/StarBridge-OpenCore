@@ -41,6 +41,7 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         {
             scm.GameIdentityChanged += OnGameIdentityChanged;
             scm.AuthorizationUpgradeChanged += OnAuthorizationUpgradeChanged;
+            scm.ScmAvatarChanged += OnScmAvatarChanged;
             scm.LoginBrowserFallbackChanged += OnLoginBrowserFallbackChanged;
         }
     }
@@ -162,6 +163,7 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             if (drainEvents) currentDiagnostic.Reason = CurrentProjectionReason.pendingEvents;
         }
         if (request.Name == AccountBridgeRequestNames.GetCurrent && !drainEvents &&
+            !(request.Payload.ValueKind == JsonValueKind.Object && request.Payload.TryGetProperty("acceptsRestoring", out _)) &&
             _host is IAccountBridgeCurrentProjection fast && TryProjectCurrent(request, fast, currentDiagnostic!) is { } projected)
             return projected;
         // Once an invalidation is pending, fence later readers so a continuous
@@ -226,7 +228,8 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             if (request.Name == AccountBridgeRequestNames.GetCurrent && _host is ScmAccountBridgeHost scm)
             {
                 ValidateDispatchRequest(request);
-                response = ToSessionResponse(request, await scm.GetCurrentAsync(cancellationToken, WaitOutsideDispatch, BeginEvents));
+                var accepts = request.Payload.TryGetProperty("acceptsRestoring", out var flag) && flag.GetBoolean();
+                response = ToSessionResponse(request, await scm.GetCurrentAsync(cancellationToken, WaitOutsideDispatch, BeginEvents, accepts));
             }
             else
             {
@@ -506,8 +509,16 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
                 "Account dispatcher only accepts requests.");
         }
 
-        RequireSchemaVersion(request.Payload, request.Name is AccountBridgeRequestNames.GetOfficialFleetRuntimeMembers or
-            AccountBridgeRequestNames.WaitOfficialFleetRuntimeActivity ? 2 : AccountBridgeSchema.Version);
+        if (request.Name == AccountBridgeRequestNames.Salute)
+        {
+            // Flutter sends only the visitor subject, without a schemaVersion.
+            if (request.Payload.ValueKind != JsonValueKind.Object || request.Payload.EnumerateObject().Count() != 1 ||
+                !request.Payload.TryGetProperty("businessSubjectId", out var subject) || subject.ValueKind != JsonValueKind.String)
+                throw new BridgeProtocolException(BridgeErrorCodes.InvalidEnvelope, "Invalid salute target.");
+        }
+        else
+            RequireSchemaVersion(request.Payload, request.Name is AccountBridgeRequestNames.GetOfficialFleetRuntimeMembers or
+                AccountBridgeRequestNames.WaitOfficialFleetRuntimeActivity ? 2 : AccountBridgeSchema.Version);
         if (request.Name == AccountBridgeRequestNames.GetCurrent) ValidateRestoreDisplayOption(request);
         if (request.SessionGeneration != _host.Generation)
         {
@@ -596,6 +607,9 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             "personalProfile.readAccountFacts" =>
                 BridgeEnvelope.Response(request, await _host.ReadAccountFactsAsync(
                     RequireCurrentContext(request), request.Payload, cancellationToken)),
+            AccountBridgeRequestNames.Salute =>
+                BridgeEnvelope.Response(request, new { alreadyToday = await _host.SaluteAsync(
+                    RequireCurrentContext(request), request.Payload.GetProperty("businessSubjectId").GetString()!, cancellationToken) }),
             "personalProfile.readVisibility" or "personalProfile.saveVisibility" =>
                 BridgeEnvelope.Response(request, await _host.ProfileVisibilityAsync(
                     RequireCurrentContext(request), request.Payload,
@@ -1003,6 +1017,9 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
     private void OnAuthorizationUpgradeChanged(long generation) =>
         PublishDomainInvalidation("account.authorizationUpgradeChanged", generation);
 
+    private void OnScmAvatarChanged(long generation) =>
+        PublishDomainInvalidation("account.avatarChanged", generation);
+
     private static BridgeEnvelope ToSessionResponse(
         BridgeEnvelope request,
         AccountBridgeSessionProjection projection)
@@ -1098,6 +1115,9 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             ["gameplayStatistics"] = profile.GameplayStatistics,
             ["isGameplayStatisticsPublic"] = profile.IsGameplayStatisticsPublic
         };
+        if (editable && request.Name == AccountBridgeRequestNames.GetPersonalProfile &&
+            profile.WallpaperId == "none" && profile.BackgroundReset is { } reset)
+            page["backgroundReset"] = new { previousWallpaperId = reset.PreviousWallpaperId, setId = reset.SetId };
         if (!editable && profile.PublicAchievements is not null)
             page["publicAchievements"] = profile.PublicAchievements;
         // HK swap 5 (user 11-11): the header's achievement count, the same number for the owner and a
@@ -1247,6 +1267,8 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
     {
         var supplied = request.AccountContext;
         var current = _host.CurrentContext;
+        if (request.Name == AccountBridgeRequestNames.Salute && current is null && supplied is { IsComplete: true })
+            throw new AccountBridgeHostException(AccountBridgeStableErrors.ReauthorizationRequired);
         if (supplied is not { IsComplete: true } ||
             current is null ||
             !supplied.Environment.Equals(current.Environment, StringComparison.OrdinalIgnoreCase) ||
@@ -1585,6 +1607,7 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         {
             scm.GameIdentityChanged -= OnGameIdentityChanged;
             scm.AuthorizationUpgradeChanged -= OnAuthorizationUpgradeChanged;
+            scm.ScmAvatarChanged -= OnScmAvatarChanged;
             scm.LoginBrowserFallbackChanged -= OnLoginBrowserFallbackChanged;
         }
         _dispatchGate.Dispose();

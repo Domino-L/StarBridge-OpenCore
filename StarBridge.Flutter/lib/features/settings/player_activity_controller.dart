@@ -37,7 +37,10 @@ class PlayerActivityValue {
         revision = b['revision'];
     final hasFleet = b.containsKey('notifyOfficialFleetActivity');
     final fleet = b['notifyOfficialFleetActivity'];
-    if (b.length != (hasFleet ? 13 : 12) ||
+    final hasRows = b.containsKey('targetRules');
+    final hasDirectory = b.containsKey('directory');
+    if (b.length !=
+            (hasFleet ? 13 : 12) + (hasRows ? 1 : 0) + (hasDirectory ? 1 : 0) ||
         (hasFleet && fleet is! bool) ||
         b['schemaVersion'] != 1 ||
         flags.any((k) => b[k] is! bool) ||
@@ -65,6 +68,12 @@ class PlayerActivityValue {
         notifyGameStopped: b['stoppedGame'] as bool,
         backgroundOnly: b['backgroundOnly'] as bool,
         reduceInGame: b['reduceInGame'] as bool,
+        targetRules: hasRows
+            ? ActivityTargetRule.parse(b['targetRules'], fleet: hasFleet)
+            : null,
+        directory: hasDirectory
+            ? ActivityDirectory.parse(b['directory'])
+            : const ActivityDirectory(),
       ),
       position,
       revision,
@@ -79,6 +88,7 @@ class PlayerActivityController extends ChangeNotifier {
     this._request, {
     required this.generation,
     this.supportsOfficialFleet,
+    this.supportsTargets,
   });
   factory PlayerActivityController.bridge(BridgeClientSession session) =>
       PlayerActivityController(
@@ -91,10 +101,13 @@ class PlayerActivityController extends ChangeNotifier {
         generation: () => session.activeGeneration,
         supportsOfficialFleet: () =>
             session.hostCapabilities.contains('playerActivity.officialFleet'),
+        supportsTargets: () =>
+            session.hostCapabilities.contains('playerActivity.targetRules'),
       );
   final PlayerActivityRequest _request;
   final int Function() generation;
   final bool Function()? supportsOfficialFleet;
+  final bool Function()? supportsTargets;
   PlayerActivityValue? current;
   bool busy = false, failed = false, _disposed = false;
   String? testResult;
@@ -108,6 +121,7 @@ class PlayerActivityController extends ChangeNotifier {
     'schemaVersion': 1,
     if (supportsOfficialFleet?.call() == true)
       'includeOfficialFleetActivity': true,
+    if (supportsTargets?.call() == true) 'includeTargetRules': true,
   });
   Future<bool> save(PlayerActivityNotificationSettings settings, int position) {
     if (!canEdit) return Future.value(false);
@@ -129,6 +143,8 @@ class PlayerActivityController extends ChangeNotifier {
       'stoppedGame': settings.notifyGameStopped,
       'backgroundOnly': settings.backgroundOnly,
       'reduceInGame': settings.reduceInGame,
+      if (current!.settings.targetRules != null)
+        'targetRules': [for (final row in settings.rows) row.toJson()],
     });
   }
 
@@ -164,7 +180,12 @@ class PlayerActivityController extends ChangeNotifier {
         }
         testResult = body['submitted'] == true ? 'submitted' : 'suppressed';
       } else {
-        current = PlayerActivityValue.parse(body);
+        final received = PlayerActivityValue.parse(body);
+        if (payload.containsKey('targetRules') &&
+            received.settings.targetRules == null) {
+          throw const FormatException('Missing activity rules in save receipt');
+        }
+        current = received;
         _readGeneration = requestedGeneration;
       }
       return true;

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../app/runtime/automatic_update_guard.dart';
+
 import 'package:flutter/foundation.dart';
 
 import 'personal_profile_models.dart';
@@ -17,6 +19,13 @@ import 'personal_profile_read_admission.dart';
 abstract interface class PersonalProfileEditingSession {
   bool beginEditing();
   void endEditing();
+}
+
+/// Includes a parked draft that still holds the original editing lease.
+typedef ProfileScheduleState = ({bool editing, bool? inherited});
+
+abstract interface class ProfileScheduleSource {
+  ValueListenable<ProfileScheduleState> get scheduleState;
 }
 
 abstract interface class PersonalProfileModule {
@@ -50,6 +59,7 @@ final class _DefaultPersonalProfileModule
         PersonalProfileAccountFactsReader,
         ProfileVisibilityAccess,
         PersonalProfileEditingSession,
+        ProfileScheduleSource,
         ProfileReadScopeOwner,
         ProfileReadObservationOwner,
         PersonalProfileDraftSession,
@@ -60,6 +70,12 @@ final class _DefaultPersonalProfileModule
     this._clock,
     this._retainContentOnRefresh,
   ) {
+    _releaseUpdateGuard = AutomaticUpdateGuard.instance.register(
+      () =>
+          editingLeaseActive ||
+          _projection.value.operation == PersonalProfileOperation.saving,
+      changes: _projection,
+    );
     _invalidationSubscription = _port.invalidations.listen((_) {
       if (!_disposed) {
         _readScope = null;
@@ -71,7 +87,7 @@ final class _DefaultPersonalProfileModule
               : null,
         );
         _epoch++;
-        _editing = false;
+        scheduleState.value = (editing: false, inherited: null);
         _draft = null;
         _draftRequiresReload = false;
         _editorVersion++;
@@ -126,7 +142,16 @@ final class _DefaultPersonalProfileModule
 
   @override
   void resumeAdmittedReads() => _drainRefresh();
-  bool _editing = false;
+  @override
+  final ValueNotifier<ProfileScheduleState> scheduleState = ValueNotifier((
+    editing: false,
+    inherited: null,
+  ));
+  bool get _editing => scheduleState.value.editing;
+  set _editing(bool value) => scheduleState.value = (
+    editing: value,
+    inherited: scheduleState.value.inherited,
+  );
   PersonalProfileEditorDraft? _draft;
   bool _draftRequiresReload = false;
   int _editorVersion = 0;
@@ -172,6 +197,8 @@ final class _DefaultPersonalProfileModule
 
   @override
   bool beginEditing() {
+    if (AutomaticUpdateGuard.instance.exitPending) return false;
+    AutomaticUpdateGuard.instance.invalidate();
     if (_disposed || _editing || _reading || !_projection.value.canEdit) {
       return false;
     }
@@ -205,7 +232,8 @@ final class _DefaultPersonalProfileModule
   Future<ProfileVisibilityState> readVisibility() async {
     final epoch = _epoch;
     final port = _port;
-    if (_disposed ||
+    if (AutomaticUpdateGuard.instance.exitPending ||
+        _disposed ||
         !_projection.value.canEdit ||
         port is! ProfileVisibilityAccess) {
       throw StateError('unavailable');
@@ -222,19 +250,25 @@ final class _DefaultPersonalProfileModule
   ) async {
     final epoch = _epoch;
     final port = _port;
-    if (_disposed ||
+    if (AutomaticUpdateGuard.instance.exitPending ||
+        _disposed ||
         !_projection.value.canEdit ||
         port is! ProfileVisibilityAccess) {
       throw StateError('unavailable');
     }
-    final state = await (port as ProfileVisibilityAccess).saveVisibility(
-      expected,
-      visibility,
-    );
-    if (_disposed || epoch != _epoch) throw StateError('stale');
-    _projection.value = _projection.value.copyWith(
-      visibility: state.visibility,
-    );
+    final state = await AutomaticUpdateGuard.instance
+        .write<ProfileVisibilityState?>(null, () async {
+          final state = await (port as ProfileVisibilityAccess).saveVisibility(
+            expected,
+            visibility,
+          );
+          if (_disposed || epoch != _epoch) throw StateError('stale');
+          _projection.value = _projection.value.copyWith(
+            visibility: state.visibility,
+          );
+          return state;
+        });
+    if (state == null) throw StateError('unavailable');
     return state;
   }
 
@@ -242,6 +276,7 @@ final class _DefaultPersonalProfileModule
     const PersonalProfileProjection.loading(),
   );
   bool _disposed = false;
+  late final void Function() _releaseUpdateGuard;
   bool _initialized = false;
   bool _reading = false;
   bool _refreshPending = false;
@@ -341,6 +376,13 @@ final class _DefaultPersonalProfileModule
       }
       var next = PersonalProfileProjection.fromSnapshot(snapshot);
       if (snapshot.availability == PersonalProfileAvailability.available) {
+        final origin = snapshot.presentation?.origins['schedule'];
+        if (origin != null) {
+          scheduleState.value = (
+            editing: _editing,
+            inherited: origin == 'linkedLegacy',
+          );
+        }
         _readScope = _port is ProfileReadScopeOwner
             ? (_port as ProfileReadScopeOwner).readScope
             : null;
@@ -371,7 +413,8 @@ final class _DefaultPersonalProfileModule
 
   @override
   Future<PersonalProfileActionResult> save(PersonalProfileEdit edit) async {
-    if (_disposed ||
+    if (AutomaticUpdateGuard.instance.exitPending ||
+        _disposed ||
         !_projection.value.canEdit ||
         edit.callSign.trim().isEmpty ||
         (!PersonalProfileWallpaperCatalog.contains(edit.wallpaperId) &&
@@ -468,9 +511,10 @@ final class _DefaultPersonalProfileModule
       return;
     }
     _disposed = true;
+    _releaseUpdateGuard();
     _readAdmissions.clear();
     _draft = null;
-    _editing = false;
+    scheduleState.dispose();
     unawaited(_invalidationSubscription.cancel());
     unawaited(_changesSubscription?.cancel());
     _projection.dispose();

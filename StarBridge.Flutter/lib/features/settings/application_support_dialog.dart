@@ -9,8 +9,9 @@ import 'settings_entry_catalog.dart';
 
 Future<void> showApplicationSupportDialog(
   BuildContext context,
-  ApplicationSupportModule module,
-) => showStarBridgeDialog<void>(
+  ApplicationSupportModule module, {
+  bool refreshOnOpen = true,
+}) => showStarBridgeDialog<void>(
   context,
   builder: (context) => Dialog(
     insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
@@ -19,13 +20,18 @@ Future<void> showApplicationSupportDialog(
       height: MediaQuery.sizeOf(context).height * .85,
       child: Column(
         children: [
-          Expanded(child: ApplicationSupportPage(module: module)),
+          Expanded(
+            child: ApplicationSupportPage(
+              module: module,
+              refreshOnOpen: refreshOnOpen,
+            ),
+          ),
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 controlKey: const Key('application-support-close'),
                 onActivate: (source) =>
                     dismissStarBridgeDialog(context, source: source),

@@ -290,7 +290,13 @@ void main() {
     expect(find.text('已导出 125 条记录'), findsOneWidget);
     expect(
       tester
-          .widget<TextButton>(find.byKey(const Key('history-clear')))
+          .widget<OutlinedButton>(
+            find.descendant(
+              of: find.byKey(const Key('history-clear')),
+              matching: find.byType(OutlinedButton),
+              matchRoot: true,
+            ),
+          )
           .onPressed,
       isNull,
     );

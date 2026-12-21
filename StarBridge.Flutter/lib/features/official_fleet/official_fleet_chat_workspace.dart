@@ -90,8 +90,8 @@ class OfficialFleetOnlinePane extends StatelessWidget {
     super.key,
   });
 
-  /// The page's own member read. The runtime directory has no online filter,
-  /// and a second read here would cost as much again for the same rows.
+  /// Complete r54 projection when available; otherwise the existing roster
+  /// summary. The sidebar never changes the member page query.
   final ValueListenable<OfficialFleetMemberDirectoryProjection> members;
 
   /// The left rail instead of the column (option B, 2026-10-29).
@@ -126,6 +126,7 @@ class OfficialFleetOnlinePane extends StatelessWidget {
     final strings = AppStrings.of(context);
     String t(String key) => strings.text('officialFleet.online.$key');
     final query = projection.query;
+    final connected = projection.connectedMembers;
     final waiting =
         projection.availability ==
             OfficialFleetMemberDirectoryAvailability.idle ||
@@ -136,12 +137,13 @@ class OfficialFleetOnlinePane extends StatelessWidget {
         projection.availability ==
             OfficialFleetMemberDirectoryAvailability.available &&
         projection.runtimeCapabilities.presence &&
-        query?.search == '' &&
-        query?.filter == OfficialFleetMemberFilter.all &&
-        query?.pageNumber == 1;
+        (connected != null ||
+          query?.search == '' &&
+          query?.filter == OfficialFleetMemberFilter.all &&
+          query?.pageNumber == 1);
     // An aged-out live row is unknown: no total or group size may count around
     // it, or a smaller number (even 0) would pass for the truth.
-    final expired = usable && projection.hasExpiredPresence;
+    final expired = connected == null && usable && projection.hasExpiredPresence;
     String title(String key, int size) => expired
         ? t(key).replaceAll(RegExp(r'\s*[·•:：-]*\s*\{count\}'), '')
         : t(key).replaceAll('{count}', '$size');
@@ -151,7 +153,7 @@ class OfficialFleetOnlinePane extends StatelessWidget {
       final inGame = <OrganizationHoloOnlineMember>[];
       final online = <OrganizationHoloOnlineMember>[];
       final away = <OrganizationHoloOnlineMember>[];
-      for (final member in projection.uniqueRuntimeMembers) {
+      for (final member in connected ?? projection.uniqueRuntimeMembers) {
         final playing =
             member.publicPresence == OfficialFleetMemberPresence.inGame;
         final isAway =
@@ -183,7 +185,7 @@ class OfficialFleetOnlinePane extends StatelessWidget {
               ),
             );
       }
-      onlineCount = inGame.length + online.length + away.length;
+      onlineCount = connected != null ? projection.onlineCount! : inGame.length + online.length + away.length;
       if (inGame.isNotEmpty) {
         groups.add(
           OrganizationHoloOnlineGroup(title('inGame', inGame.length), inGame),
@@ -202,7 +204,7 @@ class OfficialFleetOnlinePane extends StatelessWidget {
     }
     // Beyond one page there may be more online than these rows show, so it
     // cannot say how many, or that nobody is.
-    final complete = projection.hasCompletePage;
+    final complete = connected != null || projection.hasCompletePage;
     final status = waiting
         ? t('loading')
         : !usable || groups.isEmpty && !complete

@@ -7,6 +7,7 @@ import 'package:starbridge_flutter/app/shell/widgets/shell_top_bar.dart';
 import 'package:starbridge_flutter/design_system/appearance/frame_backing.dart';
 import 'package:starbridge_flutter/design_system/appearance/shell_frame_backdrop.dart';
 import 'package:starbridge_flutter/design_system/appearance/surface_print.dart';
+import 'package:starbridge_flutter/design_system/appearance/user_backdrop.dart';
 import 'package:starbridge_flutter/design_system/icons/starbridge_icon.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 
@@ -22,8 +23,11 @@ void expectDecorationClearance(
   );
   expect(find.byType(ShellTopBar), findsOneWidget);
   expect(find.byType(StarBridgeNavigationPane), findsOneWidget);
-  // 以后新增整窗装饰层（例如用户背景上叠节日装饰）在这里一起列入。
-  final layers = find.byType(ShellFrameBackdropLayer);
+  // 整窗的装饰层都在这里列入：节日背景，或用户背景（节日装饰叠在它上面）。
+  final layers = find.byWidgetPredicate(
+    (w) => w is ShellFrameBackdropLayer || w is UserBackdropLayer,
+  );
+  expect(layers.evaluate().length, lessThanOrEqualTo(1));
   final decoration = <RenderObject>{};
   final globalDecoration = <RenderObject>{};
   final localDecoration = <Element, Set<RenderObject>>{};

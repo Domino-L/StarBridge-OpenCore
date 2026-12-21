@@ -321,7 +321,7 @@ void main() {
   test('old service is not replaced by legacy fallback', () async {
     final host = CommunityHarness(
       capabilities: capabilities,
-      error: 'communities.upgradeRequired',
+      error: 'communities.hangarSharingUnavailable',
     );
     addTearDown(host.close);
     await expectLater(
@@ -330,7 +330,7 @@ void main() {
         isA<CommunityFailure>().having(
           (error) => error.code,
           'code',
-          'upgradeRequired',
+          'hangarSharingUnavailable',
         ),
       ),
     );

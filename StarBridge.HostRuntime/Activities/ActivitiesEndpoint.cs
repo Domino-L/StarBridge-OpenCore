@@ -303,7 +303,7 @@ internal sealed partial class ScmAccountBridgeHost
                     throw ActivitiesModule.StaleActivitiesScope();
                 }
                 // D342: a native community probe is refused before the read budget.
-                if (pending.Type == "COMMUNITY" && host._communities?.ActivityResourceBaseUri is not null)
+                if (pending.Type == "COMMUNITY" && host._communities?.UsesNativeActivities == true)
                     throw new AccountBridgeHostException(NativeCommunityScopeUnsupported);
                 if (page is not null) throw new AccountBridgeHostException(ActivitiesModule.ActivitiesClosed);
                 // A second read of the same pending scope waits for the probe
@@ -481,7 +481,7 @@ internal sealed partial class ScmAccountBridgeHost
         {
             lock (Gate)
             {
-                if (host._communities?.ActivityResourceBaseUri is null ||
+                if (host._communities?.UsesNativeActivities != true ||
                     _pending is not { Type: "COMMUNITY" } scope || scope.Owner != context ||
                     payload.ValueKind != JsonValueKind.Object ||
                     !payload.TryGetProperty("scopeRef", out var reference) || reference.ValueKind != JsonValueKind.String ||

@@ -7,7 +7,14 @@
 #include "resource.h"
 
 // Taskbar/tray follow Windows mode, not the independently selectable app mode.
-inline bool SmallIconUsesDarkForeground() noexcept {
+struct SmallIconTheme {
+  bool high_contrast;
+  bool light_system_background;
+  // -1 means the registry value is unavailable.
+  int system_uses_light_theme;
+};
+
+inline SmallIconTheme ReadSmallIconTheme() noexcept {
   HIGHCONTRASTW contrast{};
   contrast.cbSize = sizeof(contrast);
   const auto light_system_background = []() {
@@ -17,21 +24,56 @@ inline bool SmallIconUsesDarkForeground() noexcept {
   };
   if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
       (contrast.dwFlags & HCF_HIGHCONTRASTON)) {
-    return light_system_background();
+    return {true, light_system_background(), -1};
   }
   DWORD light = 1, bytes = sizeof(light);
   const auto result = RegGetValueW(
       HKEY_CURRENT_USER,
       L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
       L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &bytes);
-  return result == ERROR_SUCCESS ? light != 0 : light_system_background();
+  return {false, light_system_background(),
+          result == ERROR_SUCCESS ? (light != 0 ? 1 : 0) : -1};
+}
+
+using SmallIconThemeReader = SmallIconTheme (*)();
+
+inline bool SmallIconUsesDarkForeground(SmallIconThemeReader reader) noexcept {
+  const auto theme = reader();
+  return theme.high_contrast || theme.system_uses_light_theme < 0
+             ? theme.light_system_background
+             : theme.system_uses_light_theme != 0;
+}
+
+// Injectable for hidden native fixtures. Production always uses the Win32 reader.
+inline SmallIconThemeReader& SmallIconThemeReaderSlot() noexcept {
+  static SmallIconThemeReader reader = ReadSmallIconTheme;
+  return reader;
+}
+
+inline std::atomic<int>& SmallIconThemeSlot() noexcept {
+  static std::atomic<int> theme{-1};
+  return theme;
+}
+
+inline bool RefreshSmallIconTheme() noexcept {
+  const bool dark = SmallIconUsesDarkForeground(SmallIconThemeReaderSlot());
+  SmallIconThemeSlot().store(dark ? 1 : 0);
+  return dark;
+}
+
+// DPI queries, tray status updates and window activation never read the registry.
+inline bool SmallIconUsesDarkForeground() noexcept {
+  const int theme = SmallIconThemeSlot().load();
+  return theme < 0 ? RefreshSmallIconTheme() : theme != 0;
 }
 
 // Runtime icon variant for the window, taskbar and tray only. The EXE
 // resource, desktop shortcuts and the installer keep the default icon.
-// 0 = default, 1 = xmas, 2 = halloween, 3 = newyear. Set from the Flutter side
+// 0 = default, 1 = xmas, 2 = halloween, 3 = newyear,
+// 4 = spring. Set from the Flutter side
 // ("setIconVariant").
-enum class SmallIconVariant : int { kDefault = 0, kXmas = 1, kHalloween = 2, kNewYear = 3 };
+enum class SmallIconVariant : int { kDefault = 0, kXmas = 1, kHalloween = 2, kNewYear = 3,
+                              kSpring = 4 };
 
 inline std::atomic<int>& SmallIconVariantSlot() noexcept {
   static std::atomic<int> slot{0};
@@ -47,6 +89,7 @@ inline SmallIconVariant ParseSmallIconVariant(const std::string& name) noexcept 
   if (name == "xmas") return SmallIconVariant::kXmas;
   if (name == "halloween") return SmallIconVariant::kHalloween;
   if (name == "newyear") return SmallIconVariant::kNewYear;
+  if (name == "spring") return SmallIconVariant::kSpring;
   return SmallIconVariant::kDefault;
 }
 
@@ -76,6 +119,9 @@ inline int SmallIconResource(SmallIconVariant variant, bool dark_foreground) noe
     case SmallIconVariant::kNewYear:
       return dark_foreground ? IDI_APP_ICON_NEWYEAR_LIGHT_SURFACE
                              : IDI_APP_ICON_NEWYEAR_DARK_SURFACE;
+    case SmallIconVariant::kSpring:
+      return dark_foreground ? IDI_APP_ICON_SPRING_LIGHT_SURFACE
+                             : IDI_APP_ICON_SPRING_DARK_SURFACE;
     case SmallIconVariant::kDefault:
     default:
       return dark_foreground ? IDI_APP_ICON_LIGHT_SURFACE
@@ -112,6 +158,18 @@ inline bool IsSmallIconThemeMessage(UINT message) noexcept {
   return message == WM_SETTINGCHANGE || message == WM_THEMECHANGED ||
          message == WM_DWMCOLORIZATIONCOLORCHANGED ||
          message == SmallIconVariantChangedMessage();
+}
+
+// Shared by the lifecycle bridge and hidden native tests; no Shell call occurs
+// when the notification icon has not been added.
+template <typename Refresh>
+inline void RefreshTrayApplicationIconForMessage(UINT message, bool added,
+                                                 Refresh refresh) {
+  if (IsSmallIconThemeMessage(message)) RefreshSmallIconTheme();
+  if (added && (IsSmallIconThemeMessage(message) || message == WM_DPICHANGED ||
+                message == WM_DISPLAYCHANGE)) {
+    refresh();
+  }
 }
 
 #endif

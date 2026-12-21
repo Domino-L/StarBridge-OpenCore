@@ -1,4 +1,6 @@
 const accountAgnosticRequests = <String>{
+  'applicationUpdates.silentHandoff',
+  'applicationUpdates.revokeSilentHandoff',
   'wallpapers.manifest',
   'wallpapers.imageStatus',
   'wallpapers.packStatus',
@@ -17,6 +19,7 @@ const accountAgnosticRequests = <String>{
   'host.hello',
   'host.ready',
   'host.getGamePresence',
+  'host.getLocalTimeZone',
   'host.shutdown',
   'account.getCurrent',
   // Signed out: Host reads current game status from the chosen local log only (no identity, no network).
@@ -31,10 +34,9 @@ const accountAgnosticRequests = <String>{
   'blueprints.missions',
   'catalog.openScm',
   'ships.specifications',
-  'officialFleet.publicOrganization',
-  'users.publicRsiProfile',
   'publicImages.open',
   'publicImages.read',
+  'home.officialStatus',
   // Local record RPCs can return signed-out/local-mode gate reasons with no
   // context. Signed-in callers send the Host-resolved owner; Host validates it.
   'missionRecords.summary', 'missionRecords.importStart',
@@ -150,6 +152,7 @@ const accountAgnosticRequests = <String>{
   'overlay.preview',
   'overlay.update',
   'diagnostics.getSafeSummary',
+  'diagnostics.getLoginReport',
   'diagnostics.openDataDirectory',
   'diagnostics.getDataLocation',
   'diagnostics.clearImageCache',
@@ -163,6 +166,12 @@ const accountAgnosticRequests = <String>{
   'legal.getClientLicense',
   'legal.readTestBuildNotice',
   'legal.acceptTestBuildNotice',
+  // Device-local update preferences, receipts and the stop-of-service notice,
+  // all usable signed out.
+  'applicationUpdates.autoState',
+  'applicationUpdates.setAutoPreferences',
+  'applicationUpdates.silentNotice.read',
+  'applicationUpdates.silentNotice.seen',
   'applicationUpdates.check',
   'applicationUpdates.heroRead',
   // Device-scoped installation; Host still validates nonce and each request.
@@ -178,6 +187,7 @@ const accountAgnosticRequests = <String>{
   'helpSupport.openRsiProfileSettings',
   'helpSupport.openGitHub',
   'helpSupport.openWebsite',
+  'helpSupport.openRsiStatus',
   'onboarding.recognition.read',
   'guide.state.read',
   'guide.state.update',

@@ -50,6 +50,7 @@ internal sealed partial class ScmAccountBridgeHost
             AccountReadTiming.Checkpoint(MemberReadCheckpoint.Materialize);
             var result = OfficialFleetReadModel.Members(data.RootElement, sourceRef, page, size, search,
                 id => OfficialFleetMemberReference(generation, sourceRef, id), identities, self);
+            result = await ProjectOfficialFleetRoleEditAsync(context, result, sourceRef, token);
             RequireFleetNavigationCurrent(context, generation, use);
             return result;
         }

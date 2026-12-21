@@ -1,3 +1,5 @@
+import 'notification_save_queue.dart';
+
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
@@ -126,6 +128,25 @@ class _ContinuousPlayConnectedPanelState
     _source = currentStarBridgeActivationSource;
     final reminder = value.continuousPlay;
     final current = owner.value.settings;
+    final queue = NotificationSaveScope.of(context);
+    if (queue != null && current != null) {
+      final next = (
+        reminder.enabled,
+        reminder.firstReminderMinutes,
+        reminder.repeatReminderMinutes,
+      );
+      return queue.submit(owner, next, () async {
+        if (!_current(owner, binding, drafts, epoch) ||
+            owner.value.settings?.revision != current.revision) {
+          return false;
+        }
+        return owner.save(
+          enabled: next.$1,
+          firstMinutes: next.$2,
+          repeatMinutes: next.$3,
+        );
+      });
+    }
     if (drafts != null && current != null) {
       drafts.edit(
         'notification-play',
@@ -169,13 +190,16 @@ class _ContinuousPlayConnectedPanelState
     final current = view.settings;
     final drafts = NotificationDraftScope.of(context);
     final epoch = drafts?.epoch;
+    final pending = NotificationSaveScope.of(context)
+        ?.intent<(bool, int, int)>(owner);
     final desired = current == null
         ? null
-        : drafts?.value('notification-play', (
-            current.enabled,
-            current.firstMinutes,
-            current.repeatMinutes,
-          ));
+        : pending ??
+              drafts?.value('notification-play', (
+                current.enabled,
+                current.firstMinutes,
+                current.repeatMinutes,
+              ));
     final copy = _Copy(Localizations.localeOf(context));
     final tokens = context.tokens;
     return StarBridgeInteractionRegion(
@@ -267,7 +291,10 @@ class _ContinuousPlayConnectedPanelState
                                     revision: current.revision,
                                   ),
                           ),
-                          enabled: !view.busy && !(drafts?.saving ?? false),
+                          enabled:
+                              pending == null &&
+                              !view.busy &&
+                              !(drafts?.saving ?? false),
                           onSave: (value) =>
                               _save(value, owner, binding, drafts, epoch),
                         ),

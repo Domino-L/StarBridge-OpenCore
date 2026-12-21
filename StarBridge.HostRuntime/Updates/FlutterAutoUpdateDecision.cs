@@ -14,6 +14,11 @@ internal enum FlutterAutoUpdateStatus
 internal sealed record FlutterAutoUpdateDecision(FlutterAutoUpdateStatus Status, FlutterUpdateChannel? Channel,
     FlutterUpdateChannelRelease? Release, bool CurrentIsBlocked, FlutterAutoUpdateStatus? ChannelStatus = null)
 {
+    internal static FlutterUpdateChannel SelectChannel(FlutterInstallerManifestV3 manifest, bool preferTest) =>
+        preferTest && manifest.Channels.Test is not null ? FlutterUpdateChannel.Test : FlutterUpdateChannel.Stable;
+    internal static FlutterUpdateChannelRelease SelectRelease(FlutterInstallerManifestV3 manifest, bool preferTest) =>
+        SelectChannel(manifest, preferTest) == FlutterUpdateChannel.Test ? manifest.Channels.Test! : manifest.Channels.Stable;
+
     internal static int InstallBucket(string installId, string version)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(installId + "|" + version));
@@ -36,8 +41,8 @@ internal sealed record FlutterAutoUpdateDecision(FlutterAutoUpdateStatus Status,
         var currentIsBlocked = blocked.Contains(current);
 
         var missingTest = channel == FlutterUpdateChannel.Test && manifest.Channels.Test is null;
-        var selected = channel == FlutterUpdateChannel.Test && !missingTest ? FlutterUpdateChannel.Test : FlutterUpdateChannel.Stable;
-        var release = selected == FlutterUpdateChannel.Test ? manifest.Channels.Test! : manifest.Channels.Stable;
+        var selected = SelectChannel(manifest, channel == FlutterUpdateChannel.Test);
+        var release = SelectRelease(manifest, channel == FlutterUpdateChannel.Test);
         var version = ApplicationUpdateVersion.Parse(release.Version);
         var status = DecideRelease();
         return new(status, selected, release, currentIsBlocked, missingTest ? FlutterAutoUpdateStatus.NoChannel : null);

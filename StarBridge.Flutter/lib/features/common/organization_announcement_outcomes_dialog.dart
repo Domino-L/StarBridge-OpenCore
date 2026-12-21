@@ -62,7 +62,7 @@ class _OutcomesState extends State<OrganizationAnnouncementOutcomesDialog> {
                 ),
                 StarBridgeActionButton(
                   controlKey: const Key('announcement-outcomes-refresh'),
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   onActivate: model.loading || model.queryingRequestId != null
                       ? null
                       : (_) => model.refresh(),
@@ -109,7 +109,7 @@ class _OutcomesState extends State<OrganizationAnnouncementOutcomesDialog> {
                                 controlKey: ValueKey(
                                   'announcement-query-${row.requestId}',
                                 ),
-                                kind: StarBridgeActionKind.quiet,
+                                kind: StarBridgeActionKind.secondary,
                                 onActivate:
                                     model.loading ||
                                         model.queryingRequestId != null
@@ -127,7 +127,7 @@ class _OutcomesState extends State<OrganizationAnnouncementOutcomesDialog> {
                   alignment: Alignment.centerRight,
                   child: StarBridgeActionButton(
                     controlKey: const Key('announcement-outcomes-close'),
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     onActivate: (source) =>
                         dismissStarBridgeDialog(context, source: source),
                     child: Text(t('close')),

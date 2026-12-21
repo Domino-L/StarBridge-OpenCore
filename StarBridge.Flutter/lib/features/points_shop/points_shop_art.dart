@@ -5,6 +5,7 @@ import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/surfaces/slanted_border.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import 'points_background_art.dart';
 import 'points_shop_models.dart';
 import 'points_shop_presentation.dart';
 
@@ -12,6 +13,15 @@ import 'points_shop_presentation.dart';
 abstract final class PointsShopArt {
   /// Shop renders from the official visor renderer.
   static const builtIn = <String, ImageProvider>{
+    'visor.nightfall-signal.ingame': AssetImage(
+      'assets/overlay-appearances/NightfallSignal-ingame.jpg',
+    ),
+    'visor.verdict-v2.ingame': AssetImage(
+      'assets/overlay-appearances/Verdict-ingame.jpg',
+    ),
+    'visor.nightshade-v2.ingame': AssetImage(
+      'assets/overlay-appearances/NightShadow-ingame.jpg',
+    ),
     // Private card render; falls back to Visor.png.
     'visor.verdict-v2': AssetImage(
       'assets/overlay-appearances/Verdict-card.png',
@@ -102,7 +112,9 @@ class PointsItemArt extends StatelessWidget {
       PointsItemKind.slot => _ShowcaseArt(
         filled: total ?? 0,
         max: item.max ?? 5,
+        achievements: item.id == achievementShowcaseSlotItemId,
       ),
+      PointsItemKind.background => PointsBackgroundArt(item: item),
       PointsItemKind.celebration => const _CelebrationArt(),
       _ => const _EmptyArt(),
     };
@@ -147,9 +159,14 @@ class PointsItemArt extends StatelessWidget {
 }
 
 class _ShowcaseArt extends StatelessWidget {
-  const _ShowcaseArt({required this.filled, required this.max});
+  const _ShowcaseArt({
+    required this.filled,
+    required this.max,
+    required this.achievements,
+  });
 
   final int filled, max;
+  final bool achievements;
 
   @override
   Widget build(BuildContext context) {
@@ -157,7 +174,11 @@ class _ShowcaseArt extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        Image.asset(_showcaseWallpaper, fit: BoxFit.cover),
+        Image.asset(
+          _showcaseWallpaper,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => const _EmptyArt(),
+        ),
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -208,11 +229,17 @@ class _ShowcaseArt extends StatelessWidget {
                     ),
                     alignment: Alignment.center,
                     child: i < filled
-                        ? const AvionicsIcon(
-                            'Menu.ship',
-                            size: 30,
-                            color: Colors.white,
-                          )
+                        ? achievements
+                              ? StarBridgeIcon(
+                                  StarBridgeIconSemantic.achievement,
+                                  size: context.tokens.icons.large,
+                                  color: context.tokens.colors.textPrimary,
+                                )
+                              : const AvionicsIcon(
+                                  'Menu.ship',
+                                  size: 30,
+                                  color: Colors.white,
+                                )
                         : i == filled
                         ? StarBridgeIcon(
                             StarBridgeIconSemantic.add,

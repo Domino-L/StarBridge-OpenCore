@@ -112,16 +112,16 @@ void main() {
           await tester.pumpAndSettle();
           expect(
             tester.getRect(_all),
-            const Rect.fromLTRB(606, 267.5, 674, 315.5),
+            const Rect.fromLTRB(602, 267.5, 678, 315.5),
           );
           expect(
             tester.getRect(_close),
-            const Rect.fromLTRB(792, 667.5, 840, 715.5),
+            const Rect.fromLTRB(788, 667.5, 840, 715.5),
           );
           if (fail) {
             expect(
               tester.getRect(_retry),
-              const Rect.fromLTRB(616, 315.5, 664, 363.5),
+              const Rect.fromLTRB(614, 315.5, 666, 363.5),
             );
           } else {
             expect(

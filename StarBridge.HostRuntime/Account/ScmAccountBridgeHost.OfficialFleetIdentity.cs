@@ -109,7 +109,8 @@ internal sealed partial class ScmAccountBridgeHost
     }
 
     private async Task<string> ResolveOfficialFleetProfileTargetAsync(AvatarTarget target,
-        BridgeAccountContext owner, long generation, CancellationToken token)
+        BridgeAccountContext owner, long generation, CancellationToken token,
+        Action<OfficialFleetMemberIdentity>? resolved = null)
     {
         FleetProfileTarget? known;
         static AccountBridgeHostException Forbidden() => new(AccountBridgeStableErrors.OfficialFleetReadForbidden);
@@ -131,6 +132,22 @@ internal sealed partial class ScmAccountBridgeHost
             throw new AccountBridgeHostException("profile.visitor_not_visible");
         }
         Current();
+        resolved?.Invoke(fresh);
         return fresh.BusinessSubjectId!;
+    }
+
+    private async Task<string> OfficialFleetSocialViewerAsync(BridgeAccountContext owner, long generation, CancellationToken token)
+    {
+        RequireFleetReadOwner(owner, generation);
+        var session = RequireSession(owner);
+        lock (_fleetViewerGate)
+            if (_fleetViewer is { } known && known.Generation == generation && known.Subject == session.Subject)
+                return known.BusinessSubjectId;
+        var identity = await _oauth.LoadBusinessIdentityAsync(session, token, () => RequireFleetReadOwner(owner, generation));
+        RequireFleetReadOwner(owner, generation);
+        RequireSameSession(session, identity.ActiveSession);
+        _session = identity.ActiveSession;
+        lock (_fleetViewerGate) _fleetViewer = (generation, session.Subject, identity.BusinessSubjectId);
+        return identity.BusinessSubjectId;
     }
 }

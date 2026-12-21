@@ -9,6 +9,7 @@ import 'package:starbridge_flutter/app/social_windows/social_window_app.dart';
 import 'package:starbridge_flutter/app/social_windows/social_window_binding.dart';
 import 'package:starbridge_flutter/app/social_windows/social_window_codec.dart';
 import 'package:starbridge_flutter/app/social_windows/window_chat_bubbles.dart';
+import 'package:starbridge_flutter/features/common/chat_bubble_skin_source.dart';
 import 'package:starbridge_flutter/features/direct_messages/chat_message_bubble.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_module.dart';
 import 'package:starbridge_flutter/features/notifications/notification_inbox_controller.dart';
@@ -56,7 +57,15 @@ Future<List<ChatMessageBubble>> _openWindow(
                 DirectMessage(1, 'mine', false, '我先出发', DateTime(2026), null),
               ),
               encodeMessage(
-                DirectMessage(2, 'theirs', true, '收到', DateTime(2026), null),
+                DirectMessage(
+                  2,
+                  'theirs',
+                  true,
+                  '收到',
+                  DateTime(2026),
+                  null,
+                  senderUtcOffsetMinutes: -225,
+                ),
               ),
             ],
           ],
@@ -143,6 +152,13 @@ void main() {
     expect(other.every((bubble) => bubble.skin != null), isTrue);
     expect(own.every((bubble) => bubble.skin != null), isTrue);
     expect(other.first.skin, isNot(own.first.skin));
+    final bindings = tester.widgetList<ChatBubbleSkinBinding>(
+      find.byType(ChatBubbleSkinBinding),
+    );
+    expect(
+      bindings.firstWhere((b) => b.senderRef == row.ref).senderUtcOffsetMinutes,
+      -225,
+    );
   });
 
   testWidgets('a partner selection for another conversation is ignored', (

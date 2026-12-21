@@ -9,9 +9,81 @@ internal static class EventQueueAuditTests
     internal static void RunAll()
     {
         TypesAndDisabledQueue();
+        QueuedEventKeepsOriginalCallsign();
+        CurrentDetailUpdatesNameLength();
         LocalGameCards();
         LocalIdentityFallback();
         SelfEchoIdentity();
+    }
+
+    private static void QueuedEventKeepsOriginalCallsign()
+    {
+        const string original = "Night Hawk Squadron 07";
+        var settings = OverlayDisplaySettings.Default with
+        {
+            Skin = OverlaySkin.Visor, MemberNameMode = OverlayMemberNameMode.CallsignOnly,
+            ShowEventNotifications = true, EventNotificationTypes = OverlayEventNotificationTypes.ShipChange,
+            AnimationFrameRate = OverlayAnimationFrameRate.Off, EventNotificationMaxVisibleCount = 1
+        };
+        var peer = new PlayerRow("Pilot", "Online", "Aurora", "Ship: Aurora", "Orison", Callsign: original,
+            RawShip: "Aurora", LiveStatus: "InGame", SharedLiveStatus: "InGame");
+        var model = new OverlayViewModel(new([peer]), settings, OverlayRosterSelectionSettings.Default,
+            "en", true, new("", "", null, null, null, null), PlayerPresenceKind.InGame, "");
+        void Refresh(PlayerRow player) => model.Refresh(new([player]), settings, OverlayRosterSelectionSettings.Default,
+            "en", true, new("", "", null, null, null, null), PlayerPresenceKind.InGame, "");
+        try
+        {
+            model.EventNotifications.Clear();
+            model.QueueGameEventNotification(OverlayEventNotificationTypes.ShipChange, "busy", "fixture", false, false);
+            var changed = peer with { Ship = "Cutlass Black", RawShip = "Cutlass Black" };
+            Refresh(changed);
+            Check(model.PendingEventNotificationCount == 1, "ship change waits behind the visible event");
+            var renamed = changed with { Callsign = "Vega" };
+            Refresh(renamed);
+            Check(model.PendingEventNotificationCount == 1 && !model.EventMemberNames.Contains(original) &&
+                model.EventMemberNames.Contains("Vega"), "the callsign changed while the event was still queued");
+            model.EventNotifications.Clear();
+            Refresh(renamed);
+            var shown = model.EventNotifications.Single();
+            Check(shown.NameLength == original.Length && shown.Detail.StartsWith(original, StringComparison.Ordinal),
+                "the event retains the complete original callsign without a roster match");
+        }
+        finally { model.ClearAuthorizedContent(); }
+    }
+
+    private static void CurrentDetailUpdatesNameLength()
+    {
+        var settings = OverlayDisplaySettings.Default with
+        {
+            AnimationFrameRate = OverlayAnimationFrameRate.Off, EventNotificationMaxVisibleCount = 1
+        };
+        var model = Model(settings);
+        void Refresh() => model.Refresh(new([]), settings, OverlayRosterSelectionSettings.Default, "en", false,
+            new("", "", null, null, null, null), PlayerPresenceKind.InGame, "");
+        try
+        {
+            const OverlayEventNotificationTypes type = OverlayEventNotificationTypes.LocationChange;
+            model.QueueGameEventNotification(type, "busy", "fixture", false, false);
+            var current = new OverlayEventDetail("Vega arrived", "Vega");
+            model.QueueGameEventNotification(type, "arrival", current, false, true, currentDetail: _ => current);
+            Check(model.PendingEventNotificationCount == 1, "dynamic detail waits for the slot");
+            const string renamed = "Night Hawk 🚀";
+            current = new OverlayEventDetail(renamed + " arrived", renamed);
+            model.EventNotifications.Clear();
+            Refresh();
+            var shown = model.EventNotifications.Single();
+            Check(shown.Detail == current.Text && shown.NameLength == renamed.Length, "promotion uses the regenerated UTF-16 length");
+            current = new OverlayEventDetail("Lyra arrived", "Lyra");
+            Refresh();
+            Check(shown.Detail == current.Text && shown.NameLength == "Lyra".Length, "visible refresh updates the name and length");
+            current = new OverlayEventDetail("Lyra arrived");
+            Refresh();
+            Check(shown.NameLength == 0, "unchanged text can lose its name metadata");
+            current = new OverlayEventDetail("Location updated", "Lyra");
+            Refresh();
+            Check(shown.Detail == current.Text && shown.NameLength == 0, "a missing prefix clears the previous length");
+        }
+        finally { model.ClearAuthorizedContent(); }
     }
 
     private static void LocalIdentityFallback()
@@ -78,12 +150,15 @@ internal static class EventQueueAuditTests
                     "AcceptedFixturePilot");
                 void Queue(OverlayEventNotificationTypes category, string title, string detail, bool important,
                     bool positive, Func<bool>? current, bool deviceLocal) =>
-                    model.QueueGameEventNotification(category, title, detail, important, positive, current, isDeviceLocal: deviceLocal);
+                    model.QueueGameEventNotification(category, title, detail, important, positive, current, isDeviceLocal: deviceLocal,
+                        displayName: category == OverlayEventNotificationTypes.DeathAndRespawn ? notice.DisplayPlayer : null);
                 Check(NativeInformationOverlayRuntime.TryQueueLocalGameEvent(notice, settings, true, language, gate, Queue), "local card accepted without a shared room");
                 var card = model.EventNotifications.Single();
                 Check((card.Title + " " + card.Detail).Contains("AcceptedFixturePilot"),
                     "accepted local identity reaches the actual queue in every language and event category: " + type + "/" + language + ": " + card.Title + " / " + card.Detail);
                 Check(card.EventType == NativeInformationOverlayRuntime.ActivityNotificationType(type) && card.IsDeviceLocal, "correct local scope and category");
+                Check(card.NameLength == (card.EventType == OverlayEventNotificationTypes.DeathAndRespawn ? "AcceptedFixturePilot".Length : 0),
+                    "only local life events put the player name at the start of the detail");
                 if (type == "PlayerDowned") Check(card.Detail.Contains(language == "en" ? "safe zone" : language == "zh" ? "安全区" : "安全區"), "safe-zone parser context survives");
                 if (type == "ServerJoined") Check(card.Detail.Contains(language == "en" ? "US" : "美服"), "localized region included");
                 if (card.EventType == OverlayEventNotificationTypes.ShipChange) Check(card.Detail.Contains("F8C") && !card.Detail.Contains("ANVL_"), "ship uses shared translation vocabulary");

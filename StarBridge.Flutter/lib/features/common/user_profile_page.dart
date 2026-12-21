@@ -145,8 +145,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
       }
       return;
     }
-    if (!widget.target.isPublicRsi &&
-        widget.avatarImageData == null &&
+    if (widget.avatarImageData == null &&
         profile.avatarImageData == null &&
         _avatar == null) {
       unawaited(_readAvatar(epoch));
@@ -199,6 +198,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
 
   Widget _buildPage(BuildContext context) => UserProfileTargetScope(
     target: widget.target,
+    salutePort: widget.port is ProfileSalutePort
+        ? widget.port as ProfileSalutePort
+        : null,
     child: PersonalProfileHeaderMenu(
       entries: (_, _) => _menu.entries(),
       changes: _menu.changes,
@@ -210,7 +212,6 @@ class _UserProfilePageState extends State<UserProfilePage> {
           key: ObjectKey(module),
           port: widget.port,
           target: widget.target,
-          requiresSignIn: widget.target.isPublicRsi,
           callsign: profile.callSign,
           gameHandle: profile.gameHandle,
           readSocial: _takeSocial,
@@ -259,17 +260,19 @@ class _UserProfilePageState extends State<UserProfilePage> {
 
 class UserProfileTargetScope extends InheritedWidget {
   const UserProfileTargetScope({
+    this.salutePort,
     required this.target,
     required super.child,
     super.key,
   });
   final UserTarget target;
+  final ProfileSalutePort? salutePort;
   static UserTarget? of(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<UserProfileTargetScope>()
       ?.target;
   @override
   bool updateShouldNotify(UserProfileTargetScope oldWidget) =>
-      target != oldWidget.target;
+      target != oldWidget.target || salutePort != oldWidget.salutePort;
 }
 
 class _ReadOnlyProfile implements PersonalProfilePort {

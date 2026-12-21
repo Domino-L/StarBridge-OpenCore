@@ -21,6 +21,7 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.d
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/settings/general_settings_page.dart';
+import 'package:starbridge_flutter/features/settings/settings_models.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
@@ -104,7 +105,7 @@ void main() {
       now = DateTime(2027, 1, 4, 0);
       wake!();
       expect(controller.layers.value.holidayActive, isFalse);
-      expect(controller.nextCheck, DateTime(2027, 10, 24));
+      expect(controller.nextCheck, DateTime(2027, 2, 5));
     });
 
     test('改了系统日期或时区：wake 后按新日期判断', () {
@@ -188,7 +189,12 @@ void main() {
             FutureRestraintStyle.resolve(AppearanceMode.dark),
             locale,
           ),
-          home: Scaffold(body: GeneralSettingsPage(preferences: preferences)),
+          home: Scaffold(
+            body: GeneralSettingsPage(
+              preferences: preferences,
+              section: SettingsSection.personalization,
+            ),
+          ),
         ),
       );
       await tester.pumpAndSettle();

@@ -357,7 +357,7 @@ class _AppealEditorState extends State<_AppealEditor> {
     if (!_editing) {
       return StarBridgeActionButton(
         key: const ValueKey('closed'),
-        kind: StarBridgeActionKind.quiet,
+        kind: StarBridgeActionKind.secondary,
         controlKey: Key('account-safety-edit-$id'),
         onActivate: controller.canAppeal(id)
             ? (source) => setState(() {
@@ -404,7 +404,7 @@ class _AppealEditorState extends State<_AppealEditor> {
               child: Text(t(controller.submitting ? 'sending' : 'appeal')),
             ),
             StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               controlKey: Key('account-safety-cancel-$id'),
               onActivate: controller.submitting
                   ? null

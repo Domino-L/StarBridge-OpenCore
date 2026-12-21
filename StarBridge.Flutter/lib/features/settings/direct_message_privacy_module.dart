@@ -184,7 +184,14 @@ final class DirectMessagePrivacyModule {
       snapshot: current.snapshot,
       operation: DirectMessagePrivacyOperation.saving,
     );
-    final result = await _port.save(allowStrangerDirectMessages);
+    DirectMessagePrivacyWriteResult result;
+    try {
+      result = await _port.save(allowStrangerDirectMessages);
+    } catch (_) {
+      result = const DirectMessagePrivacyWriteResult.rejected(
+        DirectMessagePrivacyFailure.writeFailed,
+      );
+    }
     if (_disposed || epoch != _epoch) return false;
     _busy = false;
     final updated = result.snapshot;

@@ -47,9 +47,11 @@ class GeneralSettingsOwnHealth extends StatelessWidget {
               SizedBox(height: tokens.space.xxs),
               StarBridgeActionButton(
                 controlKey: const Key('general-read-own-health-notes'),
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 onActivate: (_) => showOwnHealthNotes(context, consent: false),
-                child: Text(strings.text('settings.general.ownHealth.viewNotes')),
+                child: Text(
+                  strings.text('settings.general.ownHealth.viewNotes'),
+                ),
               ),
             ],
           ),

@@ -153,7 +153,7 @@ Widget _app(
     mainAxisSize: MainAxisSize.min,
     children: [
       bridge.setting,
-      if (drafts != null)
+      if (drafts != null && bridge.kind == 'friend')
         HelpSupportAction(
           controlKey: const Key('3du-draft-save'),
           onActivate: (source) =>
@@ -266,7 +266,26 @@ Future<void> _toggle(WidgetTester t, _Bridge bridge, String source) async {
   await t.pump();
 }
 
+Key? _waitKey(WidgetTester t) {
+  if (find.byType(GameIdVisibilitySetting).evaluate().isNotEmpty) {
+    final dynamic state = t.state(find.byType(GameIdVisibilitySetting));
+    if ((state.controller as GameIdVisibilityController).changes.busy) {
+      return t.widget(find.byKey(const Key('game-id-status'))).key;
+    }
+  }
+  return t.widget(find.byType(HelpSupportWaiting)).key;
+}
+
 void _waiting(WidgetTester t, InteractionSource source, {bool reduce = false}) {
+  if (find.byType(GameIdVisibilitySetting).evaluate().isNotEmpty) {
+    final dynamic state = t.state(find.byType(GameIdVisibilitySetting));
+    if ((state.controller as GameIdVisibilityController).changes.busy) {
+      final status = find.byKey(const Key('game-id-status'));
+      expect(t.widget<Text>(status).data, isNotEmpty);
+      expect(find.byType(HelpSupportWaiting), findsNothing);
+      return;
+    }
+  }
   expect(find.byType(HelpSupportWaiting), findsOneWidget);
   expect(
     t.widget<HelpSupportWaiting>(find.byType(HelpSupportWaiting)).source,
@@ -355,8 +374,11 @@ void main() {
               expect(access.busy(), isTrue);
               expect(access.snapshot(), same(before));
               expect(access.mask(), 0);
-              expect(_switch(t, bridge).value, isFalse);
-              expect(_switch(t, bridge).onChanged, isNull);
+              expect(_switch(t, bridge).value, kind == 'game');
+              expect(
+                _switch(t, bridge).onChanged,
+                kind == 'game' ? isNotNull : isNull,
+              );
               expect(bridge.saves, hasLength(1));
               final request = bridge.saves.single;
               expect(request.payload['expectedRevision'], 7);
@@ -376,9 +398,9 @@ void main() {
               } else {
                 expect(request.payload['identityStamp'], 'a' * 64);
               }
-              final phase = t.widget(find.byType(HelpSupportWaiting)).key;
+              final phase = _waitKey(t);
               await _frames(t, count: 3);
-              expect(t.widget(find.byType(HelpSupportWaiting)).key, phase);
+              expect(_waitKey(t), phase);
               expect(bridge.saves, hasLength(1));
               await bridge.acknowledgeSave(0);
               await _frames(t);
@@ -407,6 +429,16 @@ void main() {
             final access = await _ready(t, bridge, suite, drafts: drafts);
             await _toggle(t, bridge, 'pointer');
             await _frames(t, count: 2);
+            if (kind == 'game') {
+              expect(drafts.dirty, isFalse);
+              expect(bridge.saves, hasLength(1));
+              expect(find.byKey(const Key('3du-draft-save')), findsNothing);
+              await bridge.acknowledgeSave(0);
+              await _frames(t);
+              expect(access.mask(), 8);
+              expect(_switch(t, bridge).value, isTrue);
+              return;
+            }
             expect(drafts.dirty, isTrue);
             expect(bridge.saves, isEmpty);
             expect(access.mask(), 0);
@@ -465,7 +497,7 @@ void main() {
               );
               await _frames(t, count: 2);
               _waiting(t, source);
-              final phase = t.widget(find.byType(HelpSupportWaiting)).key;
+              final phase = _waitKey(t);
               if (previousPhase != null) expect(phase, isNot(previousPhase));
               previousPhase = phase;
               expect(bridge.saves, hasLength(index + 1));
@@ -500,7 +532,7 @@ void main() {
             await _toggle(t, bridge, 'pointer');
             await _frames(t, count: 2);
             _waiting(t, InteractionSource.pointer);
-            final phase = t.widget(find.byType(HelpSupportWaiting)).key;
+            final phase = _waitKey(t);
             final state = t.state(
               find.byType(
                 kind == 'friend'
@@ -521,7 +553,7 @@ void main() {
               same(state),
             );
             _waiting(t, InteractionSource.pointer, reduce: true);
-            expect(t.widget(find.byType(HelpSupportWaiting)).key, phase);
+            expect(_waitKey(t), phase);
             expect(access.busy(), isTrue);
             expect(access.mask(), 0);
             expect(bridge.saves, hasLength(1));

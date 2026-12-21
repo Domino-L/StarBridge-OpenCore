@@ -20,7 +20,8 @@ internal sealed partial class ScmAccountBridgeHost
     private sealed record SpaceMessageView(long Id, long Sequence, string ClientMessageId, string Body,
         DateTimeOffset CreatedAt, long? ReplyToId, bool IsSelf, string? SenderName,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SenderRef,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProfileRef);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProfileRef,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SenderUtcOffsetMinutes);
     private sealed record SpaceHistoryView(long ConversationId, long Generation, SpaceMessageView[] Messages,
         long LatestSequence, long LastReadSequence);
     private sealed record SpaceRequestView(long Id, string Kind, string State, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
@@ -76,7 +77,8 @@ internal sealed partial class ScmAccountBridgeHost
     }
 
     private object ProjectCoreSpaceResponse(object result, JsonElement payload, BridgeAccountContext context,
-        long generation, long readOrder, CancellationToken token, IReadOnlyDictionary<long, bool>? peerVisibility = null)
+        long generation, long readOrder, CancellationToken token, IReadOnlyDictionary<long, bool>? peerVisibility = null,
+        IReadOnlyDictionary<long, string?>? avatars = null)
     {
         lock (_realtimeGate)
         {
@@ -165,9 +167,14 @@ internal sealed partial class ScmAccountBridgeHost
                         manage = previous.GetValueOrDefault(target) ?? Guid.NewGuid().ToString("N");
                         bindings.Add(manage, target);
                     }
-                    return new SpaceMemberView(member.UserId == roster.ActorId, member.Owner, member.JoinedAt,
-                        member.MembershipVersion, member.OnlineInRoom, member.Name,
-                        CoreSpaceAvatar(member.Avatar, roster.Members), bubble, profile, manage);
+                    // DisclosureRefs rechecks the local block state after the optional avatar request.
+                    var self = member.UserId == roster.ActorId;
+                    var avatar = self || bubble is not null
+                        ? CoreSpaceAvatar(avatars?.GetValueOrDefault(member.UserId), roster.Members)
+                            ?? CoreSpaceAvatar(member.Avatar, roster.Members)
+                        : null;
+                    return new SpaceMemberView(self, member.Owner, member.JoinedAt, member.MembershipVersion,
+                        member.OnlineInRoom, member.Name, avatar, bubble, profile, manage);
                 }).ToArray();
                 if (readOrder >= targets.RosterOrder)
                 {
@@ -214,12 +221,11 @@ internal sealed partial class ScmAccountBridgeHost
 
     private static string? CoreSpaceAvatar(string? avatar, CoreSpaceMember[] members)
     {
-        if (avatar is null) return null;
-        // Core accepts an external avatar URL. Omit unsafe URLs so the client
-        // can display its ordinary fallback avatar.
-        var decoded = Uri.UnescapeDataString(avatar);
+        if (RsiAvatarImage.Validate(avatar) is not { } rsi) return null;
+        // Neither source may expose a roster ID, even in an escaped URL.
+        var decoded = Uri.UnescapeDataString(avatar!);
         return members.Any(member => decoded.Contains(member.UserId.ToString(CultureInfo.InvariantCulture),
-            StringComparison.Ordinal)) ? null : avatar;
+            StringComparison.Ordinal)) ? null : rsi.AbsoluteUri;
     }
 
     private static CoreSpaceSlice<SpaceCandidateView> ProjectCoreSpaceCandidates(CoreSpaceCandidates result,
@@ -260,7 +266,8 @@ internal sealed partial class ScmAccountBridgeHost
 
     private static SpaceMessageView ProjectMessage(CoreSpaceMessage message, long actor, string? bubble, string? profile) =>
         new(message.Id, message.Sequence, message.ClientMessageId, message.Body, message.CreatedAt,
-            message.ReplyToId, message.SenderId == actor, message.SenderName, bubble, profile);
+            message.ReplyToId, message.SenderId == actor, message.SenderName, bubble, profile,
+            message.SenderUtcOffsetMinutes);
 
     private static SpaceRequestView ProjectRequest(CoreSpaceRequest request) =>
         new(request.Id, request.Kind, request.State, request.CreatedAt, request.ExpiresAt);

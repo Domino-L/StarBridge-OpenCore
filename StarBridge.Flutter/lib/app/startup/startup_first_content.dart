@@ -41,7 +41,7 @@ List<StartupFirstContentItem> startupFirstContent(AppComposition c) => [
           presence.failed ||
           presence.selfKey != 'presence.unknown',
     ),
-  if (c.sharingStatus case final sharing?)
+  if (c.shellIndicators.sharingStatus case final sharing?)
     StartupFirstContentItem(
       'sharing',
       Listenable.merge([sharing, sharing.controller]),

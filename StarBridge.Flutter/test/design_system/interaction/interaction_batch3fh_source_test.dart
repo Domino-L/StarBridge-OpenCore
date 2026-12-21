@@ -252,7 +252,7 @@ void main() {
             hasLength(2),
             reason: 'selected value is not a new edit',
           );
-          await sourceActivate(t, '正常提醒', input);
+          await sourceActivate(t, '提醒', input);
           expect(p.requests, hasLength(3));
           p.update(() => p.shown = false);
           await t.pump();
@@ -431,7 +431,7 @@ void main() {
         });
         await visibilityFrames(t);
         expectProjected(t, NotificationSourceMode.normal);
-        for (final label in ['正常提醒', '仅关键变化', '免打扰']) {
+        for (final label in ['提醒', '仅关键变化', '免打扰']) {
           final node = t.getSemantics(
             find.bySemanticsLabel(RegExp('^${RegExp.escape(label)}\$')),
           );

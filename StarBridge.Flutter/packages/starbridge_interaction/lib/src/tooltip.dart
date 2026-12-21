@@ -224,7 +224,9 @@ class SuiteTooltipState extends State<SuiteTooltip>
     final browsing =
         DateTime.now().difference(_lastHidden) <
         const Duration(milliseconds: 400);
-    if (keyboard || browsing) {
+    // Re-entering the same fading bubble resumes it even if a slow frame
+    // outlasted the browsing window. Keep its native visibility lease intact.
+    if (keyboard || _portal.isShowing || browsing) {
       _show(instant: keyboard);
     } else {
       _wait = Timer(

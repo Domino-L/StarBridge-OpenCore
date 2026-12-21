@@ -121,10 +121,12 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
     } catch (error) {
       if (mounted && generation == _generation) {
         setState(
-          () => _error =
-              error is CommunityFailure && error.code == 'upgradeRequired'
-              ? 'sharingUpgrade'
-              : 'sharingUnavailable',
+          () => _error = switch (error) {
+            CommunityFailure(code: 'upgradeRequired') => 'sharingUpgrade',
+            CommunityFailure(code: 'hangarSharingUnavailable') =>
+              'sharingNotOffered',
+            _ => 'sharingUnavailable',
+          },
         );
       }
     } finally {
@@ -239,6 +241,8 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
           : switch (result.error) {
               'localHangarRequired' => 'sharingScanRequired',
               'upgradeRequired' => 'sharingUpgrade',
+              'hangarSharingUnavailable' => 'sharingNotOffered',
+              'imageSharingUnavailable' => 'sharingImagesUnavailable',
               _ => 'sharingSaveFailed',
             };
     });
@@ -592,7 +596,7 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
                   _editor is OrganizationHangarImageConsentPort)
                 StarBridgeActionButton(
                   controlKey: const Key('hangar-sharing-clear-images'),
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   onActivate: _busy ? null : (_) => _clearImages(),
                   child: Text(t('clearSharedImages')),
                 ),
@@ -606,7 +610,7 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
                   children: [
                     StarBridgeActionButton(
                       controlKey: const ValueKey('hangar-sharing-previous'),
-                      kind: StarBridgeActionKind.quiet,
+                      kind: StarBridgeActionKind.secondary,
                       onActivate: _busy || _page!.offset == 0
                           ? null
                           : (_) => _loadPage(_page!.offset - 100),
@@ -617,7 +621,7 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
                     ),
                     StarBridgeActionButton(
                       controlKey: const ValueKey('hangar-sharing-next'),
-                      kind: StarBridgeActionKind.quiet,
+                      kind: StarBridgeActionKind.secondary,
                       onActivate: _busy || _page!.next == null
                           ? null
                           : (_) => _loadPage(_page!.next!),
@@ -657,14 +661,22 @@ class _SharingState extends State<CommunityHangarSharingDialog> {
               controlKey: const Key('hangar-sharing-close'),
               result: false,
             ),
-          if (!_invalidated &&
-              _error != 'sharingUpgrade' &&
-              (draft == null || official))
+          if (!_invalidated && (draft == null || official))
             StarBridgeDialogAction(
               label: t('refresh'),
               controlKey: const Key('hangar-sharing-refresh'),
               kind: StarBridgeActionKind.secondary,
-              onActivate: _busy
+              // Unavailable on this server/version: grey with the reason,
+              // never hidden (the server may offer it later).
+              disabledReason: switch (_error) {
+                'sharingUpgrade' => t('sharingRefreshUpgrade'),
+                'sharingNotOffered' => t('sharingRefreshNotOffered'),
+                _ => null,
+              },
+              onActivate:
+                  _busy ||
+                      _error == 'sharingUpgrade' ||
+                      _error == 'sharingNotOffered'
                   ? null
                   : (_) => draft != null
                         ? _recheckInventory(refresh: true)

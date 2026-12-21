@@ -42,7 +42,7 @@ public sealed partial class OAuthPkceClient
             { Content = JsonContent.Create(observation) };
             using var response = await scmHttpClient.SendAsync(request, active.AccessToken, ct);
             var receipt = await scmHttpClient.ReadJsonAsync<AchievementReceipt>(response, "Game entry observation", ct);
-            new AchievementSnapshot(receipt.SchemaVersion, receipt.EarnedAt).Validate();
+            receipt.Snapshot.Validate();
             return receipt;
         }, token, sessionReady);
     }

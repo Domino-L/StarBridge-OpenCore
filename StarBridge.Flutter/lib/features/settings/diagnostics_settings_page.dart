@@ -1,33 +1,26 @@
-import '../../design_system/icons/standard_icon.dart';
-
 import 'package:flutter/material.dart';
 
 import '../../app/diagnostics/frame_pace_recorder.dart';
 import '../../app/localization/app_strings.dart';
-import '../../design_system/icons/starbridge_icon.dart';
-import '../../design_system/icons/icon_semantic.dart';
-import '../../design_system/surfaces/starbridge_surface.dart';
-import '../../design_system/tokens/color_tokens.dart';
-import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/bridge/bridge_client_session.dart';
-import '../game_log/contract_records_panel.dart';
+import '../game_log/contract_history_details.dart';
 import '../game_log/contract_records.dart';
-import 'image_cache_maintenance_controller.dart';
-import 'bridge_local_event_history.dart';
+
 import 'application_support_module.dart';
-import 'application_support_page.dart';
+import 'bridge_local_event_history.dart';
+import 'diagnostics_check_row.dart';
 import 'diagnostics_maintenance_panel.dart';
-import 'flutter_installation_panel.dart';
 import 'frame_pace_panel.dart';
-import 'runtime_status_controller.dart';
-import 'runtime_status_dialog.dart';
+import 'image_cache_maintenance_controller.dart';
 import 'local_event_clear.dart';
 import 'local_event_export.dart';
 import 'local_event_history.dart';
 import 'local_event_history_dialog.dart';
+import 'runtime_status_controller.dart';
+import 'runtime_status_dialog.dart';
 import 'settings_capability_catalog.dart';
-import 'settings_entry_catalog.dart';
 import 'settings_entry_dialog.dart';
+import 'v2/settings_layout.dart';
 
 /// Owns the page's history reader, but borrows the application's Bridge session.
 class DiagnosticsSettingsPage extends StatefulWidget {
@@ -38,6 +31,8 @@ class DiagnosticsSettingsPage extends StatefulWidget {
     this.session,
     this.imageMaintenance,
     this.contractRecordsPort,
+    this.exportPort,
+    this.clearPort,
     super.key,
   });
   final ApplicationSupportModule support;
@@ -46,6 +41,10 @@ class DiagnosticsSettingsPage extends StatefulWidget {
   final BridgeClientSession? session;
   final ImageCacheMaintenanceController? imageMaintenance;
   final ContractRecordsPort? contractRecordsPort;
+
+  /// Overrides for previews/tests; the Bridge ports are used when null.
+  final LocalEventExportPort? exportPort;
+  final LocalEventClearPort? clearPort;
 
   @override
   State<DiagnosticsSettingsPage> createState() =>
@@ -56,7 +55,6 @@ class _DiagnosticsSettingsPageState extends State<DiagnosticsSettingsPage> {
   late LocalHistoryController _history;
   LocalEventExportPort? _export;
   LocalEventClearPort? _clear;
-  RuntimeStatusController? _runtime;
 
   @override
   void initState() {
@@ -65,7 +63,6 @@ class _DiagnosticsSettingsPageState extends State<DiagnosticsSettingsPage> {
   }
 
   void _connect() {
-    _runtime = widget.createRuntime?.call();
     final session = widget.session;
     final available =
         session?.hostCapabilities.contains('diagnostics.localEvents') ?? false;
@@ -76,21 +73,26 @@ class _DiagnosticsSettingsPageState extends State<DiagnosticsSettingsPage> {
               : const LocalHistoryUnavailable()),
     );
     _export =
-        session != null &&
-            available &&
-            session.hostCapabilities.contains('diagnostics.localEventsExport')
-        ? BridgeLocalEventExport(session)
-        : null;
+        widget.exportPort ??
+        (session != null &&
+                available &&
+                session.hostCapabilities.contains(
+                  'diagnostics.localEventsExport',
+                )
+            ? BridgeLocalEventExport(session)
+            : null);
     _clear =
-        session != null &&
-            available &&
-            session.hostCapabilities.contains('diagnostics.localEventsClear')
-        ? BridgeLocalEventClear(session)
-        : null;
+        widget.clearPort ??
+        (session != null &&
+                available &&
+                session.hostCapabilities.contains(
+                  'diagnostics.localEventsClear',
+                )
+            ? BridgeLocalEventClear(session)
+            : null);
   }
 
   void _disconnect() {
-    _runtime?.dispose();
     _history.dispose();
     _export?.cancel();
     _clear?.cancel();
@@ -111,112 +113,74 @@ class _DiagnosticsSettingsPageState extends State<DiagnosticsSettingsPage> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final strings = AppStrings.of(context);
-    return SingleChildScrollView(
-      key: const Key('diagnostics-settings-page'),
-      padding: EdgeInsets.all(tokens.space.lg),
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: tokens.density.contentMaxWidth),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                strings.text('settings.diagnostics'),
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              SizedBox(height: tokens.space.md),
-              if (_runtime case final runtime?)
-                RuntimeStatusDialog(controller: runtime, embedded: true)
-              else
-                _DiagnosticTool(
-                  id: 'runtime-status',
-                  icon: StarBridgeIconSemantic.diagnostics,
-                  color: tokens.colors.info,
-                ),
-              SizedBox(height: tokens.space.sm),
-              ApplicationSupportPanel(module: widget.support),
-              SizedBox(height: tokens.space.lg),
-              Text(
-                strings.text('help.topic.log'),
-                key: const Key('diagnostics-log-recognition'),
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              SizedBox(height: tokens.space.sm),
-              ContractRecordsPanel(
-                session: widget.session,
-                port: widget.contractRecordsPort,
-              ),
-              SizedBox(height: tokens.space.lg),
-              LocalEventHistoryDialog(
-                key: ObjectKey(_history),
-                controller: _history,
-                exportPort: _export,
-                clearPort: _clear,
-                embedded: true,
-              ),
-              SizedBox(height: tokens.space.lg),
-              DiagnosticsMaintenancePanel(
-                support: widget.support,
-                session: widget.session,
-                imageMaintenance: widget.imageMaintenance,
-              ),
-              SizedBox(height: tokens.space.sm),
-              FlutterInstallationPanel(session: widget.session),
-              if (FramePaceScope.maybeOf(context) case final framePace?) ...[
-                SizedBox(height: tokens.space.sm),
-                FramePacePanel(recorder: framePace),
-              ],
-            ],
-          ),
+  Future<void> _showRuntime() async {
+    final runtime = widget.createRuntime?.call();
+    if (runtime == null) {
+      return showSettingsCapabilityEntry(
+        context,
+        SettingsCapabilityCatalog.planned.singleWhere(
+          (item) => item.id == 'runtime-status',
         ),
-      ),
-    );
+      );
+    }
+    try {
+      await showRuntimeStatusDialog(context, runtime);
+    } finally {
+      runtime.dispose();
+    }
   }
-}
-
-class _DiagnosticTool extends StatelessWidget {
-  const _DiagnosticTool({
-    required this.id,
-    required this.icon,
-    required this.color,
-  });
-  final String id;
-  final StarBridgeIconSemantic icon;
-  final Color color;
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
     final strings = AppStrings.of(context);
-    final capability = SettingsCapabilityCatalog.planned.singleWhere(
-      (item) => item.id == id,
-    );
-    return StarBridgeSurface(
-      role: SurfaceRole.panel,
-      child: Material(
-        color: Colors.transparent,
-        child: ListTile(
-          key: Key('settings-capability-$id'),
-          contentPadding: EdgeInsets.zero,
-          leading: Container(
-            padding: EdgeInsets.all(tokens.space.sm),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: .12),
-              borderRadius: tokens.shape.small,
+    String t(String key) => strings.text('settings.v2.diagnostics.$key');
+    return SettingsPageLayout(
+      key: const Key('diagnostics-settings-page'),
+      title: strings.text('settings.diagnostics'),
+      description: t('description'),
+      children: [
+        SettingsGroup(
+          title: t('runtime'),
+          rows: [
+            DiagnosticsCheckRow(module: widget.support),
+            SettingsRow(
+              id: 'settings-capability-runtime-status',
+              controlKey: const Key('settings-capability-runtime-status'),
+              title: t('details'),
+              hint: t('detailsHint'),
+              trailing: const SettingsChevron(),
+              onActivate: (_) => _showRuntime(),
             ),
-            child: StarBridgeIcon(icon, color: color),
-          ),
-          title: Text(strings.text(capability.titleKey)),
-          subtitle: Text(settingsEntryText(strings, 'description.$id')),
-          trailing: const StandardIcon(StandardIconSemantic.chevronRight),
-          onTap: () => showSettingsCapabilityEntry(context, capability),
+          ],
         ),
-      ),
+        SettingsGroupCard(
+          key: const Key('diagnostics-log-recognition'),
+          title: strings.text('help.topic.log'),
+          child: ContractHistoryDetails(
+            session: widget.session,
+            port: widget.contractRecordsPort,
+            builder: (records) => LocalEventHistoryDialog(
+              contractRecords: records,
+              key: ObjectKey(_history),
+              controller: _history,
+              exportPort: _export,
+              clearPort: _clear,
+              embedded: true,
+              inGroup: true,
+            ),
+          ),
+        ),
+        DiagnosticsMaintenancePanel(
+          support: widget.support,
+          session: widget.session,
+          imageMaintenance: widget.imageMaintenance,
+        ),
+        if (FramePaceScope.maybeOf(context) case final framePace?)
+          SettingsGroupCard(
+            title: t('performance'),
+            child: FramePacePanel(recorder: framePace),
+          ),
+      ],
     );
   }
 }

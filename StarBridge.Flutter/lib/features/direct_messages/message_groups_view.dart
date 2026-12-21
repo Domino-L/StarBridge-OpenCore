@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../design_system/components/starbridge_avatar.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
@@ -234,12 +236,11 @@ List<DirectoryExtraRow> messageGroupRows(
                   horizontal: 12,
                   vertical: 4,
                 ),
-                leading: CircleAvatar(
-                  radius: 18,
-                  backgroundColor: context.tokens.surfaces.ground.fill,
-                  child: const StandardIcon(
-                    StandardIconSemantic.people,
-                    size: 18,
+                // D791: the app's rounded-square avatar frame.
+                leading: const StarBridgeAvatar(
+                  size: 36,
+                  image: Center(
+                    child: StandardIcon(StandardIconSemantic.people, size: 18),
                   ),
                 ),
                 title: Row(

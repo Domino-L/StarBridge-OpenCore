@@ -244,7 +244,7 @@ class _HandleMismatchDialogState extends State<_HandleMismatchDialog> {
                     const SizedBox(height: 8),
                     StarBridgeActionButton(
                       controlKey: const ValueKey('handle-mismatch-recheck'),
-                      kind: StarBridgeActionKind.quiet,
+                      kind: StarBridgeActionKind.secondary,
                       onActivate: current && !module.busy
                           ? (_) => unawaited(module.recheck())
                           : null,
@@ -281,7 +281,7 @@ class _HandleMismatchDialogState extends State<_HandleMismatchDialog> {
           actions: [
             StarBridgeActionButton(
               controlKey: const ValueKey('handle-mismatch-later'),
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: module.busy
                   ? null
                   : (source) => dismissStarBridgeDialog(

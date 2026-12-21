@@ -33,7 +33,9 @@ internal static partial class CityAchievementTests
             Require(steps[^1] == (JourneyAchievementPolicy.PyroMajorsId, new AchievementProgress(1, 3, "station-rr-p2-l4")),
                 "a major station counts for the majors first");
             await Arrive("station-rr-p1-l2");
-            Require(steps[^1] == (JourneyAchievementPolicy.PyroAllId, new AchievementProgress(2, 23, "station-rr-p1-l2")),
+            Require(steps.Count == 3, "a closed station counts for nothing");
+            await Arrive("station-rr-p3-l1");
+            Require(steps[^1] == (JourneyAchievementPolicy.PyroAllId, new AchievementProgress(2, 11, "station-rr-p3-l1")),
                 "other stations count for the full set");
             Require(steps.Count == 4, "one step per new sub-goal");
         }

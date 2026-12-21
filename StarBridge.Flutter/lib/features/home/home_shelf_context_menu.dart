@@ -9,6 +9,49 @@ import '../../design_system/interaction/starbridge_menu_anchor.dart';
 import '../../platform/window/native_viewport_visibility.dart';
 import 'home_shelf_section.dart' show HomeShelfAction;
 
+class HomeShelfCardMenu extends StatelessWidget {
+  const HomeShelfCardMenu({
+    required this.id,
+    required this.onLeft,
+    required this.onRight,
+    required this.child,
+    super.key,
+  });
+
+  final String id;
+  final VoidCallback? onLeft, onRight;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    StarBridgeMenuEntry entry(String direction, VoidCallback? move) {
+      final label = strings.text('home.card.$direction');
+      return StarBridgeMenuEntry(
+        id: direction,
+        label: label,
+        controlKey: ValueKey('home-card-menu-$id-$direction'),
+        group: 'move',
+        child: Text(label),
+        onActivate: move == null
+            ? null
+            : (source) => unawaited(
+                runStarBridgeActivation<void>(source, () async => move()),
+              ),
+      );
+    }
+
+    // The shared anchor owns the context region's focus. Keep the card's
+    // own buttons separate for keyboard and screen-reader navigation.
+    return StarBridgeContextMenu(
+      semanticLabel: strings.text('home.card.menu'),
+      mergeSemantics: false,
+      entries: [entry('left', onLeft), entry('right', onRight)],
+      child: child,
+    );
+  }
+}
+
 /// Right-click on a home row's title line (context menu batch 3): the same
 /// 上移一排 / 下移一排 / 隐藏这一排 as its "⋯", with the same availability
 /// (unavailable ones greyed) and the same handler. 隐藏 is undoable, so it is

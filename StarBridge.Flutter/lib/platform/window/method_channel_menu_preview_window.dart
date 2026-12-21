@@ -58,6 +58,7 @@ final class MethodChannelMenuPreviewWindow
     this.profiles,
     this.features = const {},
     this.preferences,
+    this.startupRoot,
     this.interaction,
     this.contextValues,
     this.hotkeys,
@@ -119,6 +120,7 @@ final class MethodChannelMenuPreviewWindow
   late final _windowReports = MenuWindowReports(hotkeys, () => _disposed);
   @override
   void initialize() {
+    unawaited(startupRoot?.then((_) => _routeReady = true));
     hotkeys?.initialize(lifetime.nextRequest, _hotkey, _revokeHotkeySession);
     if (hotkeys != null && liveAvailable) _prewarm.start(() => !_opening);
   }
@@ -160,6 +162,8 @@ final class MethodChannelMenuPreviewWindow
 
   final Map<String, MenuFeatureFactory> features;
   final MenuWindowPreferencesPort? preferences;
+  final Future<String?>? startupRoot;
+  bool _routeReady = false;
   final MenuInteractionFeed? interaction;
   bool _interactionVisible = false;
   @override
@@ -583,6 +587,7 @@ final class MethodChannelMenuPreviewWindow
     var visible = false;
     try {
       var preferencesFailed = false;
+      final pendingRoot = _routeReady ? null : startupRoot;
       if (preferences != null && live) {
         try {
           _preferenceWrites.cancelTimer();
@@ -670,6 +675,14 @@ final class MethodChannelMenuPreviewWindow
         );
       }
       if (visible) {
+        if (live) {
+          unawaited(pendingRoot?.then((root) {
+            if (root != null && _generation == generation &&
+                _preferenceWrites.current?.scmWebsiteRoot != root) {
+              _publish({'scmWebsiteRoot': root}, method: 'preferencesState');
+            }
+          }));
+        }
         lifetime.recovery.visible(live: live, pending: _recoveryPending);
       }
       return visible && !_disposed && _ownsChannel;

@@ -31,6 +31,8 @@ internal static partial class DailySignBridgeTests
         ("Daily sign vehicle read-back adopts only the same sign", VehicleReadBackSameSign),
         ("Daily sign logout, same-account reconnect and local mode discard late replies", LateReplies),
         ("Daily sign ship keys come from the generated table, not a host case rule", TableKeys),
+        ("Daily sign today's ride only picks ships already flyable in the game", FlyableOnly),
+        ("Daily sign real ship pool matches the catalog's flyable status", FlyableRealData),
         ("Daily sign draw keeps lane retirement pending until its write exits", DrawHoldsLaneUntilWriteExits),
         ("Daily sign stuck write is cancelled when the lane retires", StuckDrawDrainsOnRetirement),
         ("Daily sign installed first-use business reaches the four methods", FirstUseBusinessOwnerTests.DailySignInstalled)

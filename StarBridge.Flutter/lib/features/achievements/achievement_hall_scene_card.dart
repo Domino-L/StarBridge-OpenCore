@@ -47,7 +47,10 @@ class AchievementHallSceneCard extends StatelessWidget {
         this.title ?? first.strings.text(first.definition.groupNameKey);
     final count = first.strings
         .text('achievements.hallCollected')
-        .replaceAll('{count}', '${earned.length} / ${entries.length}');
+        .replaceAll(
+          '{count}',
+          '${earned.length} / ${entries.length} · ${earned.length * 100 ~/ entries.length}%',
+        );
     final palette = AchievementHallPalette(light: !context.tokens.isDark);
     final accent = context.tokens.colors.accent;
     final textTheme = Theme.of(context).textTheme;

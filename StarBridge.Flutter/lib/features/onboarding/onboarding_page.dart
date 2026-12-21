@@ -3,6 +3,12 @@ import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../shared/guide/guide_scope.dart';
 import '../../shared/guide/guide_state.dart';
+import '../../shared/draft_flush.dart';
+
+import '../../design_system/brand/scm_brand_mark.dart';
+import '../../design_system/surfaces/starbridge_surface.dart';
+import '../../design_system/tokens/color_tokens.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 
 import 'dart:async';
 
@@ -41,6 +47,9 @@ class OnboardingPage extends StatefulWidget {
     this.profile,
     this.recognition,
     this.setupSignIn,
+    this.isCurrent,
+    this.registerWindowClose,
+    this.windowBar,
     super.key,
   });
   final OnboardingController controller;
@@ -56,6 +65,12 @@ class OnboardingPage extends StatefulWidget {
   final OnboardingProfileController? profile;
   final RecognitionCheckController? recognition;
   final Future<String?> Function()? setupSignIn;
+  final bool Function()? isCurrent;
+  final VoidCallback Function(Future<bool> Function() close)?
+  registerWindowClose;
+
+  /// See [OnboardingFrame.windowBar].
+  final Widget Function(Widget header)? windowBar;
 
   @override
   State<OnboardingPage> createState() => _OnboardingPageState();
@@ -67,12 +82,23 @@ class _OnboardingPageState extends State<OnboardingPage> {
   bool _signInStep = false;
   bool _signingIn = false;
   String? _signInFailure;
+  VoidCallback? _unregisterWindowClose;
 
   @override
   void initState() {
     super.initState();
     unawaited(widget.controller.initialize());
     widget.controller.addListener(_activateProfile);
+    _unregisterWindowClose = widget.registerWindowClose?.call(_close);
+    if (widget.controller.twoStepSetup) {
+      DraftFlushRegistry.stores.add(_flushProgress);
+    }
+  }
+
+  Future<void> _flushProgress() async {
+    if (!await widget.controller.saveForFullExit()) {
+      throw StateError('First-use progress was not saved');
+    }
   }
 
   // The online account is installed by the successful save, so "你的资料"
@@ -109,13 +135,17 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   @override
   void dispose() {
+    DraftFlushRegistry.stores.remove(_flushProgress);
+    _unregisterWindowClose?.call();
     widget.controller.removeListener(_activateProfile);
     super.dispose();
   }
 
-  Future<void> _close() async {
+  Future<bool> _close() async {
     final source = StarBridgeActivationOrigin.sourceOf(context);
     if (_closing ||
+        _signingIn ||
+        (widget.controller.twoStepSetup && widget.controller.opening) ||
         widget.profile?.value.saving == true ||
         widget.controller.value.busy ||
         widget.appBehavior?.value.busy == true ||
@@ -124,15 +154,17 @@ class _OnboardingPageState extends State<OnboardingPage> {
         widget.localHistory?.value.busy == true ||
         widget.nativeOverlay?.value.busy == true ||
         widget.onlineReview?.value.busy == true) {
-      return;
+      return false;
     }
     _closing = true;
     try {
-      if (widget.controller.value.completed || await widget.controller.save()) {
-        if (mounted) widget.onClose();
-        return;
+      final saved =
+          widget.controller.value.completed || await widget.controller.save();
+      if (!mounted || widget.isCurrent?.call() == false) return false;
+      if (saved) {
+        widget.onClose();
+        return true;
       }
-      if (!mounted) return;
       final copy = OnboardingCopy(Localizations.localeOf(context));
       final leave = await showStarBridgeDialog<bool>(
         context,
@@ -142,7 +174,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
           content: Text(copy.text('notSavedBody')),
           actions: [
             StarBridgeActionButton(
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: (source) => dismissStarBridgeDialog(
                 context,
                 source: source,
@@ -162,7 +194,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
           ],
         ),
       );
-      if (mounted && leave == true) widget.onClose();
+      if (!mounted || leave != true || widget.isCurrent?.call() == false) {
+        return false;
+      }
+      widget.onClose();
+      return true;
     } finally {
       _closing = false;
     }
@@ -189,6 +225,46 @@ class _OnboardingPageState extends State<OnboardingPage> {
     }
   }
 
+  /// Step 2 panel: the SCM mark from the partner's own assets, what signing
+  /// in uses, the current state, then the action (WG1-7).
+  Widget _signInPanel(OnboardingCopy copy, List<Widget> children) {
+    final t = context.tokens;
+    final text = Theme.of(context).textTheme;
+    return StarBridgeSurface(
+      role: SurfaceRole.panel,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const ScmBrandMark(key: Key('onboarding-scm-brand')),
+              SizedBox(width: t.space.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(copy.text('setupSignInScm'), style: text.titleSmall),
+                    SizedBox(height: t.space.xxs),
+                    Text(
+                      copy.text('setupSignInStatus'),
+                      style: text.bodySmall?.copyWith(
+                        color: t.colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          for (final child in children) ...[
+            SizedBox(height: t.space.md),
+            child,
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _twoStepSetup(OnboardingCopy copy, OnboardingView view) {
     final controller = widget.controller;
     final available = view.facts.available && !view.busy && !_signingIn;
@@ -206,6 +282,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
         interactionBlocked: _signingIn,
         canContinue: available && (_signInStep || view.facts.logReady),
         nextLabelKey: _signInStep ? 'skipStep' : null,
+        nextIsPrimary: !_signInStep,
+        windowBar: widget.windowBar,
+        onSkip: _signInStep || !available
+            ? null
+            : () => setState(() => _signInStep = true),
         onBack: () => setState(() => _signInStep = false),
         onClose: () => unawaited(_close()),
         onNext: () {
@@ -220,33 +301,30 @@ class _OnboardingPageState extends State<OnboardingPage> {
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (!_signInStep) ...[
-                    OnboardingStepBody(controller: controller, copy: copy),
-                    StarBridgeActionButton(
-                      controlKey: const Key('onboarding-skip-log'),
-                      kind: StarBridgeActionKind.quiet,
-                      onActivate: available
-                          ? (_) => setState(() => _signInStep = true)
-                          : null,
-                      child: Text(copy.text('skipStep')),
-                    ),
-                  ] else if (!view.facts.onlineChoicesReviewed) ...[
-                    if (widget.setupSignIn == null)
-                      Text(copy.text('unavailable')),
-                    if (_signInFailure case final code?)
-                      Text(copy.failure(code, alwaysShowCode: true)),
-                    StarBridgeActionButton(
-                      controlKey: const Key('onboarding-sign-in'),
-                      onActivate: canSignIn
-                          ? (_) => unawaited(_setupSignIn())
-                          : null,
-                      child: Text(
-                        copy.text(
-                          _signInFailure == null ? 'setupSignIn' : 'retry',
+                  if (!_signInStep)
+                    OnboardingStepBody(controller: controller, copy: copy)
+                  else if (!view.facts.onlineChoicesReviewed)
+                    // Same panel as step 1: status line, then the action.
+                    _signInPanel(copy, [
+                      if (widget.setupSignIn == null)
+                        Text(copy.text('unavailable')),
+                      if (_signInFailure case final code?)
+                        Text(copy.failure(code, alwaysShowCode: true)),
+                      StarBridgeActionButton(
+                        controlKey: const Key('onboarding-sign-in'),
+                        // The step's own action is the page's primary button;
+                        // the footer's 跳过此步 is secondary (WG1-7).
+                        kind: StarBridgeActionKind.primary,
+                        onActivate: canSignIn
+                            ? (_) => unawaited(_setupSignIn())
+                            : null,
+                        child: Text(
+                          copy.text(
+                            _signInFailure == null ? 'setupSignIn' : 'retry',
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ]),
                 ],
               ),
       ),

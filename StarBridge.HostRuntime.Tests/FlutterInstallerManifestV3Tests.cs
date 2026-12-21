@@ -16,6 +16,7 @@ internal static class FlutterInstallerManifestV3Tests
 
     internal static async Task Verify()
     {
+        VerifyHistoricalSignedManifest();
         using var rsa = RSA.Create(2048);
         var publicXml = rsa.ToXmlString(false);
         VerifyTrustedKeyXml(publicXml);
@@ -192,6 +193,75 @@ internal static class FlutterInstallerManifestV3Tests
             test.Release?.Version == "0.7.5.1", "test four-part version");
     }
 
+    // Frozen signed v3 wire document, generated once with an ephemeral test RSA key.
+    // The private key was never exported. Do not regenerate this fixture with BuildPayload.
+    private static void VerifyHistoricalSignedManifest()
+    {
+        const string publicXml = """
+<RSAKeyValue><Modulus>2Cq+1MeWAFLs9N14Hk6ICb89KQI2LpXrSEUfaa29sEr1f7RsICMlHStehEQ0bHLXD3koG22fjwznflzGuc4/pirnk9wbl0IMmkp3bS4P4m4M4bIXkJQs8cRJM/KnyiSniEeJK8DCudQd3ojAHk6/+ZAD2C+/mMGF027CCr65Xs/LxoTNCsNnmhBFJkQmZzEl1SuFtBsQ/nxgdsbdCntLplEYcPGh8w14RI53vZyeDHB2stfepi4nrHNephO2qaiIKc6oKLCzoBM1YDZk3bz2iSPsWK/+ggAV3XEameiDCtV1TAfigUAD62yss9d9ytfjF2cGGobSvkdYlIi+V0hk5Q==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>
+""";
+        const string json = """
+{
+  "schemaVersion": 3,
+  "clientKind": "flutter",
+  "platform": "windows-x64",
+  "packageKind": "inno-setup",
+  "issuedAt": "2026-12-01T08:00:00Z",
+  "channels": {
+    "stable": {
+      "version": "0.7.4.2",
+      "downloadUrls": [
+        {
+          "region": "jp",
+          "url": "https://jp.example.invalid/setup.exe"
+        },
+        {
+          "region": "hk",
+          "url": "https://hk.example.invalid/setup.exe"
+        }
+      ],
+      "downloadSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "downloadBytes": 123,
+      "notes": "Historical v3 compatibility fixture",
+      "rolloutPercent": 25,
+      "autoInstallFrom": "0.7.4",
+      "paused": false
+    },
+    "test": {
+      "version": "0.7.4.3",
+      "downloadUrls": [
+        {
+          "region": "jp",
+          "url": "https://jp.example.invalid/setup.exe"
+        },
+        {
+          "region": "hk",
+          "url": "https://hk.example.invalid/setup.exe"
+        }
+      ],
+      "downloadSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "downloadBytes": 123,
+      "notes": "Historical v3 compatibility fixture",
+      "rolloutPercent": 25,
+      "autoInstallFrom": "0.7.4",
+      "paused": true
+    }
+  },
+  "blockedVersions": [
+    "0.7.10",
+    "0.7.4.1"
+  ],
+  "signatureKeyId": "historical-test-key",
+  "signature": "aI8H1vhVDB5/0s/vhG6gwu4vlgjvxplKwRuxfeuEtVh3PC7W1GVtNQOoFQhJrRaD4l8Z7qNvo9zQLgA2W8LXg6YeEzXGQHSZpq87y6eDghbe1fxG1CT368Bsim4PD24LxO1Dquud2J1z6NH2JrAAHyAUf9fjQWhNXDvbIE85amPyN4UGfUZ0CAR0cXgh33Z3E8dSM5tt5OGrbvBQe5z4ZHQ4Zl07OPnNtlJcaYfv3c12yreM+ldp840xyNtmrdZS3TOoieZx6PoiHzh7bpKBNj5qVdGdzF3UXcxoBCbvGx2AcnFZ+HgNk1X73uvEItiIH2fZ6JVVrYB//V6vF3Sjqw=="
+}
+""";
+        var manifest = ParseJson(json);
+        manifest.Verify(Platform, new Dictionary<string, string> { ["historical-test-key"] = publicXml });
+        Require(manifest.SchemaVersion == 3 && manifest.Channels.Stable.Version == "0.7.4.2" &&
+            manifest.Channels.Test?.Version == "0.7.4.3", "historical signed v3 parses and verifies");
+        Console.WriteLine("PASS historical signed v3 parses and verifies");
+    }
+
     private static void VerifyBuckets()
     {
         const string id = "00000000000000000000000000000000";
@@ -305,6 +375,25 @@ internal static class FlutterInstallerManifestV3Tests
         result = await FlutterInstallerUpdateMirrorsV3.ReadV3Async(http, hkOnly, true, Platform, keys);
         Require(result.Manifest is null && result.Diagnostics.SequenceEqual(["manifest=1 result=manifest-download-failed"]),
             "non-200 response with a valid manifest is rejected");
+
+        handler.RespondFromHk = () => new(HttpStatusCode.NotFound);
+        handler.JpStatus = HttpStatusCode.MethodNotAllowed;
+        result = await FlutterInstallerUpdateMirrorsV3.ReadV3Async(http, mirrors, true, Platform, keys);
+        Require(result.Manifest is null && result.Diagnostics.SequenceEqual(
+            ["manifest=1 result=manifest-absent", "manifest=2 result=manifest-absent"]),
+            "404 and 405 report both v3 manifests absent");
+
+        handler.JpStatus = HttpStatusCode.InternalServerError;
+        result = await FlutterInstallerUpdateMirrorsV3.ReadV3Async(http, mirrors, true, Platform, keys);
+        Require(result.Manifest is null && result.Diagnostics.SequenceEqual(
+            ["manifest=1 result=manifest-absent", "manifest=2 result=manifest-download-failed"]),
+            "404 followed by 500 preserves the download failure");
+
+        handler.JpStatus = HttpStatusCode.OK;
+        result = await FlutterInstallerUpdateMirrorsV3.ReadV3Async(http, mirrors, true, Platform, keys);
+        Require(result.Manifest is not null && result.Diagnostics.SequenceEqual(
+            ["manifest=1 result=manifest-absent", "manifest=2 result=verified"]),
+            "404 falls back to a verified v3 manifest");
     }
 
     private sealed class MirrorBody(int? bodyLength = null) : Stream
@@ -345,6 +434,7 @@ internal static class FlutterInstallerManifestV3Tests
     private sealed class MirrorHandler(string json) : HttpMessageHandler
     {
         internal List<string> Hosts { get; } = [];
+        internal HttpStatusCode JpStatus { get; set; } = HttpStatusCode.OK;
         internal Func<HttpResponseMessage> RespondFromHk { get; set; } =
             () => new(HttpStatusCode.OK) { Content = new StringContent("{}") };
 
@@ -353,7 +443,7 @@ internal static class FlutterInstallerManifestV3Tests
             cancellationToken.ThrowIfCancellationRequested();
             var host = request.RequestUri!.Host;
             Hosts.Add(host);
-            return Task.FromResult(host == "hk.example.invalid" ? RespondFromHk() : new HttpResponseMessage(HttpStatusCode.OK)
+            return Task.FromResult(host == "hk.example.invalid" ? RespondFromHk() : new HttpResponseMessage(JpStatus)
             {
                 Content = new StringContent(json)
             });

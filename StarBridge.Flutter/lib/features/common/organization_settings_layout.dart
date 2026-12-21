@@ -49,7 +49,10 @@ class OrganizationSettingsLayout extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                // The privacy pane is the same page as in settings and
+                // needs no note above it (D805-P4).
                 if (!mainFleet &&
+                    selected != 'privacy' &&
                     sections.any(
                       (s) => s.id == selected && s.group == 'mineGroup',
                     ))

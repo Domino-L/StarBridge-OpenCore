@@ -63,6 +63,12 @@ class Fixture {
                 r.payload['directMessageWindowsEnabled'],
           if (r.payload.containsKey('tradeWindowsEnabled'))
             'tradeWindowsEnabled': r.payload['tradeWindowsEnabled'],
+          for (final key in const [
+            'achievementCard',
+            'achievementSound',
+            'achievementPosition',
+          ])
+            if (r.payload.containsKey(key)) key: r.payload[key],
           'position': r.payload['position'],
           'preview': r.payload['preview'],
         };
@@ -140,15 +146,23 @@ void main() {
     addTearDown(fixture.close);
     final events = StreamController<LocalRoomReminder?>.broadcast(sync: true);
     final quiet = ValueNotifier(const GlobalQuietState(active: true));
-    await tester.pumpWidget(app(LocalNotificationListener(
-      events: events.stream,
-      settings: fixture.module,
-      quiet: quiet,
-      child: const SizedBox(),
-    )));
+    await tester.pumpWidget(
+      app(
+        LocalNotificationListener(
+          events: events.stream,
+          settings: fixture.module,
+          quiet: quiet,
+          child: const SizedBox(),
+        ),
+      ),
+    );
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     const event = LocalRoomReminder(
-      0, 0, 0, kind: 'direct', senderName: 'Quiet Fixture Sender',
+      0,
+      0,
+      0,
+      kind: 'direct',
+      senderName: 'Quiet Fixture Sender',
     );
     final notice = find.textContaining('Quiet Fixture Sender');
     events.add(event);
@@ -356,6 +370,79 @@ void main() {
     });
   }
   setUpAll(loadFonts);
+  test('old host uses achievement defaults and receives no new keys', () async {
+    final f = Fixture();
+    await f.start();
+    addTearDown(f.close);
+    final value = f.module.projection.value.settings!;
+    expect(value.achievementRemindersAvailable, isFalse);
+    expect(value.channels.achievementCard, isTrue);
+    expect(value.channels.achievementSound, isTrue);
+    expect(
+      value.channels.achievementPosition,
+      DesktopNotificationPosition.bottomRight,
+    );
+    expect(value.channels.desktopPosition, DesktopNotificationPosition.topRight);
+    expect(await f.module.save(value), isTrue);
+    expect(
+      f.requests.last.payload.keys.where((k) => k.startsWith('achievement')),
+      isEmpty,
+    );
+  });
+
+  test('achievement settings round-trip independently through save', () async {
+    final f = Fixture();
+    f.value.addAll({
+      'achievementCard': false,
+      'achievementSound': true,
+      'achievementPosition': 'bottomLeft',
+    });
+    await f.start();
+    addTearDown(f.close);
+    final initial = f.module.projection.value.settings!;
+    expect(initial.achievementRemindersAvailable, isTrue);
+    expect(initial.channels.achievementCard, isFalse);
+    expect(initial.channels.achievementSound, isTrue);
+    expect(
+      initial.channels.achievementPosition,
+      DesktopNotificationPosition.bottomLeft,
+    );
+    for (final corner in DesktopNotificationPosition.values) {
+      final current = f.module.projection.value.settings!;
+      final channels = current.channels.copyWith(
+        achievementCard: corner != DesktopNotificationPosition.topLeft,
+        achievementSound: corner == DesktopNotificationPosition.topLeft,
+        achievementPosition: corner,
+      );
+      expect(await f.module.save(current.copyWith(channels: channels)), isTrue);
+      final request = f.requests.last;
+      expect(request.name, 'notificationSettings.save');
+      expect(request.payload['achievementCard'], channels.achievementCard);
+      expect(request.payload['achievementSound'], channels.achievementSound);
+      expect(request.payload['achievementPosition'], corner.name);
+      expect(request.payload['position'], 'topRight');
+      await f.module.refresh();
+      expect(f.module.projection.value.settings!.channels, channels);
+    }
+  });
+
+  test('malformed achievement preferences reject the response', () async {
+    for (final field in [
+      {'achievementCard': 0},
+      {'achievementSound': 'false'},
+      {'achievementPosition': 'center'},
+      {'achievementPosition': null},
+    ]) {
+      final f = Fixture()..value.addAll(field);
+      await f.start();
+      addTearDown(f.close);
+      expect(
+        f.module.projection.value.failure,
+        NotificationSettingsFailure.invalidResponse,
+      );
+    }
+  });
+
   // 交易提醒 (user 10-28): on by default under the Windows switch; an older
   // Host without the field keeps it unavailable and never receives it.
   test('trade reminder switch reads, defaults on and saves', () async {
@@ -511,32 +598,33 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('notification-channel-in-app')));
       await tester.pumpAndSettle();
-      expect(f.value['inAppEnabled'], true);
+      expect(f.value['inAppEnabled'], false);
       await tester.ensureVisible(
         find.byKey(const Key('notification-channel-windows')),
       );
       await tester.tap(find.byKey(const Key('notification-channel-windows')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('notification-save')));
-      await tester.pumpAndSettle();
+
       expect(f.value['inAppEnabled'], false);
       expect(f.value['windowsEnabled'], true);
       expect(
         find.byKey(const Key('notification-desktop-test')),
         findsOneWidget,
       );
-      final choice = find.byKey(
-        const Key('notification-preview-hiddenDetails'),
-      );
+      final choice = find.byKey(const Key('notification-preview-control'));
       await tester.ensureVisible(choice);
+      await tester.pumpAndSettle();
       await tester.tap(choice);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('notification-save')));
+      await tester.tap(
+        find.byKey(const Key('notification-preview-hiddenDetails')).last,
+      );
       await tester.pumpAndSettle();
       expect(f.value['preview'], 'hiddenDetails');
       expect(tester.takeException(), isNull);
       if (const bool.fromEnvironment('NOTIFICATION_CAPTURE')) {
-        await tester.ensureVisible(find.text('通知与提醒'));
+        // The page title precedes the identically labelled source segments.
+        await tester.ensureVisible(find.text('提醒').first);
         await tester.pumpAndSettle();
         await expectLater(
           find.byType(NotificationSettingsPage),

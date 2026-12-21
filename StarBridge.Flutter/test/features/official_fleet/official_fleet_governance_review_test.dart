@@ -209,7 +209,7 @@ void main() {
       final after = tester.widget<Checkbox>(find.byKey(box));
       expect(after.onChanged, isNull);
       expect(after.value, before);
-      expect(find.text('星级权限与召集授权尚未开放。'), findsOneWidget);
+      expect(find.text('星级权限与召集授权暂未开放。'), findsOneWidget);
       expect(
         tester
             .widget<FilledButton>(find.byKey(const Key('rank-save')))

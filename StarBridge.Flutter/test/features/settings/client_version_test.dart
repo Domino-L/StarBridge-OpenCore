@@ -84,7 +84,7 @@ void main() {
       expect(find.text('暂时无法读取版本，请重试。'), findsOneWidget);
       expect(
         tester
-            .widget<TextButton>(find.byKey(const Key('client-version-copy')))
+            .widget<OutlinedButton>(find.byKey(const Key('client-version-copy')))
             .onPressed,
         isNull,
       );
@@ -118,7 +118,7 @@ void main() {
       });
       expect(
         tester
-            .widget<TextButton>(find.byKey(const Key('client-version-retry')))
+            .widget<OutlinedButton>(find.byKey(const Key('client-version-retry')))
             .onPressed,
         isNull,
       );

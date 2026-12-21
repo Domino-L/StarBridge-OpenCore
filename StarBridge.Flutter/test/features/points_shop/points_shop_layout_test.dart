@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/points_shop/points_balance.dart';
 import 'package:starbridge_flutter/features/points_shop/points_scope.dart';
-import 'package:starbridge_flutter/features/points_shop/points_shop_buy.dart';
+import 'package:starbridge_flutter/features/points_shop/points_shop_band_card.dart';
 import 'package:starbridge_flutter/features/points_shop/points_shop_controller.dart';
 import 'package:starbridge_flutter/features/points_shop/points_shop_grid.dart';
 import 'package:starbridge_flutter/features/points_shop/points_shop_models.dart';
@@ -101,34 +101,23 @@ Rect _price(WidgetTester tester, String id) => tester.getRect(
   find
       .descendant(
         of: find.byKey(ValueKey('points-card-$id')),
-        matching: find.byType(PointsBuyButton),
+        matching: find.byType(PointsPriceLine),
       )
       .first,
 );
 
 void main() {
-  group('D489 column count follows the item count', () {
-    int columns(int count, double width, double min, int max) =>
-        PointsShopGrid.columnsFor(
-          count: count,
-          width: width,
-          minWidth: min,
-          maxColumns: max,
-          gap: 24,
-        );
-
-    test('nine bubbles fill three rows of three, not 4 + 4 + 1', () {
-      expect(columns(9, 1214, 250, 4), 3);
-    });
-    test('three cards share one row when they fit', () {
-      expect(columns(3, 1214, 340, 3), 3);
-      expect(columns(3, 860, 340, 3), 2);
-    });
-    test('never more columns than items, never fewer than one', () {
-      expect(columns(2, 1214, 250, 4), 2);
-      expect(columns(1, 200, 250, 4), 1);
-      expect(columns(0, 1214, 250, 4), 1);
-    });
+  test('D1041 column thresholds and caps', () {
+    for (final (kind, min, cap) in [
+      (PointsItemKind.visor, 300, 2),
+      (PointsItemKind.chatBubble, 170, 4),
+      (PointsItemKind.background, 230, 3),
+      (PointsItemKind.slot, 230, 3),
+    ]) {
+      expect(PointsShopGrid.columnsFor(kind, min * 2 + 13.0, 14), 1);
+      expect(PointsShopGrid.columnsFor(kind, min * 2 + 14.0, 14), 2);
+      expect(PointsShopGrid.columnsFor(kind, 2200, 14), cap);
+    }
   });
 
   for (final window in [const Size(1600, 1400), const Size(900, 1800)]) {
@@ -136,6 +125,8 @@ void main() {
       tester,
     ) async {
       await _mount(tester, window);
+      await tester.tap(find.byKey(const ValueKey('points-tab-chatBubble')));
+      await tester.pumpAndSettle();
       final shelf = tester.getRect(
         find.byKey(const ValueKey('points-shop-shelves')),
       );
@@ -162,62 +153,26 @@ void main() {
         final bottoms = {for (final id in row) _card(tester, id).bottom};
         expect(bottoms, hasLength(1), reason: 'row $row');
         final prices = {
-          for (final id in row) _price(tester, id).bottom.roundToDouble(),
+          for (final id in row) _price(tester, id).center.dy.roundToDouble(),
         };
         expect(prices, hasLength(1), reason: 'prices in $row');
       }
-      // The last row is filled edge to edge.
       final last = rows.values.last;
       expect(
         _card(tester, last.last).right,
-        moreOrLessEquals(shelf.right, epsilon: 1),
+        lessThanOrEqualTo(shelf.right + 1),
+      );
+      expect(
+        _card(tester, last.first).width,
+        closeTo(_card(tester, rows.values.first.first).width, .01),
       );
       expect(tester.takeException(), isNull);
     });
   }
 
-  testWithShowcaseArt('D489 one 即将上架 strip; 小件 only under its own tab', (tester) async {
+  testWithShowcaseArt('empty small category stays hidden', (tester) async {
     await _mount(tester, const Size(1600, 1400));
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('points-coming-soon')),
-      300,
-      scrollable: find.descendant(
-        of: find.byKey(const ValueKey('points-shop-shelves')),
-        matching: find.byType(Scrollable),
-      ),
-    );
-    final strip = find.byKey(const ValueKey('points-coming-soon'));
-    expect(strip, findsOneWidget);
-    expect(
-      find.descendant(of: strip, matching: find.textContaining('小件')),
-      findsNothing,
-    );
-
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('points-tab-small')),
-      -300,
-      scrollable: find.descendant(
-        of: find.byKey(const ValueKey('points-shop-shelves')),
-        matching: find.byType(Scrollable),
-      ),
-    );
-    // The empty tab stays, greyed, saying 即将上架 instead of a 0.
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('points-tab-small')),
-        matching: find.textContaining('即将上架'),
-      ),
-      findsOneWidget,
-    );
-    await tester.tap(find.byKey(const ValueKey('points-tab-small')));
-    await tester.pumpAndSettle();
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('points-coming-soon')),
-        matching: find.textContaining('小件'),
-      ),
-      findsWidgets,
-    );
+    expect(find.byKey(const ValueKey('points-tab-small')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

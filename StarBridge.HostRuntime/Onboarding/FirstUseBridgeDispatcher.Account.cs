@@ -36,7 +36,7 @@ public sealed partial class FirstUseBridgeDispatcher
                 !logout && request.AccountContext is not null ||
                 request.Payload.ValueKind != JsonValueKind.Object ||
                 request.Payload.EnumerateObject().Any(p => p.Name != "schemaVersion" &&
-                    (request.Name != AccountBridgeRequestNames.GetCurrent || p.Name != "restoreDisplayProgress" ||
+                    (request.Name != AccountBridgeRequestNames.GetCurrent || p.Name is not ("restoreDisplayProgress" or "acceptsRestoring") ||
                         p.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))) ||
                 request.Payload.EnumerateObject().Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != request.Payload.EnumerateObject().Count() ||
                 !request.Payload.TryGetProperty("schemaVersion", out var schema) ||

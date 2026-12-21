@@ -12,6 +12,7 @@ const dynamicCapabilities = [
   'privacy.officialFleetScopes',
   'officialFleet.runtimeMembers',
   'officialFleet.runtimeActivity',
+  'officialFleet.connectedMembers',
 ];
 void main() {
   test('optional old Ready preserves negotiated capabilities and does not invent support', () async {

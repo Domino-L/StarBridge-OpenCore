@@ -15,6 +15,7 @@ import 'package:starbridge_flutter/features/settings/notification_settings_modul
 import 'package:starbridge_flutter/features/settings/notification_settings_page.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_channels.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_comparison.dart';
+import 'package:starbridge_flutter/features/settings/v2/settings_layout.dart';
 
 import 'package:starbridge_flutter/platform/bridge/activity_protocol.dart';
 
@@ -147,8 +148,8 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('交易提醒'), findsOneWidget);
-    expect(find.text('默认开启'), findsOneWidget);
+    expect(find.text('交易'), findsOneWidget);
+    expect(find.textContaining('有人申请交易'), findsOneWidget);
     expect(
       tester.getTopLeft(trade).dy,
       greaterThan(
@@ -172,108 +173,110 @@ void main() {
     expect(tester.takeException(), isNull);
   });
   for (final (dm, trade) in [(true, false), (false, true), (false, false)]) {
-    testWidgets('local mode shows only available child rows: dm=$dm trade=$trade', (
-      tester,
-    ) async {
+    testWidgets(
+      'local mode shows only available child rows: dm=$dm trade=$trade',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1100);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final review =
+            InMemoryNotificationSettingsAdapter.forReview().current.settings!;
+        final value = NotificationSettingsValue(
+          localInAppOnly: true,
+          desktopDeliveryAvailable: true,
+          directMessageDeliveryAvailable: dm,
+          tradeDeliveryAvailable: trade,
+          channels: review.channels,
+          sourceRules: review.sourceRules,
+          previewMode: review.previewMode,
+          playerActivity: review.playerActivity,
+          continuousPlay: review.continuousPlay,
+        );
+        await tester.pumpWidget(
+          _app(
+            SingleChildScrollView(
+              child: NotificationChannelPanel(
+                settings: value,
+                enabled: true,
+                onSave: (_) async => true,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('notification-channel-direct-message')),
+          dm ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byKey(const Key('notification-channel-trade')),
+          trade ? findsOneWidget : findsNothing,
+        );
+        // No empty child container when neither row is available.
+        expect(
+          find.byKey(const Key('notification-desktop-child')),
+          dm || trade ? findsOneWidget : findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+  testWidgets(
+    'trade alerts keep an off choice across the master and touch nothing else',
+    (tester) async {
       tester.view.physicalSize = const Size(1200, 1100);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final review =
+      var value =
           InMemoryNotificationSettingsAdapter.forReview().current.settings!;
-      final value = NotificationSettingsValue(
-        localInAppOnly: true,
-        desktopDeliveryAvailable: true,
-        directMessageDeliveryAvailable: dm,
-        tradeDeliveryAvailable: trade,
-        channels: review.channels,
-        sourceRules: review.sourceRules,
-        previewMode: review.previewMode,
-        playerActivity: review.playerActivity,
-        continuousPlay: review.continuousPlay,
+      value = value.copyWith(
+        channels: value.channels.copyWith(windowsDesktopEnabled: true),
       );
+      final before = value;
       await tester.pumpWidget(
         _app(
-          SingleChildScrollView(
-            child: NotificationChannelPanel(
-              settings: value,
-              enabled: true,
-              onSave: (_) async => true,
+          StatefulBuilder(
+            builder: (context, setState) => SingleChildScrollView(
+              child: NotificationChannelPanel(
+                settings: value,
+                enabled: true,
+                onSave: (next) async {
+                  setState(() => value = next);
+                  return true;
+                },
+              ),
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
+      final master = find.byKey(const Key('notification-channel-windows'));
+      final trade = find.byKey(const Key('notification-channel-trade'));
+      await _tapChannelRow(tester, trade);
+      await tester.pumpAndSettle();
       expect(
-        find.byKey(const Key('notification-channel-direct-message')),
-        dm ? findsOneWidget : findsNothing,
-      );
-      expect(
-        find.byKey(const Key('notification-channel-trade')),
-        trade ? findsOneWidget : findsNothing,
-      );
-      // No empty child container when neither row is available.
-      expect(
-        find.byKey(const Key('notification-desktop-child')),
-        dm || trade ? findsOneWidget : findsNothing,
-      );
-      expect(tester.takeException(), isNull);
-    });
-  }
-  testWidgets('trade alerts keep an off choice across the master and touch nothing else', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1200, 1100);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    var value =
-        InMemoryNotificationSettingsAdapter.forReview().current.settings!;
-    value = value.copyWith(
-      channels: value.channels.copyWith(windowsDesktopEnabled: true),
-    );
-    final before = value;
-    await tester.pumpWidget(
-      _app(
-        StatefulBuilder(
-          builder: (context, setState) => SingleChildScrollView(
-            child: NotificationChannelPanel(
-              settings: value,
-              enabled: true,
-              onSave: (next) async {
-                setState(() => value = next);
-                return true;
-              },
-            ),
+        sameNotificationSettings(
+          value,
+          before.copyWith(
+            channels: before.channels.copyWith(tradeWindowsEnabled: false),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final master = find.byKey(const Key('notification-channel-windows'));
-    final trade = find.byKey(const Key('notification-channel-trade'));
-    await _tapChannelRow(tester, trade);
-    await tester.pumpAndSettle();
-    expect(
-      sameNotificationSettings(
-        value,
-        before.copyWith(
-          channels: before.channels.copyWith(tradeWindowsEnabled: false),
-        ),
-      ),
-      isTrue,
-      reason: 'only the trade field changes',
-    );
-    await _tapChannelRow(tester, master);
-    await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(trade).value, isFalse);
-    await _tapChannelRow(tester, master);
-    await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(trade).onChanged, isNotNull);
-    expect(tester.widget<Switch>(trade).value, isFalse);
-    expect(value.channels.tradeWindowsEnabled, isFalse);
-    expect(tester.takeException(), isNull);
-  });
+        isTrue,
+        reason: 'only the trade field changes',
+      );
+      await _tapChannelRow(tester, master);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(trade).value, isFalse);
+      await _tapChannelRow(tester, master);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(trade).onChanged, isNotNull);
+      expect(tester.widget<Switch>(trade).value, isFalse);
+      expect(value.channels.tradeWindowsEnabled, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('Windows switch is marked recommended only while off', (
     tester,
   ) async {
@@ -329,7 +332,12 @@ void main() {
     await tester.pumpWidget(_app(NotificationSettingsPage(module: module)));
     await tester.pumpAndSettle();
 
-    expect(find.text('通知与提醒'), findsOneWidget);
+    final page = find.byType(SettingsPageLayout);
+    expect(tester.widget<SettingsPageLayout>(page).title, '提醒');
+    expect(
+      find.descendant(of: page, matching: find.text('提醒')).first.hitTestable(),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('notification-delivery-logic')), findsNothing);
     expect(find.textContaining('Native Host'), findsNothing);
     expect(find.textContaining('eventId'), findsNothing);
@@ -378,23 +386,25 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
 
-    final hiddenPreview = find.byKey(
-      const Key('notification-preview-hiddenDetails'),
-    );
-    await tester.ensureVisible(hiddenPreview);
-    await tester.tap(hiddenPreview);
+    final choice = find.byKey(const Key('notification-preview-control'));
+    await tester.ensureVisible(choice);
     await tester.pumpAndSettle();
-
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('notification-preview-example')),
-        matching: find.text('你有新的通知，请打开通知页查看。'),
-      ),
-      findsOneWidget,
+    await tester.tap(choice);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const Key('notification-preview-hiddenDetails')).last,
     );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('notification-preview-example')))
+          .data,
+      '星海舰桥有新提醒',
+    );
+    expect(adapter.current.revision, 12);
     expect(
       adapter.current.settings!.previewMode,
-      NotificationPreviewMode.sourceOnly,
+      NotificationPreviewMode.hiddenDetails,
     );
 
     final sourceSelector = find.byKey(
@@ -409,10 +419,8 @@ void main() {
     await tester.tap(important);
     await tester.pumpAndSettle();
 
-    expect(adapter.current.revision, 11);
-    await tester.tap(find.byKey(const Key('notification-save')));
-    await tester.pumpAndSettle();
-    expect(adapter.current.revision, 12);
+    expect(find.byKey(const Key('notification-save')), findsNothing);
+    expect(adapter.current.revision, 13);
     expect(
       adapter.current.settings!.previewMode,
       NotificationPreviewMode.hiddenDetails,
@@ -450,7 +458,8 @@ void main() {
       const Key('notification-play-repeat'),
     ]) {
       final finder = find.byKey(key);
-      await tester.scrollUntilVisible(finder, 420);
+      await tester.ensureVisible(finder);
+      await tester.pump();
       expect(finder, findsOneWidget);
     }
     expect(find.textContaining('地点代码'), findsNothing);

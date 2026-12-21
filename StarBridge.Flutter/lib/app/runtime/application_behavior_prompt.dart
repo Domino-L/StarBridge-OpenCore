@@ -199,7 +199,7 @@ class _ApplicationBehaviorPromptState
                 if (!_done)
                   StarBridgeActionButton(
                     controlKey: const Key('app-behavior-prompt-later'),
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     onActivate: view.busy
                         ? null
                         : (source) => dismissStarBridgeDialog(

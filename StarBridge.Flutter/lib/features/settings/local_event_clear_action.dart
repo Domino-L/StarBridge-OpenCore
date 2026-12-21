@@ -88,7 +88,7 @@ class _LocalEventClearActionState extends State<LocalEventClearAction> {
           StarBridgeDialogAction(
             label: _text(context, 'cancel'),
             controlKey: const Key('history-clear-cancel'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (source) {
               if (!active() || ModalRoute.of(context)?.isCurrent != true) {
                 return;
@@ -99,7 +99,8 @@ class _LocalEventClearActionState extends State<LocalEventClearAction> {
           StarBridgeDialogAction(
             label: _text(context, 'clear'),
             controlKey: const Key('history-clear-confirm'),
-            kind: StarBridgeActionKind.danger,
+            kind: StarBridgeActionKind.secondary,
+            tone: ActionTone.danger,
             onActivate: (source) {
               if (!active() ||
                   !widget.enabled ||
@@ -159,7 +160,7 @@ class _LocalEventClearActionState extends State<LocalEventClearAction> {
                 children: [
                   StarBridgeActionButton(
                     controlKey: const Key('history-clear'),
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     tone: ActionTone.danger,
                     semanticLabel: _text(context, 'clear'),
                     onActivate: _busy || !widget.enabled

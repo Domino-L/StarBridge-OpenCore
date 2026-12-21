@@ -67,10 +67,7 @@ internal static partial class InstalledUpdateTransactionTests
             if (directory) { Directory.CreateDirectory(archive); File.WriteAllText(Path.Combine(archive, "kept.txt"), "occupied"); }
             else File.WriteAllText(archive, "occupied");
             var before = Snapshot(fixture.Root);
-            try {
-                FlutterInstalledUpdateInstallation.PruneCompleted(fixture.Installation, () => Registration(fixture, "0.7.1"), () => id);
-                throw new Exception("Archive collision was accepted.");
-            } catch (IOException error) { Require(error.Message == "Recovery archive already exists.", "Wrong collision rejection."); }
+            FlutterInstalledUpdateInstallation.PruneCompleted(fixture.Installation, () => Registration(fixture, "0.7.1"), () => id);
             Require(before.SequenceEqual(Snapshot(fixture.Root)) &&
                 File.ReadAllText(directory ? Path.Combine(archive, "kept.txt") : archive) == "occupied",
                 "Archive collision overwrote or moved files.");
@@ -117,7 +114,11 @@ internal static partial class InstalledUpdateTransactionTests
         using (var fixture = new Fixture()) {
             WriteStaleTransaction(fixture, "committed", 2);
             File.Delete(Path.Combine(fixture.Root, InstalledUpdatePlan.FileName));
-            RefuseRetirement(fixture, Registration(fixture, "0.7.2"), "An incomplete update workspace needs inspection.");
+            var before = Snapshot(fixture.Root);
+            var workspace = FlutterInstalledUpdateInstallation.CreatePreparationWorkspace(fixture.Installation, () => Registration(fixture, "0.7.2"));
+            var archive = Directory.GetDirectories(Path.GetDirectoryName(fixture.Root)!, ".starbridge-kept-update-*").Single();
+            Require(Directory.Exists(workspace) && !Directory.Exists(fixture.Root) && before.SequenceEqual(Snapshot(archive)),
+                "Finished orphan must archive intact and permit preparation.");
         }
         foreach (var phase in new[] { "prepared", "not-started" })
         foreach (var retained in new[] { "previous", "failed", "" }) {
@@ -247,14 +248,15 @@ internal static partial class InstalledUpdateTransactionTests
             using (var make = Process.Start(new ProcessStartInfo("cmd.exe") {
                 ArgumentList = { "/c", "mklink", "/J", link, target }, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true })!) {
+                Console.WriteLine($"STARTED_STALE_JUNCTION_PID={make.Id}");
                 make.WaitForExit();
                 Require(make.ExitCode == 0, "Fixture junction was not created.");
             }
             try {
-                try {
-                    FlutterInstalledUpdateInstallation.PruneCompleted(fixture.Installation, () => Registration(fixture, "0.7.1"));
-                    throw new Exception("Linked recovery directory was accepted.");
-                } catch (IOException) { }
+                var refused = false;
+                try { FlutterInstalledUpdateInstallation.PruneCompleted(fixture.Installation, () => Registration(fixture, "0.7.1")); }
+                catch (IOException) { refused = true; }
+                Require(refused == linkedRoot, "Root links refuse; superseded internal links keep and continue.");
                 Require(Directory.Exists(fixture.Root) && before.SequenceEqual(Snapshot(target)) &&
                     Directory.GetDirectories(parent, ".starbridge-retired-update-*").Length == 0,
                     "Linked transaction or its target changed.");

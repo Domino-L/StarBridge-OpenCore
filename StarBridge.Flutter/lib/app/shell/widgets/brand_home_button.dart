@@ -51,13 +51,12 @@ class BrandHomeButton extends StatelessWidget {
                 ? BrandLockupScale.navigationCompact
                 : BrandLockupScale.navigationExpanded,
             showWordmark: mode != ShellLayoutMode.iconOnly,
-            // 0.7.4 TODO 47 (user 11-21): wide sidebar shows SCM on the left at
-            // the same height, the second width shows it small below.
-            scm: switch (mode) {
-              ShellLayoutMode.wide => ScmLockupPlacement.left,
-              ShellLayoutMode.compact => ScmLockupPlacement.below,
-              ShellLayoutMode.iconOnly => ScmLockupPlacement.none,
-            },
+            // User 12-09 (PLAN-0742 item 3): the open sidebar is 224 px at
+            // every window width, so the brand is always the full lockup with
+            // SCM on the left; there is no smaller second-width version.
+            scm: mode == ShellLayoutMode.iconOnly
+                ? ScmLockupPlacement.none
+                : ScmLockupPlacement.left,
           ),
         ),
       ),

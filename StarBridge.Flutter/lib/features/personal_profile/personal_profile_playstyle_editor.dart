@@ -162,14 +162,6 @@ class PersonalProfilePlayStyleEditorState
         child: Column(
           children: [
             for (final group in _titles.keys) ...[
-              if (group == 'support' && widget.rhythmControl != null)
-                Padding(
-                  padding: EdgeInsets.only(
-                    top: context.tokens.space.sm,
-                    bottom: context.tokens.space.sm,
-                  ),
-                  child: widget.rhythmControl!,
-                ),
               FormField<List<String>>(
                 key: Key('profile-$group-validation'),
                 validator: (_) =>
@@ -286,6 +278,17 @@ class PersonalProfilePlayStyleEditorState
                 ),
               ),
             ],
+            if (widget.rhythmControl case final rhythm?)
+              ProfileEditLabeledRow(
+                label: strings.text('profile.activity.title'),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 240),
+                    child: rhythm,
+                  ),
+                ),
+              ),
           ],
         ),
       ),

@@ -80,7 +80,7 @@ class _AchievementIdeaFormState extends State<AchievementIdeaForm> {
                       actions: [
                         StarBridgeActionButton(
                           controlKey: const Key('achievement-idea-keep'),
-                          kind: StarBridgeActionKind.quiet,
+                          kind: StarBridgeActionKind.secondary,
                           onActivate: (source) => dismissStarBridgeDialog(
                             context,
                             source: source,
@@ -297,7 +297,7 @@ class _AchievementIdeaFormState extends State<AchievementIdeaForm> {
                           controlKey: const Key(
                             'achievement-idea-remove-image',
                           ),
-                          kind: StarBridgeActionKind.quiet,
+                          kind: StarBridgeActionKind.secondary,
                           onActivate: _busy
                               ? null
                               : (_) {
@@ -337,7 +337,7 @@ class _AchievementIdeaFormState extends State<AchievementIdeaForm> {
                   children: [
                     StarBridgeActionButton(
                       controlKey: const Key('achievement-idea-close'),
-                      kind: StarBridgeActionKind.quiet,
+                      kind: StarBridgeActionKind.secondary,
                       onActivate: _busy ? null : (_) => _close(),
                       child: Text(t('close')),
                     ),

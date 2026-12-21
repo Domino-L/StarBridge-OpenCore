@@ -169,7 +169,7 @@ internal static class FlutterInstallerDownloadTests
             admitted = true;
             await Check("registration", nameof(IOException));
             registrationFails = false;
-            await Check("prune", nameof(IOException));
+            await Check("prune", nameof(InvalidDataException)); // unreadable journal: still refused
             File.Delete(orphanState);
             Directory.Delete(incomplete);
             handler.DownloadStatus = HttpStatusCode.ServiceUnavailable;

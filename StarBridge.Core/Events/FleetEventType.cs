@@ -25,5 +25,8 @@ public enum FleetEventType
     ContractEnded,
     ContractPlayerJoined,
     ContractPlayerLeft,
-    ContractLimitReached
+    ContractLimitReached,
+    OrisonInstanceEntered,
+    OrisonSessionEnded,
+    OrisonEvidenceLost
 }

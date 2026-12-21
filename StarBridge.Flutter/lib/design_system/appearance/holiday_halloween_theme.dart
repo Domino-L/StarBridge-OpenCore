@@ -9,6 +9,7 @@ import 'surface_print.dart';
 /// 印花是蛛网、蝙蝠、南瓜和月牙。
 final HolidayTheme halloweenHolidayTheme = HolidayTheme(
   id: 'halloween',
+  day: HolidayDate(10, 31),
   start: HolidayDate(10, 24),
   end: HolidayDate(11, 1),
   iconVariant: 'halloween',

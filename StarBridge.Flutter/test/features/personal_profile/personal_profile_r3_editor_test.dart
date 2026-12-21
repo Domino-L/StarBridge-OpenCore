@@ -20,6 +20,53 @@ import 'local_personal_profile_test.dart' show SavedHangar, shipA, shipB;
 import 'personal_profile_auto_import_bridge_fixture.dart';
 
 void main() {
+  for (final (saved, both) in [(false, false), (false, true), (true, true)]) {
+    testWidgets('rail switches save named entries ($saved, $both)', (
+      tester,
+    ) async {
+      final h = _EditorHarness();
+      const ids = ['salute', 'achievement-progress'];
+      h.connection
+        ..modules = [_favorite([])]
+        ..showcases = [
+          {'id': 'favorite-ships', 'isVisible': true},
+          if (saved)
+            for (final id in ids) {'id': id, 'isVisible': false},
+        ];
+      await h.open(tester);
+      final editor = find.byType(PersonalProfileEditorPanel);
+      for (final title in ['致敬', '成就进度']) {
+        final label = find.descendant(of: editor, matching: find.text(title));
+        expect(label, findsOneWidget);
+      }
+      await _tap(tester, 'profile-salute-visible');
+      await _tap(tester, 'profile-edit-cancel');
+      expect(h.connection.writes, isEmpty);
+      await _tap(tester, 'profile-edit');
+      await _tap(tester, 'profile-salute-visible');
+      if (both) await _tap(tester, 'profile-achievement-progress-visible');
+      await _tap(tester, 'profile-save');
+      expect(h.connection.writtenGroups, [
+        ['layout'],
+      ]);
+      final content = h.connection.writes.single.payload['content'] as Map;
+      final entries = (content['showcases'] as List).where(
+        (e) => ids.contains(e['id']),
+      );
+      expect(entries, [
+        {'id': 'salute', 'isVisible': saved},
+        if (both) {'id': 'achievement-progress', 'isVisible': saved},
+      ]);
+      expect(
+        (content['modules'] as List).where((e) => ids.contains(e['id'])),
+        isEmpty,
+      );
+      final data = h.module.projection.value.showcaseData;
+      expect(data.saluteVisible, saved);
+      expect(data.achievementProgressVisible, !both || saved);
+    });
+  }
+
   for (final versioned in [false, true]) {
     testWidgets(
       'first wallpaper save cannot import inherited introduction ($versioned)',

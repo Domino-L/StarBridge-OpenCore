@@ -304,10 +304,9 @@ class _MenuChannelPanelState extends State<MenuChannelPanel> {
     );
     return LayoutBuilder(
       builder: (context, constraints) {
+        final inset = widget.embeddedRoom ? EdgeInsets.zero : const EdgeInsets.all(12);
         Widget content = Padding(
-          padding: widget.embeddedRoom
-              ? EdgeInsets.zero
-              : const EdgeInsets.all(12),
+          padding: inset,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -399,11 +398,20 @@ class _MenuChannelPanelState extends State<MenuChannelPanel> {
                                       locals[locals.length - 1 - reversed];
                                   return CommunityLocalMessageTile.presentation(
                                     key: ValueKey('${view.scope}/${local.id}'),
+                                    displayId: local.id,
                                     text: local.text,
                                     state: local.state,
                                     error: local.error,
                                     createdAt: local.time,
                                     avatar: chat.ownAvatar,
+                                    menuPortrait: MenuInlineAvatar(
+                                      name: menuText(context, 'direct.me'),
+                                      source: chat.ownAvatar,
+                                    ),
+                                    compact: menuChatCompact(
+                                      context,
+                                      constraints.maxWidth - inset.horizontal,
+                                    ),
                                     composerOccupied: _draft.text.isNotEmpty,
                                     onRetry:
                                         !busy &&

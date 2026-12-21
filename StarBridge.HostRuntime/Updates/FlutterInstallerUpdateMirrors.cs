@@ -46,7 +46,7 @@ public sealed partial class FlutterInstallerUpdateSource
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-                timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                timeout.CancelAfter(UpdateTimeBudget.ManifestAttempt);
                 using var response = await _http.GetAsync(new Uri(mirrors[i].Url), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (response.StatusCode != HttpStatusCode.OK) throw new HttpRequestException();
                 if (response.Content.Headers.ContentLength is > 65536) throw new InvalidDataException();

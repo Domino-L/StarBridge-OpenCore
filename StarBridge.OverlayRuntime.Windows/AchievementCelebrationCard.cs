@@ -15,12 +15,21 @@ internal sealed partial class AchievementCelebrationCard : FrameworkElement
     private readonly int _summaryCount;
     private readonly ImageSource? _earned, _locked;
     private readonly ICelebrationCardAppearance _appearance;
+    // Appearance coordinates start with Bleed on the left and above the body.
+    // For Mirrored the appearance reflects the whole element (x -> Width - x):
+    // the body then occupies [0, CardWidth] and Bleed stays on the right.
+    internal bool Mirrored { get; }
+    internal bool AtTop { get; }
+    internal double BodyTop => AtTop ? 0 : Bleed;
     internal AchievementCelebrationCard(string? locale, bool light, bool reduced, string id = "first-entry", int rank = 0,
         string? displayName = null, string? localImagePath = null, StarBridge.HostRuntime.Achievements.ContractRecordLines? record = null,
         int summaryCount = 0, string? rarityTier = null, int? rarityBasisPoints = null,
         string? appearanceId = CelebrationCardAppearances.DefaultId, string? scmType = null,
-        int progressDone = 0, int progressTotal = 0, string? progressStep = null)
+        int progressDone = 0, int progressTotal = 0, string? progressStep = null,
+        bool mirrored = false, bool atTop = false)
     {
+        Mirrored = mirrored;
+        AtTop = atTop;
         _locale = locale ?? CultureInfo.CurrentUICulture.Name;
         var (quality, points) = AchievementQualityPolicy.Resolve(id, rank, displayName, scmType);
         (id, rank) = AchievementQualityPolicy.NormalizeHangar(id, rank);
@@ -39,6 +48,10 @@ internal sealed partial class AchievementCelebrationCard : FrameworkElement
                 ContractAchievementPolicy.IsAward(stageId) => (id,
                     english ? $"Combat Gauntlet · {stageId[^1]}" : traditional ? $"戰鬥試煉·{stageId[^1]}" : $"战斗试炼·{stageId[^1]}", ""),
             "contract-first" => (id,english ? "Open for Business" : traditional ? "開張大吉" : "开张大吉", ""),
+            "contract-total-10" => (id, english ? "Old Hand" : traditional ? "熟門熟路" : "熟门熟路", ""),
+            "contract-total-50" => (id, english ? "Contract Regular" : traditional ? "接單能手" : "接单能手", ""),
+            "contract-total-100" => (id, english ? "Reliable Contractor" : traditional ? "靠譜承包人" : "靠谱承包人", ""),
+            "contract-total-500" => (id, english ? "Gold Contractor" : "金牌承包人", ""),
             "contract-tsg-lead" => (id, english ? "TSG · Leader" : traditional ? "打擊群·領隊" : "打击群·领队", ""),
             "contract-tsg-complete" => (id, english ? "TSG · Triumph" : traditional ? "打擊群·凱旋" : "打击群·凯旋", ""),
             "contract-tsg-swift" => (id, english ? "TSG · Blitz" : traditional ? "打擊群·閃擊" : "打击群·闪击", ""),
@@ -48,6 +61,10 @@ internal sealed partial class AchievementCelebrationCard : FrameworkElement
             "contract-hyperion-deathless" => (id, english ? "Hyperion: Unscathed" : traditional ? "海伯利安·無損" : "海伯利安·无损", ""),
             "contract-hyperion-swift" => (id, english ? "Hyperion: Swift" : traditional ? "海伯利安·疾行" : "海伯利安·疾行", ""),
             "contract-hyperion-veteran" => (id, english ? "Hyperion Veteran" : traditional ? "海伯利安·老手" : "海伯利安·老手", ""),
+            "contract-orison-complete" => (id, english ? "Siege of Orison: Relief" : traditional ? "奧里森之圍·解圍" : "奥里森之围·解围", ""),
+            "contract-orison-deathless" => (id, english ? "Siege of Orison: Unbroken" : traditional ? "奧里森之圍·屹立" : "奥里森之围·屹立", ""),
+            "contract-orison-swift" => (id, english ? "Siege of Orison: Rapid Response" : traditional ? "奧里森之圍·馳援" : "奥里森之围·驰援", ""),
+            "contract-orison-veteran" => (id, english ? "Siege of Orison: Watchkeeper" : traditional ? "奧里森之圍·守望者" : "奥里森之围·守望者", ""),
             "contract-tsg-deathless" => (id, english ? "TSG · Undying" : traditional ? "打擊群·不滅" : "打击群·不灭", ""),
             "journey-lorville" => (id, english ? "Lorville Dusk" : traditional ? "羅威爾黃昏" : "罗威尔黄昏", english ? "Dusk lingers; the towers stand like mountains" : traditional ? "夕照未盡，塔影如山" : "夕照未尽，塔影如山"),
             "journey-area18" => (id, english ? "Neon Area18" : traditional ? "霓虹十八區" : "霓虹十八区", english ? "The city that never dims" : traditional ? "燈火通明，不眠不休" : "灯火通明，不眠不休"),
@@ -98,7 +115,7 @@ internal sealed partial class AchievementCelebrationCard : FrameworkElement
         }
         _appearance = CelebrationCardAppearances.Create(appearanceId, new(
             light, reduced, english, traditional, _name, _memory, RarityLine,
-            _earned, _locked, _summaryCount, SummaryName, quality, points, progress));
+            _earned, _locked, _summaryCount, SummaryName, quality, points, progress, mirrored));
         System.Windows.Automation.AutomationProperties.SetName(this,
             (progress is null ? english ? "Achievement unlocked: " : "成就已解锁：" :
                 english ? "Achievement in progress: " : "成就进行中：") + _name);

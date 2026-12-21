@@ -133,14 +133,12 @@ void main() {
           findsOneWidget,
         );
         await tester.tap(find.byKey(const ValueKey('tag-core_combat')));
-        await tester.tap(
-          find
-              .descendant(
-                of: find.byType(CommunityTagPicker),
-                matching: find.byType(TextButton),
-              )
-              .last,
+        final cancel = find.descendant(
+          of: find.byType(CommunityTagPicker),
+          matching: find.byKey(const Key('community-tag-cancel')),
         );
+        expect(tester.widget(cancel), isA<OutlinedButton>());
+        await tester.tap(cancel);
         await tester.pumpAndSettle();
         expect(applied, isEmpty);
         expect(find.byKey(const ValueKey('filter-tag-战斗')), findsNothing);

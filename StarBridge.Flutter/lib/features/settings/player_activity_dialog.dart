@@ -1,26 +1,26 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import '../../design_system/interaction/starbridge_select_form_field.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
-import '../../platform/bridge/bridge_client_session.dart';
+import '../../design_system/interaction/starbridge_select_form_field.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
-import '../common/dialog_fixed_feedback.dart';
+import '../../platform/bridge/bridge_client_session.dart';
+import 'notification_editor_frame.dart';
+import 'notification_save_queue.dart';
 import 'notification_settings_activity.dart';
+import 'notification_settings_comparison.dart';
 import 'notification_settings_models.dart';
 import 'player_activity_controller.dart';
-import 'notification_editor_frame.dart';
-import 'notification_settings_comparison.dart';
+import 'player_activity_dialog_body.dart';
 import 'privacy_page_drafts.dart';
+import 'v2/settings_layout.dart';
 
 Future<void> showPlayerActivityDialog(
   BuildContext context,
@@ -144,20 +144,31 @@ class _PlayerActivityConnectedPanelState
       unawaited(runStarBridgeActivation<bool>(source, action));
     }
 
+    final queue = NotificationSaveScope.of(context);
+    final pending = queue?.intent<(PlayerActivityNotificationSettings, int)>(c);
     final desired = current == null
         ? null
-        : drafts?.value('notification-activity', (
+        : pending ??
+              drafts?.value('notification-activity', (
                 current.settings,
                 current.position,
               )) ??
               (current.settings, current.position);
-    final editable = c.canEdit && !(drafts?.saving ?? false);
+    final editable = pending == null && c.canEdit && !(drafts?.saving ?? false);
     Future<bool> stage(
       PlayerActivityNotificationSettings settings,
       int position,
     ) async {
       if (!active() || !c.canEdit || (drafts?.saving ?? false)) return false;
       setState(() => _source = currentStarBridgeActivationSource);
+      if (queue != null) {
+        return queue.submit(c, (settings, position), () async {
+          if (!active() || c.current?.revision != current?.revision) {
+            return false;
+          }
+          return c.save(settings, position);
+        });
+      }
       if (drafts == null) return c.save(settings, position);
       if (current == null) return false;
       drafts.edit(
@@ -206,7 +217,7 @@ class _PlayerActivityConnectedPanelState
     final reload = c.failed
         ? StarBridgeActionButton(
             controlKey: const Key('player-activity-reload'),
-            kind: StarBridgeActionKind.quiet,
+
             onActivate: c.busy ? null : (source) => command(source, c.refresh),
             child: Text(copy('重新读取', '重新讀取', 'Reload settings')),
           )
@@ -215,7 +226,7 @@ class _PlayerActivityConnectedPanelState
         ? StarBridgeActionButton(
             controlKey: const Key('player-activity-test'),
             onActivate: editable ? (source) => command(source, c.test) : null,
-            child: Text(copy('测试玩家提醒', '測試玩家提醒', 'Test player notification')),
+            child: Text(copy('发一条测试提醒', '發一則測試提醒', 'Send a test notification')),
           )
         : null;
     final resultText = current == null
@@ -241,7 +252,9 @@ class _PlayerActivityConnectedPanelState
     final result = resultText == null
         ? null
         : Semantics(liveRegion: true, child: Text(resultText));
-    final padding = EdgeInsets.all(tokens.space.md);
+    final padding = widget.showClose
+        ? EdgeInsets.all(tokens.space.md)
+        : EdgeInsets.zero;
     return StarBridgeInteractionRegion(
       child: Builder(
         builder: (context) {
@@ -252,68 +265,34 @@ class _PlayerActivityConnectedPanelState
                 resolveStarBridgeInitialReadSource(context, _source) ==
                     InteractionSource.keyboard,
           );
-          final formBody = Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (c.busy)
-                InteractionScope(
-                  data: effective,
-                  child: SuiteBusyLabel(
-                    copy(
-                      '正在处理提醒请求…',
-                      '正在處理提醒請求…',
-                      'Processing notification request…',
-                    ),
-                  ),
-                ),
-              if (!widget.showClose && failure != null) failure,
-              if (!widget.showClose && reload != null)
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: reload,
-                ),
-              if (current != null) ...[
-                PlayerActivityNotificationPanel(
-                  // Only playerActivity is read by the reused panel; the rest is
-                  // a presentation envelope, never submitted as notification settings.
-                  settings: NotificationSettingsValue(
-                    localInAppOnly: true,
-                    channels: NotificationChannelSettings.newDevice(),
-                    sourceRules: const [],
-                    previewMode: NotificationPreviewMode.hiddenDetails,
-                    playerActivity: desired!.$1,
-                    continuousPlay:
-                        ContinuousPlayReminderSettings.migratedDefault(),
-                  ),
-                  communityAudienceLabel: copy(
-                    '社区组织成员',
-                    '社區組織成員',
-                    'Community members',
-                  ),
-                  enabled: editable,
-                  onSave: (value) => stage(value.playerActivity, desired.$2),
-                ),
-                Text(
-                  copy(
-                    '目前随好友、房间及组织列表刷新。',
-                    '目前隨好友、房間及組織列表更新。',
-                    'Activity updates when friends, room or community lists refresh.',
-                  ),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                SizedBox(height: tokens.space.md),
-                StarBridgeSelectFormField<int>(
+
+          final embedded = queue != null && !widget.showClose;
+          final title = copy(
+            '玩家动态提醒位置',
+            '玩家動態提醒位置',
+            'Player activity position',
+          );
+          final frequency = copy(
+            '好友、房间和组织列表刷新时，动态才会更新。',
+            '好友、房間和組織列表更新時，動態才會更新。',
+            'Activity updates when friend, room or organization lists refresh.',
+          );
+          final position = desired == null
+              ? null
+              : StarBridgeSelectFormField<int>(
                   identity: ('activity-position', form, drafts?.epoch),
                   controlKey: const Key('activity-position-control'),
-                  key: ValueKey(('activity-position', form, drafts?.epoch)),
+                  key: ValueKey((
+                    'activity-position',
+                    form,
+                    drafts?.epoch,
+                    queue?.reverts(c),
+                  )),
                   initialValue: desired.$2,
+                  semanticLabel: title,
+                  isExpanded: embedded,
                   decoration: InputDecoration(
-                    labelText: copy(
-                      '玩家动态提醒位置',
-                      '玩家動態提醒位置',
-                      'Player activity position',
-                    ),
+                    labelText: embedded ? null : title,
                   ),
                   items: [
                     DropdownMenuItem(
@@ -340,21 +319,87 @@ class _PlayerActivityConnectedPanelState
                           }
                         }
                       : null,
-                ),
-                if (!widget.showClose) ...[
-                  SizedBox(height: tokens.space.sm),
-                  if (test != null)
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: test,
+                );
+          final formBody = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (c.busy)
+                InteractionScope(
+                  data: effective,
+                  child: SuiteBusyLabel(
+                    copy(
+                      '正在处理提醒请求…',
+                      '正在處理提醒請求…',
+                      'Processing notification request…',
                     ),
-                  ?result,
+                  ),
+                ),
+              if (!widget.showClose && failure != null) failure,
+              if (!widget.showClose && reload != null)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: reload,
+                ),
+              if (current != null) ...[
+                PlayerActivityNotificationPanel(
+                  key: ValueKey((c, generation)),
+                  reloadDirectory: () =>
+                      command(currentStarBridgeActivationSource, c.refresh),
+                  // Only playerActivity is read by the reused panel; the rest is
+                  // a presentation envelope, never submitted as notification settings.
+                  settings: NotificationSettingsValue(
+                    localInAppOnly: true,
+                    channels: NotificationChannelSettings.newDevice(),
+                    sourceRules: const [],
+                    previewMode: NotificationPreviewMode.hiddenDetails,
+                    playerActivity: desired!.$1,
+                    continuousPlay:
+                        ContinuousPlayReminderSettings.migratedDefault(),
+                  ),
+                  communityAudienceLabel: copy(
+                    '社区组织成员',
+                    '社區組織成員',
+                    'Community members',
+                  ),
+                  enabled: editable,
+                  onSave: (value) => stage(value.playerActivity, desired.$2),
+
+                  connectedRows: [
+                    if (embedded) ...[
+                      SettingsRow(
+                        title: title,
+                        hint: frequency,
+                        enabled: editable,
+                        trailing: SizedBox(width: 165, child: position),
+                      ),
+                      SettingsRow(
+                        title: copy('试一下', '試一下', 'Try it'),
+                        trailing: test,
+                        below: result,
+                      ),
+                    ],
+                  ],
+                ),
+                if (!embedded) ...[
+                  Text(frequency, style: Theme.of(context).textTheme.bodySmall),
+                  SizedBox(height: tokens.space.md),
+                  ?position,
+                  if (!widget.showClose) ...[
+                    SizedBox(height: tokens.space.sm),
+                    if (test != null)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: test,
+                      ),
+                    ?result,
+                  ],
                 ],
               ],
             ],
           );
           final content = widget.showClose
-              ? _PlayerActivityDialogBody(
+              ? PlayerActivityDialogBody(
                   form: formBody,
                   feedbackCompletion: _feedbackCompletion,
                   feedbackScrollDuration:
@@ -382,7 +427,7 @@ class _PlayerActivityConnectedPanelState
                           ?test,
                           StarBridgeActionButton(
                             controlKey: const Key('player-activity-close'),
-                            kind: StarBridgeActionKind.quiet,
+                            kind: StarBridgeActionKind.secondary,
                             onActivate: (source) {
                               if (!active() ||
                                   ModalRoute.of(context)?.isCurrent != true) {
@@ -431,230 +476,4 @@ class _PlayerActivityConnectedPanelState
       ),
     );
   }
-}
-
-class _PlayerActivityDialogBody extends StatefulWidget {
-  const _PlayerActivityDialogBody({
-    required this.form,
-    required this.feedback,
-    required this.feedbackCompletion,
-    required this.feedbackScrollDuration,
-    required this.footer,
-  });
-
-  final Widget form;
-  final Widget? feedback;
-  final int feedbackCompletion;
-  final Duration feedbackScrollDuration;
-  final Widget footer;
-
-  @override
-  State<_PlayerActivityDialogBody> createState() =>
-      _PlayerActivityDialogBodyState();
-}
-
-class _PlayerActivityDialogBodyState extends State<_PlayerActivityDialogBody> {
-  final _feedbackKey = GlobalKey();
-  late final _outerScroll = ScrollController(
-    onAttach: (position) =>
-        position.isScrollingNotifier.addListener(_onOuterScrollActivityChanged),
-    onDetach: (position) => position.isScrollingNotifier.removeListener(
-      _onOuterScrollActivityChanged,
-    ),
-  );
-  final _pressedPointers = <int>{};
-  int _previousFeedbackCompletion = 0;
-  bool _wasWholeDialogScrollable = false;
-  bool _feedbackRevealPending = false;
-
-  @override
-  void dispose() {
-    _feedbackRevealPending = false;
-    _pressedPointers.clear();
-    for (final position in _outerScroll.positions) {
-      position.isScrollingNotifier.removeListener(
-        _onOuterScrollActivityChanged,
-      );
-    }
-    _outerScroll.dispose();
-    super.dispose();
-  }
-
-  void _onOuterScrollActivityChanged() {
-    if (!mounted ||
-        !_feedbackRevealPending ||
-        _pressedPointers.isNotEmpty ||
-        !_outerScroll.hasClients ||
-        _outerScroll.position.isScrollingNotifier.value) {
-      return;
-    }
-    final binding = WidgetsBinding.instance;
-    // Feedback and scroll metrics may both change before the next layout.
-    binding.addPostFrameCallback(_revealFeedbackAfterLayout);
-    binding.ensureVisualUpdate();
-  }
-
-  void _onPointerReleased(PointerEvent event) {
-    _pressedPointers.remove(event.pointer);
-    _onOuterScrollActivityChanged();
-  }
-
-  void _revealFeedbackAfterLayout(Duration _) {
-    if (!mounted || !_outerScroll.hasClients) return;
-    final position = _outerScroll.position;
-    final wholeDialogScrollable =
-        position.maxScrollExtent - position.minScrollExtent >
-        precisionErrorTolerance;
-    final enteredWholeDialogScroll =
-        wholeDialogScrollable && !_wasWholeDialogScrollable;
-    final feedbackCompleted =
-        widget.feedbackCompletion != _previousFeedbackCompletion;
-    _wasWholeDialogScrollable = wholeDialogScrollable;
-    _previousFeedbackCompletion = widget.feedbackCompletion;
-    if (!wholeDialogScrollable || widget.feedback == null) {
-      _feedbackRevealPending = false;
-      return;
-    }
-    if (enteredWholeDialogScroll || feedbackCompleted) {
-      _feedbackRevealPending = true;
-    }
-    if (!_feedbackRevealPending ||
-        _pressedPointers.isNotEmpty ||
-        position.isScrollingNotifier.value) {
-      return;
-    }
-    _feedbackRevealPending = false;
-
-    final feedback = _feedbackKey.currentContext?.findRenderObject();
-    if (feedback == null) return;
-    final viewport = RenderAbstractViewport.of(feedback);
-    final leading = viewport.getOffsetToReveal(feedback, 0).offset;
-    final trailing = viewport.getOffsetToReveal(feedback, 1).offset;
-    if (leading >= position.pixels - precisionErrorTolerance &&
-        trailing <= position.pixels + precisionErrorTolerance) {
-      return;
-    }
-    unawaited(
-      position.ensureVisible(
-        feedback,
-        alignment: trailing > position.pixels ? 1 : 0,
-        duration: widget.feedbackScrollDuration,
-        curve: Curves.easeOut,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      WidgetsBinding.instance.addPostFrameCallback(_revealFeedbackAfterLayout);
-      return Listener(
-        onPointerDown: (event) => _pressedPointers.add(event.pointer),
-        onPointerUp: _onPointerReleased,
-        onPointerCancel: _onPointerReleased,
-        child: ListView(
-          controller: _outerScroll,
-          primary: false,
-          shrinkWrap: true,
-          padding: EdgeInsets.zero,
-          children: [
-            _PlayerActivityDialogSlots(
-              viewportHeight: constraints.maxHeight,
-              form: SingleChildScrollView(primary: false, child: widget.form),
-              bottom: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (widget.feedback case final feedback?)
-                    DialogFixedFeedback(
-                      key: _feedbackKey,
-                      availableHeight: constraints.maxHeight,
-                      child: feedback,
-                    ),
-                  widget.footer,
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    },
-  );
-}
-
-class _PlayerActivityDialogSlots extends MultiChildRenderObjectWidget {
-  _PlayerActivityDialogSlots({
-    required this.viewportHeight,
-    required Widget form,
-    required Widget bottom,
-  }) : super(children: [form, bottom]);
-
-  final double viewportHeight;
-
-  @override
-  _RenderPlayerActivityDialogSlots createRenderObject(BuildContext context) =>
-      _RenderPlayerActivityDialogSlots(viewportHeight);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderPlayerActivityDialogSlots renderObject,
-  ) => renderObject.viewportHeight = viewportHeight;
-}
-
-class _PlayerActivitySlotData extends ContainerBoxParentData<RenderBox> {}
-
-class _RenderPlayerActivityDialogSlots extends RenderBox
-    with
-        ContainerRenderObjectMixin<RenderBox, _PlayerActivitySlotData>,
-        RenderBoxContainerDefaultsMixin<RenderBox, _PlayerActivitySlotData> {
-  _RenderPlayerActivityDialogSlots(this._viewportHeight);
-
-  double _viewportHeight;
-
-  set viewportHeight(double value) {
-    if (_viewportHeight == value) return;
-    _viewportHeight = value;
-    markNeedsLayout();
-  }
-
-  @override
-  void setupParentData(RenderBox child) {
-    if (child.parentData is! _PlayerActivitySlotData) {
-      child.parentData = _PlayerActivitySlotData();
-    }
-  }
-
-  @override
-  void performLayout() {
-    const minimumFormHeight = 120.0;
-    final form = firstChild!;
-    final bottom = lastChild!;
-    final width = BoxConstraints.tightFor(width: constraints.maxWidth);
-    bottom.layout(width, parentUsesSize: true);
-    final formHeight = _viewportHeight - bottom.size.height;
-    // If fixed feedback and actions leave too little room for a field,
-    // let the outer viewport scroll the form, feedback and actions together.
-    form.layout(
-      formHeight < minimumFormHeight
-          ? width
-          : width.copyWith(maxHeight: formHeight),
-      parentUsesSize: true,
-    );
-    (bottom.parentData! as _PlayerActivitySlotData).offset = Offset(
-      0,
-      form.size.height,
-    );
-    size = constraints.constrain(
-      Size(constraints.maxWidth, form.size.height + bottom.size.height),
-    );
-  }
-
-  @override
-  void paint(PaintingContext context, Offset offset) =>
-      defaultPaint(context, offset);
-
-  @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
-      defaultHitTestChildren(result, position: position);
 }

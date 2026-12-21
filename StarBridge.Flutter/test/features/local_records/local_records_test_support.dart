@@ -11,11 +11,12 @@ import 'package:starbridge_flutter/features/local_records/local_records_port.dar
 Widget recordsApp(
   Widget child, {
   List<NavigatorObserver> observers = const [],
+  Locale locale = const Locale('zh', 'CN'),
+  AppearanceMode appearance = AppearanceMode.dark,
 }) {
-  const locale = Locale('zh', 'CN');
   return MaterialApp(
     theme: buildStarBridgeTheme(
-      FutureRestraintStyle.resolve(AppearanceMode.dark),
+      FutureRestraintStyle.resolve(appearance),
       locale,
     ),
     locale: locale,

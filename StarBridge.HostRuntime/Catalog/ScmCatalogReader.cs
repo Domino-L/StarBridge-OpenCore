@@ -1,34 +1,51 @@
 using System.Globalization;
 using System.Text.Json;
+using StarBridge.HostRuntime.Auth;
 
 namespace StarBridge.HostRuntime.Catalog;
 
-/// <summary>Anonymous, demand-only catalogue reads. No account client, cookies or retries.</summary>
+/// <summary>Anonymous, demand-only catalogue reads. No account client or cookies.</summary>
 internal sealed class ScmCatalogReader : IDisposable
 {
     private static readonly SemaphoreSlim GlobalSlots = new(2, 2);
     private static readonly CatalogRequestBudget SharedBudget = new(TimeProvider.System);
     private readonly HttpClient _http;
     private readonly Uri _base;
+    private readonly Func<Uri?>? _domesticBase;
+    private readonly ScmPublicReadRoute _routing;
     private readonly TimeProvider _time;
     // Resolved per request: the runtime installs its device gate after composition.
     private readonly Func<Lifecycle.DeviceNetworkAdmission?>? _network;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly object _sync = new();
     private readonly Dictionary<string, (JsonElement Value, long At, TimeSpan Ttl)> _cache = new();
-    private readonly Dictionary<string, Task<JsonElement>> _pending = new();
+    private readonly Dictionary<string, Flight> _pending = new();
+    private sealed class Flight
+    {
+        internal readonly TaskCompletionSource<JsonElement> Source = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Only gate the extra request. A waiter leaving must never cancel a shared read.
+        internal readonly List<CancellationToken> Callers = [];
+        internal Task<JsonElement> Join(CancellationToken token)
+        {
+            Callers.Add(token);
+            return Source.Task.WaitAsync(token);
+        }
+    }
     private readonly CatalogRequestBudget _budget;
     private bool _disposed;
     internal TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(18);
 
     internal ScmCatalogReader(Uri baseUri, HttpMessageHandler? handler = null, TimeProvider? time = null,
-        Func<Lifecycle.DeviceNetworkAdmission?>? network = null, CatalogRequestBudget? budget = null)
+        Func<Lifecycle.DeviceNetworkAdmission?>? network = null, CatalogRequestBudget? budget = null,
+        Func<Uri?>? domesticBase = null)
     {
         if (baseUri.Scheme != "https" || !string.IsNullOrEmpty(baseUri.UserInfo) ||
             !string.IsNullOrEmpty(baseUri.Query) || !string.IsNullOrEmpty(baseUri.Fragment))
             throw new ArgumentException("HTTPS origin required.");
         _base = baseUri;
         _time = time ?? TimeProvider.System;
+        _domesticBase = domesticBase;
+        _routing = time is null ? ScmPublicReadRoute.Catalog : new("catalog", time);
         _network = network;
         // Production runtimes in this process share one client budget, even after re-composition.
         _budget = budget ?? (time is null ? SharedBudget : new(_time));
@@ -41,14 +58,14 @@ internal sealed class ScmCatalogReader : IDisposable
         token.ThrowIfCancellationRequested();
         var (route, ttl, refresh) = Request(operation, input);
         Task<JsonElement> task;
-        TaskCompletionSource<JsonElement>? source = null;
+        Flight flight;
         Lifecycle.DeviceNetworkAdmission.Lease? lease = null;
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             // Refresh invalidates exactly this query. It still joins an existing physical request.
             if (refresh) _cache.Remove(route);
-            if (_pending.TryGetValue(route, out task!)) return task.WaitAsync(token);
+            if (_pending.TryGetValue(route, out var pending)) return pending.Join(token);
             var now = _time.GetTimestamp();
             foreach (var key in _cache.Where(p => _time.GetElapsedTime(p.Value.At, now) >= p.Value.Ttl)
                          .Select(p => p.Key).ToArray()) _cache.Remove(key);
@@ -61,16 +78,15 @@ internal sealed class ScmCatalogReader : IDisposable
             }
             try { _budget.Admit(GlobalSlots); }
             catch { lease?.Dispose(); throw; }
-            source = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            task = source.Task;
-            _pending.Add(route, task);
+            flight = new();
+            task = flight.Join(token);
+            _pending.Add(route, flight);
         }
-        _ = FetchAsync(operation, route, ttl, source, lease);
-        // A caller abandoning a shared read never cancels the other callers.
-        return task.WaitAsync(token);
+        _ = FetchAsync(operation, route, ttl, flight, lease);
+        return task;
     }
 
-    private async Task FetchAsync(string operation, string route, TimeSpan ttl, TaskCompletionSource<JsonElement> source,
+    private async Task FetchAsync(string operation, string route, TimeSpan ttl, Flight flight,
         Lifecycle.DeviceNetworkAdmission.Lease? lease)
     {
         JsonElement value = default;
@@ -81,30 +97,13 @@ internal sealed class ScmCatalogReader : IDisposable
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, work?.Token ?? CancellationToken.None);
             deadline.CancelAfter(Timeout);
             work?.RequireCurrent();
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_base, "app-api/product/blueprint/" + route));
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-            if ((int)response.StatusCode == 429) throw new CatalogReadException("catalog.rate_limited");
-            response.EnsureSuccessStatusCode();
-            const int maximum = 1024 * 1024;
-            if (response.Content.Headers.ContentLength > maximum) throw new JsonException();
-            await using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
-            using var bytes = new MemoryStream();
-            var buffer = new byte[16384];
-            int count;
-            while ((count = await input.ReadAsync(buffer, deadline.Token)) > 0)
+            bool CanRetry()
             {
-                if (bytes.Length + count > maximum) throw new JsonException();
-                bytes.Write(buffer, 0, count);
+                work?.RequireCurrent();
+                lock (_sync) return !_disposed && flight.Callers.Any(t => !t.IsCancellationRequested);
             }
-            using var document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
-            var root = document.RootElement;
-            if (CatalogProjection.At(root, "code").ValueKind != JsonValueKind.Number ||
-                !CatalogProjection.At(root, "code").TryGetInt32(out var code) || code != 0)
-                throw new JsonException();
-            value = JsonSerializer.SerializeToElement(new
-            {
-                schemaVersion = 1, data = CatalogProjection.Project(operation, CatalogProjection.At(root, "data"))
-            });
+            value = await _routing.ReadAsync(_http, _base, _domesticBase?.Invoke(), "app-api/product/blueprint/" + route,
+                (response, token) => ReadResponseAsync(operation, response, token), Timeout, deadline.Token, CanRetry);
             lock (_sync)
             {
                 if (!_disposed) _cache[route] = (value, _time.GetTimestamp(), ttl);
@@ -116,8 +115,34 @@ internal sealed class ScmCatalogReader : IDisposable
         }
         finally { GlobalSlots.Release(); }
         lock (_sync) _pending.Remove(route);
-        if (failure is null) source.TrySetResult(value);
-        else source.TrySetException(failure);
+        if (failure is null) flight.Source.TrySetResult(value);
+        else flight.Source.TrySetException(failure);
+    }
+
+    private static async Task<JsonElement> ReadResponseAsync(string operation, HttpResponseMessage response, CancellationToken token)
+    {
+        if ((int)response.StatusCode == 429) throw new CatalogReadException("catalog.rate_limited");
+        response.EnsureSuccessStatusCode();
+        const int maximum = 1024 * 1024;
+        if (response.Content.Headers.ContentLength > maximum) throw new JsonException();
+        await using var input = await response.Content.ReadAsStreamAsync(token);
+        using var bytes = new MemoryStream();
+        var buffer = new byte[16384];
+        int count;
+        while ((count = await input.ReadAsync(buffer, token)) > 0)
+        {
+            if (bytes.Length + count > maximum) throw new JsonException();
+            bytes.Write(buffer, 0, count);
+        }
+        using var document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
+        var root = document.RootElement;
+        if (CatalogProjection.At(root, "code").ValueKind != JsonValueKind.Number ||
+            !CatalogProjection.At(root, "code").TryGetInt32(out var code) || code != 0)
+            throw new JsonException();
+        return JsonSerializer.SerializeToElement(new
+        {
+            schemaVersion = 1, data = CatalogProjection.Project(operation, CatalogProjection.At(root, "data"))
+        });
     }
 
     internal static readonly IReadOnlySet<string> Operations = new HashSet<string>(StringComparer.Ordinal)

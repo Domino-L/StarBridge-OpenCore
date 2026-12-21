@@ -230,7 +230,7 @@ class _OutboxState extends State<CommunityInvitationOutboxDialog> {
               runSpacing: 4,
               children: [
                 StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   controlKey: ValueKey(
                     'community-outbox-check-${row.operationId}',
                   ),

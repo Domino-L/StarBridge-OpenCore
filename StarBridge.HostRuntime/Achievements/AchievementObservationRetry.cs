@@ -2,6 +2,14 @@ namespace StarBridge.HostRuntime.Achievements;
 
 internal static class AchievementObservationRetry
 {
+    internal static int ContractDelaySeconds(Exception error, int failures, DateTimeOffset completedAt, DateTimeOffset now)
+    {
+        if (error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest } &&
+            (now - completedAt).Duration() < TimeSpan.FromMinutes(10))
+            return failures switch { 1 => 15, 2 => 30, 3 => 60, 4 => 120, _ => 300 };
+        return DelaySeconds(error, failures);
+    }
+
     // Four-city policy shared by contract observations: 4/8/16/30/30 seconds,
     // or one normal read period for a lasting rejection/unsupported receipt.
     internal static int DelaySeconds(Exception error, int failures)

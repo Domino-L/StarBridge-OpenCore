@@ -24,8 +24,12 @@ class FrameBacking extends StatelessWidget {
   Widget build(BuildContext context) {
     final layers = AppearanceScope.of(context);
     final surfaces = context.tokens.surfaces;
-    final active = layers.frameBackdrop != null;
+    final active = layers.frameBackdrop != null || layers.decorations != null;
     // 有没有装饰都保持同一棵树，开关节日外观时里面的控件不重建。
+    // 用户自己的背景图已经按文字对比度压过一遍，叠的节日装饰也少；底衬再浓就会
+    // 在图上显出一个个方块。
+    final onPicture = layers.frameBackdrop == null;
+    final blur = onPicture ? 9.0 : 5.0;
     return CustomPaint(
       painter: !active
           ? null
@@ -33,13 +37,19 @@ class FrameBacking extends StatelessWidget {
           // 侧栏装饰本来就淡，底衬也淡，并收在侧栏里面，不露出一块块方框。
           ? FrameBackingPainter(
               surfaces.navigation.fill,
-              strength: .45,
+              strength: onPicture ? .12 : .45,
               side: 10,
               vertical: 2,
+              blur: blur,
             )
           // 顶栏里有的控件占满整条高度；底衬只垫中间内容那一带，上沿的彩灯和
           // 整幅背景照常。
-          : FrameBackingPainter(surfaces.chrome.fill, maxHeight: 40),
+          : FrameBackingPainter(
+              surfaces.chrome.fill,
+              strength: onPicture ? .22 : .8,
+              maxHeight: 40,
+              blur: blur,
+            ),
       child: child,
     );
   }
@@ -52,6 +62,7 @@ class FrameBackingPainter extends CustomPainter {
     this.side = -1,
     this.vertical = -1,
     this.maxHeight = double.infinity,
+    this.blur = 5,
   });
 
   final Color color;
@@ -64,6 +75,9 @@ class FrameBackingPainter extends CustomPainter {
 
   /// 底衬最高多少，超过时垂直居中。
   final double maxHeight;
+
+  /// 边缘虚化的程度。
+  final double blur;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -79,7 +93,7 @@ class FrameBackingPainter extends CustomPainter {
       RRect.fromRectAndRadius(rect, const Radius.circular(10)),
       Paint()
         ..color = color.withValues(alpha: strength)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur),
     );
   }
 
@@ -93,5 +107,6 @@ class FrameBackingPainter extends CustomPainter {
       old.strength != strength ||
       old.side != side ||
       old.vertical != vertical ||
-      old.maxHeight != maxHeight;
+      old.maxHeight != maxHeight ||
+      old.blur != blur;
 }

@@ -122,6 +122,7 @@
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlaySurfaceLayout.cs" Link="Rendering/OverlaySurfaceLayout.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayViewModel.cs" Link="Rendering/OverlayViewModel.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/PendingOverlayChatMessage.cs" Link="Rendering/PendingOverlayChatMessage.cs" />
+    <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayViewModel.EventNames.cs" Link="Rendering/OverlayViewModel.EventNames.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayViewModel.MemberPaging.cs" Link="Rendering/OverlayViewModel.MemberPaging.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayViewModel.NoticeSlot.cs" Link="Rendering/OverlayViewModel.NoticeSlot.cs" />
     <Compile Include="$(StarBridgeWindowsRenderingSourceRoot)/OverlayViewModel.DirectMessages.cs" Link="Rendering/OverlayViewModel.DirectMessages.cs" />

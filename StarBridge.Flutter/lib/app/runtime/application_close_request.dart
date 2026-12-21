@@ -13,6 +13,7 @@ import 'application_draft_exit.dart';
 Future<void> handleApplicationCloseRequest({
   required bool Function() tryStart,
   required bool Function() isRouteBlocked,
+  required Future<bool> Function() closeFirstUse,
   required AppComposition Function() readComposition,
   required BuildContext? Function() navigatorContext,
   required AppPreferencesPort preferences,
@@ -23,12 +24,17 @@ Future<void> handleApplicationCloseRequest({
   required bool completelyExit,
   required void Function() onFinished,
   Future<bool> Function()? beforeExit,
+  Future<void> Function()? silentUpdate,
 }) async {
   if (!tryStart()) return;
   try {
     if (isRouteBlocked()) {
-      await lifecycle.cancelCloseRequest();
-      return;
+      final leftSetup = !completelyExit && await closeFirstUse();
+      // A new prompt may have appeared while the checkpoint was in flight.
+      if (!leftSetup || !isMounted() || isRouteBlocked()) {
+        await lifecycle.cancelCloseRequest();
+        return;
+      }
     }
     final privacy = readComposition().localPrivacy;
     if (!await confirmNotificationLeave(
@@ -77,6 +83,7 @@ Future<void> handleApplicationCloseRequest({
         return;
       }
       await menuLifetime.completeExit();
+      if (beforeExit == null) await silentUpdate?.call();
       await lifecycle.exitApplication();
       return;
     }
@@ -87,6 +94,16 @@ Future<void> handleApplicationCloseRequest({
       navigatorContext: navigatorContext(),
       mounted: isMounted,
       isQuiet: () => readComposition().globalQuiet.value.active,
+      silentUpdate: silentUpdate,
+      confirmExit: () async {
+        final context = navigatorContext();
+        return context != null &&
+            context.mounted &&
+            await confirmOverlayWorkspaceLeave(
+              context,
+              readComposition().overlaySettings,
+            );
+      },
     );
   } finally {
     onFinished();

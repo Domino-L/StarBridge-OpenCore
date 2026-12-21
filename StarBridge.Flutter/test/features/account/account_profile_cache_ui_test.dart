@@ -80,7 +80,7 @@ void main() {
             );
             expect(module.preferencesDraft.locale, 'en-US');
             final save = tester.getSemantics(
-              find.byKey(const Key('account-save-preferences')),
+              find.byKey(const Key('account-locale-control')),
             );
             expect(
               save.getSemanticsData().hasAction(ui.SemanticsAction.tap),

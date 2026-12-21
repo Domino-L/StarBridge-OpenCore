@@ -10,8 +10,11 @@ internal sealed record AutoUpdateDirectories(AutoUpdateDirectory Root, AutoUpdat
 {
     internal static AutoUpdateDirectories? Open(string dataRoot, bool create, bool includeDownloads = true)
     {
-        using var chain = AutoUpdateDirectoryChain.Open(dataRoot, create, includeDownloads);
-        return chain is null ? null : new(new(dataRoot, Downloads: false), new(dataRoot, Downloads: true));
+        lock (AutoUpdateDirectoryChain.Gate)
+        {
+            using var chain = AutoUpdateDirectoryChain.Open(dataRoot, create, includeDownloads);
+            return chain is null ? null : new(new(dataRoot, Downloads: false), new(dataRoot, Downloads: true));
+        }
     }
 }
 
@@ -27,55 +30,64 @@ internal readonly record struct AutoUpdateDirectory(string DataRoot, bool Downlo
     {
         get
         {
-            using var chain = OpenChain() ?? throw new DirectoryNotFoundException();
-            return Select(chain).Path;
+            lock (AutoUpdateDirectoryChain.Gate)
+            {
+                using var chain = OpenChain() ?? throw new DirectoryNotFoundException();
+                return Select(chain).Path;
+            }
         }
     }
 
     internal AutoUpdateFile? Open(string name, uint access = AutoUpdateFiles.ReadData,
         FileShare share = FileShare.Read, uint disposition = AutoUpdateFiles.OpenExisting)
     {
-        using var chain = OpenChain() ?? throw new DirectoryNotFoundException();
-        return Select(chain).Open(name, access, share, disposition);
+        lock (AutoUpdateDirectoryChain.Gate)
+        {
+            using var chain = OpenChain() ?? throw new DirectoryNotFoundException();
+            return Select(chain).Open(name, access, share, disposition);
+        }
     }
 
     internal IReadOnlyList<string> Names()
     {
-        using var chain = OpenChain() ?? throw new DirectoryNotFoundException();
-        return Select(chain).Names();
+        lock (AutoUpdateDirectoryChain.Gate)
+        {
+            using var chain = OpenChain() ?? throw new DirectoryNotFoundException();
+            return Select(chain).Names();
+        }
     }
 
     internal void Move(string sourceName, string targetName, bool overwrite, AutoUpdateFileId? expectedId = null)
     {
-        string sourcePath, targetPath;
-        using (var chain = OpenChain() ?? throw new DirectoryNotFoundException())
+        lock (AutoUpdateDirectoryChain.Gate)
         {
-            var directory = Select(chain);
-            using var source = directory.Open(sourceName, access: 0) ?? throw new FileNotFoundException();
-            RequireId(source, expectedId);
-            using var target = directory.Open(targetName, access: 0);
-            sourcePath = source.Path;
-            targetPath = target?.Path ?? System.IO.Path.Combine(directory.Path, targetName);
-        }
+            string sourcePath, targetPath;
+            using (var chain = OpenChain() ?? throw new DirectoryNotFoundException())
+            {
+                var directory = Select(chain);
+                using var source = directory.Open(sourceName, access: 0) ?? throw new FileNotFoundException();
+                RequireId(source, expectedId);
+                using var target = directory.Open(targetName, access: 0);
+                sourcePath = source.Path;
+                targetPath = target?.Path ?? System.IO.Path.Combine(directory.Path, targetName);
+            }
 
-        try { File.Move(@"\\?\" + sourcePath, @"\\?\" + targetPath, overwrite); }
-        catch (IOException error) { throw new IOException("auto-update-rename", error.HResult); }
+            try { File.Move(@"\\?\" + sourcePath, @"\\?\" + targetPath, overwrite); }
+            catch (IOException error) { throw new IOException("auto-update-rename", error.HResult); }
+        }
     }
 
     internal void Delete(string name, AutoUpdateFileId? expectedId = null)
     {
-        string path;
-        using (var chain = OpenChain())
+        lock (AutoUpdateDirectoryChain.Gate)
         {
+            using var chain = OpenChain();
             if (chain is null) return;
-            using var target = Select(chain).Open(name, access: 0);
+            using var target = Select(chain).Open(name, AutoUpdateFiles.DeleteAccess);
             if (target is null) return;
             RequireId(target, expectedId);
-            path = target.Path;
+            target.DeleteOnClose();
         }
-
-        try { File.Delete(@"\\?\" + path); }
-        catch (IOException error) { throw new IOException("auto-update-delete", error.HResult); }
     }
 
     private static void RequireId(AutoUpdateFile file, AutoUpdateFileId? expectedId)
@@ -89,12 +101,19 @@ internal readonly record struct AutoUpdateDirectory(string DataRoot, bool Downlo
 // root are relative, single-component opens with reparse processing disabled.
 internal sealed class AutoUpdateDirectoryChain : IDisposable
 {
+    // File.Move needs write access to the parent, which our read-only directory
+    // pins deliberately deny. Serialize short directory operations across stores
+    // and path aliases, including the move after its own pins are released.
+    // Never hold this gate over network I/O, package streaming or callbacks.
+    internal static readonly object Gate = new();
+
     private readonly List<SafeFileHandle> _handles = [];
     internal AutoUpdateDirectoryHandle Root { get; private set; }
     internal AutoUpdateDirectoryHandle Downloads { get; private set; }
 
     internal static AutoUpdateDirectoryChain? Open(string dataRoot, bool create, bool includeDownloads = true)
     {
+        System.Diagnostics.Debug.Assert(Monitor.IsEntered(Gate));
         var chain = new AutoUpdateDirectoryChain();
         try
         {
@@ -167,6 +186,7 @@ internal sealed class AutoUpdateFile : IDisposable
     internal string Name { get; }
     internal string Path => System.IO.Path.Combine(_directoryPath, Name);
     internal AutoUpdateFileId Id { get; }
+    internal bool IsClosed => Handle.IsClosed;
     private FileStream? _stream;
 
     internal AutoUpdateFile(string directoryPath, SafeFileHandle handle, string name, uint access)
@@ -188,6 +208,12 @@ internal sealed class AutoUpdateFile : IDisposable
             throw new InvalidDataException("unsafe-auto-update-file");
     }
 
+    internal void DeleteOnClose()
+    {
+        Check();
+        AutoUpdateFiles.DeleteOnClose(Handle);
+    }
+
     public void Dispose()
     {
         try { _stream?.Dispose(); }
@@ -205,6 +231,14 @@ internal static class AutoUpdateFiles
     private const uint BackupSemantics = 0x02000000;
     private const uint CaseInsensitive = 0x40, DontReparse = 0x1000;
     private const int FileIdBothDirectoryInfo = 10, FileIdBothDirectoryRestartInfo = 11;
+
+    internal static void DeleteOnClose(SafeFileHandle handle)
+    {
+        const int fileDispositionInfo = 4;
+        int deleteFile = 1;
+        if (!SetFileInformationByHandle(handle, fileDispositionInfo, ref deleteFile, sizeof(int)))
+            throw Failure(Marshal.GetLastWin32Error(), "auto-update-delete");
+    }
 
     internal static SafeFileHandle OpenDrive(string drive)
     {
@@ -428,6 +462,10 @@ internal static class AutoUpdateFiles
 
     [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetLongPathNameW(string input, StringBuilder path, uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int informationClass, ref int deleteFile, uint size);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

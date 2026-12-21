@@ -2,17 +2,58 @@ import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../common/organization_settings_surface.dart';
-import '../../design_system/interaction/starbridge_select_form_field.dart';
+import '../../design_system/interaction/starbridge_segmented_control.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
 import 'notification_organization_options.dart';
+import 'notification_organization_preset.dart';
+import 'notification_settings_models.dart';
 import 'notification_settings_common.dart';
 import '../../design_system/interaction/starbridge_text_context_menu.dart';
+
+/// Ready-made choices for one organization. 自定义 only reports that the
+/// switches below match neither of the other two; choosing it changes nothing.
+class NotificationOrganizationPresetSelector extends StatelessWidget {
+  const NotificationOrganizationPresetSelector({
+    required this.sourceRef,
+    required this.fleet,
+    required this.choice,
+    required this.onChanged,
+    super.key,
+  });
+  final String sourceRef;
+  final bool fleet;
+  final OrganizationChoice choice;
+  final ValueChanged<OrganizationChoice>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    return StarBridgeSegmentedControl<OrganizationPreset>(
+      controlKey: Key('notification-source-preset-$sourceRef'),
+      segments: [
+        for (final preset in OrganizationPreset.values)
+          StarBridgeSegment(
+            value: preset,
+            label: strings.text('settings.notification.preset.${preset.name}'),
+          ),
+      ],
+      value: organizationPreset(choice, fleet: fleet),
+      onChanged: onChanged == null
+          ? null
+          : (preset) {
+              if (preset == OrganizationPreset.custom) return;
+              onChanged!(applyOrganizationPreset(choice, preset, fleet: fleet));
+            },
+    );
+  }
+}
 
 /// Always expanded. The parent owns the draft and persistence transaction.
 class NotificationOrganizationControls extends StatefulWidget {
   const NotificationOrganizationControls({
     required this.sourceRef,
     required this.official,
+    required this.mode,
     required this.value,
     required this.enabled,
     required this.onChanged,
@@ -21,8 +62,9 @@ class NotificationOrganizationControls extends StatefulWidget {
   });
   final String sourceRef;
   final bool official, enabled, mainFleet;
+  final NotificationSourceMode mode;
   final NotificationOrganizationOptions value;
-  final ValueChanged<NotificationOrganizationOptions> onChanged;
+  final ValueChanged<OrganizationChoice> onChanged;
   @override
   State<NotificationOrganizationControls> createState() => _State();
 }
@@ -64,28 +106,54 @@ class _State extends State<NotificationOrganizationControls> {
     super.dispose();
   }
 
-  Widget _optionRow({
+  OrganizationChoice get _choice => (mode: widget.mode, options: widget.value);
+
+  void _setOptions(NotificationOrganizationOptions options) =>
+      widget.onChanged((mode: widget.mode, options: options));
+
+  Widget _switch({
+    required String id,
     required String label,
-    required String hint,
-    required Widget select,
-  }) {
-    if (!widget.mainFleet) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [select, const SizedBox(height: 8), Text(hint)],
-      );
-    }
-    return OrganizationSettingsSurface(
-      child: OrganizationSettingsFieldRow(
-        title: label,
-        description: hint,
-        control: SizedBox(
-          width: 160,
-          child: OrganizationSettingsSurface(child: select),
+    required bool value,
+    required ValueChanged<bool> onChanged,
+    String? hint,
+  }) => StarBridgeSwitch.tile(
+    controlKey: ValueKey('organization-$id-${widget.sourceRef}'),
+    label: label,
+    subtitle: hint,
+    value: value,
+    rowBuilder: widget.mainFleet
+        ? (control) => OrganizationSettingsSurface(
+            child: OrganizationSettingsFieldRow(
+              title: label,
+              description: hint ?? '',
+              control: control,
+            ),
+          )
+        : null,
+    onChanged: widget.enabled ? onChanged : null,
+  );
+
+  Widget _time(String id, TextEditingController controller, bool start) =>
+      SizedBox(
+        width: 130,
+        child: TextField(
+          key: ValueKey('organization-quiet-$id-${widget.sourceRef}'),
+          controller: controller,
+          enabled: widget.enabled,
+          decoration: InputDecoration(
+            labelText: AppStrings.of(context)
+                .text('settings.notification.organization.$id'),
+            hintText: start ? '22:00' : '08:00',
+          ),
+          onChanged: (text) => _setOptions(
+            start
+                ? widget.value.copyWith(startMinute: _parse(text))
+                : widget.value.copyWith(endMinute: _parse(text)),
+          ),
+          contextMenuBuilder: starBridgeTextContextMenu,
         ),
-      ),
-    );
-  }
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -93,176 +161,54 @@ class _State extends State<NotificationOrganizationControls> {
     String t(String key) =>
         strings.text('settings.notification.organization.$key');
     String ft(String key) => t(widget.mainFleet ? 'fleet.$key' : key);
-    final fleet = widget.mainFleet;
-    final quiet = StarBridgeSwitch.tile(
-      controlKey: ValueKey('organization-quiet-${widget.sourceRef}'),
-      label: t('quiet'),
-      subtitle: fleet ? ft('quietHint') : null,
-      value: widget.value.quietEnabled,
-      rowBuilder: fleet
-          ? (control) => OrganizationSettingsSurface(
-              child: OrganizationSettingsFieldRow(
-                title: t('quiet'),
-                description: ft('quietHint'),
-                control: control,
-              ),
-            )
-          : null,
-      onChanged: widget.enabled
-          ? (enabled) =>
-                widget.onChanged(widget.value.copyWith(quietEnabled: enabled))
-          : null,
+    final fleet = widget.official;
+    final shown = organizationSwitches(_choice, fleet: fleet);
+    final silent =
+        organizationPreset(_choice, fleet: fleet) == OrganizationPreset.off;
+    Widget item(OrganizationItem which, bool value) => _switch(
+      id: which.name,
+      label: t(which.name),
+      value: value,
+      onChanged: (on) => widget.onChanged(
+        setOrganizationItem(_choice, which, on, fleet: fleet),
+      ),
     );
     return Column(
       key: ValueKey('organization-options-${widget.sourceRef}'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        _optionRow(
-          label: t('chat'),
-          hint: ft('chatHint'),
-          select: StarBridgeSelectFormField<NotificationChatMode>(
-            identity: (
-              'organization-chat',
-              widget.sourceRef,
-              widget.value.chat,
-            ),
-            controlKey: ValueKey('organization-chat-${widget.sourceRef}'),
-            key: ValueKey((widget.sourceRef, widget.value.chat)),
-            initialValue: widget.value.chat,
-            isExpanded: fleet,
-            decoration: fleet
-                ? organizationSettingsSelectDecoration
-                : InputDecoration(labelText: t('chat')),
-            items: [
-              for (final mode in NotificationChatMode.values)
-                DropdownMenuItem(
-                  value: mode,
-                  child: Text(
-                    t(
-                      mode == NotificationChatMode.inherit
-                          ? widget.official
-                                ? fleet
-                                      ? 'fleet.inherit'
-                                      : 'inheritFleet'
-                                : 'inheritOrganization'
-                          : mode.name,
-                    ),
-                  ),
-                ),
-            ],
-            onChanged: widget.enabled
-                ? (mode) {
-                    if (mode != null) {
-                      widget.onChanged(widget.value.copyWith(chat: mode));
-                    }
-                  }
-                : null,
-          ),
-        ),
-        const SizedBox(height: 16),
-        _optionRow(
-          label: t('announcement'),
-          hint: ft('announcementHint'),
-          select: StarBridgeSelectFormField<NotificationChatMode>(
-            identity: (
-              'organization-announcement',
-              widget.sourceRef,
-              widget.value.announcement,
-            ),
-            controlKey: ValueKey(
-              'organization-announcement-${widget.sourceRef}',
-            ),
-            key: ValueKey((
-              'announcement',
-              widget.sourceRef,
-              widget.value.announcement,
-            )),
-            initialValue: widget.value.announcement,
-            isExpanded: fleet,
-            decoration: fleet
-                ? organizationSettingsSelectDecoration
-                : InputDecoration(labelText: t('announcement')),
-            items: [
-              for (final mode in NotificationChatMode.values)
-                DropdownMenuItem(
-                  value: mode,
-                  child: Text(
-                    t(
-                      mode == NotificationChatMode.inherit
-                          ? widget.official
-                                ? fleet
-                                      ? 'fleet.inherit'
-                                      : 'inheritFleet'
-                                : 'inheritOrganization'
-                          : mode.name,
-                    ),
-                  ),
-                ),
-            ],
-            onChanged: widget.enabled
-                ? (mode) {
-                    if (mode != null) {
-                      widget.onChanged(
-                        widget.value.copyWith(announcement: mode),
-                      );
-                    }
-                  }
-                : null,
-          ),
-        ),
-        if (!fleet) ...[
-          const SizedBox(height: 8),
-          Text(t('unavailableEvents')),
-        ],
-        const SizedBox(height: 16),
-        quiet,
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 16,
-          runSpacing: 8,
-          children: [
-            SizedBox(
-              width: 180,
-              child: TextField(
-                key: ValueKey('organization-quiet-start-${widget.sourceRef}'),
-                controller: _start,
-                enabled: widget.enabled,
-                decoration: InputDecoration(
-                  labelText: t('start'),
-                  hintText: '22:00',
-                ),
-                onChanged: (text) => widget.onChanged(
-                  widget.value.copyWith(startMinute: _parse(text)),
-                ),
-                contextMenuBuilder: starBridgeTextContextMenu,
-              ),
-            ),
-            SizedBox(
-              width: 180,
-              child: TextField(
-                key: ValueKey('organization-quiet-end-${widget.sourceRef}'),
-                controller: _end,
-                enabled: widget.enabled,
-                decoration: InputDecoration(
-                  labelText: t('end'),
-                  hintText: '08:00',
-                ),
-                onChanged: (text) => widget.onChanged(
-                  widget.value.copyWith(endMinute: _parse(text)),
-                ),
-                contextMenuBuilder: starBridgeTextContextMenu,
-              ),
+        item(OrganizationItem.chat, shown.chat),
+        item(OrganizationItem.announcement, shown.announcement),
+        if (!fleet) item(OrganizationItem.tasks, shown.tasks),
+        // A silent source has nothing left for a schedule to quiet.
+        if (!silent) ...[
+          _switch(
+            id: 'quiet',
+            label: t('quiet'),
+            value: widget.value.quietEnabled,
+            onChanged: (on) =>
+                _setOptions(widget.value.copyWith(quietEnabled: on)),
+          ),
+          if (widget.value.quietEnabled) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _time('start', _start, true),
+                _time('end', _end, false),
+                Text(ft('quietHint')),
+              ],
             ),
           ],
-        ),
-        const SizedBox(height: 8),
-        if (!fleet) ...[Text(t('localClock')), Text(t('quietHint'))],
-        if (!widget.value.valid)
-          Text(
-            t('invalidTime'),
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
+          if (!widget.value.valid)
+            Text(
+              t('invalidTime'),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+        ],
         if (widget.official) ...[
           const SizedBox(height: 8),
           // D7: the pair a rally answers to now (saved, backup on a clash,

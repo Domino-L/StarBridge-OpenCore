@@ -662,6 +662,7 @@ void main() {
     expect(find.text('仅自己可见'), findsOneWidget);
     // The owner is told what visitors still see.
     expect(find.byKey(const Key('profile-public-header-note')), findsOneWidget);
+    expect(find.textContaining('访客始终能看到你的头像、名字、简介、背景和交易时段'), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('profile-preview')));
     await tester.tap(find.byKey(const Key('profile-preview')));
@@ -676,7 +677,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('其余内容未公开'), findsOneWidget);
-    expect(find.textContaining('头像、名字和交易时段始终公开'), findsOneWidget);
+    expect(find.textContaining('头像、名字、简介、背景和交易时段始终公开'), findsOneWidget);
     expect(find.byKey(const Key('profile-public-header-note')), findsNothing);
     expect(
       find.byKey(const Key('profile-module-favorite-ships')),
@@ -828,8 +829,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('设置分类'), findsOneWidget);
-    expect(find.text('资料偏好'), findsOneWidget);
+    expect(find.text('设置'), findsWidgets);
+    expect(find.text('SCM 资料偏好'), findsOneWidget);
     expect(
       find.byKey(const Key('settings-section-generalData')),
       findsOneWidget,
@@ -838,7 +839,10 @@ void main() {
     await tester.tap(find.byKey(const Key('settings-section-aboutLegal')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('settings-help-support-page')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('help-topic-button-notices')));
+    final fankit = find.byKey(const Key('help-open-fankit'));
+    await tester.ensureVisible(fankit);
+    await tester.pumpAndSettle();
+    await tester.tap(fankit);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('help-cig-fankit-notice')), findsOneWidget);
     expect(find.text(CigFankitLegalNotice.requiredEnglish), findsOneWidget);

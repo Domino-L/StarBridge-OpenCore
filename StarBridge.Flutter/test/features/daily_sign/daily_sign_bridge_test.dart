@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/daily_sign/daily_sign_controller.dart';
-import 'package:starbridge_flutter/features/home/home_shelf_data.dart';
 import 'package:starbridge_flutter/platform/bridge/daily_sign_bridge_models.dart';
 
 import 'daily_sign_fakes.dart';
@@ -128,13 +127,8 @@ void main() {
       } else {
         final entry = harness.home.value!;
         expect(entry.drawn, isTrue);
-        expect(
-          HomeShelfData.today(
-            dailySign: entry.card,
-            dailySignDrawn: entry.drawn,
-          ).cardHeight,
-          252,
-        );
+        expect(entry.card.id, 'daily-sign');
+        expect(entry.card.onOpen, isNull);
       }
       await tester.runAsync(harness.close);
     });

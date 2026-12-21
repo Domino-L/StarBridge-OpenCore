@@ -85,7 +85,7 @@ void main() {
       findsNothing,
     );
     final messageRect = tester.getRect(message);
-    final done = find.widgetWithText(TextButton, '完成');
+    final done = find.widgetWithText(OutlinedButton, '完成');
     expect(done.hitTestable(), findsOneWidget);
     final doneRect = tester.getRect(done);
     expect(messageRect.left, greaterThanOrEqualTo(0));
@@ -127,7 +127,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(message.hitTestable(), findsOneWidget);
       expect(decline.hitTestable(), findsOneWidget);
-      final done = find.widgetWithText(TextButton, '完成');
+      final done = find.widgetWithText(OutlinedButton, '完成');
       expect(done.hitTestable(), findsOneWidget);
       expect(
         (Offset.zero & window).intersect(tester.getRect(done)),

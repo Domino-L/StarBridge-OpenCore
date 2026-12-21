@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 import 'marketplace_listing_copy.dart';
 import 'marketplace_listing_item_picker.dart';
 import 'marketplace_listing_publish_widgets.dart';
@@ -55,8 +56,13 @@ class _BarterState extends State<ListingBarterFields> {
           );
         },
       )),
-      actions: [TextButton(onPressed: () => Navigator.pop(ctx),
-        child: Text(listingText(ctx, '取消')))],
+      actions: [
+        StarBridgeActionButton(
+          kind: StarBridgeActionKind.secondary,
+          onActivate: (_) => Navigator.pop(ctx),
+          child: Text(listingText(ctx, '取消')),
+        ),
+      ],
     ));
     if (mounted) setState(() {});
   }

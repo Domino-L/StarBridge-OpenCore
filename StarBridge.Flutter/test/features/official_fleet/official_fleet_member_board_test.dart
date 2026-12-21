@@ -29,7 +29,8 @@ OfficialFleetMember member(
   callsign: name,
   gameId: 'game-$name',
   officialRankName: 'Member',
-  officialRankValue: 1,
+  // D786: SCM rank value 5 is the lowest rank, shown as 1★.
+  officialRankValue: 5,
   presence: presence,
   sharingPaused: sharingPaused,
   identityState: identity,
@@ -303,7 +304,8 @@ void main() {
             callsign: 'Name $identity',
             gameId: 'Game $identity',
             officialRankName: 'Member',
-            officialRankValue: 1,
+            // D786: SCM rank value 5 is the lowest rank, shown as 1★.
+            officialRankValue: 5,
             presence: raw,
             server: const OfficialFleetMemberField.value('Runtime server'),
             ship: const OfficialFleetMemberField.value('Runtime ship'),

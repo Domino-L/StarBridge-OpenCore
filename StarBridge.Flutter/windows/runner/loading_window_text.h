@@ -63,5 +63,8 @@ inline constexpr Scene kScenes[] = {
     {L"lorville-port", {{L"罗威尔", L"斯坦顿星系　赫斯顿"},
                          {L"羅威爾", L"斯坦頓星系　赫斯頓"},
                          {L"LORVILLE", L"STANTON SYSTEM　HURSTON"}}},
+    {L"new-babbage-peaks", {{L"新巴贝奇", L"斯坦顿星系　微科"},
+                             {L"新巴貝奇", L"斯坦頓星系　微科"},
+                             {L"NEW BABBAGE", L"STANTON SYSTEM　MICROTECH"}}},
 };
 }  // namespace loading_ui

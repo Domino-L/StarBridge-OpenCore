@@ -87,19 +87,23 @@ class ApplicationSupportProjection {
   const ApplicationSupportProjection._({
     required this.loading,
     this.snapshot,
+    this.checkedAt,
     this.failure,
   });
 
   const ApplicationSupportProjection.loading() : this._(loading: true);
 
-  const ApplicationSupportProjection.ready(ApplicationSupportSnapshot value)
-    : this._(loading: false, snapshot: value);
+  const ApplicationSupportProjection.ready(
+    ApplicationSupportSnapshot value, {
+    DateTime? checkedAt,
+  }) : this._(loading: false, snapshot: value, checkedAt: checkedAt);
 
   const ApplicationSupportProjection.failed(ApplicationSupportFailure value)
     : this._(loading: false, failure: value);
 
   final bool loading;
   final ApplicationSupportSnapshot? snapshot;
+  final DateTime? checkedAt;
   final ApplicationSupportFailure? failure;
 }
 

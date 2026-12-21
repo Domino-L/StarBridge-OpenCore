@@ -1,20 +1,25 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../app/routing/local_records_entry.dart';
 import '../../app/routing/open_destination_intent.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'home_live_data.dart';
 import 'home_shelf_data.dart';
 
-/// 我的: favourite ships (420 wide picture cards) and game time (300). Game
-/// time is the account total, else this PC's record and says so; an
-/// SCM-only account has no account total yet.
+/// 我的: 航行手记, favourite ships (420 wide picture cards) and game time
+/// (300). Game time is the account total, else this PC's record and says so;
+/// an SCM-only account has no account total yet. Where 航行手记 is open the
+/// game time rides inside its card (D994) instead of a card of its own.
 HomeShelfData? homePersonalShelf(
   BuildContext context, {
   required HomeLiveData data,
   required bool compact,
 }) {
-  if (data.favoriteShips == null && data.playtime == null) return null;
+  final journal = LocalRecordsEntryScope.availableOf(context);
+  if (!journal && data.favoriteShips == null && data.playtime == null) {
+    return null;
+  }
   void open(String route) =>
       Actions.maybeInvoke(context, OpenDestinationIntent(route));
   return HomeShelfData(
@@ -22,6 +27,18 @@ HomeShelfData? homePersonalShelf(
     cardWidth: 300,
     onOpenAll: () => open('/profile'),
     cards: [
+      // First, so it stays in view beside any number of favourite ships.
+      if (journal)
+        HomeShelfCard(
+          id: 'journal',
+          onOpen: () => open(localRecordsRoute),
+          builder: (_) => HomeJournalCard(
+            compact: compact,
+            playtime: data.playtime == null
+                ? null
+                : (value: data.playtime!.value),
+          ),
+        ),
       for (final ship
           in data.favoriteShips?.value ?? const <HomeFavoriteShip>[])
         HomeShelfCard(
@@ -30,7 +47,7 @@ HomeShelfData? homePersonalShelf(
           onOpen: () => open('/profile'),
           builder: (_) => HomeFavoriteShipCard(ship: ship, compact: compact),
         ),
-      if (data.playtime != null)
+      if (!journal && data.playtime != null)
         HomeShelfCard(
           id: 'playtime',
           onOpen: () => open('/settings/account'),
@@ -41,6 +58,74 @@ HomeShelfData? homePersonalShelf(
         ),
     ],
   );
+}
+
+/// The way into 航行手记, carrying the game time when there is one (D994).
+class HomeJournalCard extends StatelessWidget {
+  const HomeJournalCard({required this.compact, this.playtime, super.key});
+
+  final bool compact;
+
+  /// Null when this account has no game time source at all; a null value
+  /// means a source with nothing recorded yet.
+  final ({HomePlaytime? value})? playtime;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    final colors = context.tokens.colors;
+    final small = TextStyle(
+      fontSize: compact ? 12 : 13,
+      color: colors.textSecondary,
+    );
+    final value = playtime?.value;
+    return Padding(
+      padding: EdgeInsets.all(compact ? 14 : 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            strings.text('journal.title'),
+            style: TextStyle(
+              fontSize: compact ? 18 : 22,
+              fontWeight: FontWeight.w800,
+              color: colors.textPrimary,
+            ),
+          ),
+          SizedBox(height: compact ? 8 : 12),
+          Text(
+            strings.text('home.personal.journalHint'),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: small,
+          ),
+          if (value != null) ...[
+            const Spacer(),
+            Text(
+              homeGroupedNumber(value.hours),
+              key: const Key('home-playtime-hours'),
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: compact ? 40 : 46,
+                fontWeight: FontWeight.w800,
+                height: 1.05,
+                color: colors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${strings.text('home.personal.hoursUnit')} · '
+              '${strings.text(value.account ? 'home.personal.account' : 'home.personal.thisPc')}',
+              key: const Key('home-playtime-source'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: small,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class HomeFavoriteShipCard extends StatelessWidget {

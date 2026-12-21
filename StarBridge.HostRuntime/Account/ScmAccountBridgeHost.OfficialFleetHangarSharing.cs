@@ -99,7 +99,7 @@ internal sealed partial class ScmAccountBridgeHost
                 if (images && action == "clearImages") return await client.ClearOfficialHangarImagesAsync(active.AccessToken, payload, scope, Current, ct);
                 if (images && action == "save")
                 {
-                    if(formalImages && !client.OfficialImageGrantEditorSupported(payload,scope)) return new CommunityCommand("rejected","upgradeRequired");
+                    if(formalImages && !client.OfficialImageGrantEditorSupported(payload,scope)) return new CommunityCommand("rejected","imageSharingUnavailable");
                     async Task<string> Owner(CancellationToken identityToken)
                     {
                         Current();

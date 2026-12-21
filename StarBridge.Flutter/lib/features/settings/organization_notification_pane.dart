@@ -14,6 +14,7 @@ import 'notification_settings_models.dart';
 import 'notification_settings_sources.dart';
 import 'notification_organization_options.dart';
 import 'notification_organization_controls.dart';
+import 'notification_organization_preset.dart';
 import 'organization_notification_leave_guard.dart';
 
 /// Which notification source is this organization's. A community is matched
@@ -149,16 +150,81 @@ class OrganizationNotificationPaneState
       return;
     }
     if (port is! OrganizationNotificationSourcesPort ||
-        options == null ||
-        !options.valid) {
+        _changedCount(rule) == 0 ||
+        options?.valid == false) {
       return;
     }
+    final modes = {...value.modes, rule.sourceRef: _draftMode ?? rule.mode};
     await _submit(
-      () => port.saveOrganizationOptions(value, value.modes, {
-        rule.sourceRef: options,
+      () => port.saveOrganizationOptions(value, modes, {
+        rule.sourceRef: ?options,
       }),
       clearOptions: true,
     );
+  }
+
+  void _draft(
+    NotificationSourcesValue value,
+    NotificationSourceRule rule,
+    OrganizationChoice next,
+  ) {
+    if (_frozen || !identical(value, _value)) return;
+    setState(() {
+      // Back to what is saved means there is nothing left to save.
+      _draftMode = next.mode == rule.mode ? null : next.mode;
+      _draftOptions = next.options == rule.organizationOptions
+          ? null
+          : next.options;
+    });
+  }
+
+  // A community's reminder choice takes effect at once, as its mode always
+  // did; switch and time edits still wait for the save button.
+  Future<void> _choosePreset(
+    NotificationSourcesValue value,
+    NotificationSourceRule rule,
+    OrganizationChoice chosen,
+  ) async {
+    final port = _port;
+    if (_frozen ||
+        !identical(value, _value) ||
+        port is! OrganizationNotificationSourcesPort) {
+      return;
+    }
+    final fleet = widget.communityCode == null;
+    final next = applyOrganizationPreset(
+      (mode: rule.mode, options: rule.organizationOptions),
+      organizationPreset(chosen, fleet: fleet),
+      fleet: fleet,
+    );
+    // Unsaved quiet hours stay a draft; the choice replaces unsaved switches.
+    final draft = _draftOptions;
+    final pending = draft == null
+        ? null
+        : next.options.copyWith(
+            quietEnabled: draft.quietEnabled,
+            startMinute: draft.startMinute,
+            endMinute: draft.endMinute,
+          );
+    void settle() {
+      _draftMode = null;
+      _draftOptions = pending == next.options ? null : pending;
+    }
+
+    if (next.mode == rule.mode && next.options == rule.organizationOptions) {
+      setState(settle);
+      return;
+    }
+    final modes = {...value.modes, rule.sourceRef: next.mode};
+    await _submit(() async {
+      final saved = next.options == rule.organizationOptions
+          ? await port.save(value, modes)
+          : await port.saveOrganizationOptions(value, modes, {
+              rule.sourceRef: next.options,
+            });
+      if (mounted && identical(value, _value)) settle();
+      return saved;
+    });
   }
 
   Future<bool> _save(
@@ -249,7 +315,7 @@ class OrganizationNotificationPaneState
       final rule = value == null
           ? null
           : organizationNotificationRule(value, widget.communityCode);
-      if (!widget.mainFleet || rule == null || _changedCount(rule) == 0) {
+      if (rule == null || _changedCount(rule) == 0) {
         return true;
       }
       return _askDiscardDraft(rule);
@@ -315,6 +381,7 @@ class OrganizationNotificationPaneState
       _draftMode != null && _draftMode != rule.mode,
       draft.announcement != saved.announcement,
       draft.chat != saved.chat,
+      draft.tasks != saved.tasks,
       draft.quietEnabled != saved.quietEnabled ||
           draft.startMinute != saved.startMinute ||
           draft.endMinute != saved.endMinute,
@@ -440,6 +507,23 @@ class OrganizationNotificationPaneState
         else ...[
           NotificationSourceRuleRow(
             rule: rule,
+            preset:
+                value.supportsOrganizationOptions &&
+                    _port is OrganizationNotificationSourcesPort
+                ? NotificationOrganizationPresetSelector(
+                    sourceRef: rule.sourceRef,
+                    fleet: widget.communityCode == null,
+                    choice: (
+                      mode: _draftMode ?? rule.mode,
+                      options: _draftOptions ?? rule.organizationOptions,
+                    ),
+                    onChanged: _frozen
+                        ? null
+                        : (next) => widget.mainFleet
+                              ? _draft(value, rule, next)
+                              : _choosePreset(value, rule, next),
+                  )
+                : null,
             enabled: !_frozen,
             mainFleet: widget.mainFleet,
             selectedMode: _draftMode,
@@ -457,13 +541,10 @@ class OrganizationNotificationPaneState
               sourceRef: rule.sourceRef,
               official: widget.communityCode == null,
               mainFleet: widget.mainFleet,
+              mode: _draftMode ?? rule.mode,
               value: _draftOptions ?? rule.organizationOptions,
               enabled: !_frozen,
-              onChanged: (next) {
-                if (!_frozen && identical(value, _value)) {
-                  setState(() => _draftOptions = next);
-                }
-              },
+              onChanged: (next) => _draft(value, rule, next),
             ),
             if (!widget.mainFleet) const SizedBox(height: 16),
             if (!widget.mainFleet)
@@ -472,8 +553,8 @@ class OrganizationNotificationPaneState
                 kind: StarBridgeActionKind.primary,
                 onActivate:
                     !_frozen &&
-                        _draftOptions?.valid == true &&
-                        _draftOptions != rule.organizationOptions
+                        _changedCount(rule) > 0 &&
+                        _draftOptions?.valid != false
                     ? (_) => _saveOptions(value, rule)
                     : null,
                 child: Text(

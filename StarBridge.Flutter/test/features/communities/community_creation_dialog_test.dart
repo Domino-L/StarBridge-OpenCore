@@ -227,11 +227,16 @@ void main() {
           'name',
           'code',
           'description',
-          'activeFrom',
-          'activeTo',
+          // Daily hours use the shared hour and minute lists, not text.
+          'active-start-hour',
+          'active-start-minute',
+          'active-end-hour',
+          'active-end-minute',
         ]) {
           expect(find.byKey(ValueKey('create-$field')), findsOneWidget);
         }
+        expect(find.byKey(const ValueKey('create-activeFrom')), findsNothing);
+        expect(find.text('5/5'), findsNothing);
         await tester.enterText(
           find.byKey(const ValueKey('create-name')),
           'Test Organization',
@@ -255,6 +260,8 @@ void main() {
         expect(port.writes.single['code'], 'TEST');
         expect(port.writes.single['joinPolicy'], 'Open');
         expect(port.writes.single['activeSystemIds'], ['stanton']);
+        expect(port.writes.single['activeFrom'], '19:00');
+        expect(port.writes.single['activeTo'], '22:00');
         expect(port.writes.single.containsKey('bannerImageData'), isFalse);
         expect(find.byType(CommunityCreationDialog), findsNothing);
         expect(tester.takeException(), isNull);

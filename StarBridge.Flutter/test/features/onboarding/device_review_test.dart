@@ -436,7 +436,7 @@ void main() {
       );
       expect(
         tester
-            .widget<TextButton>(find.byKey(const Key('onboarding-close')))
+            .widget<OutlinedButton>(find.byKey(const Key('onboarding-close')))
             .onPressed,
         isNull,
       );

@@ -17,6 +17,7 @@ import '../../design_system/tokens/color_tokens.dart';
 import '../../platform/window/gameplay_log_picker.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 import '../account/account_models.dart';
+import '../settings/v2/settings_layout.dart';
 import 'game_log_controller.dart';
 import 'game_log_panel_parts.dart';
 
@@ -24,10 +25,14 @@ class GameLogPanel extends StatefulWidget {
   const GameLogPanel({
     required this.controller,
     this.pickLog = pickGameplayLog,
+    this.grouped = false,
     super.key,
   });
   final GameLogController controller;
   final Future<String?> Function() pickLog;
+
+  /// Drawn as a settings group (title above, description below the card).
+  final bool grouped;
   @override
   State<GameLogPanel> createState() => _GameLogPanelState();
 }
@@ -170,206 +175,199 @@ class _GameLogPanelState extends State<GameLogPanel> {
           : matched
           ? StarBridgeIconSemantic.connected
           : StarBridgeIconSemantic.pending;
-      Widget find({required bool primary}) => StarBridgeActionButton(
-        kind: primary
-            ? StarBridgeActionKind.primary
-            : StarBridgeActionKind.quiet,
+      final find = StarBridgeActionButton(
         controlKey: const Key('game-log-find'),
         onActivate: enabled
             ? (source) => _act(source, () => controller.run(command: 'find'))
             : null,
         child: Text(text('find')),
       );
-      Widget retry({required bool primary}) => StarBridgeActionButton(
-        kind: primary
-            ? StarBridgeActionKind.primary
-            : StarBridgeActionKind.quiet,
+      final retry = StarBridgeActionButton(
         controlKey: const Key('game-log-retry'),
         onActivate: enabled
             ? (source) => _act(source, () => controller.run(command: 'retry'))
             : null,
         child: Text(text('retry')),
       );
-      return StarBridgeSurface(
-        role: SurfaceRole.panel,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+      final body = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!widget.grouped) ...[
             GameLogPanelHeading(
               title: text('title'),
               description: text('description'),
             ),
             SizedBox(height: t.space.md),
-            Text(text('version')),
-            SizedBox(height: t.space.sm),
-            Wrap(
-              spacing: t.space.sm,
-              runSpacing: t.space.sm,
-              children: [
-                for (final channel in value.channels)
-                  StarBridgeChoiceChip.input(
-                    key: ValueKey(('game-log-version', channel)),
-                    controlKey: Key('game-log-version-$channel'),
-                    deleteKey: Key('game-log-remove-$channel'),
-                    label: const {'LIVE', 'PTU'}.contains(channel)
-                        ? text(channel)
-                        : channel,
-                    selected: value.channel == channel,
-                    onSelected: enabled
-                        ? (selected) {
-                            if (selected && value.channel != channel) {
-                              _act(
-                                currentStarBridgeActivationSource,
-                                () => controller.run(
-                                  command: 'configure',
-                                  channel: channel,
-                                ),
-                              );
-                            }
+          ],
+          Text(text('version')),
+          SizedBox(height: t.space.sm),
+          Wrap(
+            spacing: t.space.sm,
+            runSpacing: t.space.sm,
+            children: [
+              for (final channel in value.channels)
+                StarBridgeChoiceChip.input(
+                  key: ValueKey(('game-log-version', channel)),
+                  controlKey: Key('game-log-version-$channel'),
+                  deleteKey: Key('game-log-remove-$channel'),
+                  label: const {'LIVE', 'PTU'}.contains(channel)
+                      ? text(channel)
+                      : channel,
+                  selected: value.channel == channel,
+                  onSelected: enabled
+                      ? (selected) {
+                          if (selected && value.channel != channel) {
+                            _act(
+                              currentStarBridgeActivationSource,
+                              () => controller.run(
+                                command: 'configure',
+                                channel: channel,
+                              ),
+                            );
                           }
-                        : null,
-                    onDeleted: enabled && channel != 'LIVE'
-                        ? (source) => _act(
-                            source,
-                            () =>
-                                _removeVersion(context, channel, text, source),
-                          )
-                        : null,
-                    deleteIcon: channel == 'LIVE'
-                        ? null
-                        : StarBridgeIcon(
-                            StarBridgeIconSemantic.remove,
-                            size: t.icons.small,
-                          ),
-                    deleteLabel: '${text('removeVersion')} · $channel',
-                  ),
-                StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
-                  controlKey: const Key('game-log-add-version'),
-                  focusNode: _addVersionFocus,
-                  onActivate: enabled
-                      ? (source) =>
-                            _act(source, () => controller.addVersion(pickLog))
+                        }
                       : null,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      StarBridgeIcon(
-                        StarBridgeIconSemantic.add,
-                        size: t.icons.small,
-                      ),
-                      SizedBox(width: t.space.sm),
-                      Text(text('addVersion')),
-                    ],
-                  ),
+                  onDeleted: enabled && channel != 'LIVE'
+                      ? (source) => _act(
+                          source,
+                          () => _removeVersion(context, channel, text, source),
+                        )
+                      : null,
+                  deleteIcon: channel == 'LIVE'
+                      ? null
+                      : StarBridgeIcon(
+                          StarBridgeIconSemantic.remove,
+                          size: t.icons.small,
+                        ),
+                  deleteLabel: '${text('removeVersion')} · $channel',
                 ),
-              ],
-            ),
-            SizedBox(height: t.space.sm),
-            Text(
-              text(
-                value.verifiedChannels.contains(value.channel)
-                    ? 'versionReady'
-                    : 'versionPending',
-              ),
-              style: TextStyle(color: t.colors.textSecondary),
-            ),
-            SizedBox(height: t.space.md),
-            GameLogSourceRow(
-              selection: text(value.selection),
-              path: value.path,
-            ),
-            SizedBox(height: t.space.md),
-            GameLogHandleTable(
-              cells: [
-                (text('expected'), value.expectedHandle),
-                (text('detected'), value.handle),
-                if (value.handle == null && value.recentHandle != null)
-                  (text('recentDetected'), value.recentHandle),
-              ],
-              matched: matched,
-              verdict: GameLogVerdict(
-                color: verdictColor,
-                icon: verdictIcon,
-                text: text(value.busy ? 'busy' : status),
-                waiting: value.busy
-                    ? _LogWaiting(
-                        source:
-                            _source ??
-                            resolveStarBridgeInitialReadSource(
-                              context,
-                              InteractionSource.programmatic,
-                            ),
-                      )
+              StarBridgeActionButton(
+                controlKey: const Key('game-log-add-version'),
+                focusNode: _addVersionFocus,
+                onActivate: enabled
+                    ? (source) =>
+                          _act(source, () => controller.addVersion(pickLog))
                     : null,
-              ),
-            ),
-            SizedBox(height: t.space.md),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Wrap(
-                    spacing: t.space.sm,
-                    key: const Key('game-log-actions'),
-                    runSpacing: t.space.sm,
-                    children: [
-                      // The next step leads: find a log first, re-check once
-                      // one is chosen. Every action stays visible.
-                      if (value.path == null) find(primary: true),
-                      if (value.path != null) retry(primary: true),
-                      StarBridgeActionButton(
-                        controlKey: const Key('game-log-select'),
-                        onActivate: enabled
-                            ? (source) =>
-                                  _act(source, () => controller.pick(pickLog))
-                            : null,
-                        child: Text(text('select')),
-                      ),
-                      if (value.path != null) find(primary: false),
-                      if (value.path == null) retry(primary: false),
-                    ],
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    StarBridgeIcon(
+                      StarBridgeIconSemantic.add,
+                      size: t.icons.small,
+                    ),
+                    SizedBox(width: t.space.sm),
+                    Text(text('addVersion')),
+                  ],
                 ),
-                SizedBox(width: t.space.sm),
-                if (value.enabled)
-                  StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
-                    controlKey: const Key('game-log-stop'),
-                    onActivate: enabled
-                        ? (source) => _act(
-                            source,
-                            () => controller.run(command: 'stop'),
-                          )
-                        : null,
-                    child: Text(text('stop')),
-                  )
-                else
-                  StarBridgeActionButton(
-                    controlKey: const Key('game-log-resume'),
-                    onActivate: enabled
-                        ? (source) => _act(
-                            source,
-                            () => controller.run(command: 'resume'),
-                          )
-                        : null,
-                    child: Text(text('resume')),
-                  ),
-              ],
-            ),
-            if (value.observedAt case final checkedAt?) ...[
-              SizedBox(height: t.space.sm),
-              Text(
-                '${text('lastChecked')} · '
-                '${MaterialLocalizations.of(context).formatShortDate(checkedAt)} '
-                '${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(checkedAt), alwaysUse24HourFormat: Localizations.localeOf(context).languageCode == 'zh')}',
-                key: const Key('game-log-last-checked'),
-                style: TextStyle(color: t.colors.textSecondary),
               ),
             ],
+          ),
+          SizedBox(height: t.space.sm),
+          Text(
+            text(
+              value.verifiedChannels.contains(value.channel)
+                  ? 'versionReady'
+                  : 'versionPending',
+            ),
+            style: TextStyle(color: t.colors.textSecondary),
+          ),
+          SizedBox(height: t.space.md),
+          GameLogSourceRow(selection: text(value.selection), path: value.path),
+          SizedBox(height: t.space.md),
+          GameLogHandleTable(
+            cells: [
+              (text('expected'), value.expectedHandle),
+              (text('detected'), value.handle),
+              if (value.handle == null && value.recentHandle != null)
+                (text('recentDetected'), value.recentHandle),
+            ],
+            matched: matched,
+            verdict: GameLogVerdict(
+              color: verdictColor,
+              icon: verdictIcon,
+              text: text(value.busy ? 'busy' : status),
+              waiting: value.busy
+                  ? _LogWaiting(
+                      source:
+                          _source ??
+                          resolveStarBridgeInitialReadSource(
+                            context,
+                            InteractionSource.programmatic,
+                          ),
+                    )
+                  : null,
+            ),
+          ),
+          SizedBox(height: t.space.md),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: t.space.sm,
+                  key: const Key('game-log-actions'),
+                  runSpacing: t.space.sm,
+                  children: [
+                    // The next step leads: find a log first, re-check once
+                    // one is chosen. Every action stays visible.
+                    if (value.path == null) find,
+                    if (value.path != null) retry,
+                    StarBridgeActionButton(
+                      controlKey: const Key('game-log-select'),
+                      onActivate: enabled
+                          ? (source) =>
+                                _act(source, () => controller.pick(pickLog))
+                          : null,
+                      child: Text(text('select')),
+                    ),
+                    if (value.path != null) find,
+                    if (value.path == null) retry,
+                  ],
+                ),
+              ),
+              SizedBox(width: t.space.sm),
+              if (value.enabled)
+                StarBridgeActionButton(
+                  controlKey: const Key('game-log-stop'),
+                  onActivate: enabled
+                      ? (source) =>
+                            _act(source, () => controller.run(command: 'stop'))
+                      : null,
+                  child: Text(text('stop')),
+                )
+              else
+                StarBridgeActionButton(
+                  controlKey: const Key('game-log-resume'),
+                  onActivate: enabled
+                      ? (source) => _act(
+                          source,
+                          () => controller.run(command: 'resume'),
+                        )
+                      : null,
+                  child: Text(text('resume')),
+                ),
+            ],
+          ),
+          if (value.observedAt case final checkedAt?) ...[
+            SizedBox(height: t.space.sm),
+            Text(
+              '${text('lastChecked')} · '
+              '${MaterialLocalizations.of(context).formatShortDate(checkedAt)} '
+              '${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(checkedAt), alwaysUse24HourFormat: Localizations.localeOf(context).languageCode == 'zh')}',
+              key: const Key('game-log-last-checked'),
+              style: TextStyle(color: t.colors.textSecondary),
+            ),
           ],
-        ),
+        ],
       );
+      if (widget.grouped) {
+        return SettingsGroupCard(
+          title: text('title'),
+          footnote: text('description'),
+          child: body,
+        );
+      }
+      return StarBridgeSurface(role: SurfaceRole.panel, child: body);
     },
   );
 
@@ -404,7 +402,7 @@ class _GameLogPanelState extends State<GameLogPanel> {
         content: Text(text('removeVersionDetail')),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             controlKey: const Key('game-log-keep-version'),
             onActivate: (source) {
               if (!valid() || _removeRoute?.isCurrent != true) return;

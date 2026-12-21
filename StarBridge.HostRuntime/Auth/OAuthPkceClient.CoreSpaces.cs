@@ -8,8 +8,8 @@ namespace StarBridge.HostRuntime.Auth;
 
 public sealed partial class OAuthPkceClient
 {
-    internal bool CoreSpacesEnabled => options.CoreSpacesEnabled;
-    internal bool CoreSpacesCutover => options.CoreSpacesChat;
+    internal bool CoreSpacesEnabled => localOptions.CoreSpacesEnabled;
+    internal bool CoreSpacesCutover => localOptions.CoreSpacesChat;
     private const string CoreSpacesPath = "app-api/member/social/spaces/";
     private const string CoreFriendsPath = "app-api/member/social/friends";
     private const int MaximumSpaceResponseBytes = 768 * 1024;
@@ -21,7 +21,7 @@ public sealed partial class OAuthPkceClient
         bool? OnlineInRoom, string? Name, string? Avatar);
     internal sealed record CoreSpaceRoster(long ActorId, CoreSpaceMember[] Members);
     internal sealed record CoreSpaceMessage(long Id, long Sequence, long SenderId, string ClientMessageId, string Body,
-        DateTimeOffset CreatedAt, long? ReplyToId, string? SenderName);
+        DateTimeOffset CreatedAt, long? ReplyToId, string? SenderName, int? SenderUtcOffsetMinutes);
     internal sealed record CoreSpaceHistory(long ConversationId, long ActorId, CoreSpaceMessage[] Messages,
         long LatestSequence, long LastReadSequence, CoreSpaceMember[] Members);
     internal sealed record CoreSpaceRequest(long Id, string Kind, long ActorId, long TargetUserId, string State,
@@ -425,7 +425,8 @@ public sealed partial class OAuthPkceClient
     private static CoreSpaceMessage ReadSpaceMessage(JsonElement row) =>
         new(SpaceLong(row, "id"), SpaceLong(row, "sequence"), SpaceLong(row, "senderId"),
             SpaceText(row, "clientMessageId", 80, true)!, SpaceText(row, "body", 1000, true)!,
-            SpaceTime(row, "createdAt"), SpaceOptionalLong(row, "replyToId"), SpaceText(row, "senderName", 200));
+            SpaceTime(row, "createdAt"), SpaceOptionalLong(row, "replyToId"), SpaceText(row, "senderName", 200),
+            ReadSenderUtcOffsetMinutes(row));
     private static CoreSpaceRequest ReadSpaceRequest(JsonElement row, string expectedKind)
     {
         var state = SpaceText(row, "state", 8, true);

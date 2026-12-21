@@ -44,6 +44,10 @@ class DirectMessagePrivacySetting extends StatelessWidget {
     final snapshot = projection?.snapshot;
     final availability = snapshot?.availability;
     return AuthoritativePrivacySetting(
+      confirmedValue: () =>
+          module?.projection.value.snapshot.allowStrangerDirectMessages ??
+          false,
+      failureKey: () => _failureText(false, module?.projection.value.failure),
       presentationChanges: module?.projection,
       settingKey: const Key('privacy-stranger-messages-authoritative'),
       titleKey: 'settings.privacy.social.strangerMessages',

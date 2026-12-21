@@ -84,9 +84,9 @@ const guideEmptyWords = <String, (String, String, String)>{
     '{feature} needs an online account',
   ),
   'empty.online.body': (
-    '现在是本地模式，数据只存在本机上。',
-    '現在是本機模式，資料只存在本機上。',
-    'You are in local mode; data stays on this computer.',
+    '还没登录。其他功能照常能用，数据存在这台电脑上。',
+    '還沒登入。其他功能照常能用，資料存在這台電腦上。',
+    'You are not signed in. Everything else still works, and your data stays on this computer.',
   ),
   'empty.online.primary': ('前往账号与识别', '前往帳號與識別', 'Account and recognition'),
 };

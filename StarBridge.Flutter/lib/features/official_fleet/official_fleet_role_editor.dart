@@ -288,7 +288,7 @@ class OfficialFleetRoleEditorState extends State<OfficialFleetRoleEditor> {
             StarBridgeDialogAction.close(
               label: t('roleStay'),
               result: false,
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
             ),
             StarBridgeDialogAction.close(
               label: t('discard'),
@@ -463,7 +463,7 @@ class OfficialFleetRoleEditorState extends State<OfficialFleetRoleEditor> {
             StarBridgeDialogAction.close(
               label: t('keepRole'),
               result: false,
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
             ),
             StarBridgeDialogAction.close(
               controlKey: const Key('role-delete-confirm'),
@@ -610,7 +610,9 @@ class OfficialFleetRoleEditorState extends State<OfficialFleetRoleEditor> {
         if (_writer.result case final result?) Text(t(result)),
         if (!_ready && !_reading && !_writer.busy && !_writer.retired)
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: inline
+                ? StarBridgeActionKind.quiet
+                : StarBridgeActionKind.secondary,
             onActivate: (_) => _open(),
             child: Text(t('retry')),
           ),
@@ -621,7 +623,9 @@ class OfficialFleetRoleEditorState extends State<OfficialFleetRoleEditor> {
               widget.port.supports('updateRolePermissions')
           ? StarBridgeDialogAction(
               controlKey: const Key('role-delete'),
-              kind: StarBridgeActionKind.quiet,
+              kind: inline
+                  ? StarBridgeActionKind.quiet
+                  : StarBridgeActionKind.secondary,
               onActivate: locked ? null : (_) => _delete(),
               label: t('deleteRole'),
             )

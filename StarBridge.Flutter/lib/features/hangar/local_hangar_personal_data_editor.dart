@@ -258,7 +258,7 @@ class _EditorState extends State<LocalHangarPersonalDataEditor> {
         ),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             controlKey: const Key('hangar-personal-cancel'),
             onActivate: _busy
                 ? null

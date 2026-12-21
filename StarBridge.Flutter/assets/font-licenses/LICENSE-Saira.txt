@@ -1,4 +1,4 @@
-Modification note: the bundled Saira-VF.ttf changes only the vertical metrics (hhea and OS/2 ascent, descent and line gap, and the matching MVAR entries) so its line height matches the interface font it replaces. Glyph outlines and variation axes are unchanged. The font stays under the SIL Open Font License below, which sets no Reserved Font Name for Saira.
+Modification note: the bundled Saira-VF.ttf and Saira-Italic-VF.ttf (from google/fonts ofl/saira, Saira-Italic[wdth,wght].ttf) change only the vertical metrics (hhea and OS/2 ascent, descent and line gap, and the matching MVAR entries) so its line height matches the interface font it replaces. Glyph outlines and variation axes are unchanged. The font stays under the SIL Open Font License below, which sets no Reserved Font Name for Saira.
 
 Copyright 2020 The Saira Project Authors (https://github.com/Omnibus-Type/Saira)
 

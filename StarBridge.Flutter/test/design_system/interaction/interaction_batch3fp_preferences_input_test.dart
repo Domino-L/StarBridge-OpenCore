@@ -14,6 +14,7 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_segmente
 import 'package:starbridge_flutter/features/settings/general_settings_interaction.dart';
 import 'package:starbridge_flutter/features/settings/general_settings_motion.dart';
 import 'package:starbridge_flutter/features/settings/general_settings_page.dart';
+import 'package:starbridge_flutter/features/settings/settings_models.dart';
 import 'package:starbridge_flutter/platform/window/in_memory_window_chrome.dart';
 import 'package:starbridge_flutter/shared/release/official_client_profile.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
@@ -69,7 +70,11 @@ Future<void> _showSettings(
     nav.currentState!.push(
       MaterialPageRoute<void>(
         builder: (_) => Scaffold(
-          body: GeneralSettingsPage(key: _page, preferences: fixture.owner),
+          body: GeneralSettingsPage(
+            key: _page,
+            preferences: fixture.owner,
+            section: SettingsSection.personalization,
+          ),
         ),
       ),
     ),

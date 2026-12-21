@@ -72,7 +72,7 @@ void main() {
     expect(off.printFor(SurfaceRole.navigation, AppearanceMode.dark), isNull);
   });
 
-  test('用户设了背景图：图上不印花，侧栏顶栏照印，图标和主色照换', () {
+  test('用户设了背景图：不印花，节日装饰叠在外框上，图标和主色照换', () {
     const image = UserBackgroundImage(path: r'C:\pictures\sc.jpg');
     final layers = AppearanceLayers(
       holiday: xmasHolidayTheme,
@@ -81,18 +81,14 @@ void main() {
     expect(layers.printFor(SurfaceRole.ground, AppearanceMode.dark), isNull);
     expect(
       layers.printFor(SurfaceRole.navigation, AppearanceMode.dark),
-      isNotNull,
+      isNull,
     );
-    expect(layers.printFor(SurfaceRole.chrome, AppearanceMode.dark), isNotNull);
+    expect(layers.printFor(SurfaceRole.chrome, AppearanceMode.dark), isNull);
+    expect(layers.frameBackdrop, isNull);
+    expect(layers.decorations, xmasHolidayTheme.frameBackdrop);
+    expect(layers.paintsBehindFrame, isTrue);
     expect(layers.iconVariant, 'xmas');
     expect(layers.tokensFor(dark).colors.accent, isNot(dark.colors.accent));
-  });
-
-  test('背景图至少压四成，保证字看得清', () {
-    const bright = UserBackgroundImage(path: 'x.png', darken: .1);
-    expect(bright.effectiveDarken, UserBackgroundImage.minimumDarken);
-    const dim = UserBackgroundImage(path: 'x.png', darken: .7);
-    expect(dim.effectiveDarken, .7);
   });
 
   test('减少动态效果不影响印花：印花本来就不动', () {

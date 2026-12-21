@@ -1,3 +1,7 @@
+import '../../platform/bridge/bridge_client_session.dart';
+
+import 'package:flutter/foundation.dart';
+
 import 'dart:async';
 
 import '../../app/feature_registry.dart';
@@ -22,6 +26,8 @@ FeatureDescriptor createCommunitiesFeature({
   AppPreferencesPort? preferences,
   LocalPrivacyPort Function()? createAdmissionPrivacy,
   LocalPrivacyController? privacy,
+  BridgeClientSession? eventSession,
+  ValueListenable<bool>? scmOnly,
   NotificationSourcesPort Function()? notificationSources,
 }) => FeatureDescriptor(
   id: 'communities',
@@ -65,6 +71,8 @@ FeatureDescriptor createCommunitiesFeature({
         },
   buildDestination: (_) => OrganizationPersonalSettings(
     privacy: privacy,
+    eventSession: eventSession,
+    scmOnly: scmOnly,
     notificationSources: notificationSources,
     // While a game runs (performance mode), fading names are cut with an
     // ellipsis and tooltips drop their shadow, as on the fleet and trading hall.

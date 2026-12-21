@@ -67,7 +67,7 @@ const _achievementNames = {
   'p02': ('初次踏入宇宙', '初次踏入宇宙', 'First Entry'),
   'p03': ('巡礼新巴贝奇', '巡禮新巴貝奇', 'New Babbage Pilgrimage'),
   'p04': ('巡礼奥里森', '巡禮奧里森', 'Orison Pilgrimage'),
-  'p05': ('巡礼 18 区', '巡禮 18 區', 'Area18 Pilgrimage'),
+  'p05': ('巡礼 18区', '巡禮 18區', 'Area18 Pilgrimage'),
   'p06': ('巡礼罗威尔', '巡禮羅威爾', 'Lorville Pilgrimage'),
   'p07': ('巡礼莱夫斯基', '巡禮萊夫斯基', 'Levski Pilgrimage'),
   'v3-grimhex': ('六角湾', '六角灣', 'Grim HEX'),

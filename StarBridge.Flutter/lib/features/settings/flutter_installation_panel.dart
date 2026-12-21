@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
-import 'help_support_waiting.dart';
-
-import '../../design_system/surfaces/starbridge_surface.dart';
-import '../../design_system/tokens/color_tokens.dart';
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/bridge/bridge_client_session.dart';
+
 import 'flutter_installation_text.dart';
-import '../../design_system/interaction/starbridge_text_context_menu.dart';
+import 'help_support_waiting.dart';
+import 'v2/settings_layout.dart';
 
 class FlutterInstallationPanel extends StatefulWidget {
   const FlutterInstallationPanel({this.session, super.key});
@@ -95,7 +95,7 @@ class _FlutterInstallationPanelState extends State<FlutterInstallationPanel> {
             StarBridgeDialogAction.close(
               label: flutterInstallationText(context, 'cancel'),
               result: false,
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               controlKey: const Key('installation-confirm-cancel'),
             ),
             StarBridgeDialogAction(
@@ -170,92 +170,95 @@ class _FlutterInstallationPanelState extends State<FlutterInstallationPanel> {
           'diagnostics.flutterInstallation',
         ) ??
         false;
-    return StarBridgeSurface(
-      role: SurfaceRole.panel,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(t('title'), style: Theme.of(context).textTheme.titleMedium),
-          SizedBox(height: tokens.space.sm),
-          if (_message != null)
-            Padding(
-              padding: EdgeInsets.only(top: tokens.space.sm),
-              child: Semantics(
-                liveRegion: true,
-                child: Text(
-                  t(_message!),
-                  style: TextStyle(
-                    color: _message == 'failed'
-                        ? tokens.colors.warning
-                        : tokens.colors.success,
-                  ),
-                ),
-              ),
-            ),
-          Text(t('scope')),
-          if (!available) Text(t('unavailable')),
-          if (_busy && !_confirming)
-            HelpSupportWaiting(
+    final strings = AppStrings.of(context);
+    final plan = _plan;
+    final enabled = available && !_busy;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_busy && !_confirming)
+          SettingsGroupNote(
+            child: HelpSupportWaiting(
               key: ValueKey(('installation', _waitPhase)),
               label: t(_waitLabel),
               source: _waitSource,
             ),
-          if (_plan case final plan?) ...[
-            SizedBox(height: tokens.space.md),
-            Text(
-              t(plan['mode'] as String),
-              style: TextStyle(
-                color: plan['mode'] == 'installed'
-                    ? tokens.colors.success
-                    : tokens.colors.info,
-              ),
-            ),
-            if ((plan['directory'] as String).isNotEmpty)
-              SelectableText(
-                plan['directory'] as String,
-                contextMenuBuilder: starBridgeTextContextMenu,
-              ),
-            if (plan['mode'] == 'portable') ...[
-              SizedBox(height: tokens.space.xs),
-              Text(
-                t('noRemnants'),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ],
-          SizedBox(height: tokens.space.md),
-          Wrap(
-            spacing: tokens.space.sm,
-            runSpacing: tokens.space.sm,
-            children: [
-              StarBridgeActionButton(
-                kind: StarBridgeActionKind.secondary,
-                controlKey: const Key('flutter-installation-scan'),
-                onActivate: available && !_busy ? (_) => _scan() : null,
-                child: Text(t('scan')),
-              ),
-              if (_plan?['canUninstall'] == true)
-                StarBridgeActionButton(
-                  kind: StarBridgeActionKind.secondary,
-                  controlKey: const Key('flutter-installation-uninstall'),
-                  onActivate: !_busy && _plan?['canUninstall'] == true
-                      ? (_) => _execute('uninstall')
-                      : null,
-                  child: Text(t('uninstall')),
-                ),
-              if (_plan?['canClean'] == true)
-                StarBridgeActionButton(
-                  kind: StarBridgeActionKind.secondary,
-                  controlKey: const Key('flutter-installation-clean'),
-                  onActivate: !_busy && _plan?['canClean'] == true
-                      ? (_) => _execute('clean')
-                      : null,
-                  child: Text(t('clean')),
-                ),
-            ],
           ),
-        ],
-      ),
+        SettingsRow(
+          id: 'flutter-installation-scan',
+          title: strings.text('settings.v2.diagnostics.installation'),
+          enabled: enabled,
+          hint: !available
+              ? t('unavailable')
+              : _message != null
+              ? t(_message!)
+              : plan != null
+              ? t(plan['mode'] as String)
+              : t('scope'),
+          hintColor: !available || _message == null
+              ? null
+              : _message == 'failed'
+              ? tokens.colors.warning
+              : tokens.colors.success,
+          trailing: StarBridgeActionButton(
+            controlKey: const Key('flutter-installation-scan'),
+            semanticLabel: t('scan'),
+            onActivate: enabled ? (_) => _scan() : null,
+            child: Text(strings.text('settings.v2.diagnostics.scan')),
+          ),
+          below: !available || plan == null
+              ? null
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if ((plan['directory'] as String).isNotEmpty)
+                      SelectableText(
+                        plan['directory'] as String,
+                        contextMenuBuilder: starBridgeTextContextMenu,
+                      ),
+                    if (plan['mode'] == 'portable') ...[
+                      SizedBox(height: tokens.space.xs),
+                      Text(
+                        t('noRemnants'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                    if (plan['canUninstall'] == true ||
+                        plan['canClean'] == true)
+                      Wrap(
+                        spacing: tokens.space.sm,
+                        runSpacing: tokens.space.sm,
+                        children: [
+                          if (_plan?['canUninstall'] == true)
+                            StarBridgeActionButton(
+                              kind: StarBridgeActionKind.secondary,
+                              controlKey: const Key(
+                                'flutter-installation-uninstall',
+                              ),
+                              onActivate:
+                                  !_busy && _plan?['canUninstall'] == true
+                                  ? (_) => _execute('uninstall')
+                                  : null,
+                              child: Text(t('uninstall')),
+                            ),
+                          if (_plan?['canClean'] == true)
+                            StarBridgeActionButton(
+                              kind: StarBridgeActionKind.secondary,
+                              controlKey: const Key(
+                                'flutter-installation-clean',
+                              ),
+                              onActivate: !_busy && _plan?['canClean'] == true
+                                  ? (_) => _execute('clean')
+                                  : null,
+                              child: Text(t('clean')),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+        ),
+      ],
     );
   }
 }

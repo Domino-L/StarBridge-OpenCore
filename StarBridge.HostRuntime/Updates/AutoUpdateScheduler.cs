@@ -5,7 +5,7 @@ using StarBridge.HostRuntime.Presence;
 
 namespace StarBridge.HostRuntime.Updates;
 
-public sealed class AutoUpdateScheduler : IAsyncDisposable
+public sealed partial class AutoUpdateScheduler : IAsyncDisposable
 {
     private static readonly TimeSpan StartupDelay = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(6);
@@ -23,6 +23,8 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
     private readonly HttpClient _manifestHttp;
     private readonly HttpClient _downloadHttp;
     private readonly AutoUpdateDownloader _downloader;
+    private readonly FlutterDeltaUpdates _delta;
+    private readonly Action<IReadOnlyList<string>> _markCurrentBlocked;
     private readonly IApplicationUpdateSource _legacy;
     private readonly Func<bool?> _domestic;
     private readonly Func<GameNetworkObservation> _observeGame;
@@ -43,16 +45,14 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
     internal event Action<AutoUpdateSnapshot>? Changed;
 
     public static AutoUpdateScheduler Create(Assembly assembly, string dataRoot, string currentVersion,
-        string platform, DeviceNetworkAdmission network)
+        string platform, DeviceNetworkAdmission network, Func<bool?> domestic)
     {
-        Func<bool?> domestic = () => Auth.ScmRegionRouter.ReadCachedClassification(
-            Path.Combine(dataRoot, "scm-region-cache.json"), DateTimeOffset.UtcNow);
         var keys = FlutterReleaseUpdateSource.ReadTrustedKeysV3();
         return new(dataRoot, currentVersion, platform, FlutterReleaseUpdateSource.ReadManifestUrlsV3(assembly),
             keys, network, FlutterReleaseUpdateSource.CreateTransport(),
             FlutterReleaseUpdateSource.CreateTransport(),
             beforeSend => FlutterReleaseUpdateSource.FromRelease(assembly, currentVersion, platform,
-                dataRoot, () => new GameGuard(FlutterReleaseUpdateSource.CreateTransport(), beforeSend)),
+                domestic, () => new GameGuard(FlutterReleaseUpdateSource.CreateTransport(), beforeSend), dataRoot),
             domestic, SharedGameProcesses.ObserveForNetwork, () => FreeBytes(dataRoot),
             FlutterInstallerPublisherVerifier.VerifyAsync);
     }
@@ -62,7 +62,7 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
         HttpMessageHandler downloadTransport, Func<Action, IApplicationUpdateSource> legacy,
         Func<bool?> domestic, Func<GameNetworkObservation> observeGame, Func<long> freeBytes,
         Func<string, string, CancellationToken, Task> verifyPublisher, Func<DateTimeOffset>? now = null,
-        Action<string>? diagnostic = null)
+        Action<string>? diagnostic = null, Action<IReadOnlyList<string>>? markCurrentBlocked = null)
     {
         _dataRoot = dataRoot;
         _currentVersion = currentVersion;
@@ -76,9 +76,15 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
         _domestic = domestic;
         _diagnostic = diagnostic ?? AutoUpdateDiagnostics.Write;
         _store = new(dataRoot, _diagnostic);
+        _markCurrentBlocked = markCurrentBlocked ?? (versions => _store.MarkCurrentBlocked(versions));
         var preferences = _store.ReadState();
         _snapshot = new(preferences.Enabled, preferences.TestChannel, preferences.Enabled ? "idle" : "disabled");
-        try { _store.ValidateDirectories(); }
+        _snapshot = WithServiceStatus(_snapshot, preferences);
+        try
+        {
+            _store.ValidateDirectories();
+            if (!preferences.Enabled) _store.RevokeReady(null);
+        }
         catch (Exception error) when (AutoUpdateDiagnostics.IsStorageFailure(error))
         {
             DisableUnsafeStorage(error);
@@ -93,6 +99,7 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
         _manifestHttp = new(new GameGuard(manifestTransport, BeforeSend)) { Timeout = Timeout.InfiniteTimeSpan };
         _downloadHttp = new(new GameGuard(downloadTransport, BeforeSend)) { Timeout = Timeout.InfiniteTimeSpan };
         _downloader = new(_store, _downloadHttp, verifyPublisher, _diagnostic);
+        _delta = new(_store, _manifestHttp, _keys);
         _legacy = legacy(BeforeSend);
     }
 
@@ -106,7 +113,7 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
         }
     }
 
-    internal AutoUpdateSnapshot Snapshot { get { lock (_gate) return _snapshot; } }
+    internal AutoUpdateSnapshot Snapshot { get { lock (_gate) return WithAvailability(_snapshot); } }
 
     internal AutoUpdateSnapshot SetPreferences(bool? enabled, bool? testChannel)
     {
@@ -134,7 +141,9 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
             _transfer?.Cancel();
             _gameDeferred = false;
             _retry = preferences.Enabled;
-            Publish(new(preferences.Enabled, preferences.TestChannel, preferences.Enabled ? "idle" : "disabled"));
+            Publish(WithServiceStatus(new(preferences.Enabled, preferences.TestChannel,
+                preferences.Enabled ? "idle" : "disabled"), preferences));
+            if (!preferences.Enabled) _store.RevokeReady(null);
             return _snapshot;
         }
     }
@@ -169,13 +178,13 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
                     wasOnline = online;
                     var activeDue = _transfer?.IsActive == true &&
                         now - lastCheck >= ActiveCheckInterval;
-                    if (_disposed || _storageUnsafe || !online || !_snapshot.Enabled || (firstCheck && now < due && !woke) ||
+                    if (_disposed || _storageUnsafe || !online || (firstCheck && now < due && !woke) ||
                         check is { IsCompleted: false } || (!activeDue && !_retry && now < due)) continue;
                     if (GameBlocksNetwork())
                     {
                         _gameDeferred = true;
                         _retry = true;
-                        SetState("pausedForGame", _snapshot.Version);
+                        if (_snapshot.Enabled) SetState("pausedForGame", _snapshot.Version);
                         continue;
                     }
                     _retry = false;
@@ -208,7 +217,7 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (_disposed || _storageUnsafe || !_snapshot.Enabled) return;
+            if (_disposed || _storageUnsafe) return;
             var blocked = GameBlocksNetwork();
             if (blocked && (_checkCancellation is not null || _transfer?.IsActive == true))
                 DeferForGame();
@@ -232,7 +241,7 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
         }
         if (!GameBlocksNetwork()) return;
         lock (_gate)
-            if (!_disposed && !_storageUnsafe && _snapshot.Enabled) DeferForGame();
+            if (!_disposed && !_storageUnsafe) DeferForGame();
         throw new OperationCanceledException("auto-update-game-running");
     }
 
@@ -249,7 +258,7 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
         _gameDeferred = true;
         _checkCancellation?.Cancel();
         _transfer?.Cancel();
-        SetState("pausedForGame", _snapshot.Version);
+        if (_snapshot.Enabled) SetState("pausedForGame", _snapshot.Version);
     }
 
     private bool DisableUnsafeStorage(Exception error)
@@ -272,19 +281,20 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
             AutoUpdatePreferences state;
             lock (_gate)
             {
-                if (_disposed || _storageUnsafe || !_snapshot.Enabled) return;
+                if (_disposed || _storageUnsafe) return;
                 _store.ValidateDirectories();
                 if (GameBlocksNetwork())
                 {
                     _gameDeferred = true;
-                    SetState("pausedForGame", _snapshot.Version);
+                    if (_snapshot.Enabled) SetState("pausedForGame", _snapshot.Version);
                     return;
                 }
                 lease = _network.Enter(_lifetime.Token);
                 if (lease is null) return;
                 round = _checkCancellation = CancellationTokenSource.CreateLinkedTokenSource(lease.Token);
+                round.CancelAfter(UpdateTimeBudget.Check);
                 state = _store.ReadStateForCheck();
-                if (_transfer?.IsActive != true) SetState("checking");
+                if (_snapshot.Enabled && _transfer?.IsActive != true) SetState("checking");
             }
             {
                 var token = round.Token;
@@ -308,18 +318,21 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
                         var acceptedDecision = Decide(accepted, _store.ReadStateForCheck());
                         if (!IsFresh(acceptedDecision))
                         {
-                            if (_transfer?.IsActive != true) SetState("idle");
+                            if (_snapshot.Enabled && _transfer?.IsActive != true) SetState("idle");
                             return;
                         }
-                        var release = acceptedDecision.Status == FlutterAutoUpdateStatus.AutoEligible
+                        var release = _snapshot.Enabled && acceptedDecision.Status == FlutterAutoUpdateStatus.AutoEligible
                             ? acceptedDecision.Release : null;
                         if (_transfer?.IsActive == true && (release is null || !_transfer.Matches(release)))
                             _transfer.Cancel();
-                        _store.AcceptManifest(accepted.ReadIssuedAt(), accepted.PayloadSha256(), release);
-                        ApplyDecision(acceptedDecision, result.ManifestBytes!, domestic);
+                        _store.AcceptManifest(accepted.ReadIssuedAt(), accepted.PayloadSha256(), release,
+                            _currentVersion, acceptedDecision.CurrentIsBlocked);
+                        _markCurrentBlocked(accepted.BlockedVersions);
+                        Publish(WithServiceStatus(_snapshot, _store.ReadStateForCheck()));
+                        if (_snapshot.Enabled) ApplyDecision(acceptedDecision, result.ManifestBytes!, domestic);
                     }
                 }
-                else
+                else if (state.Enabled)
                 {
                     var legacy = await _legacy.CheckForUpdateAsync(token);
                     lock (_gate)
@@ -333,6 +346,7 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
                         }
                     }
                 }
+                await ReadServiceNoticeAsync(domestic, token, lease);
             }
         }
         catch (OperationCanceledException) when (round?.IsCancellationRequested == true || _lifetime.IsCancellationRequested)
@@ -362,7 +376,7 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
     private FlutterAutoUpdateDecision Decide(FlutterInstallerManifestV3 manifest, AutoUpdatePreferences state)
     {
         var channel = state.TestChannel ? FlutterUpdateChannel.Test : FlutterUpdateChannel.Stable;
-        var release = state.TestChannel ? manifest.Channels.Test ?? manifest.Channels.Stable : manifest.Channels.Stable;
+        var release = FlutterAutoUpdateDecision.SelectRelease(manifest, state.TestChannel);
         var bucket = FlutterAutoUpdateDecision.InstallBucket(
             AutoUpdateInstallIdentity.ReadOrCreateChecked(_dataRoot, _diagnostic), release.Version);
         return FlutterAutoUpdateDecision.Decide(manifest, _currentVersion, channel, bucket, state.BlockedVersions,
@@ -386,7 +400,8 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
             previous.Manifest = manifest;
             return;
         }
-        if (_store.ReadStateForCheck().Failures.GetValueOrDefault(release.Version) >= 3)
+        var preferences = _store.ReadStateForCheck();
+        if (preferences.Failures.GetValueOrDefault(release.Version) >= 3)
         {
             SetState("failed", release.Version);
             return;
@@ -400,6 +415,7 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
     private async Task DownloadAsync(Transfer transfer, Task? previous, bool? domestic)
     {
         var release = transfer.Release;
+        var totalBytes = release.DownloadBytes;
         var cancellation = transfer.Cancellation.Token;
         try
         {
@@ -408,21 +424,34 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
             if (lease is null) { Finish("idle"); return; }
             using var token = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lease.Token);
             BeforeSend();
-            using var package = await _downloader.PrepareAsync(release, domestic, _freeBytes, Progress, token.Token);
+            var delta = await _delta.ReadAsync(release, _mirrors, domestic, _now(), token.Token);
+            var selection = await _delta.SelectAsync(release, delta, _currentVersion, null, _freeBytes, token.Token);
+            // Block the selected package, not every package for this version.
+            // A new patch or a republished full package has a distinct identity.
+            if (_store.ReadStateForCheck().SilentInstallFailures.Contains(
+                AutoUpdateStore.PackageKey(release.Version, selection.Release.DownloadSha256))) {
+                Finish("failed", clearReady: true); return;
+            }
+            using var prepared = await _delta.PrepareAsync(_downloader, selection, release, domestic, _freeBytes, Progress, token.Token,
+                selected => totalBytes = selected.DownloadBytes);
+            var package = prepared.File;
+            var downloaded = prepared.Selection.Release;
             lock (_gate)
             {
                 if (!IsCurrent()) return;
                 token.Token.ThrowIfCancellationRequested();
                 lease.RequireCurrent();
-                if (_store.ReadStateForCheck().BlockedVersions.Any(version => SameVersion(version, release.Version)))
+                var preferences = _store.ReadStateForCheck();
+                if (preferences.BlockedVersions.Any(version => SameVersion(version, release.Version)) ||
+                    preferences.SilentInstallFailures.Contains(AutoUpdateStore.PackageKey(release.Version, downloaded.DownloadSha256)))
                 {
                     _store.RevokeReady(release);
                     SetState("idle");
                     return;
                 }
                 _store.UpdateState(state => { state.Failures.Remove(release.Version); return state; });
-                _store.WriteReady(new(release.Version, release.DownloadSha256, release.DownloadBytes,
-                    package.Name, Convert.ToBase64String(transfer.Manifest), _now()), package);
+                _store.WriteReady(new(release.Version, downloaded.DownloadSha256, downloaded.DownloadBytes,
+                    package.Name, Convert.ToBase64String(transfer.Manifest), _now(), Patch: prepared.Selection.Patch), package);
                 SetState("ready", release.Version);
             }
         }
@@ -480,7 +509,7 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
                 var tick = Environment.TickCount64;
                 if (_lastProgressTick is long last && tick - last < 1000) return;
                 _lastProgressTick = tick;
-                SetState("downloading", release.Version, (double)bytes / release.DownloadBytes);
+                SetState("downloading", release.Version, (double)bytes / totalBytes);
             }
         }
     }
@@ -503,7 +532,7 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
     {
         if (_snapshot == snapshot) return;
         _snapshot = snapshot;
-        Changed?.Invoke(snapshot);
+        Changed?.Invoke(WithAvailability(snapshot));
     }
 
     private static long FreeBytes(string dataRoot) =>
@@ -564,7 +593,9 @@ public sealed class AutoUpdateScheduler : IAsyncDisposable
     }
 }
 
-internal sealed record AutoUpdateSnapshot(bool Enabled, bool TestChannel, string State, string? Version = null, double? Progress = null)
+internal sealed record AutoUpdateSnapshot(bool Enabled, bool TestChannel, string State, string? Version = null,
+    double? Progress = null, bool CurrentVersionBlocked = false, string? EndOfServiceAt = null,
+    string? UpdateUnavailableReason = null)
 {
     public int SchemaVersion => 1;
 }

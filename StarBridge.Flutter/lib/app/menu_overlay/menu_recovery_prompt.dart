@@ -71,7 +71,7 @@ class MenuRecoveryPrompt extends StatelessWidget {
             actions: [
               StarBridgeActionButton(
                 controlKey: const Key('menu-recovery-restore'),
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 onActivate: busy ? null : (_) => onChoose('restore'),
                 child: Text(text('恢复窗口', '恢復視窗', 'Restore windows')),
               ),

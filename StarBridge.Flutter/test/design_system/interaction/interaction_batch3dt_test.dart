@@ -203,9 +203,9 @@ class _Owner {
     _ => 'privacy-recently-played-authoritative',
   });
   String get label => switch (kind) {
-    'direct' => '允许非好友发起私信',
-    'friend' => '允许非好友发送好友申请',
-    _ => '允许共同参与者在“最近同玩”中找到我',
+    'direct' => '允许非好友给我发私信',
+    'friend' => '允许非好友加我为好友',
+    _ => '在「最近同玩」里能找到我',
   };
 
   static _Owner create(String kind) {

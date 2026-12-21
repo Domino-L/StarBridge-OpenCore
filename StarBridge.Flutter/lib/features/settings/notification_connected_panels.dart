@@ -7,12 +7,16 @@ import 'continuous_play_connected_panel.dart';
 import 'player_activity_controller.dart';
 import 'player_activity_dialog.dart';
 import 'bridge_notification_sources.dart';
-import 'notification_sources_connected_panel.dart';
 
 /// Device-local domains remain usable if another notification read fails.
 class NotificationConnectedPanels extends StatefulWidget {
-  const NotificationConnectedPanels({required this.session, super.key});
+  const NotificationConnectedPanels({
+    required this.session,
+    required this.builder,
+    super.key,
+  });
   final BridgeClientSession session;
+  final Widget Function(BridgeNotificationSources, Widget, Widget) builder;
   @override
   State<NotificationConnectedPanels> createState() =>
       _NotificationConnectedPanelsState();
@@ -34,14 +38,9 @@ class _NotificationConnectedPanelsState
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      PlayerActivityConnectedPanel(controller: activity, showClose: false),
-      const SizedBox(height: 16),
-      NotificationSourcesConnectedPanel(port: sources),
-      const SizedBox(height: 16),
-      ContinuousPlayConnectedPanel(controller: play),
-    ],
+  Widget build(BuildContext context) => widget.builder(
+    sources,
+    PlayerActivityConnectedPanel(controller: activity, showClose: false),
+    ContinuousPlayConnectedPanel(controller: play),
   );
 }

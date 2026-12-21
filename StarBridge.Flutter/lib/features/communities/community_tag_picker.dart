@@ -129,7 +129,14 @@ class _CommunityTagPickerState extends State<CommunityTagPicker> {
                   decoration: InputDecoration(
                     labelText: t('tagPicker.search'),
                     counterText: '',
-                    prefixIcon: const StandardIcon(StandardIconSemantic.search),
+                    prefixIcon: const Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: StandardIcon(
+                        StandardIconSemantic.search,
+                        size: 18,
+                      ),
+                    ),
                   ),
                   onChanged: (text) =>
                       setState(() => query = text.trim().toLowerCase()),
@@ -219,7 +226,7 @@ class _CommunityTagPickerState extends State<CommunityTagPicker> {
                 alignment: MainAxisAlignment.end,
                 children: [
                   StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     controlKey: const Key('community-tag-clear'),
                     onActivate: (source) => setState(() {
                       _selectionSource = source;
@@ -228,7 +235,7 @@ class _CommunityTagPickerState extends State<CommunityTagPicker> {
                     child: Text(t('tagPicker.clear')),
                   ),
                   StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     controlKey: const Key('community-tag-cancel'),
                     onActivate: (source) =>
                         dismissStarBridgeDialog(context, source: source),

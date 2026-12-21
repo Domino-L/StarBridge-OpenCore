@@ -51,11 +51,7 @@ internal static class AnnouncementDefaultFollowTests
         return Task.CompletedTask;
     }
 
-    // Main fleet settings audit D1 (11-25): the settings page shows the wire value
-    // and saves it back. An unconfigured row must read as what delivery does: no
-    // chat cards, announcements follow the source mode. Before the fix the wire
-    // said chat=inherit and announcement=disabled, so any save switched chat cards
-    // on and announcements off.
+    // The editor may save displayed defaults back, so they must match delivery.
     private static void WireShowsDelivery()
     {
         static Dictionary<string, string> Modes(NotificationPolicyRule rule) =>
@@ -64,15 +60,18 @@ internal static class AnnouncementDefaultFollowTests
                     row => row.GetProperty("mode").GetString()!);
         foreach (var source in new[] { NotificationPolicyStore.Organization("SYNTHETIC", Day.AddDays(-1)),
             NotificationPolicyStore.OfficialFleet("officialFleet:7") }) {
-            foreach (var types in new NotificationTypeRule[]?[] { null, [] }) {
+            foreach (var types in new NotificationTypeRule[]?[] { null, [], [new("activity", "disabled")] }) {
                 var rule = new NotificationPolicyRule(source, NotificationSourceMode.Normal) { TypeRules = types };
                 var modes = Modes(rule);
                 Check(modes["announcement"] == "inherit", "An unconfigured announcement reads as inherit (follows the source).");
-                Check(modes["chat"] == "disabled", "Unconfigured chat reads as disabled (no chat cards).");
+                Check(modes["chat"] == "enabled", "Unconfigured chat reads as enabled.");
                 Check(NotificationOrganizationPolicy.AllowsCard(rule, Kind, Day, Day, TimeZoneInfo.Utc),
                     "What the wire shows for announcements is what delivery does.");
-                Check(NotificationOrganizationPolicy.CardRule(rule, NotificationEventKind.OrganizationChat) is null,
-                    "What the wire shows for chat is what delivery does.");
+                const NotificationEventKind chat = NotificationEventKind.OrganizationChat;
+                Check(NotificationOrganizationPolicy.AllowsEvent(rule, chat, Day, Day, TimeZoneInfo.Utc) &&
+                    NotificationOrganizationPolicy.AllowsCard(rule, chat, Day, Day, TimeZoneInfo.Utc) &&
+                    NotificationOrganizationPolicy.CardRule(rule, chat)!.TypeRules!.Single(t => t.Type == "chat").Mode == "enabled" &&
+                    rule.TypeRules == types, "Missing chat allows sound and cards without changing the stored rule.");
             }
             foreach (var choice in new[] { "inherit", "enabled", "disabled" }) {
                 var rule = new NotificationPolicyRule(source, NotificationSourceMode.Normal)
@@ -94,19 +93,27 @@ internal static class AnnouncementDefaultFollowTests
             Check(!Directory.Exists(root) && sources.All(source => NotificationOrganizationPolicy.Allows(missing.Rule(source), Kind, Day, TimeZoneInfo.Utc)),
                 "Fresh organization and official-fleet defaults follow without creating or migrating files.");
             var saved = store.Save(Owner, 0, Guid.NewGuid().ToString("N"), sources.Select(source =>
-                new NotificationPolicyRule(source, NotificationSourceMode.Normal) { TypeRules = [new("announcement", "disabled")] }).ToArray(),
+                new NotificationPolicyRule(source, NotificationSourceMode.Normal) {
+                    TypeRules = [new("announcement", "disabled"), new("chat", "disabled")]
+                }).ToArray(),
                 () => true, extended: true);
             var bytes = Directory.GetFiles(root, "*.json", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
             var read = new NotificationPolicyStore(root).Read(Owner);
-            Check(read.Revision == saved.Revision && sources.All(source => read.Rule(source).TypeRules!.Single().Mode == "disabled" &&
+            Check(read.Revision == saved.Revision && sources.All(source => read.Rule(source).TypeRules!.Single(t => t.Type == "announcement").Mode == "disabled" &&
                 !NotificationOrganizationPolicy.Allows(read.Rule(source), Kind, Day, TimeZoneInfo.Utc) &&
                 !NotificationOrganizationPolicy.AllowsCard(read.Rule(source), Kind, Day, Day, TimeZoneInfo.Utc)),
                 "Existing v2 disabled choices remain disabled for cards and ordinary delivery.");
+            const NotificationEventKind chat = NotificationEventKind.OrganizationChat;
+            Check(sources.All(source => read.Rule(source).TypeRules!.Single(t => t.Type == "chat").Mode == "disabled" &&
+                !NotificationOrganizationPolicy.AllowsEvent(read.Rule(source), chat, Day, Day, TimeZoneInfo.Utc) &&
+                !NotificationOrganizationPolicy.AllowsCard(read.Rule(source), chat, Day, Day, TimeZoneInfo.Utc)),
+                "Existing disabled chat remains silent and shows no card after restart.");
             Check(bytes.All(file => file.Value.SequenceEqual(File.ReadAllBytes(file.Key))), "Reading existing v2 choices preserves every file byte.");
             // The legacy save contract still merges and preserves v2 extension rows.
             var legacy = store.Save(Owner, read.Revision, Guid.NewGuid().ToString("N"), sources.Select(source =>
                 new NotificationPolicyRule(source, NotificationSourceMode.ImportantOnly)).ToArray(), () => true);
-            Check(sources.All(source => legacy.Rule(source).TypeRules!.Single().Mode == "disabled"), "Old-client saves keep the v2 announcement choice.");
+            Check(sources.All(source => legacy.Rule(source).TypeRules!.SequenceEqual(read.Rule(source).TypeRules!)),
+                "Old-client saves keep both disabled choices.");
         } finally {
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }

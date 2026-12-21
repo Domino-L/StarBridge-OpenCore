@@ -185,13 +185,13 @@ class _EntitlementRedemptionDialogState
             Text(
               widget.supported
                   ? copy(
-                      '兑换至当前旧 StarBridge 账号。',
-                      '兌換至目前的舊 StarBridge 帳號。',
+                      '兑换至当前旧星海舰桥账号。',
+                      '兌換至目前的舊星海艦橋帳號。',
                       'Redeem for the current legacy StarBridge account.',
                     )
                   : copy(
-                      '目前仅支持旧 StarBridge 账号兑换，SCM 账号暂不支持。',
-                      '目前僅支援舊 StarBridge 帳號兌換，SCM 帳號暫不支援。',
+                      '目前仅支持旧星海舰桥账号兑换，SCM 账号暂不支持。',
+                      '目前僅支援舊星海艦橋帳號兌換，SCM 帳號暫不支援。',
                       'Redemption currently supports legacy StarBridge accounts only, not SCM accounts.',
                     ),
             ),

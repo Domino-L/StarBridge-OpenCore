@@ -1,4 +1,5 @@
 using StarBridge.HostRuntime.Achievements;
+using StarBridge.HostRuntime.Notifications;
 using StarBridge.Core.Achievements;
 using StarBridge.NativeBridge;
 using System.IO;
@@ -54,6 +55,8 @@ internal static class AchievementCelebrationPlaybackTests
     internal static void Run()
     {
         PlaysTheDisplayedQuality();
+        ReminderPreferences();
+        CornerPlacement();
         var current = true; var allowed = true; var calls = 0; var plays = 0; var stops = 0;
         var surfaces = new List<Surface>();
         using var playback = new AchievementCelebrationPlayback(_ =>
@@ -408,6 +411,76 @@ internal static class AchievementCelebrationPlaybackTests
         playback.Clear(); playback.Dispose(); playback.Submit(first); playback.Advance(100);
         Require(!playback.HasActive && plays == 2, "Clear/dispose never resurrect expired notices");
     }
+    private static void ReminderPreferences()
+    {
+        var preferences = new AchievementReminderSettings();
+        var positions = new List<string>();
+        var plays = 0;
+        var seen = 0;
+        var allowed = true;
+        using var playback = new AchievementCelebrationPlayback(notice =>
+        {
+            positions.Add(notice.Reminders.Position);
+            return new Surface();
+        }, () => allowed, (_, _) => { plays++; return true; }, () => { });
+        foreach (var (key, day) in new[] { ("first-entry", 1), ("hangar-home-1", 2), ("hangar-home-2", 3) })
+            playback.Submit(OwnCard(key, day, false, () => seen++) with { ReadReminders = () => preferences });
+
+        playback.Advance(0);
+        Require(plays == 1 && positions.Single() == "bottomRight", "Default unlock plays in the original corner");
+        preferences = new(Sound: false, Position: "topLeft");
+        Tick(playback, 5980);
+        playback.Advance(AchievementCelebrationPlayback.CardGapMilliseconds);
+        Require(playback.HasActive && seen == 1 && plays == 1 && positions.SequenceEqual(new[] { "bottomRight", "topLeft" }),
+            "The next already queued card uses the new corner and skips the audio callback");
+        allowed = false; playback.Advance(16);
+        allowed = true; playback.Advance(16);
+        Require(plays == 1 && playback.HasActive, "A muted entrance restart is silent too");
+        preferences = new(Card: false);
+        Tick(playback, 5980);
+        playback.Advance(AchievementCelebrationPlayback.CardGapMilliseconds);
+        Require(seen == 3 && !playback.HasActive && plays == 1 && positions.Count == 2,
+            "A queued disabled card retires without a surface or audio");
+        preferences = new();
+        Tick(playback, 1000);
+        Require(positions.Count == 2 && plays == 1, "Enabling cards never replays suppressed receipts");
+    }
+
+    private static void CornerPlacement()
+    {
+        foreach (var (position, left, top) in new[] {
+            ("topLeft", true, true), ("topRight", false, true),
+            ("bottomLeft", true, false), ("bottomRight", false, false) })
+        foreach (var (area, dpi) in new[] {
+            (new System.Drawing.Rectangle(-1872, 0, 1872, 1080), 120u), // left taskbar
+            (new System.Drawing.Rectangle(0, 48, 1920, 1032), 144u), // top taskbar
+            (new System.Drawing.Rectangle(115, -500, 320, 200), 384u),
+            (new System.Drawing.Rectangle(-800, 60, 800, 96), 288u) })
+        {
+            var placement = AchievementCelebrationPlacement.ForWorkArea(area, dpi, position);
+            var plate = placement.CardBounds;
+            var window = placement.Bounds;
+            bool Flush(System.Drawing.Rectangle r) =>
+                (left ? r.Left == area.Left : r.Right == area.Right) &&
+                (top ? r.Top == area.Top : r.Bottom == area.Bottom);
+            Require(area.Contains(window) && window.Contains(plate) && Flush(window) && Flush(plate),
+                $"Window and body stay flush within {area} at {position}");
+            var edge = left ? plate.Left : plate.Right - 1;
+            var cut = left ? plate.Right - 1 : plate.Left;
+            var outerY = top ? plate.Top : plate.Bottom - 1;
+            var midY = plate.Top + plate.Height / 2;
+            Require(placement.ContainsCard(new(edge, outerY)) && placement.ContainsCard(new(edge, midY)) &&
+                !placement.ContainsCard(new(cut, plate.Top)) && !placement.ContainsCard(new(cut, plate.Bottom - 1)) &&
+                !placement.ContainsCard(new(left ? window.Right - 1 : window.Left, midY)) &&
+                !placement.ContainsCard(new(edge, top ? window.Bottom - 1 : window.Top)),
+                $"Square edge, inward cuts and both bleed strips follow {position}");
+            if (dpi == 144)
+                Require(placement.ContainsCard(new(cut, midY)) &&
+                    placement.ContainsCard(new(cut + (left ? -36 : 36), outerY)),
+                    "The middle of the cut edge and the plate beyond the bevel remain interactive");
+        }
+    }
+
     private static void Placement()
     {
         foreach (var work in new[] {

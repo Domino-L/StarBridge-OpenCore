@@ -1,4 +1,5 @@
 using StarBridge.HostRuntime.Account;
+using StarBridge.HostRuntime.Auth;
 using StarBridge.HostRuntime.Onboarding;
 using StarBridge.HostRuntime.Overlay;
 
@@ -12,6 +13,16 @@ public sealed partial class AccountBridgeRuntime
     public Lifecycle.DeviceNetworkAdmission PublicNetwork => FirstUseMode?.PublicNetwork ?? _ordinaryPublicNetwork ?? Lifecycle.DeviceNetworkAdmission.Unavailable;
     public Lifecycle.DeviceNetworkAdmission DeviceNetwork => FirstUseMode?.DeviceNetwork ?? _ordinaryDeviceNetwork ?? Lifecycle.DeviceNetworkAdmission.Unavailable;
     internal LocalGameLogRuntime? FirstUseGame { get; private set; }
+    private Func<string, CancellationToken, (bool Confirmed, string? BlockedReason)>? _firstUseAutoConfirm;
+    internal void AttachFirstUseAutoConfirm(Func<string, CancellationToken, (bool Confirmed, string? BlockedReason)> value)
+    {
+        lock (_firstUseSourcesStopGate)
+        {
+            // The latest dispatcher owns the hook; a retired one also refuses through its own closed gate.
+            FirstUseGame?.AttachAutoConfirm(value);
+            _firstUseAutoConfirm = value;
+        }
+    }
     internal LocalGameplayTimeRuntime? FirstUseStatistics { get; private set; }
     public IBridgeRequestDispatcher? GuideStateDispatcher { get; private set; }
     public IBridgeRequestDispatcher? PointsShopTabDispatcher { get; private set; }
@@ -152,7 +163,10 @@ public sealed partial class AccountBridgeRuntime
         if (blocked)
         {
             runtime = new(new EnvironmentLockedAccountBridgeHost("device-local"),
-                gameLog: new Presence.GameLogSettingsStore(root), eventJournal: eventJournal, contractHistory: contractHistory);
+                gameLog: new Presence.GameLogSettingsStore(root), eventJournal: eventJournal, contractHistory: contractHistory)
+            {
+                RouteState = ScmRuntimeConfiguration.CreateLocalRouteState(root)
+            };
             // No account owners were installed. The sole log timer remains for
             // the confirmed independent local slot, never an account slot.
             runtime._localRecords?.Stop();
@@ -412,6 +426,7 @@ public sealed partial class AccountBridgeRuntime
                 if (_gameLog is not null) _gameLog.PublicationChanged -= WakeGamePublication;
                 _gameLog = sampler;
                 // Recovery is local-only, so it does not subscribe account publication.
+                if (_firstUseAutoConfirm is { } autoConfirm) game.AttachAutoConfirm(autoConfirm);
                 FirstUseGame = game;
                 FirstUseStatistics = statistics;
                 _firstUseOverlay = overlay;

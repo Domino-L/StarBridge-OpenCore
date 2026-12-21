@@ -5,7 +5,6 @@ import '../tokens/color_tokens.dart';
 import '../tokens/starbridge_tokens.dart';
 import 'appearance_layers.dart';
 import 'surface_print.dart';
-import 'user_background.dart';
 
 /// 把当前的外观层交给外壳用。没有包在作用域里时，一律按平时的外观。
 class AppearanceScope extends InheritedWidget {
@@ -30,13 +29,21 @@ class AppearanceScope extends InheritedWidget {
 extension FrameSurfaceFill on BuildContext {
   Color frameSurfaceFill(SurfaceRole role) {
     assert(role == SurfaceRole.chrome || role == SurfaceRole.navigation);
-    if (AppearanceScope.of(this).frameBackdrop != null) {
+    if (AppearanceScope.of(this).paintsBehindFrame) {
       return Colors.transparent;
     }
     return role == SurfaceRole.chrome
         ? tokens.surfaces.chrome.fill
         : tokens.surfaces.navigation.fill;
   }
+}
+
+/// 整页的底色。有用户背景图时透明，让背景透出来；弹窗、输入框这些要实心的
+/// 地方继续直接用 `surfaces.ground.fill`。
+extension PageGroundFill on BuildContext {
+  Color get pageGroundFill => AppearanceScope.of(this).userBackground != null
+      ? Colors.transparent
+      : tokens.surfaces.ground.fill;
 }
 
 /// 节日生效时，把"平时的那套主题"传给 [HolidayColorExempt] 用；平时 [data] 是 null。
@@ -107,7 +114,8 @@ class HolidayColorExempt extends StatelessWidget {
   }
 }
 
-/// 垫在一个面的底色和内容之间的那一层：用户背景图或者节日印花。
+/// 垫在一个面的底色和内容之间的节日印花。用户背景图由外壳整窗画一次
+/// （UserBackdropLayer），不在这里。
 ///
 /// 放在 Stack 最底下，内容照常画在上面，所以不会挡字。
 class AppearanceSurfaceBackdrop extends StatelessWidget {
@@ -119,15 +127,7 @@ class AppearanceSurfaceBackdrop extends StatelessWidget {
   Widget build(BuildContext context) {
     final layers = AppearanceScope.of(context);
     final tokens = context.tokens;
-    final background = layers.userBackground;
     final spec = layers.printFor(role, tokens.appearanceMode);
-    if (background != null && role == SurfaceRole.ground) {
-      return UserBackgroundLayer(
-        key: const Key('appearance-user-background'),
-        image: background,
-        scrimColor: tokens.surfaces.ground.fill,
-      );
-    }
     if (spec == null) return const SizedBox.shrink();
     return SurfacePrint(spec: spec, role: role);
   }

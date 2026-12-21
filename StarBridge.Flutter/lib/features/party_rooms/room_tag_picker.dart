@@ -10,6 +10,7 @@ import '../../design_system/interaction/starbridge_choice_chip.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
+import '../../design_system/interaction/starbridge_tooltip.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'party_rooms_module.dart';
@@ -37,12 +38,15 @@ const _copy = <String, (String, String, String)>{
   'experience': ('经验氛围', '經驗氛圍', 'Experience'),
   'need': ('当前缺口', '目前缺口', 'Roles needed'),
   'other': ('其他', '其他', 'Other'),
-  'add': ('选择当前层级', '選擇目前層級', 'Choose this level'),
   'browse': (
-    '选择分类继续细分，也可以直接选择当前层级。',
-    '選擇分類繼續細分，也可以直接選擇目前層級。',
-    'Explore a category or choose its current level.',
+    '点名称即选中，再点一次取消；点 › 只展开下一级。',
+    '點名稱即選取，再點一次取消；點 › 只展開下一層。',
+    'Click a name to choose it, click again to remove it; › only opens the next level.',
   ),
+  'open': ('展开下一级', '展開下一層', 'Open next level'),
+  'inside': ('已选下级', '已選下層', 'Picked inside'),
+  // The filter panel's "this whole level" choice.
+  'add': ('选择当前层级', '選擇目前層級', 'Choose this level'),
   'required': (
     '至少选择一条玩法路径。',
     '至少選擇一條玩法路徑。',
@@ -138,6 +142,31 @@ class _TagPickerState extends State<_TagPicker> {
     });
   }
 
+  /// User 12-13: a click on a name chooses it (and opens its next level);
+  /// a second click removes it. Categories that are not tags only open.
+  void pick(int level, String id) {
+    final open = [...path.take(level), id];
+    if (!catalog.options.containsKey(id)) {
+      setState(() {
+        path = open;
+        error = null;
+      });
+      return;
+    }
+    final key = RoomTagCatalog.normalize(id);
+    if (selected.contains(key)) {
+      setState(() {
+        _tagSource = StarBridgeActivationOrigin.sourceOf(context);
+        selected.remove(key);
+        error = null;
+        path = open;
+      });
+      return;
+    }
+    add(id);
+    setState(() => path = open);
+  }
+
   @override
   Widget build(BuildContext context) {
     String t(String key) => tagCopy(context, key);
@@ -148,19 +177,24 @@ class _TagPickerState extends State<_TagPicker> {
     }
     return AlertDialog(
       title: Text(t(widget.filter ? 'filter' : 'title')),
+      // The count and the chosen chips stay above the scrolling part, so
+      // they are never cut off (user 12-13), and the body fits the window.
       content: SizedBox(
         width: 850,
-        height: 600,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '${t('gameplay')} · ${selected.length}${widget.filter ? '' : ' / 5'}',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              RoomSelectedTags(
+        height: (MediaQuery.sizeOf(context).height * .62).clamp(360.0, 600.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '${t('gameplay')} · ${selected.length}${widget.filter ? '' : ' / 5'}',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            // One chip row is always reserved, so choosing several main
+            // tags never shifts the rows under the pointer (D964).
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: RoomSelectedTags(
                 changeSource: _tagSource,
                 fallbackFocus: _searchFocus,
                 tags: catalog.options.values.where(
@@ -171,235 +205,222 @@ class _TagPickerState extends State<_TagPicker> {
                   selected.remove(RoomTagCatalog.normalize(id));
                 }),
               ),
-              const SizedBox(height: 12),
-              Text(
-                path.isEmpty
-                    ? t('browse')
-                    : path
-                          .map(
-                            (id) => catalog.label(
-                              id,
-                              strings: AppStrings.of(context),
-                            ),
-                          )
-                          .join(' / '),
-              ),
-              const SizedBox(height: 8),
-              StarBridgeFieldFrame(
-                focusNode: _searchFocus,
-                builder: (_, focus) => TextField(
-                  focusNode: focus,
-                  key: const Key('tag-catalog-search'),
-                  decoration: InputDecoration(labelText: t('searchTags')),
-                  onChanged: (value) =>
-                      setState(() => query = value.trim().toLowerCase()),
-                  contextMenuBuilder: starBridgeTextContextMenu,
-                ),
-              ),
-              const SizedBox(height: 8),
-              if (query.isNotEmpty)
-                SizedBox(
-                  height: 220,
-                  child: Material(
-                    color: Colors.transparent,
-                    child: ListView(
-                      children: [
-                        for (final tag in catalog.options.values.where(
-                          (tag) =>
-                              RoomTagCatalog.fullText(tag)
-                                  .toLowerCase()
-                                  .contains(query),
-                        ))
-                          StarBridgeActionRow(
-                            controlKey: ValueKey('search-tag-${tag.id}'),
-                            semanticLabel: RoomTagCatalog.fullText(
-                              tag,
-                              strings: AppStrings.of(context),
-                            ),
-                            semanticSelected: selected.contains(tag.id),
-                            onActivate: (_, _) => add(tag.id),
-                            child: ExcludeSemantics(
-                              child: ListTile(
-                                title: Text(
-                                  RoomTagCatalog.fullText(
+            ),
+            const Divider(height: 20),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      path.isEmpty
+                          ? t('browse')
+                          : path
+                                .map(
+                                  (id) => catalog.label(
+                                    id,
+                                    strings: AppStrings.of(context),
+                                  ),
+                                )
+                                .join(' / '),
+                    ),
+                    const SizedBox(height: 8),
+                    StarBridgeFieldFrame(
+                      focusNode: _searchFocus,
+                      builder: (_, focus) => TextField(
+                        focusNode: focus,
+                        key: const Key('tag-catalog-search'),
+                        decoration: InputDecoration(labelText: t('searchTags')),
+                        onChanged: (value) =>
+                            setState(() => query = value.trim().toLowerCase()),
+                        contextMenuBuilder: starBridgeTextContextMenu,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (query.isNotEmpty)
+                      SizedBox(
+                        height: 220,
+                        child: Material(
+                          color: Colors.transparent,
+                          child: ListView(
+                            children: [
+                              for (final tag in catalog.options.values.where(
+                                (tag) =>
+                                    RoomTagCatalog.fullText(tag)
+                                        .toLowerCase()
+                                        .contains(query),
+                              ))
+                                StarBridgeActionRow(
+                                  controlKey: ValueKey('search-tag-${tag.id}'),
+                                  semanticLabel: RoomTagCatalog.fullText(
                                     tag,
                                     strings: AppStrings.of(context),
                                   ),
-                                  style: Theme.of(context).textTheme.bodyMedium
-                                      ?.copyWith(
-                                        color: roomTagColors(
-                                          context,
-                                          tag.id,
-                                        ).foreground,
+                                  semanticSelected: selected.contains(tag.id),
+                                  onActivate: (_, _) => add(tag.id),
+                                  child: ExcludeSemantics(
+                                    child: ListTile(
+                                      title: Text(
+                                        RoomTagCatalog.fullText(
+                                          tag,
+                                          strings: AppStrings.of(context),
+                                        ),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodyMedium
+                                            ?.copyWith(
+                                              color: roomTagColors(
+                                                context,
+                                                tag.id,
+                                              ).foreground,
+                                            ),
                                       ),
-                                ),
-                                selected: selected.contains(tag.id),
-                                selectedTileColor: roomTagColors(
-                                  context,
-                                  tag.id,
-                                ).soft,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                )
-              else
-                LayoutBuilder(
-                  builder: (context, bounds) {
-                    final wide = bounds.maxWidth >= 620;
-                    final columns = <Widget>[
-                      for (var level = 0; level < levels.length; level++)
-                        SizedBox(
-                          width: wide
-                              ? (bounds.maxWidth - 16) / 3
-                              : bounds.maxWidth,
-                          height: wide ? 220 : 150,
-                          child: Card.outlined(
-                            margin: const EdgeInsets.all(2),
-                            child: ListView(
-                              children: [
-                                for (final id in levels[level])
-                                  StarBridgeActionRow(
-                                    controlKey: ValueKey('browse-tag-$id'),
-                                    semanticLabel: catalog.label(
-                                      id,
-                                      strings: AppStrings.of(context),
+                                      selected: selected.contains(tag.id),
+                                      selectedTileColor: roomTagColors(
+                                        context,
+                                        tag.id,
+                                      ).soft,
                                     ),
-                                    semanticSelected: path.contains(id),
-                                    onActivate: (_, _) => setState(() {
-                                      path = [...path.take(level), id];
-                                      error = null;
-                                    }),
-                                    child: ExcludeSemantics(
-                                      child: ListTile(
-                                        dense: true,
-                                        selected: path.contains(id),
-                                        title: Text(
-                                          catalog.label(
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      )
+                    else
+                      LayoutBuilder(
+                        builder: (context, bounds) {
+                          final wide = bounds.maxWidth >= 620;
+                          final columns = <Widget>[
+                            for (var level = 0; level < levels.length; level++)
+                              SizedBox(
+                                width: wide
+                                    ? (bounds.maxWidth - 16) / 3
+                                    : bounds.maxWidth,
+                                height: wide ? 220 : 150,
+                                child: Card.outlined(
+                                  margin: const EdgeInsets.all(2),
+                                  child: ListView(
+                                    children: [
+                                      for (final id in levels[level])
+                                        _BrowseRow(
+                                          id: id,
+                                          label: catalog.label(
                                             id,
                                             strings: AppStrings.of(context),
                                           ),
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodyMedium
-                                              ?.copyWith(
-                                                color: roomTagColors(
-                                                  context,
-                                                  id,
-                                                ).foreground,
-                                              ),
+                                          choosable: catalog.options
+                                              .containsKey(id),
+                                          chosen: selected.contains(
+                                            RoomTagCatalog.normalize(id),
+                                          ),
+                                          open: path.contains(id),
+                                          inside: selected
+                                              .where(
+                                                (s) =>
+                                                    s != id &&
+                                                    RoomTagCatalog.descendant(
+                                                      s,
+                                                      id,
+                                                    ),
+                                              )
+                                              .length,
+                                          insideLabel: t('inside'),
+                                          hasChildren: catalog
+                                              .children(id)
+                                              .isNotEmpty,
+                                          openLabel: t('open'),
+                                          onPick: () => pick(level, id),
+                                          onOpen: () => setState(() {
+                                            path = [...path.take(level), id];
+                                            error = null;
+                                          }),
                                         ),
-                                        textColor: roomTagColors(
-                                          context,
-                                          id,
-                                        ).foreground,
-                                        selectedColor: roomTagColors(
-                                          context,
-                                          id,
-                                        ).foreground,
-                                        selectedTileColor: roomTagColors(
-                                          context,
-                                          id,
-                                        ).soft,
-                                        trailing: catalog.children(id).isEmpty
-                                            ? null
-                                            : const StandardIcon(
-                                                StandardIconSemantic
-                                                    .chevronRight,
-                                                size: 16,
-                                              ),
-                                      ),
-                                    ),
+                                    ],
                                   ),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ];
-                    return wide
-                        ? Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: columns,
-                          )
-                        : Column(children: columns);
-                  },
-                ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: StarBridgeActionButton(
-                  controlKey: const Key('room-tag-add-current'),
-                  onActivate:
-                      path.isNotEmpty && catalog.options.containsKey(path.last)
-                      ? (_) => add(path.last)
-                      : null,
-                  child: Text(t('add')),
-                ),
-              ),
-              const Divider(height: 24),
-              Text(
-                t('context'),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              for (final group in ['need', 'pace', 'experience', 'other'])
-                if (catalog.options.values.any(
-                  (tag) =>
-                      !tag.isGameplay && RoomTagCatalog.group(tag.id) == group,
-                )) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12, bottom: 6),
-                    child: Text(t(group)),
-                  ),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final tag in catalog.options.values.where(
+                                ),
+                              ),
+                          ];
+                          return wide
+                              ? Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: columns,
+                                )
+                              : Column(children: columns);
+                        },
+                      ),
+                    const Divider(height: 24),
+                    Text(
+                      t('context'),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    for (final group in ['need', 'pace', 'experience', 'other'])
+                      if (catalog.options.values.any(
                         (tag) =>
                             !tag.isGameplay &&
                             RoomTagCatalog.group(tag.id) == group,
-                      ))
-                        StarBridgeChoiceChip.filter(
-                          controlKey: ValueKey('context-tag-${tag.id}'),
-                          label: RoomTagCatalog.fullText(
-                            tag,
-                            strings: AppStrings.of(context),
-                          ),
-                          selected: selected.contains(tag.id),
-                          selectedColor: roomTagColors(context, tag.id).soft,
-                          foregroundColor: roomTagColors(
-                            context,
-                            tag.id,
-                          ).foreground,
-                          onSelected: (value) => value
-                              ? add(tag.id)
-                              : setState(() {
-                                  _tagSource =
-                                      StarBridgeActivationOrigin.sourceOf(
-                                        context,
-                                      );
-                                  selected.remove(tag.id);
-                                }),
+                      )) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12, bottom: 6),
+                          child: Text(t(group)),
                         ),
-                    ],
-                  ),
-                ],
-              if (error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(
-                    t(error!),
-                    style: TextStyle(color: context.tokens.colors.warning),
-                  ),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final tag in catalog.options.values.where(
+                              (tag) =>
+                                  !tag.isGameplay &&
+                                  RoomTagCatalog.group(tag.id) == group,
+                            ))
+                              StarBridgeChoiceChip.filter(
+                                controlKey: ValueKey('context-tag-${tag.id}'),
+                                label: RoomTagCatalog.fullText(
+                                  tag,
+                                  strings: AppStrings.of(context),
+                                ),
+                                selected: selected.contains(tag.id),
+                                selectedColor: roomTagColors(
+                                  context,
+                                  tag.id,
+                                ).soft,
+                                foregroundColor: roomTagColors(
+                                  context,
+                                  tag.id,
+                                ).foreground,
+                                onSelected: (value) => value
+                                    ? add(tag.id)
+                                    : setState(() {
+                                        _tagSource =
+                                            StarBridgeActivationOrigin.sourceOf(
+                                              context,
+                                            );
+                                        selected.remove(tag.id);
+                                      }),
+                              ),
+                          ],
+                        ),
+                      ],
+                    if (error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(
+                          t(error!),
+                          style: TextStyle(
+                            color: context.tokens.colors.warning,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-            ],
-          ),
+              ),
+            ),
+          ],
         ),
       ),
       actions: [
         StarBridgeActionButton(
-          kind: StarBridgeActionKind.quiet,
+          controlKey: const Key('room-tags-cancel'),
           onActivate: (source) =>
               dismissStarBridgeDialog(context, source: source),
           child: Text(t('cancel')),
@@ -419,6 +440,128 @@ class _TagPickerState extends State<_TagPicker> {
           child: Text(t('confirm')),
         ),
       ],
+    );
+  }
+}
+
+/// One row of the gameplay columns: the name chooses (tick + tag colour),
+/// the › on the right only opens the next level.
+class _BrowseRow extends StatelessWidget {
+  const _BrowseRow({
+    required this.id,
+    required this.label,
+    required this.choosable,
+    required this.chosen,
+    required this.open,
+    required this.inside,
+    required this.insideLabel,
+    required this.hasChildren,
+    required this.openLabel,
+    required this.onPick,
+    required this.onOpen,
+  });
+
+  final String id, label, openLabel, insideLabel;
+  final bool choosable, chosen, open, hasChildren;
+  final int inside;
+  final VoidCallback onPick, onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = roomTagColors(context, id);
+    final tokens = context.tokens;
+    return Container(
+      color: chosen
+          ? colors.soft
+          : open
+          ? tokens.colors.textSecondary.withValues(alpha: .10)
+          : null,
+      child: Row(
+        children: [
+          Expanded(
+            child: StarBridgeActionRow(
+              controlKey: ValueKey('browse-tag-$id'),
+              semanticLabel: !chosen && inside > 0
+                  ? '$label · $insideLabel $inside'
+                  : label,
+              semanticSelected: chosen,
+              onActivate: (_, _) => onPick(),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    if (choosable) ...[
+                      StandardIcon(
+                        chosen
+                            ? StandardIconSemantic.checkCircle
+                            : StandardIconSemantic.radioButtonUnchecked,
+                        size: 16,
+                        color: chosen
+                            ? colors.foreground
+                            : tokens.colors.textSecondary,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: colors.foreground,
+                          fontWeight: chosen || open ? FontWeight.w700 : null,
+                        ),
+                      ),
+                    ),
+                    if (!chosen && inside > 0)
+                      Container(
+                        key: ValueKey('browse-inside-$id'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.soft,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          '$insideLabel $inside',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: colors.foreground),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (hasChildren)
+            StarBridgeTooltip(
+              message: openLabel,
+              child: StarBridgeActionRow(
+                controlKey: ValueKey('browse-open-$id'),
+                semanticLabel: '$label · $openLabel',
+                onActivate: (_, _) => onOpen(),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 10,
+                  ),
+                  child: StandardIcon(
+                    StandardIconSemantic.chevronRight,
+                    size: 16,
+                    color: open
+                        ? colors.foreground
+                        : tokens.colors.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

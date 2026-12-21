@@ -94,6 +94,8 @@ class _RecentlyPlayedPrivacySettingState
         (projection?.failure ?? snapshot?.failure) ==
             RecentlyPlayedPrivacyFailure.identityUnavailable;
     return AuthoritativePrivacySetting(
+      confirmedValue: () => module?.projection.value.snapshot.enabled ?? false,
+      failureKey: () => _failureText(false, module?.projection.value.failure),
       presentationChanges: module?.projection,
       settingKey: const Key('privacy-recently-played-authoritative'),
       titleKey: 'settings.privacy.social.recentlyPlayed',

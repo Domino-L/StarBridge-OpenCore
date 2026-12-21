@@ -13,6 +13,49 @@ DateTime localWallTime(DateTime instant, Duration offset) {
 
 void main() {
   final calendar = BuiltInHolidayCalendar();
+  test('countdown follows the holiday itself and skips the entire day', () {
+    expect(calendar.countdown(DateTime(2026, 9, 30, 23, 59)), isNull);
+    expect(calendar.countdown(DateTime(2026, 10, 1)), (
+      id: 'halloween',
+      days: 30,
+    ));
+    expect(calendar.countdown(DateTime(2026, 10, 31)), isNull);
+    expect(calendar.countdown(DateTime(2026, 11, 24)), isNull);
+    expect(calendar.countdown(DateTime(2026, 11, 25)), (id: 'xmas', days: 30));
+    expect(calendar.countdown(DateTime(2026, 12, 24, 23)), (
+      id: 'xmas',
+      days: 1,
+    ));
+    expect(calendar.countdown(DateTime(2026, 12, 25)), isNull);
+    expect(calendar.countdown(DateTime(2026, 12, 26)), (
+      id: 'newyear',
+      days: 6,
+    ));
+    expect(calendar.countdown(DateTime(2027, 1, 1)), isNull);
+  });
+  test('spring countdown follows startByYear to 正月初一', () {
+    expect(calendar.countdown(DateTime(2027, 1, 7)), (id: 'spring', days: 30));
+    expect(calendar.countdown(DateTime(2027, 2, 5)), (id: 'spring', days: 1));
+    expect(calendar.countdown(DateTime(2027, 2, 6)), isNull);
+    expect(calendar.countdown(DateTime(2027, 12, 27)), (
+      id: 'newyear',
+      days: 5,
+    ));
+    expect(calendar.countdown(DateTime(2028, 1, 2)), (id: 'spring', days: 24));
+    expect(calendar.countdown(DateTime(2028, 1, 26)), isNull);
+    final spring = BuiltInHolidayCalendar([
+      calendar.themes.firstWhere((theme) => theme.id == 'spring'),
+    ]);
+    expect(
+      spring.nextCountdownChange(DateTime(2027, 12, 1)),
+      DateTime(2027, 12, 27),
+    );
+    expect(spring.countdown(DateTime(2037, 1, 10)), isNull);
+    expect(
+      spring.nextCountdownChange(DateTime(2037, 1, 10)),
+      DateTime(2037, 1, 11),
+    );
+  });
   for (final hours in [8, -6, -10, 14]) {
     final offset = Duration(hours: hours);
     DateTime local(DateTime wall) {
@@ -70,7 +113,7 @@ void main() {
         (DateTime(2026, 12, 31, 23, 59, 59), 'xmas', DateTime(2027, 1, 1)),
         (DateTime(2027, 1, 1), 'newyear', DateTime(2027, 1, 4)),
         (DateTime(2027, 1, 3, 23, 59, 59), 'newyear', DateTime(2027, 1, 4)),
-        (DateTime(2027, 1, 4), null, DateTime(2027, 10, 24)),
+        (DateTime(2027, 1, 4), null, DateTime(2027, 2, 5)),
       ]) {
         expect(calendar.activeOn(local(wall))?.id, id);
         expect(calendar.nextChangeAfter(local(wall)), next);
@@ -80,6 +123,7 @@ void main() {
   test('future cross-year themes use the same inclusive local dates', () {
     final theme = HolidayTheme(
       id: 'winter',
+      day: const HolidayDate(1, 1),
       start: const HolidayDate(12, 30),
       end: const HolidayDate(1, 5),
       iconVariant: 'default',

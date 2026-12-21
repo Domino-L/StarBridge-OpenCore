@@ -9,6 +9,31 @@ String _pick(Locale locale, String cn, String tw, String en) =>
 
 String _two(int v) => v.toString().padLeft(2, '0');
 
+/// Absolute event timestamp, with seconds and a year only across calendar years.
+String eventTimeText(Locale locale, DateTime created, DateTime now) {
+  final at = created.toLocal();
+  final year = at.year != now.toLocal().year;
+  final clock = '${_two(at.hour)}:${_two(at.minute)}:${_two(at.second)}';
+  if (locale.languageCode == 'zh') {
+    return '${year ? '${at.year}年' : ''}${at.month}月${at.day}日 $clock';
+  }
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  return '${months[at.month - 1]} ${at.day}, ${year ? '${at.year}, ' : ''}$clock';
+}
+
 /// Short time beside a row: 刚刚 / N 分钟前 / N 小时前 (first six hours),
 /// then HH:mm today, 昨天 HH:mm, M月D日 this year, else yyyy年M月D日.
 String noticeTimeText(Locale locale, DateTime created, DateTime now) {

@@ -35,6 +35,7 @@ final class MenuSurfacePresentation {
     required bool liveFriends,
     required void Function(void Function()) update,
     required void Function() preferencesFailed,
+    void Function(String)? websiteRoot,
   }) {
     if (call.method == 'interactionPresentation' &&
         interaction.accept(call.arguments)) {
@@ -79,6 +80,10 @@ final class MenuSurfacePresentation {
       if (wanted && args['opening'] == opening && args['payload'] is String) {
         try {
           final data = jsonDecode(args['payload'] as String);
+          if (call.method == 'preferencesState' && data is Map &&
+              data['scmWebsiteRoot'] is String) {
+            update(() => websiteRoot?.call(data['scmWebsiteRoot'] as String));
+          }
           if (call.method == 'preferencesState' &&
               data is Map &&
               data['failed'] == true) {

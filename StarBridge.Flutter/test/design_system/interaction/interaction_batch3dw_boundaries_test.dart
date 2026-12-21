@@ -14,7 +14,7 @@ import 'package:starbridge_flutter/features/settings/notification_settings_commo
 import 'package:starbridge_flutter/features/settings/notification_settings_module.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_page.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_port.dart';
-import 'package:starbridge_flutter/features/settings/privacy_page_drafts.dart';
+import 'package:starbridge_flutter/features/settings/notification_save_queue.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
@@ -122,21 +122,9 @@ Widget _app(
   suite,
 );
 
-PrivacyPageDrafts _drafts(WidgetTester t) => NotificationDraftScope.of(
+NotificationSaveQueue _queue(WidgetTester t) => NotificationSaveScope.of(
   t.element(find.byKey(const Key('notification-settings-content'))),
 )!;
-
-StarBridgeActionButton _button(WidgetTester t, String key) {
-  final target = find.byKey(Key(key));
-  if (t.widget(target) is StarBridgeActionButton) {
-    return t.widget<StarBridgeActionButton>(target);
-  }
-  return t.widget<StarBridgeActionButton>(
-    find
-        .ancestor(of: target, matching: find.byType(StarBridgeActionButton))
-        .first,
-  );
-}
 
 Future<void> _tap(WidgetTester t, String key) async {
   final keyed = find.byKey(Key(key));
@@ -191,7 +179,7 @@ void main() {
         try {
           await _mount(t, module, suite);
           await _tap(t, 'notification-channel-windows');
-          await _tap(t, 'notification-save');
+
           await _frames(t);
           expect(
             module.projection.value.failure,
@@ -280,13 +268,24 @@ void main() {
           await _mount(t, module, suite);
           expect(port.reads, 1);
           expect(port.updates, isEmpty);
-          await _tap(t, 'notification-channel-windows');
-          final drafts = _drafts(t);
-          expect(drafts.dirty, isTrue);
-          expect(port.updates, isEmpty);
-          final oldSave = _button(t, 'notification-save').onActivate!;
+          final target = find.ancestor(
+            of: find.byKey(const Key('notification-channel-windows')),
+            matching: find.byType(StarBridgeSwitch),
+          );
+          final oldSave = t
+              .widget<SuitePressable>(
+                find
+                    .descendant(
+                      of: target,
+                      matching: find.byType(SuitePressable),
+                    )
+                    .first,
+              )
+              .onActivate!;
           port.writeGate = Completer<NotificationSettingsWriteResult>();
-          await _tap(t, 'notification-save');
+          await _tap(t, 'notification-channel-windows');
+          final queue = _queue(t);
+          expect(queue.pending('notification-channel-windows'), isTrue);
           await _frames(t, count: 2);
           expect(port.updates, hasLength(1));
           expect(port.updates.single.$2, 11);
@@ -299,11 +298,11 @@ void main() {
             module.projection.value.operation,
             NotificationSettingsOperation.saving,
           );
-          expect(drafts.saving, isTrue);
-          expect(_button(t, 'notification-save').onActivate, isNull);
-          expect(_button(t, 'notification-discard').onActivate, isNull);
+          expect(queue.busy, isTrue);
+          expect(t.widget<StarBridgeSwitch>(target).onChanged, isNull);
+          expect(find.byKey(const Key('notification-save')), findsNothing);
           oldSave(InteractionSource.pointer);
-          expect(await confirmNotificationLeave(module), isFalse);
+          final leaving = confirmNotificationLeave(module);
           port.events.add(null);
           port.events.add(null);
           await _frames(t, count: 2);
@@ -311,6 +310,7 @@ void main() {
           expect(port.reads, 1);
           port.finishWrite();
           await _frames(t);
+          expect(await leaving, isTrue);
           expect(port.updates, hasLength(1));
           expect(port.reads, 2);
           expect(module.projection.value.revision, 12);
@@ -318,7 +318,7 @@ void main() {
             module.projection.value.settings!.channels.windowsDesktopEnabled,
             isFalse,
           );
-          expect(drafts.dirty, isFalse);
+          expect(queue.busy, isFalse);
           expect(t.takeException(), isNull);
         } finally {
           port.finishWrite();
@@ -343,7 +343,7 @@ void main() {
             await _mount(t, module, suite);
             final confirmed = module.projection.value.settings!;
             await _tap(t, 'notification-channel-windows');
-            await _tap(t, 'notification-save');
+
             await _frames(t);
             expect(port.updates, hasLength(1));
             expect(port.reads, 1);
@@ -356,16 +356,16 @@ void main() {
                   ? NotificationSettingsFailure.writeConflict
                   : NotificationSettingsFailure.writeFailed,
             );
-            expect(_drafts(t).dirty, isTrue);
-            expect(_drafts(t).failed, isTrue);
+            expect(_queue(t).busy, isFalse);
+            expect(find.byType(NotificationFailureBanner), findsOneWidget);
             port.result = _Result.accepted;
-            await _tap(t, 'notification-save');
+            await _tap(t, 'notification-channel-windows');
             await _frames(t);
             expect(port.updates, hasLength(2));
             expect(port.updates.map((call) => call.$2), [11, 11]);
             expect(port.reads, 1);
             expect(module.projection.value.revision, 12);
-            expect(_drafts(t).dirty, isFalse);
+            expect(_queue(t).busy, isFalse);
             expect(t.takeException(), isNull);
           } finally {
             await _unmount(t);
@@ -383,9 +383,8 @@ void main() {
         final module = createNotificationSettingsModule(port);
         try {
           await _mount(t, module, suite);
-          await _tap(t, 'notification-channel-windows');
           port.writeGate = Completer<NotificationSettingsWriteResult>();
-          await _tap(t, 'notification-save');
+          await _tap(t, 'notification-channel-windows');
           await _frames(t, count: 2);
           await module.refresh();
           await module.refresh();
@@ -398,8 +397,8 @@ void main() {
             1,
             reason: 'The existing owner does not drain its pending read in the failed-write branch.',
           );
-          expect(_drafts(t).dirty, isTrue);
-          expect(_drafts(t).failed, isTrue);
+          expect(_queue(t).busy, isFalse);
+          expect(find.byType(NotificationFailureBanner), findsOneWidget);
           await module.refresh();
           await _frames(t);
           expect(
@@ -409,7 +408,7 @@ void main() {
           );
           expect(port.updates, hasLength(1));
           expect(module.projection.value.revision, 11);
-          expect(_drafts(t).dirty, isTrue);
+          expect(_queue(t).busy, isFalse);
           expect(t.takeException(), isNull);
         } finally {
           port.finishWrite();
@@ -421,7 +420,7 @@ void main() {
     );
 
     testWidgets(
-      '$suite notification owner replacement retires old draft queue without cancelling old domain write',
+      '$suite notification owner replacement retires old save queue without cancelling old domain write',
       (t) async {
         final oldPort = _Port();
         final newPort = _Port();
@@ -429,23 +428,23 @@ void main() {
         final newModule = createNotificationSettingsModule(newPort);
         try {
           await _mount(t, oldModule, suite);
+          oldPort.writeGate = Completer<NotificationSettingsWriteResult>();
           await _tap(t, 'notification-channel-windows');
-          final oldDrafts = _drafts(t);
+          final oldQueue = _queue(t);
           var nextOwnerCalls = 0;
-          oldDrafts.edit('separate-controlled-owner', false, true, (_) async {
+          oldQueue.submit('separate-controlled-owner', true, () async {
             nextOwnerCalls++;
             return true;
           });
-          oldPort.writeGate = Completer<NotificationSettingsWriteResult>();
-          await _tap(t, 'notification-save');
+
           await _frames(t, count: 2);
           expect(oldPort.updates, hasLength(1));
           await newModule.initialize();
           await t.pumpWidget(_app(newModule, suite));
           await _frames(t, count: 2);
-          final newDrafts = _drafts(t);
-          expect(newDrafts, isNot(same(oldDrafts)));
-          expect(newDrafts.dirty, isFalse);
+          final newQueue = _queue(t);
+          expect(newQueue, isNot(same(oldQueue)));
+          expect(newQueue.busy, isFalse);
           expect(notificationLeaveGuards[oldModule], isNull);
           expect(notificationLeaveGuards[newModule], isNotNull);
           oldPort.finishWrite();
@@ -455,8 +454,8 @@ void main() {
           expect(newModule.projection.value.revision, 11);
           expect(newPort.updates, isEmpty);
           expect(newPort.reads, 1);
-          expect(newDrafts.dirty, isFalse);
-          expect(newDrafts.failed, isFalse);
+          expect(newQueue.busy, isFalse);
+          expect(newModule.projection.value.failure, isNull);
           expect(t.takeException(), isNull);
         } finally {
           oldPort.finishWrite();
@@ -533,25 +532,23 @@ void main() {
           await _mount(t, module, suite, audio: audio);
           await _tap(t, 'notification-channel-windows');
           await _tap(t, 'audio-enabled');
-          expect(port.updates, isEmpty);
-          expect(audioPort.writes, 0);
-          await _tap(t, 'notification-save');
+
           await _frames(t);
           expect(port.updates, hasLength(1));
           expect(module.projection.value.revision, 12);
           expect(audioPort.writes, 1);
           expect(audio.value!.enabled, isFalse);
-          expect(_drafts(t).dirty, isTrue);
-          expect(_drafts(t).failed, isTrue);
+          expect(_queue(t).busy, isFalse);
+          expect(audio.error, isNotNull);
           audioPort.fail = false;
-          await _tap(t, 'notification-save');
+          await _tap(t, 'audio-enabled');
           await _frames(t);
           expect(port.updates, hasLength(1));
           expect(port.reads, 1);
           expect(module.projection.value.revision, 12);
           expect(audioPort.writes, 2);
           expect(audio.value!.enabled, isTrue);
-          expect(_drafts(t).dirty, isFalse);
+          expect(_queue(t).busy, isFalse);
           expect(
             audioPort.plays,
             0,
@@ -632,8 +629,7 @@ void main() {
                 'notificationSettings.read',
               ]);
               await _tap(t, 'notification-channel-in-app');
-              expect(requests, hasLength(1));
-              await _tap(t, 'notification-save');
+
               await _frames(t);
               expect(requests.map((r) => r.name), [
                 'notificationSettings.read',

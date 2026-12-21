@@ -40,11 +40,13 @@ const communityFilterGroups = <String, List<String>>{
 
 class CommunityFilterPanel extends StatefulWidget {
   const CommunityFilterPanel({
+    this.inDialog = false,
     this.value,
     required this.onApply,
     this.invalidations,
     super.key,
   });
+  final bool inDialog;
   final String? value;
   final ValueChanged<String> onApply;
   final Stream<void>? invalidations;
@@ -141,7 +143,9 @@ class _CommunityFilterPanelState extends State<CommunityFilterPanel> {
                 ),
               ),
               StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
+                kind: widget.inDialog
+                    ? StarBridgeActionKind.secondary
+                    : StarBridgeActionKind.quiet,
                 controlKey: const Key('community-filter-reset'),
                 onActivate: (_) {
                   if (invalidated) return;

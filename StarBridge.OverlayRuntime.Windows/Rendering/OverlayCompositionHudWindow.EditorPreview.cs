@@ -24,6 +24,7 @@ internal sealed partial class OverlayCompositionHudWindow
     /// </summary>
     internal IReadOnlyList<OverlayVisorEvent> EditorLiveEvents() =>
         _viewModel.EventNotifications.Where(row => !row.IsExiting)
-            .Select(row => new OverlayVisorEvent(row.Title, row.Detail, row.Timestamp, 1, 1, Tone: EventTone(row.EventType, row.Negative)))
+            .Select(row => new OverlayVisorEvent(row.Title, row.Detail, row.Timestamp, 1, 1,
+                Tone: EventTone(row.EventType, row.Negative), NameLength: row.NameLength))
             .ToArray();
 }

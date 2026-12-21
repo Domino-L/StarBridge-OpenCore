@@ -44,9 +44,83 @@ final class AccountRestoreDisplay extends ValueNotifier<AccountProjection?> {
   bool _transitionAccepted = false;
   int _epoch = 0;
   bool _disposed = false;
+  void Function()? _cancelPoll;
+
+  // Cancellation must release the pending read without granting another tick.
+  Future<bool> _waitForPoll(
+    Timer Function(Duration, void Function()) createTimer,
+  ) {
+    final tick = Completer<bool>();
+    final timer = createTimer(const Duration(seconds: 1), () {
+      _cancelPoll = null;
+      tick.complete(true);
+    });
+    _cancelPoll = () {
+      _cancelPoll = null;
+      timer.cancel();
+      tick.complete(false);
+    };
+    return tick.future;
+  }
+
+  // Keep the module's original read alive. Only a terminal response can
+  // become a snapshot. Other getCurrent consumers never join this request.
+  Future<BridgeEnvelope> readStartup(
+    Duration timeout, {
+    Timer Function(Duration, void Function()) createTimer = Timer.new,
+  }) async {
+    _cancelPoll?.call();
+    final epoch = ++_epoch;
+    final generation = _session.activeGeneration;
+    bool current() =>
+        !_disposed &&
+        epoch == _epoch &&
+        generation == _session.activeGeneration;
+    while (current()) {
+      final operation = _session.beginRequest(
+        'account.getCurrent',
+        payload: const {'schemaVersion': 1, 'acceptsRestoring': true},
+        timeout: timeout,
+      );
+      _operations.add(operation);
+      final BridgeEnvelope response;
+      try {
+        response = await operation.future;
+      } on BridgeRemoteException catch (error) {
+        const invalid = {'invalid_envelope', 'bridge.invalid_envelope'};
+        if (!current() || !invalid.contains(error.code)) {
+          rethrow;
+        }
+        return read(timeout);
+      } finally {
+        _operations.remove(operation);
+      }
+      if (!current()) break;
+      final state = AccountPayloadDecoder.sessionState(
+        response.payload,
+        acceptsRestoring: true,
+      );
+      if (state != AccountSessionState.loading) return response;
+      if (response.accountContext != null ||
+          response.sessionGeneration != generation) {
+        throw const BridgeFormatException('Invalid restoring response.');
+      }
+      final tick = _waitForPoll(createTimer);
+      value ??= AccountProjection.loading(
+        generation: generation,
+        restoring: true,
+      );
+      if (!await tick) break;
+    }
+    if (!_disposed && generation != _session.activeGeneration) {
+      throw BridgeStaleGenerationException(generation, _session.activeGeneration);
+    }
+    throw const BridgeCancelledException('account.getCurrent');
+  }
 
   /// Abandons the stalled snapshot so the next read reaches the Host.
   void abandonReads() {
+    if (value?.restoring == true) withdraw();
     for (final operation in _operations.toList()) {
       unawaited(_session.abandonAccountRead(operation));
     }
@@ -55,6 +129,7 @@ final class AccountRestoreDisplay extends ValueNotifier<AccountProjection?> {
   void withdraw() {
     if (_disposed) return;
     ++_epoch;
+    _cancelPoll?.call();
     _finishGenerationWait(false);
     _handoff = null;
     _transitionAccepted = false;
@@ -106,6 +181,7 @@ final class AccountRestoreDisplay extends ValueNotifier<AccountProjection?> {
   }
 
   void confirmSnapshot(AccountHostSnapshot snapshot) {
+    if (value?.restoring == true) withdraw();
     if (_handoff != null && !_handoff!.matches(snapshot)) withdraw();
   }
 
@@ -160,6 +236,7 @@ final class AccountRestoreDisplay extends ValueNotifier<AccountProjection?> {
     void Function(BridgeEnvelope)? onResponse,
   }) {
     if (_disposed) throw const BridgeDisconnectedException();
+    if (value?.restoring == true) withdraw();
     _finishGenerationWait(false);
     final epoch = ++_epoch;
     final generation = _session.activeGeneration;
@@ -251,6 +328,7 @@ final class AccountRestoreDisplay extends ValueNotifier<AccountProjection?> {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _cancelPoll?.call();
     _finishGenerationWait(false);
     _unregister();
     _unobserveGeneration();

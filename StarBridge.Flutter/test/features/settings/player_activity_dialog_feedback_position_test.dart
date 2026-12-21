@@ -424,6 +424,11 @@ void main() {
       hold.cancel();
       await tester.pumpAndSettle();
       expect(position.isScrollingNotifier.value, isFalse);
+      expect(
+        feedback,
+        findsOneWidget,
+        reason: 'Braking a fling must not trigger a settings change.',
+      );
       expect(position.pixels, greaterThan(heldOffset));
       _expectFeedbackInViewport(tester, feedback, outerScroll, window);
     },

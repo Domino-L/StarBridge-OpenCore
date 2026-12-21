@@ -145,6 +145,13 @@ class _ProbeState extends State<_Probe> {
 }
 
 void main() {
+  test('new settings routes reuse the settings page tip', () {
+    expect(
+      guideTipRoutes['/settings/personalization'],
+      guideTipRoutes['/settings'],
+    );
+    expect(guideTipRoutes['/settings/data'], guideTipRoutes['/settings']);
+  });
   setUp(() => _Probe.inits = 0);
   setUpAll(() async {
     for (final font in <String, String>{
@@ -533,7 +540,7 @@ void main() {
     await tester.tap(find.byKey(const Key('room-create-open')));
     await tester.pumpAndSettle();
     expect(rig.hub.run.value?.index, 1);
-    await tester.tap(find.widgetWithText(TextButton, '取消').last);
+    await tester.tap(find.widgetWithText(OutlinedButton, '取消').last);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     expect(rig.hub.run.value, isNull, reason: 'no orphaned card');

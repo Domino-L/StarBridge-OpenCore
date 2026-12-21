@@ -14,6 +14,7 @@ final class AchievementCollection {
     required this.status,
     Map<String, DateTime> earnedAt = const {},
     Map<String, num>? progress,
+    int? completedContracts,
     List<AchievementDefinition> catalog = const [],
     Set<String> ownedIds = const {},
     Set<String> unknownIds = const {},
@@ -57,6 +58,9 @@ final class AchievementCollection {
              ? earnedAt
              : const <String, DateTime>{},
        ),
+       completedContracts = status == AchievementCollectionStatus.ready
+           ? completedContracts
+           : null,
        progress =
            status == AchievementCollectionStatus.ready && progress != null
            ? Map.unmodifiable(progress)
@@ -70,6 +74,7 @@ final class AchievementCollection {
   final AchievementCollectionStatus status;
   final Map<String, DateTime> earnedAt;
   final Map<String, num>? progress;
+  final int? completedContracts;
   final AchievementRarityState? rarityState;
   final Map<String, int> percentages;
   final Map<String, String> tiers;

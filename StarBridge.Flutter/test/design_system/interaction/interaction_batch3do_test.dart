@@ -199,6 +199,8 @@ class BridgeFixture {
 
 class SupportFixture implements ApplicationSupportModule {
   @override
+  Future<String> readLoginReport() async => 'fixture login diagnostics';
+  @override
   final ValueNotifier<ApplicationSupportProjection> projection = ValueNotifier(
     const ApplicationSupportProjection.loading(),
   );

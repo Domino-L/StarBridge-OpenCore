@@ -17,6 +17,8 @@ internal sealed record NotificationPolicyRule(string Source, NotificationSourceM
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public NotificationTypeRule[]? TypeRules { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public NotificationQuietHours? QuietHours { get; init; }
+    // Older hosts preserve this field as extension data but reject new typeRules.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Tasks { get; init; }
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
 }
 internal sealed record NotificationPolicySnapshot(long Revision, string? OperationId, NotificationPolicyRule[] Rules)
@@ -227,7 +229,7 @@ internal sealed class NotificationPolicyStore(string root)
     /// unconfigured rows as chat=inherit, announcement=disabled, activity=disabled and saved
     /// exactly that on any save, which switched chat cards on and announcements off. Once per
     /// account on this computer, a row holding exactly that triple (organization or main fleet)
-    /// goes back to the defaults (chat=disabled, announcement=inherit, activity=disabled); then a
+    /// goes back to the defaults (chat=enabled, announcement=inherit, activity=disabled); then a
     /// marker file records that it ran. Any marker, even unreadable, means done: a later choice of
     /// the same triple is the player's and stays. A failed save leaves no marker. Lock contention permits a retry on the next read.
     /// </summary>
@@ -290,7 +292,7 @@ internal sealed class NotificationPolicyStore(string root)
             rule.TypeRules is not { Length: 3 } types) return rule;
         string? Mode(string type) => types.SingleOrDefault(t => t.Type == type)?.Mode;
         if (Mode("chat") != "inherit" || Mode("announcement") != "disabled" || Mode("activity") != "disabled") return rule;
-        return rule with { TypeRules = [new("activity", "disabled"), new("announcement", "inherit"), new("chat", "disabled")] };
+        return rule with { TypeRules = [new("activity", "disabled"), new("announcement", "inherit"), new("chat", "enabled")] };
     }
     internal NotificationPolicySnapshot Save(BridgeAccountContext owner, long expected, string operationId,
         NotificationPolicyRule[] rules, Func<bool> current, bool extended = false, NotificationSourceMode? groupMode = null,
@@ -325,6 +327,8 @@ internal sealed class NotificationPolicyStore(string root)
             suppressions[NotificationPolicySnapshot.SpaceMessagesSource] = expected + 1;
         foreach (var rule in rules) {
             var old = previous.Rule(rule.Source);
+            if (rule.Tasks == false && old.Tasks != false)
+                suppressions[rule.Source + "#tasks"] = suppressions[rule.Source] = expected + 1;
             foreach (var type in (rule.TypeRules ?? []).Where(t => t.Mode == "disabled" &&
                 old.TypeRules?.FirstOrDefault(o => o.Type == t.Type)?.Mode != "disabled"))
                 suppressions[rule.Source + "#" + type.Type] = suppressions[rule.Source] = expected + 1;
@@ -388,6 +392,7 @@ internal sealed class NotificationPolicyStore(string root)
                 Extra = old.TypeRules?.FirstOrDefault(o => o.Type == t.Type)?.Extra
             }).Concat((old.TypeRules ?? []).Where(t => !edits.Any(e => e.Type == t.Type))).OrderBy(t => t.Type).ToArray();
             return rule with { Extra = old.Extra, TypeRules = types,
+                Tasks = extended ? rule.Tasks ?? old.Tasks : old.Tasks,
                 QuietHours = extended && rule.QuietHours is { } q ? q with { Extra = old.QuietHours?.Extra } : old.QuietHours };
         }).ToList();
         // Older editors replace their complete list. Omission may reset a base
@@ -395,7 +400,7 @@ internal sealed class NotificationPolicyStore(string root)
         // Incoming rows (current v1 on reconciliation) always take priority.
         // Preserve every extension-only row; capacity is checked by the caller.
         foreach (var old in previous.Where(p => !incoming.Any(r => r.Source == p.Source) &&
-            (p.TypeRules != null || p.QuietHours != null || p.Extra != null))
+            (p.TypeRules != null || p.QuietHours != null || p.Tasks != null || p.Extra != null))
             .OrderBy(p => p.Source, StringComparer.Ordinal))
             result.Add(old with { Mode = NotificationSourceMode.Normal });
         return result.OrderBy(rule => rule.Source, StringComparer.Ordinal).ToArray();

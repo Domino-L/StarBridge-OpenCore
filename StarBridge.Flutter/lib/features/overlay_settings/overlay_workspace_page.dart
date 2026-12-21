@@ -640,7 +640,7 @@ class _OverlayWorkspacePageState extends State<OverlayWorkspacePage> {
         ),
         actions: [
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: (source) =>
                 dismissStarBridgeDialog<String>(context, source: source),
             child: Text(_copy(context, 'overlay.workspace.cancel')),
@@ -754,13 +754,13 @@ class _Failure extends StatelessWidget {
       if (onDiscard case final discard?)
         StarBridgeActionButton(
           controlKey: const Key('overlay-workspace-discard-failed'),
-          kind: StarBridgeActionKind.quiet,
+          kind: StarBridgeActionKind.secondary,
           onActivate: (_) => discard(),
           child: Text(_copy(context, 'overlay.workspace.discard')),
         ),
       StarBridgeActionButton(
         controlKey: const Key('overlay-workspace-retry-failure'),
-        kind: StarBridgeActionKind.quiet,
+        kind: StarBridgeActionKind.secondary,
         onActivate: onRetry,
         child: Text(_copy(context, 'overlay.retry')),
       ),

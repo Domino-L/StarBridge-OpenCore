@@ -302,7 +302,7 @@ class _StarBridgeNotificationCard extends StatelessWidget {
                                 ),
                                 if (action case final command?)
                                   StarBridgeActionButton(
-                                    kind: StarBridgeActionKind.quiet,
+                                    kind: StarBridgeActionKind.secondary,
                                     controlKey: const Key('notification-toast-action'),
                                     onActivate: (source) {
                                       command.activate(source);

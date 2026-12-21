@@ -28,6 +28,7 @@ internal sealed record DirectMessageView(long Sequence, string MessageId, bool I
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ClientMessageId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? MessageType { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DirectTradeContextView? TradeContext { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? SenderUtcOffsetMinutes { get; init; }
 }
 internal sealed record DirectTradeContextView(string Kind, string Reference, string? Label);
 /// <summary>Reply snapshot (todo 60): the original sender is only "incoming or mine".</summary>

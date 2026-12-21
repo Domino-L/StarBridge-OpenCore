@@ -1,11 +1,27 @@
 import 'profile_legal_notice_strings.dart';
 import 'profile_visitor_action_strings.dart';
 
-const _deviceContinuityProfileStrings = <String, String>{
+const _deviceContinuityProfileStringsZhCn = <String, String>{
   'profile.ownerRead.neverSaved': '这个账号还没有保存过个人页',
   'profile.ownerRead.retry': '重试',
   'profile.local.onlySaved': '这些改动只保存在这台电脑上，换电脑后看不到。',
   'profile.error.ownerReadFailed': '暂时读不到你的个人页，稍后重试',
+};
+
+const _deviceContinuityProfileStringsZhTw = <String, String>{
+  'profile.ownerRead.neverSaved': '這個帳號還沒有儲存過個人頁',
+  'profile.ownerRead.retry': '重試',
+  'profile.local.onlySaved': '這些變更只儲存在這台電腦上，換電腦後看不到。',
+  'profile.error.ownerReadFailed': '暫時讀不到你的個人頁，稍後重試',
+};
+
+const _deviceContinuityProfileStringsEn = <String, String>{
+  'profile.ownerRead.neverSaved':
+      'This account has not saved a profile page yet',
+  'profile.ownerRead.retry': 'Retry',
+  'profile.local.onlySaved': 'These changes are saved only on this PC and will not show on another PC.',
+  'profile.error.ownerReadFailed':
+      'Your profile page cannot be read right now. Try again later.',
 };
 
 const _sharedProfileBackgroundNames = <String, String>{
@@ -45,7 +61,7 @@ const _sharedProfileBackgroundNames = <String, String>{
 
 const simplifiedProfileSettingsStrings = <String, String>{
   ...simplifiedProfileVisitorActionStrings,
-  ..._deviceContinuityProfileStrings,
+  ..._deviceContinuityProfileStringsZhCn,
   'profile.avatar.change': '更换账号头像',
   'profile.avatar.shared': '设置星海舰桥账号头像。保存后生效，不修改 SCM 主站头像。',
   'profile.avatar.managed': '此头像由登录账号管理。',
@@ -80,7 +96,7 @@ const simplifiedProfileSettingsStrings = <String, String>{
   'profile.error.timeZoneLossy': '这个时区服务器存不了，请换一个相近的时区。',
   'profile.error.writeUnconfirmed':
       '暂时无法确认保存结果，更改可能已保存。请重新读取个人页面并核对后再编辑，不要重复提交。',
-  'profile.error.hostUnavailable': 'Native Host 当前不可用，请重新启动客户端后重试。',
+  'profile.error.hostUnavailable': '本机服务暂时不可用，请重新启动星海舰桥后再试。',
   'profile.error.reauthorizationRequired': '当前 SCM 授权已失效，请前往“设置 → 账号与识别”重新登录。',
   'profile.error.writeScopeMissing':
       '当前 SCM 授权缺少修改资料的权限（登录来自旧版本）。请到“设置 → 账号与识别”重新登录一次。',
@@ -103,9 +119,7 @@ const simplifiedProfileSettingsStrings = <String, String>{
   'profile.edit.avatar': '头像',
   'profile.edit.avatarPreserved': '沿用账号头像；本页编辑不会更换头像。',
   'profile.edit.wallpaper': '主页背景',
-  'profile.edit.wallpaperDescription': '选择铺满整个个人主页的背景；会随窗口大小自适应，切换语言不会改变你的选择。',
-  'profile.edit.wallpaperFankitNotice':
-      '内置 Star Citizen Fankit 背景原图保留自带商标水印；选择前可查看完整声明。',
+  'profile.edit.wallpaperDescription': '随窗口大小自适应，切换语言不变。选择前可查看素材与商标声明。',
   'profile.edit.backgroundCurrent': '当前背景',
   'profile.edit.backgroundChoose': '选择背景',
   'profile.edit.backgroundPickerTitle': '选择主页背景',
@@ -136,9 +150,11 @@ const simplifiedProfileSettingsStrings = <String, String>{
   'profile.visibility.private': '仅自己可见',
   'profile.visibility.publicDescription': '所有登录用户都可以查看你的个人主页。',
   'profile.visibility.friendsAndMainFleetDescription':
-      '好友以及你当前主舰队的成员可以查看；其他组织和房间成员不包含在内。',
-  'profile.visibility.friendsOnlyDescription': '只有你的好友可以查看个人主页。',
-  'profile.visibility.privateDescription': '只有你自己可以查看个人主页。',
+      '好友以及你当前主舰队的成员可以查看；其他组织和房间成员不包含在内。头像、名字、简介、背景和交易时段对所有人可见。',
+  'profile.visibility.friendsOnlyDescription':
+      '只有你的好友可以查看个人主页；头像、名字、简介、背景和交易时段对所有人可见。',
+  'profile.visibility.privateDescription':
+      '只有你自己可以查看个人主页；头像、名字、简介、背景和交易时段对所有人可见。',
   'profile.preview.action': '预览访客视角',
   'profile.preview.title': '正在预览访客视角',
   'profile.preview.body': '当前只显示其他玩家能够看到的公开内容。',
@@ -281,7 +297,7 @@ const simplifiedProfileSettingsStrings = <String, String>{
 
 const traditionalProfileSettingsStrings = <String, String>{
   ...traditionalProfileVisitorActionStrings,
-  ..._deviceContinuityProfileStrings,
+  ..._deviceContinuityProfileStringsZhTw,
   'profile.avatar.change': '更換帳號頭像',
   'profile.avatar.shared': '設定星海艦橋帳號頭像。儲存後生效，不修改 SCM 主站頭像。',
   'profile.avatar.managed': '此頭像由登入帳號管理。',
@@ -316,7 +332,7 @@ const traditionalProfileSettingsStrings = <String, String>{
   'profile.error.timeZoneLossy': '伺服器無法儲存這個時區，請換一個相近的時區。',
   'profile.error.writeUnconfirmed':
       '暫時無法確認儲存結果，變更可能已儲存。請重新讀取個人頁面並核對後再編輯，不要重複提交。',
-  'profile.error.hostUnavailable': 'Native Host 目前無法使用，請重新啟動客戶端後再試。',
+  'profile.error.hostUnavailable': '本機服務暫時無法使用，請重新啟動星海艦橋後再試。',
   'profile.error.reauthorizationRequired': '目前的 SCM 授權已失效，請前往「設定 → 帳號與識別」重新登入。',
   'profile.error.writeScopeMissing':
       '目前的 SCM 授權缺少修改資料的權限（登入來自舊版本）。請到「設定 → 帳號與識別」重新登入一次。',
@@ -339,9 +355,7 @@ const traditionalProfileSettingsStrings = <String, String>{
   'profile.edit.avatar': '頭像',
   'profile.edit.avatarPreserved': '沿用帳號頭像；本頁編輯不會更換頭像。',
   'profile.edit.wallpaper': '主頁背景',
-  'profile.edit.wallpaperDescription': '選擇鋪滿整個個人主頁的背景；會隨視窗大小自適應，切換語言不會改變你的選擇。',
-  'profile.edit.wallpaperFankitNotice':
-      '內建 Star Citizen Fankit 背景原圖保留自帶商標浮水印；選擇前可查看完整聲明。',
+  'profile.edit.wallpaperDescription': '隨視窗大小自適應，切換語言不變。選擇前可查看素材與商標聲明。',
   'profile.edit.backgroundCurrent': '目前背景',
   'profile.edit.backgroundChoose': '選擇背景',
   'profile.edit.backgroundPickerTitle': '選擇主頁背景',
@@ -372,9 +386,11 @@ const traditionalProfileSettingsStrings = <String, String>{
   'profile.visibility.private': '僅自己可見',
   'profile.visibility.publicDescription': '所有登入使用者都可以查看你的個人主頁。',
   'profile.visibility.friendsAndMainFleetDescription':
-      '好友以及你目前主艦隊的成員可以查看；其他組織和房間成員不包含在內。',
-  'profile.visibility.friendsOnlyDescription': '只有你的好友可以查看個人主頁。',
-  'profile.visibility.privateDescription': '只有你自己可以查看個人主頁。',
+      '好友以及你目前主艦隊的成員可以查看；其他組織和房間成員不包含在內。頭像、名字、簡介、背景和交易時段對所有人可見。',
+  'profile.visibility.friendsOnlyDescription':
+      '只有你的好友可以查看個人主頁；頭像、名字、簡介、背景和交易時段對所有人可見。',
+  'profile.visibility.privateDescription':
+      '只有你自己可以查看個人主頁；頭像、名字、簡介、背景和交易時段對所有人可見。',
   'profile.preview.action': '預覽訪客視角',
   'profile.preview.title': '正在預覽訪客視角',
   'profile.preview.body': '目前只顯示其他玩家能夠看到的公開內容。',
@@ -517,7 +533,7 @@ const traditionalProfileSettingsStrings = <String, String>{
 
 const englishProfileSettingsStrings = <String, String>{
   ...englishProfileVisitorActionStrings,
-  ..._deviceContinuityProfileStrings,
+  ..._deviceContinuityProfileStringsEn,
   'profile.avatar.change': 'Change account photo',
   'profile.avatar.shared': 'Set your StarBridge account photo. Applies after saving; your SCM main-site photo stays unchanged.',
   'profile.avatar.managed': 'This photo is managed by your sign-in account.',
@@ -554,7 +570,7 @@ const englishProfileSettingsStrings = <String, String>{
   'profile.error.timeZoneLossy': 'The server can’t save this time zone. Choose a nearby time zone and try again.',
   'profile.error.writeUnconfirmed': 'We could not confirm the save. Your changes may already be saved. Reload your profile and check it before making further edits. Do not resubmit yet.',
   'profile.error.hostUnavailable':
-      'Native Host is unavailable. Restart the client and retry.',
+      'The local service is unavailable. Restart StarBridge and try again.',
   'profile.error.reauthorizationRequired': 'Your SCM authorization has expired. Sign in again under Settings → Account & identity.',
   'profile.error.writeScopeMissing': 'Your SCM sign-in is from an older version and lacks permission to edit your profile. Sign in again under Settings → Account & identity.',
   'profile.error.writeForbidden':
@@ -577,8 +593,7 @@ const englishProfileSettingsStrings = <String, String>{
   'profile.edit.avatarPreserved':
       'Your account photo is preserved. Edits here do not change it.',
   'profile.edit.wallpaper': 'Profile background',
-  'profile.edit.wallpaperDescription': 'Choose the background that fills your entire personal profile. It adapts to the window and stays the same when the language changes.',
-  'profile.edit.wallpaperFankitNotice': 'Bundled Star Citizen Fankit background originals retain their trademark watermarks. Review the full notice before choosing one.',
+  'profile.edit.wallpaperDescription': 'Adapts to the window and stays the same in every language. Review the media and trademark notice before choosing.',
   'profile.edit.backgroundCurrent': 'Current background',
   'profile.edit.backgroundChoose': 'Choose background',
   'profile.edit.backgroundPickerTitle': 'Choose profile background',
@@ -610,11 +625,9 @@ const englishProfileSettingsStrings = <String, String>{
   'profile.visibility.private': 'Only me',
   'profile.visibility.publicDescription':
       'Every signed-in user can view your personal profile.',
-  'profile.visibility.friendsAndMainFleetDescription': 'Friends and members of your current main fleet can view it. Other organizations and room members are not included.',
-  'profile.visibility.friendsOnlyDescription':
-      'Only your friends can view your personal profile.',
-  'profile.visibility.privateDescription':
-      'Only you can view your personal profile.',
+  'profile.visibility.friendsAndMainFleetDescription': 'Friends and members of your current main fleet can view it. Other organizations and room members are not included. Everyone can see your avatar, name, About section, background and trading hours.',
+  'profile.visibility.friendsOnlyDescription': 'Only your friends can view your full profile. Everyone can see your avatar, name, About section, background and trading hours.',
+  'profile.visibility.privateDescription': 'Only you can view your full profile. Everyone can see your avatar, name, About section, background and trading hours.',
   'profile.preview.action': 'Preview visitor view',
   'profile.preview.title': 'Previewing the visitor view',
   'profile.preview.body': 'Only information visible to other players is shown.',

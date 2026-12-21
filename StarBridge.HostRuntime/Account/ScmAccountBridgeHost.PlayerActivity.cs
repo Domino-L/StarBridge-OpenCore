@@ -20,6 +20,38 @@ internal sealed partial class ScmAccountBridgeHost
     private bool _backgroundActivityReading;
     private (BridgeAccountContext Context, long Generation, string Bearer)? _backgroundActivityPending;
 
+    // MemberKey is salted per run. Preferences need an owner-scoped reference
+    // that survives restarts and matches the same person on every feed.
+    internal static string ActivityPersonId(BridgeAccountContext owner, string accountId) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            new[] { "playerActivity", owner.Environment, owner.Authority, owner.Subject, accountId.ToLowerInvariant() }))).ToLowerInvariant();
+
+    internal PlayerActivityDirectory ActivityDirectory()
+    {
+        PlayerActivityObservation? friends, organizations;
+        lock (_playerActivityGate)
+        {
+            friends = _playerActivityPublished.GetValueOrDefault("friends");
+            organizations = _playerActivityPublished.GetValueOrDefault("organization");
+        }
+        // IsCurrent may enter the preferences lock. Never invoke it under the source lock.
+        return ProjectActivityDirectory(Generation, friends, organizations);
+    }
+
+    internal static PlayerActivityDirectory ProjectActivityDirectory(long generation,
+        PlayerActivityObservation? friends, PlayerActivityObservation? organizations)
+    {
+        bool Current(PlayerActivityObservation? o) => o is { IsComplete: true } && o.Generation == generation && o.IsCurrent();
+        return new(
+            Current(organizations) ? organizations!.Members.SelectMany(m => m.Organizations ?? [])
+                .DistinctBy(o => o.Id).Select(o => new PlayerActivityChoice(o.Id, o.Name, o.Code, o.MemberCount))
+                .OrderBy(o => o.Name, StringComparer.OrdinalIgnoreCase).ToArray() : null,
+            Current(friends) ? friends!.Members.Where(m => !m.IsSelf && m.PersonId != null)
+                .Select(m => new PlayerActivityChoice(m.PersonId!, string.IsNullOrWhiteSpace(m.Callsign) ? m.GameId : m.Callsign))
+                .Where(m => !string.IsNullOrWhiteSpace(m.Name))
+                .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToArray() : null);
+    }
+
     private void QueueBackgroundFriendActivity(BridgeAccountContext context, long generation, string bearer)
     {
         if (!ObservePlayerActivity() || _friends is null) return;
@@ -122,7 +154,8 @@ internal sealed partial class ScmAccountBridgeHost
                         member.Callsign, member.GameId, member.Presence,
                         string.Equals(member.AccountId, _legacySession?.AccountId, StringComparison.OrdinalIgnoreCase) ||
                             verifiedHandle.Length > 0 && string.Equals(member.GameId, verifiedHandle, StringComparison.OrdinalIgnoreCase),
-                        member.AllowsPresenceEvents, member.AvatarImageData, member.PolicySources, member.Organizations)).ToArray();
+                        member.AllowsPresenceEvents, member.AvatarImageData, member.PolicySources, member.Organizations)
+                        { PersonId = ActivityPersonId(context, member.AccountId) }).ToArray();
                 if (_playerActivityPublished.TryGetValue(feed, out var prior) &&
                     prior.Scope == scope && prior.IsComplete == snapshot.IsComplete && SameActivityMembers(prior.Members, members))
                     contentVersion = _playerActivityContentVersion[feed];

@@ -96,7 +96,7 @@ void main() {
         );
         expect(
           tester.getRect(_k('market-publish-profile')),
-          at(656.5, 549, 748.5, 597),
+          at(656.5, 549, 756.5, 597),
         );
         expect(
           tester.getRect(_k('market-publish-visible')),
@@ -104,7 +104,7 @@ void main() {
         );
         expect(
           tester.getRect(_k('market-publish-back')),
-          at(380, 665, 436, 713),
+          at(380, 665, 444, 713),
         );
         expect(
           tester.getRect(_k('market-publish-cancel')),

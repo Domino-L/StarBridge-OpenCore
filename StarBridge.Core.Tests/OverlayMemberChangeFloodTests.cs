@@ -25,6 +25,7 @@ internal static class OverlayMemberChangeFloodTests
         var first = Add(flood, 0, "Vega", OverlayMemberChangeKind.Place);
         True(!first.Update && first.Title == "位置变化", "first change is its own line");
         var second = Add(flood, 5, "Vega", OverlayMemberChangeKind.Ship);
+        True(first.NameLength == "Vega".Length && second.NameLength == 0, "the merged line moves the name to its title");
         True(second.Update && second.Key == first.Key && second.Title.Contains("2 条"), $"second change within 20 s merges ({second.Title})");
         var third = Add(flood, 19, "Vega", OverlayMemberChangeKind.Server);
         True(third.Update && third.Detail.Split(" · ").Length == 3, $"third merges and lists three parts ({third.Detail})");
@@ -54,6 +55,11 @@ internal static class OverlayMemberChangeFloodTests
         True(others.Update && others.Key == OthersKey && others.Detail.StartsWith("另有 ") && others.Detail.Contains("人换船"), $"count line counts by kind ({others.Detail})");
         var same = Add(flood, 9.5, "P31", OverlayMemberChangeKind.Place, same: true);
         True(same.Update && same.Detail.Contains("P31") && same.Detail.Contains("等 "), $"same-server line names the latest changes ({same.Detail})");
+        var longName = Add(flood, 10, "Night Hawk Squadron 07", OverlayMemberChangeKind.Ship, same: true);
+        var next = Add(flood, 11, "P32", OverlayMemberChangeKind.Place, same: true);
+        True(others.NameLength == 0 && longName.NameLength == "P31".Length &&
+            next.NameLength == "Night Hawk Squadron 07".Length && next.Detail.StartsWith("Night Hawk Squadron 07", StringComparison.Ordinal),
+            "only the first displayed name in a rolling summary counts");
     }
 
     private const string OthersKey = OverlayMemberChangeFlood.OthersKey;

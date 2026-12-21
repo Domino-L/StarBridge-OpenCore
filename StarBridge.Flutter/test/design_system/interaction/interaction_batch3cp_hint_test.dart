@@ -27,6 +27,7 @@ void main() {
       for (final exit in [
         'pointer',
         'reopen',
+        if (suite == InteractionSuite.rail && kind == 'new') 'stalledReopen',
         'reduce',
         'workspace',
         'scope',
@@ -36,6 +37,7 @@ void main() {
           t,
         ) async {
           final native = BrowserFake(), work = workspace();
+          final reopen = exit == 'reopen' || exit == 'stalledReopen';
           expect(nativeViewportMenus.value, 0);
           final h = await mount(t, native, work, suite);
           final mouse = await t.createGesture(kind: ui.PointerDeviceKind.mouse);
@@ -70,12 +72,20 @@ void main() {
               expect(nativeViewportMenus.value, 1);
               expect(nativeVisible(native), false);
             }
-            if (exit == 'reopen') {
+            if (reopen) {
+              if (exit == 'stalledReopen') {
+                // Expire the real 400 ms browsing window without advancing
+                // the 90 ms exit animation beyond its first 20 ms.
+                await t.runAsync(
+                  () => Future<void>.delayed(const Duration(milliseconds: 410)),
+                );
+              }
               await mouse.moveTo(t.getCenter(target(kind)));
               await t.pump();
               await t.pump(const Duration(milliseconds: 100));
               expect(nativeViewportMenus.value, 1);
               expect(hint(t, kind).isShowing, true);
+              expect(nativeVisible(native), false);
               await mouse.moveTo(const Offset(850, 600));
               await t.pump();
             }
@@ -83,7 +93,7 @@ void main() {
           }
           await flush(t);
           expect(nativeViewportMenus.value, 0);
-          if (exit == 'pointer' || exit == 'reopen' || exit == 'reduce') {
+          if (exit == 'pointer' || reopen || exit == 'reduce') {
             expect(nativeVisible(native), true);
           } else {
             expect(nativeVisible(native), false);

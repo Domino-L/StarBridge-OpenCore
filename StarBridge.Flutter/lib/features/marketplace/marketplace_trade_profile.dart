@@ -2,6 +2,7 @@ import 'marketplace_control_label.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/icons/native_dropdown_indicator_icon.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
@@ -31,8 +32,9 @@ Future<MarketRow?> editTradeProfile(
       (dialog) => AlertDialog(
         content: Text(tradeProfileText(dialog, 'editInClient')),
         actions: [
-          TextButton(
-            onPressed: () => dismissStarBridgeDialog<void>(dialog),
+          StarBridgeActionButton(
+            kind: StarBridgeActionKind.secondary,
+            onActivate: (_) => dismissStarBridgeDialog<void>(dialog),
             child: Text(tradeProfileText(dialog, 'close')),
           ),
         ],
@@ -443,7 +445,8 @@ class _TradeProfileFormState extends State<TradeProfileForm> {
           // Lead the right-aligned actions with the reserved reason. Inserting
           // it between buttons displaced Cancel even while the reason was empty.
           MarketControlLabel(!widget.current() ? text('reopenProfile') : '', reserve: [text('reopenProfile')]),
-          marketButtonAction(TextButton(
+          marketButtonAction(OutlinedButton(
+            style: ButtonStyle(padding: TextButtonTheme.of(context).style?.padding),
             onPressed: saving
                 ? null
                 : () => dismissStarBridgeDialog<MarketRow>(
@@ -455,12 +458,14 @@ class _TradeProfileFormState extends State<TradeProfileForm> {
           ), key: const Key('market-trade-profile-close')),
           // In the actions row, so a long error never hides the sign-in button.
           if (error != null && tradeProfileNeedsReauthorize(error))
-            marketButtonAction(TextButton(
+            marketButtonAction(OutlinedButton(
+              style: ButtonStyle(padding: TextButtonTheme.of(context).style?.padding),
               onPressed: saving ? null : widget.login,
               child: Text(text('reauthorize')),
             ), key: const Key('market-trade-profile-login')),
           if (!saved)
-            marketButtonAction(TextButton(
+            marketButtonAction(OutlinedButton(
+              style: ButtonStyle(padding: TextButtonTheme.of(context).style?.padding),
               onPressed: loading || saving || !widget.current() ? null : load,
               child: Text(text('retry')),
             ), key: const Key('market-trade-profile-reload')),

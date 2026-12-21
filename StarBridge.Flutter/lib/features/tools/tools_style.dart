@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/appearance/appearance_scope.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../marketplace/marketplace_surfaces.dart';
@@ -24,7 +25,7 @@ class ToolsSurface extends StatelessWidget {
   final Widget child;
   @override
   Widget build(BuildContext context) => ColoredBox(
-    color: context.tokens.surfaces.ground.fill,
+    color: context.pageGroundFill,
     child: Material(type: MaterialType.transparency, child: child),
   );
 }

@@ -58,6 +58,7 @@ public sealed partial class AccountBridgeRuntime
         try
         {
             _localRecords?.Stop();
+            RouteState?.Stop();
             var requests = _requestRetirement.Close();
             var preparation = _firstUseBusinessPreparation.Close();
             await Drain(scm.CancelLoginAsync).ConfigureAwait(false);

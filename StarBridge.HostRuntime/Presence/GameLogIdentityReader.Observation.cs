@@ -11,7 +11,17 @@ public sealed partial class GameLogIdentityReader
         var recent = process is null;
         if (_session?.SkipBlockedContractLine(line) == true) { _contractNotification = null; return; }
         if (_session?.TracksContracts == true && contractLive is null &&
-            ObserveContractNotification(line, process, now)) return;
+            ObserveContractNotification(line, process, now))
+        {
+            // HUD evidence keeps the first timestamp, but the session clock
+            // advances through its last valid physical continuation line.
+            if (!recent && TryObservationTimestamp(line, process, now, out var physical))
+            {
+                LastContractTimestamp = physical;
+                if (!_following || _lineStart < _liveFrom) ReplayThrough = physical;
+            }
+            return;
+        }
         if (_strictLocalEvidence) { ObserveStrict(line, process!, now, contractLive); return; }
         var containsIdentity = line.Contains("nickname=", StringComparison.Ordinal);
         var containsQuit = line.Contains("SystemQuit", StringComparison.Ordinal);
@@ -28,7 +38,15 @@ public sealed partial class GameLogIdentityReader
             _contractFirstTimestamp = timestamp;
             _contractCoverageFromStart = timestamp <= process!.StartedAt!.Value.AddSeconds(2);
         }
-        _session?.Observe(line, live: live);
+        if (!recent && _session?.TracksContracts == true)
+        {
+            LastContractTimestamp = timestamp;
+            if (!live) ReplayThrough = timestamp;
+            if (line.Contains("<Channel Disconnected>", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("<SystemQuit>", StringComparison.OrdinalIgnoreCase))
+                ContractSessionEnded?.Invoke(timestamp, live);
+        }
+        _session?.Observe(line, live: live, stamp: timestamp);
         if (line.Contains("SystemQuit", StringComparison.Ordinal) && line.Contains("CSystem::Quit", StringComparison.Ordinal))
         {
             _quit = true;

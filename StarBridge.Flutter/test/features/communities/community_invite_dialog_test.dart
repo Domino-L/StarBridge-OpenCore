@@ -132,7 +132,7 @@ void main() {
         expect(invites.calls, isEmpty);
         expect(tester.takeException(), isNull);
         await tester.tap(
-          find.widgetWithText(TextButton, text(tester, 'cancel')),
+          find.widgetWithText(OutlinedButton, text(tester, 'cancel')),
         );
         await tester.pumpAndSettle();
       },
@@ -177,7 +177,7 @@ void main() {
             });
           }
           await tester.tap(
-            find.widgetWithText(TextButton, text(tester, 'cancel')),
+            find.widgetWithText(OutlinedButton, text(tester, 'cancel')),
           );
           await tester.pumpAndSettle();
           expect(find.byType(CommunityInviteDialog), findsNothing);
@@ -216,7 +216,9 @@ void main() {
       find.widgetWithText(FilledButton, text(tester, 'join')),
       findsNothing,
     );
-    await tester.tap(find.widgetWithText(TextButton, text(tester, 'close')));
+    await tester.tap(
+      find.widgetWithText(OutlinedButton, text(tester, 'close')),
+    );
     await tester.pumpAndSettle();
     expect(invites.calls, ['read', 'save', 'accept']);
   });

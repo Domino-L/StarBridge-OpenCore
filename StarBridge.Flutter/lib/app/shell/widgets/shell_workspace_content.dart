@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../../design_system/appearance/appearance_scope.dart';
 import '../../../design_system/appearance/shell_frame_backdrop.dart';
+import '../../../design_system/appearance/user_backdrop.dart';
 import '../../../design_system/tokens/starbridge_tokens.dart';
 import '../../../design_system/tokens/color_tokens.dart';
 
@@ -16,6 +17,9 @@ import '../shell_navigation_controller.dart';
 import 'shell_runtime_notices.dart';
 import 'navigation_width_motion.dart';
 import 'shell_workspace_frame.dart';
+
+/// 表单为主的页面：用户背景在内容区几乎全压住。
+const _quietPages = {'settings', 'overlay-settings', 'account-and-identity'};
 
 class ShellWorkspaceContent extends StatelessWidget {
   const ShellWorkspaceContent({
@@ -70,7 +74,9 @@ class ShellWorkspaceContent extends StatelessWidget {
     // 12-05 顶栏方案 B：顶栏横跨整个窗口，内容只看窗口宽度；侧栏只在顶栏
     // 下面展开收起。
     final barMode = NavigationCollapseScope.maybeOf(context)?.openMode ?? mode;
-    final backdrop = AppearanceScope.of(context).frameBackdrop;
+    final appearance = AppearanceScope.of(context);
+    final backdrop = appearance.frameBackdrop;
+    final userBackground = appearance.userBackground;
     final collapse = NavigationCollapseScope.maybeOf(context);
     final frameMode = collapse?.hoverExpanded == true ? barMode : mode;
     return NavigationAnimatedWidth(
@@ -81,7 +87,14 @@ class ShellWorkspaceContent extends StatelessWidget {
       builder: (context, width, _) => Stack(
         fit: StackFit.expand,
         children: [
-          if (backdrop != null)
+          if (userBackground != null)
+            UserBackdropLayer(
+              image: userBackground,
+              topBarHeight: context.tokens.density.topBarHeight,
+              navigationWidth: width,
+              quiet: _quietPages.contains(selected.id),
+            )
+          else if (backdrop != null)
             ShellFrameBackdropLayer(
               backdrop: backdrop,
               dark: context.tokens.appearanceMode == AppearanceMode.dark,
@@ -113,7 +126,7 @@ class ShellWorkspaceContent extends StatelessWidget {
                     NavigationWorkspaceInset(
                       left: sidebarWidth,
                       child: ShellFrameWorkspaceClip(
-                        enabled: backdrop != null,
+                        enabled: appearance.paintsBehindFrame,
                         navigationWidth: width,
                         windowWidth: MediaQuery.sizeOf(context).width,
                         child: FocusTraversalOrder(
@@ -138,9 +151,11 @@ class ShellWorkspaceContent extends StatelessWidget {
                                       link: workspaceAnchor,
                                       child: composeGlobalQuietSettingsScope(
                                         source: composition.globalQuiet,
-                                        child: ShellWorkspaceNavigator(
-                                          navigatorKey: userNavigator,
-                                          navigation: navigation,
+                                        child: UserBackdropContentTheme(
+                                          child: ShellWorkspaceNavigator(
+                                            navigatorKey: userNavigator,
+                                            navigation: navigation,
+                                          ),
                                         ),
                                       ),
                                     ),

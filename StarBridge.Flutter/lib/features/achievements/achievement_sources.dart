@@ -15,6 +15,7 @@ AchievementCollection combineAchievementSources(
     catalog: [...bridgeCatalog, ...scm.catalog],
     earnedAt: {...bridge.earnedAt, ...scm.earnedAt},
     ownedIds: {...bridge.ownedIds, ...scm.ownedIds},
+    completedContracts: bridge.completedContracts,
     unknownIds: {
       if (!bridge.isReady) ...bridgeCatalog.map((d) => d.id),
       if (!scm.isReady) ...scm.catalog.map((d) => d.id),

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
+
 import 'package:starbridge_flutter/features/settings/event_scope_editor.dart';
 import 'package:starbridge_flutter/features/settings/event_sharing_controller.dart';
-import 'package:starbridge_flutter/features/settings/event_sharing_page.dart';
-import 'package:starbridge_flutter/features/settings/privacy_page_drafts.dart';
+
+import 'event_sharing_workspace_fixture.dart';
+
+import 'event_frozen_intent_fixture.dart';
 
 import 'event_sharing_controller_test.dart' show Harness;
 import 'local_privacy_page_test.dart' show app, viewport;
@@ -20,7 +22,7 @@ void main() {
           (tester) async {
             viewport(tester, const Size(1280, 900));
             final h = Harness();
-            final drafts = PrivacyPageDrafts();
+            final intent = FrozenEventIntentFixture();
             const on = EventSharingChoice(enabled: true, selectedTypes: 47);
             try {
               await h.controller.refresh();
@@ -32,21 +34,14 @@ void main() {
                 isTrue,
               );
               await tester.pumpWidget(
-                app(
-                  PrivacyDraftScope(
-                    drafts: drafts,
-                    child: EventSharingPage(session: h.session),
-                  ),
-                ),
+                app(EventSharingTestWorkspace(session: h.session)),
               );
               await tester.pumpAndSettle();
-              void toggle(String scope, bool enabled) => tester
-                  .widget<StarBridgeCheckboxTile>(
-                    find.byKey(
-                      Key('privacy-scope-event-$scope-audience-events-enabled'),
-                    ),
-                  )
-                  .onChanged!(enabled);
+              void toggle(String scope, bool enabled) => intent.capture(
+                tester,
+                scope,
+                (choice) => choice.copyWith(enabled: enabled),
+              );
               toggle('room', false);
               if (addition) toggle('B', true);
               void changeMembership() {
@@ -66,7 +61,7 @@ void main() {
                 if (!refreshFirst) changeMembership();
                 return save((_) {}, () => true);
               };
-              final saving = drafts.save();
+              final saving = intent.submit();
               await tester.pumpAndSettle();
               final saved = await saving;
               expect(
@@ -90,11 +85,10 @@ void main() {
                 !addition,
                 reason: 'A stale addition is rejected after withdrawal.',
               );
-              if (!addition) expect(drafts.dirty, isFalse);
             } finally {
               eventExplicitSave[h.session] = null;
               await tester.pumpWidget(const SizedBox.shrink());
-              drafts.dispose();
+
               await tester.runAsync(h.close);
             }
           },

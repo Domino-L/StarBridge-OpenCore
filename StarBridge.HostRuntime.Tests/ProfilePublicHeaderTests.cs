@@ -38,8 +38,10 @@ internal static class ProfilePublicHeaderTests
     internal static async Task Run()
     {
         ParseIsAWhitelist();
+        PublicAppearanceIsOptional();
         ScmWindowProjection();
         await VisitorRoutesDeclareAndCarryTheHeader();
+        await OtherRoutesDoNotRequestPublicAppearance();
         await ReadResponsesMatchTheSharedSample();
         await TradeWindowSync();
         Console.WriteLine("PASS profile public header: whitelist parse, bridge shape, visitor routes, trade window sync");
@@ -84,6 +86,43 @@ internal static class ProfilePublicHeaderTests
         try { PersonalProfilePublicHeader.Parse(BridgePayload.From(Restricted("other-member")), "historical-member"); throw new Exception("FAIL legacy id mismatch accepted"); }
         catch (JsonException) { }
         V2IsAWhitelistToo();
+    }
+
+    private static void PublicAppearanceIsOptional()
+    {
+        foreach (var version in new[] { 1, 2 })
+        {
+            JsonElement Read(object? wallpaper, object? introduction)
+            {
+                var fields = new Dictionary<string, object?>
+                {
+                    ["callsign"] = "Aster", ["wallpaperId"] = wallpaper, ["introduction"] = introduction
+                };
+                if (version == 2) fields["defaulted"] = fields["nameMasked"] = false;
+                var body = JsonSerializer.SerializeToElement(new
+                {
+                    schemaVersion = version, restricted = true, visibility = "private", publicHeader = fields
+                });
+                return BridgePayload.From(PersonalProfilePublicHeader.Parse(body, null).ToBridge()).GetProperty("publicHeader");
+            }
+
+            var original = Read(null, null);
+            Check(original.EnumerateObject().Select(p => p.Name).SequenceEqual(["callSign"]), "null additions omitted");
+            var full = Read(new string('a', 80), new string('b', 500));
+            Check(full.GetProperty("wallpaperId").GetString() == new string('a', 80) &&
+                full.GetProperty("introduction").GetString() == new string('b', 500), "both limits accepted");
+            Check(Read("none", null).GetProperty("wallpaperId").GetString() == "none" &&
+                Read(null, "").GetProperty("introduction").GetString() == "", "independent empty choices preserved");
+            foreach (var (wallpaper, about) in new (object?, object?)[]
+            {
+                (7, null), (null, false), (new string('a', 81), null), (null, new string('a', 501)),
+                ("a\tb", null), (null, "a\nb")
+            })
+            {
+                try { Read(wallpaper, about); throw new Exception($"FAIL invalid public text accepted in v{version}"); }
+                catch (JsonException) { }
+            }
+        }
     }
 
     private static object Facts(long? timezoneId = 77) => new
@@ -176,7 +215,7 @@ internal static class ProfilePublicHeaderTests
 
     private sealed class Transport : HttpMessageHandler
     {
-        internal readonly List<(HttpMethod Method, string Path, string? Accept, string? Body)> Requests = [];
+        internal readonly List<(HttpMethod Method, string Path, string? Accept, string? Body, string? PublicHeader)> Requests = [];
         internal HttpStatusCode WindowStatus = HttpStatusCode.NoContent;
         internal bool SubjectHeader = true;
         internal object VisitorBody = Restricted();
@@ -185,19 +224,22 @@ internal static class ProfilePublicHeaderTests
         {
             var path = Uri.UnescapeDataString(request.RequestUri!.AbsolutePath);
             var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(token);
-            Requests.Add((request.Method, path, request.Headers.TryGetValues(PersonalProfilePublicHeader.AcceptHeader, out var v) ? v.Single() : null, body));
+            Requests.Add((request.Method, path, request.Headers.TryGetValues(PersonalProfilePublicHeader.AcceptHeader, out var v) ? v.Single() : null, body,
+                request.Headers.TryGetValues("X-StarBridge-Public-Header", out var requested) ? requested.Single() : null));
             if (path.EndsWith("/trade-window", StringComparison.Ordinal)) return new HttpResponseMessage(WindowStatus);
             if (path.EndsWith("/visitor-legacy", StringComparison.Ordinal))
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(LegacyBody) };
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(VisitorBody) };
-            if (SubjectHeader) response.Headers.Add("X-StarBridge-Profile-Subject", path.Split('/').Last());
+            if (SubjectHeader) response.Headers.Add("X-StarBridge-Profile-Subject",
+                path.EndsWith("/visitor/scm-member", StringComparison.Ordinal) ? "scm-v1:" + new string('a', 64) : path.Split('/').Last());
             return response;
         }
     }
 
     private static OAuthPkceClient Client(Transport transport)
     {
-        var uri = new Uri("http://127.0.0.1:9/app-api/starbridge/v1/personal-profile");
+        // ScmOAuthOptions adds the entire profile path to the resource server base.
+        var uri = new Uri("http://127.0.0.1:9/");
         return new OAuthPkceClient(new ScmHttpClient(transport), new ScmBackgroundVault(),
             new ScmOAuthOptions("synthetic", uri, uri, uri, "synthetic", "synthetic", "openid profile.read profile.write", "/callback"));
     }
@@ -275,6 +317,11 @@ internal static class ProfilePublicHeaderTests
         var result = await oauth.LoadVisitorPersonalProfileAsync(Session("profile.read"), target, default);
         Check(result.Restricted is { Callsign: "Aster" } && result.Profile is null, "visitor route returns the header, no profile");
         Check(transport.Requests.Last().Accept == PersonalProfilePublicHeader.AcceptValues, "visitor read declares both public header versions");
+        Check(transport.Requests.Last().PublicHeader == "background-introduction", "visitor requests public appearance");
+        transport.VisitorBody = Restricted(header: new { callsign = "Aster", wallpaperId = "formation-flight", introduction = "Pilot" });
+        var trader = await oauth.LoadMarketTraderPersonalProfileAsync(Session("profile.read"), 42, default);
+        Check(transport.Requests.Last().PublicHeader == "background-introduction" &&
+            trader.Restricted is { WallpaperId: "formation-flight", Introduction: "Pilot" }, "scm-member uses the shared header");
         transport.SubjectHeader = false;
         try { await oauth.LoadVisitorPersonalProfileAsync(Session("profile.read"), target, default); throw new Exception("FAIL unconfirmed subject accepted"); }
         catch (ScmApiProtocolException) { }
@@ -286,11 +333,27 @@ internal static class ProfilePublicHeaderTests
         var legacy = await oauth.LoadLegacyMemberVisitorPersonalProfileAsync(Session("profile.read"), "historical-member", default);
         Check(legacy.Restricted is { Callsign: "Aster" }, "legacy route returns the header");
         Check(transport.Requests.Last().Accept == PersonalProfilePublicHeader.AcceptValue, "legacy read declares public-header-v1 by header");
+        Check(transport.Requests.Last().PublicHeader == "background-introduction", "legacy requests public appearance");
         using (var sent = JsonDocument.Parse(transport.Requests.Last().Body!))
             Check(sent.RootElement.EnumerateObject().Count() == 2, "legacy request body stays exactly two fields");
         transport.LegacyBody = Restricted("other-member");
         try { await oauth.LoadLegacyMemberVisitorPersonalProfileAsync(Session("profile.read"), "historical-member", default); throw new Exception("FAIL legacy mismatch accepted"); }
         catch (AccountBridgeHostException e) when (e.Code == "profile.visitor_identity_unavailable") { }
+    }
+
+    private static async Task OtherRoutesDoNotRequestPublicAppearance()
+    {
+        var transport = new Transport();
+        using var client = new HttpClient(new ScmHttpHandler { InnerHandler = transport })
+        {
+            BaseAddress = new Uri("http://127.0.0.1:9/app-api/starbridge/v1/")
+        };
+        foreach (var route in new[] { "personal-profile", "personal-profile/presentation", "achievements",
+            "personal-profile/visitor/", "personal-profile/visitor/id/salute", "/other/personal-profile/visitor/id" })
+        {
+            using var response = await client.GetAsync(route);
+            Check(transport.Requests.Last().PublicHeader is null, "unexpected public header on " + route);
+        }
     }
 
     private static async Task TradeWindowSync()

@@ -54,7 +54,10 @@ internal sealed class ScmAchievementUnlockStore(string root) : IAchievementCeleb
     }
     // A cached catalog read while offline. After the account's first sync, IDs
     // the account has not seen become pending cards for the next online moment.
-    internal void ConfirmOffline(BridgeAccountContext owner, ScmAchievementCatalog catalog, Func<bool> current)
+    internal void ConfirmOffline(BridgeAccountContext owner, ScmAchievementCatalog catalog, Func<bool> current) =>
+        ConfirmOffline(owner, catalog, current, cardsEnabled: true);
+
+    internal void ConfirmOffline(BridgeAccountContext owner, ScmAchievementCatalog catalog, Func<bool> current, bool cardsEnabled)
     {
         catalog.Validate();
         if (!current()) return;
@@ -63,7 +66,15 @@ internal sealed class ScmAchievementUnlockStore(string root) : IAchievementCeleb
         var known = state.Confirmed.ToHashSet(StringComparer.Ordinal);
         var added = catalog.Items.Where(i => i.Unlocked).OrderBy(i => i.DisplayOrder).Where(i => known.Add(i.Id)).ToArray();
         var pending = (state.Pending ?? []).ToList();
-        if (baseline) pending.AddRange(added.Select(i => new PendingUnlock(state.OwnerHash + ":" + i.Id, ForCard(i, DateTimeOffset.UtcNow))));
+        if (baseline && cardsEnabled)
+            pending.AddRange(added.Select(i => new PendingUnlock(state.OwnerHash + ":" + i.Id, ForCard(i, DateTimeOffset.UtcNow))));
+        else if (baseline && added.Length > 0)
+        {
+            // No sink runs on an offline read. Retire these new receipts in the same
+            // write so turning cards back on before reconnecting cannot replay them.
+            var receipts = added.Select(i => state.OwnerHash + ":" + i.Id);
+            state = state with { Accepted = (state.Accepted ?? []).Concat(receipts).ToArray() };
+        }
         lease.Save(state with { Confirmed = known.Order(StringComparer.Ordinal).ToArray(), Pending = pending.ToArray(), Baseline = true }, current);
     }
     internal Lease Open(BridgeAccountContext owner, int attempts = 40)

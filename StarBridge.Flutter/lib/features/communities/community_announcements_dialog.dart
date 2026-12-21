@@ -55,6 +55,10 @@ class CommunityAnnouncementsDialogState
     with
         VisibleSurface<CommunityAnnouncementsDialog>,
         CommunityAnnouncementsRefresh<CommunityAnnouncementsDialog> {
+  StarBridgeActionKind get _secondaryKind => widget.embedded
+      ? StarBridgeActionKind.quiet
+      : StarBridgeActionKind.secondary;
+
   CommunityAnnouncementsController get model => widget.model;
   @override
   CommunityAnnouncementsController get announcementModel => model;
@@ -362,7 +366,7 @@ class CommunityAnnouncementsDialogState
         if (model.page!.next != null)
           StarBridgeActionButton(
             controlKey: const Key('announcement-more'),
-            kind: StarBridgeActionKind.quiet,
+            kind: _secondaryKind,
             onActivate: model.loading ? null : (_) => model.loadMore(),
             child: Text(t('more')),
           ),
@@ -403,7 +407,7 @@ class CommunityAnnouncementsDialogState
                   ),
                   StarBridgeActionButton(
                     controlKey: const Key('announcement-refresh'),
-                    kind: StarBridgeActionKind.quiet,
+                    kind: _secondaryKind,
                     onActivate: model.loading || model.saving || confirming
                         ? null
                         : (_) => _refresh(),
@@ -422,7 +426,7 @@ class CommunityAnnouncementsDialogState
                   if (model.management?.port.outcomesAvailable == true)
                     StarBridgeActionButton(
                       controlKey: const Key('announcement-own-outcomes'),
-                      kind: StarBridgeActionKind.quiet,
+                      kind: _secondaryKind,
                       onActivate: (_) => showOrganizationAnnouncementOutcomes(
                         context,
                         model.management!.outcomes,
@@ -463,7 +467,7 @@ class CommunityAnnouncementsDialogState
               if (model.uncertain && model.management != null)
                 StarBridgeActionButton(
                   controlKey: const Key('announcement-query-original'),
-                  kind: StarBridgeActionKind.quiet,
+                  kind: _secondaryKind,
                   onActivate: !model.saving && !confirming
                       ? (_) => model.management!.originalIntent == null
                             ? showOrganizationAnnouncementOutcomes(
@@ -477,7 +481,7 @@ class CommunityAnnouncementsDialogState
               if (model.uncertain && model.management == null)
                 StarBridgeActionButton(
                   controlKey: const Key('announcement-review-unknown'),
-                  kind: StarBridgeActionKind.quiet,
+                  kind: _secondaryKind,
                   onActivate: model.canReviewUnknown && !confirming
                       ? (_) async {
                           if (await _confirm(
@@ -500,7 +504,7 @@ class CommunityAnnouncementsDialogState
                         alignment: Alignment.centerLeft,
                         child: StarBridgeActionButton(
                           controlKey: const Key('announcement-back'),
-                          kind: StarBridgeActionKind.quiet,
+                          kind: _secondaryKind,
                           onActivate: (_) => setState(() => selected = null),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -565,7 +569,7 @@ class CommunityAnnouncementsDialogState
                   alignment: Alignment.centerRight,
                   child: StarBridgeActionButton(
                     controlKey: const Key('announcement-close'),
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     onActivate: model.saving || confirming
                         ? null
                         : (_) => _close(),

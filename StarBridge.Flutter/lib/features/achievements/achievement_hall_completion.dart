@@ -235,7 +235,8 @@ class _AchievementHallCompletionState extends State<AchievementHallCompletion> {
       TextSpan(
         children: [
           TextSpan(
-            text: '${widget.earned} / ${widget.total}',
+            text:
+                '${widget.earned} / ${widget.total} · ${widget.total == 0 ? 0 : widget.earned * 100 ~/ widget.total}%',
             style: textTheme.titleMedium?.copyWith(
               color: complete ? gold.glint : widget.primary,
               fontWeight: FontWeight.w700,
@@ -289,10 +290,12 @@ class _AchievementHallCompletionState extends State<AchievementHallCompletion> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
+              // Bound both labels so the percentage can wrap beside the title.
               Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Expanded(child: heading),
-                  count,
+                  Flexible(child: heading),
+                  Flexible(flex: 2, child: count),
                 ],
               ),
               const SizedBox(height: 8),

@@ -8,6 +8,7 @@ internal static class ApplicationSupportSchema
 internal static class ApplicationSupportRequestNames
 {
     internal const string Inspect = "diagnostics.getSafeSummary";
+    internal const string GetLoginReport = "diagnostics.getLoginReport";
     internal const string OpenDataDirectory = "diagnostics.openDataDirectory";
     internal const string GetDataLocation = "diagnostics.getDataLocation";
     internal const string ClearImageCache = "diagnostics.clearImageCache";

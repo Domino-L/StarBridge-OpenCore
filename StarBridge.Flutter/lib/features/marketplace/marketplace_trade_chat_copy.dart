@@ -125,11 +125,10 @@ const chatCopy = <String, List<String>>{
   ],
   '已读': ['已读', '已讀', 'Read'],
   '已送达': ['已送达', '已送達', 'Delivered'],
-  '发送中…': ['发送中…', '傳送中…', 'Sending…'],
-  '未确认：没有收到 SCM 回执，不会自动重发': [
-    '未确认：没有收到 SCM 回执，不会自动重发',
-    '未確認：沒有收到 SCM 回執，不會自動重送',
-    'Unconfirmed: no reply from SCM; it is not resent automatically',
+  '没收到回执，不会自动重发': [
+    '没收到回执，不会自动重发',
+    '沒收到回執，不會自動重傳',
+    'No receipt. This message won’t be resent automatically.',
   ],
   '刷新查看': ['刷新查看', '重新整理查看', 'Refresh'],
   '再发一次': ['再发一次', '再傳一次', 'Send again'],

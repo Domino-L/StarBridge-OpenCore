@@ -103,7 +103,7 @@ final class _Host {
           'name': "Aster's Wing",
           'logoUrl': null,
           'officialRankName': 'Officer',
-          'officialRankValue': 4,
+          'officialRankValue': 2, // D786: Officer, 4★ (stars = 6 - value)
           'profile': null,
         },
         'freshness': 'live',

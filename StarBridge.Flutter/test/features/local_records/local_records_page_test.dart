@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:starbridge_flutter/app/routing/open_destination_intent.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/local_records/local_records_page.dart';
 import 'package:starbridge_flutter/features/local_records/local_records_port.dart';
@@ -7,6 +8,37 @@ import 'package:starbridge_flutter/features/personal_profile/personal_profile_sh
 import 'local_records_test_support.dart';
 
 void main() {
+  testWidgets('recording settings opens the data section', (tester) async {
+    final port = FakeRecordsPort()
+      ..projection = LocalRecordsSummary(LocalRecordsState.off, {});
+    addTearDown(port.changes.close);
+    final routes = <String>[];
+    await tester.pumpWidget(
+      recordsApp(
+        Actions(
+          actions: {
+            OpenDestinationIntent: CallbackAction<OpenDestinationIntent>(
+              onInvoke: (intent) {
+                routes.add(intent.route);
+                return null;
+              },
+            ),
+          },
+          child: LocalRecordsPage(
+            port: port,
+            sectionBuilder: ProfileShowcaseBand.new,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final link = find.text('去设置').first;
+    await tester.ensureVisible(link);
+    await tester.pumpAndSettle();
+    await tester.tap(link);
+    expect(routes, ['/settings/data']);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('shared date picker cancels and confirms the selected range', (
     tester,
   ) async {
@@ -139,6 +171,9 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('我的记录'), findsOneWidget);
+        expect(find.byKey(const Key('local-records-scroll')), findsOneWidget);
+        expect(find.byKey(const Key('local-records-embedded')), findsNothing);
+        expect(find.text('其他记录'), findsNothing);
         if (state == LocalRecordsState.ok) {
           expect(find.text('本月概况'), findsOneWidget);
           expect(find.text('42'), findsOneWidget);

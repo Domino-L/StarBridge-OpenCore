@@ -1005,7 +1005,7 @@ internal sealed partial class OverlayVisorRenderer : IDisposable
     {
         "team" => $"{s.TeamHeading}|{s.Online}|{s.InGame}|{s.SameServer}|{s.OfficialFleetSameServerSummary}|{s.TeamStatusText}|{s.YouAt}|{s.PageLabel}|" +
             string.Join(";", s.Members.Select(m => $"{m.Name},{m.Ship},{m.Place},{m.Status},{m.State},{m.Pinned},{m.SameServer}")),
-        "events" => s.EventsTitle + "|" + string.Join(";", s.Events.Select(e => $"{e.Title},{e.Detail},{e.Time},{MathF.Round(e.Reveal, 3)},{MathF.Round(e.Opacity, 3)},{MathF.Round(e.Leave, 3)}")),
+        "events" => s.EventsTitle + "|" + string.Join(";", s.Events.Select(e => $"{e.Title},{e.Detail},{e.NameLength},{e.Time},{MathF.Round(e.Reveal, 3)},{MathF.Round(e.Opacity, 3)},{MathF.Round(e.Leave, 3)}")),
         "chat" => s.ChatTitle + "|" + string.Join(";", s.Chat.Select(c =>
             $"{c.Who},{c.Text},{MathF.Round(c.Opacity, 3)}" + (c.SourceColor is { } color
                 ? FormattableString.Invariant($",{color.R:R},{color.G:R},{color.B:R}") : ""))),

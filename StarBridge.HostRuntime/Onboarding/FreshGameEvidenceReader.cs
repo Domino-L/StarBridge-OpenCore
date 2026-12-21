@@ -8,7 +8,8 @@ using static StarBridge.HostRuntime.Presence.CheckedGameLogAccess;
 namespace StarBridge.HostRuntime.Onboarding;
 
 internal sealed record FreshGameEvidenceResult(string State, string? Handle = null,
-    DateTimeOffset? ObservedAt = null, string? EvidenceStamp = null);
+    DateTimeOffset? ObservedAt = null, string? EvidenceStamp = null,
+    bool TrustedGateway = false, bool LoginConsistent = true);
 
 // Explicit, bounded reads only. No live watcher, account context or publication.
 internal sealed class FreshGameEvidenceReader(Func<GameProcessSession>? processProbe = null, TimeProvider? time = null,
@@ -17,6 +18,35 @@ internal sealed class FreshGameEvidenceReader(Func<GameProcessSession>? processP
     private readonly Func<GameProcessSession> _probe = processProbe ?? GameLogIdentityReader.Probe;
     private readonly TimeProvider _clock = time ?? TimeProvider.System;
     private static readonly UTF8Encoding Utf8 = new(false, true);
+    private readonly object _summaryGate = new();
+    private SessionSummary? _summary;
+    // Test-only diagnostics: no identities, file names or raw content.
+    internal long FullScanCount;
+    internal long ParsedBytes;
+    internal long BytesRead;
+
+    // In-memory byte receipts only: never persist raw identity lines or handles.
+    private sealed record LineProof(long Start, int Length, string Hash);
+
+    private sealed class SessionSummary(string key)
+    {
+        internal readonly string Key = key;
+        internal readonly HashSet<string> Identities = new(StringComparer.Ordinal);
+        internal string? FirstIdentity;
+        internal bool Invalid, Quit, AfterCr;
+        internal long Position, Length;
+        internal byte[] Anchor = [];
+        internal string AnchorHash = TextHash("");
+        internal string? TrustedGatewayKey, LoginKey;
+        internal bool TrustedConflict;
+        internal LocalGameIdentityRecord? Candidate;
+        internal LineProof? FirstIdentityLine, CandidateLine, GatewayLine, LoginLine;
+    }
+
+    private void ClearSummary()
+    {
+        _summary = null;
+    }
 
     internal string CheckSelection(string logPath, string version)
     {
@@ -84,17 +114,34 @@ internal sealed class FreshGameEvidenceReader(Func<GameProcessSession>? processP
         }
     }
 
-    internal FreshGameEvidenceResult ReadCurrent(string logPath, string version, CancellationToken cancellation = default)
+    internal FreshGameEvidenceResult ReadCurrent(string logPath, string version, CancellationToken cancellation = default,
+        bool verifyEvidence = false)
     {
         var now = _clock.GetUtcNow();
         var process = _probe();
         if (!Matches(process, logPath, now)) return new(process.State == "unknown" ? "processUnknown" : "notRunning");
         return Read(logPath, version, new(process.StartedAt!.Value, null, 0, null,
-            SessionKey(process), process.StartedAt), cancellation);
+            SessionKey(process), process.StartedAt), cancellation, verifyEvidence);
     }
 
     internal FreshGameEvidenceResult Read(string logPath, string version, LocalGameEvidenceBaseline baseline,
-        CancellationToken cancellation = default)
+        CancellationToken cancellation = default, bool verifyEvidence = false)
+    {
+        lock (_summaryGate)
+        {
+            try
+            {
+                var result = ReadCore(logPath, version, baseline, cancellation, verifyEvidence);
+                // Failed or interrupted scans must never publish partially merged state.
+                if (result.State is not ("candidate" or "waiting" or "conflict" or "incomplete")) ClearSummary();
+                return result;
+            }
+            catch { ClearSummary(); throw; }
+        }
+    }
+
+    private FreshGameEvidenceResult ReadCore(string logPath, string version, LocalGameEvidenceBaseline baseline,
+        CancellationToken cancellation, bool verifyEvidence)
     {
         try
         {
@@ -113,51 +160,89 @@ internal sealed class FreshGameEvidenceReader(Func<GameProcessSession>? processP
             var identity = PersistentIdentity(handle);
             var newProcess = process.StartedAt >= baseline.CapturedAt &&
                 (baseline.ProcessSessionKey is null || SessionKey(process) != baseline.ProcessSessionKey || baseline.FileIdentity is null);
-            var start = baseline.FileIdentity == identity && !newProcess ? baseline.Cursor : 0;
-            if (start > length) return new("changed");
-            if (start > 0 && Hash(file, start, budget.Check) != baseline.PrefixHash) return new("changed");
-            var previousLength = 0L;
-            string? previousHash = null;
+            var cursor = baseline.FileIdentity == identity && !newProcess ? baseline.Cursor : 0;
+            var key = identity + SessionKey(process) + LocalGameEvidenceValidation.Key(baseline);
+            if (_summary is not null && _summary.Key != key)
+            {
+                if (verifyEvidence) return new("changed");
+                ClearSummary();
+            }
+            if (cursor > length) return new("changed");
+            // A shrunk or rewritten tail invalidates only the cached summary: rescan
+            // the whole file once in this call instead of failing until the next one.
+            if (_summary is not null && (_summary.Length > length || _summary.Position > length ||
+                Hash(file, _summary.Anchor.Length, budget.Check, _summary.Position - _summary.Anchor.Length) != _summary.AnchorHash))
+            {
+                // A commit must not silently replace the receipts it is validating.
+                if (verifyEvidence) return new("changed");
+                ClearSummary();
+            }
+            if (_summary is null)
+            {
+                if (cursor > 0 && Hash(file, cursor, budget.Check) != baseline.PrefixHash) return new("changed");
+                _summary = new(key);
+                FullScanCount++;
+            }
+            var summary = _summary;
+            // Keep the cached boundary fixed while the digest covers all bytes
+            // consumed in this call, including any unterminated line.
+            var start = summary.Position;
+            var oldAnchor = summary.Anchor;
+            var oldAnchorHash = summary.AnchorHash;
+            bool AnchorMatches() => Hash(file, oldAnchor.Length, budget.Check, start - oldAnchor.Length) == oldAnchorHash;
+            var anchor = new Queue<byte>(oldAnchor);
+            void RememberBytes(ReadOnlySpan<byte> values)
+            {
+                foreach (var value in values)
+                {
+                    if (anchor.Count == 4096) anchor.Dequeue();
+                    anchor.Enqueue(value);
+                }
+            }
+            using var bytes = new Buffers();
+            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var lineStart = start;
+            var position = start;
+            var used = 0;
+            var first = start == 0;
+            var afterCr = summary.AfterCr;
             var sessionChecked = false;
-            // Appends must be scanned under the same deadline before accepting evidence.
+            const int maxGrowthRounds = 128;
             for (var rereads = 0; ; rereads++)
             {
-                if (length > LocalGameEvidenceValidation.MaximumFileBytes) return new("limit");
-                if (previousHash is not null &&
-                    Hash(file, previousLength - start, budget.Check, start) != previousHash) return new("changed");
-                var skipPartial = false;
-                if (start > 0)
-                {
-                    file.Position = start - 1;
-                    skipPartial = file.ReadByte() is not ((int)'\r') and not ((int)'\n');
-                }
-                file.Position = start;
-                using var bytes = new Buffers();
-                using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                var candidates = new Dictionary<(string Handle, string Id), LocalGameIdentityRecord>();
-                var used = 0;
-                var first = start == 0;
-                var afterCr = false;
-                var invalid = false;
-                var quit = false;
-                // Scan the current byte range and consume complete lines.
-                var remaining = length - start;
+                // Unlike summary.Position, position advances even across a partial line.
+                file.Position = position;
+                var remaining = length - position;
                 while (remaining > 0)
                 {
                     budget.Check();
                     var read = file.Read(bytes.Block, 0, (int)Math.Min(remaining, bytes.Block.Length));
                     if (read == 0) return new("changed");
+                    ParsedBytes += read;
+                    BytesRead += read;
                     remaining -= read;
                     digest.AppendData(bytes.Block.AsSpan(0, read));
                     for (var i = 0; i < read; i++)
                     {
                         var value = bytes.Block[i];
-                        if (afterCr && value == '\n') { afterCr = false; continue; }
+                        position++;
+                        if (afterCr && value == '\n')
+                        {
+                            RememberBytes(bytes.Block.AsSpan(i, 1));
+                            summary.Position = position;
+                            summary.AfterCr = afterCr = false;
+                            lineStart = position;
+                            continue;
+                        }
                         afterCr = false;
                         if (value is (byte)'\r' or (byte)'\n')
                         {
                             budget.Check();
-                            if (!skipPartial)
+                            // Retain only complete raw lines in the rolling anchor.
+                            // A partial tail is read again next time, including UTF-8 splits.
+                            RememberBytes(bytes.Line.AsSpan(0, used));
+                            RememberBytes(bytes.Block.AsSpan(i, 1));
+                            summary.Position = position;
                             {
                                 var lineBytes = bytes.Line.AsSpan(0, used);
                                 if (first && lineBytes.StartsWith("\uFEFF"u8)) lineBytes = lineBytes[3..];
@@ -167,41 +252,85 @@ internal sealed class FreshGameEvidenceReader(Func<GameProcessSession>? processP
                                 // well-timed old damaged identity is not current uncertainty;
                                 // damaged/future/unknown record times still fail closed.
                                 if (state == LocalGameIdentityLineState.Invalid)
-                                    invalid |= !LocalGameIdentityLine.TryTimestamp(line, now, out var invalidAt, out var invalidResolution) ||
+                                    summary.Invalid |= !LocalGameIdentityLine.TryTimestamp(line, now, out var invalidAt, out var invalidResolution) ||
                                         LocalGameIdentityLine.MeetsSessionTime(new("", "", invalidAt) { ResolutionTicks = invalidResolution },
                                             baseline.CapturedAt, process.StartedAt!.Value, now);
                                 if (record is not null && LocalGameIdentityLine.MeetsSessionTime(record,
                                     baseline.CapturedAt, process.StartedAt!.Value, now))
                                 {
-                                    var key = (record.Handle.ToLowerInvariant(), record.PlayerId);
-                                    if (candidates.TryGetValue(key, out var old))
-                                    { if (record.ObservedAt > old.ObservedAt) candidates[key] = record; }
-                                    else if (candidates.Count < 2) candidates.Add(key, record);
+                                    // Keeping every distinct key binds the candidate
+                                    // to the first in-window identity, regardless of
+                                    // timestamp ordering. Any invalid marker above
+                                    // also poisons the entire window, even if first.
+                                    var identityKey = IdentityKey(record);
+                                    summary.FirstIdentityLine ??= Proof();
+                                    summary.FirstIdentity ??= identityKey;
+                                    summary.Identities.Add(identityKey);
+                                    // Completing a pre-capture partial line cannot
+                                    // produce fresh evidence, but it still constrains
+                                    // the session identity like every other marker.
+                                    if (lineStart >= cursor && (summary.Candidate is null || record.ObservedAt > summary.Candidate.ObservedAt))
+                                    {
+                                        // Confirmation cannot substitute a newer line for the original receipt.
+                                        if (verifyEvidence && summary.CandidateLine is not null) return new("changed");
+                                        summary.Candidate = record;
+                                        summary.CandidateLine = Proof();
+                                    }
                                 }
+                                LineProof Proof()
+                                {
+                                    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                                    hash.AppendData(bytes.Line.AsSpan(0, used));
+                                    hash.AppendData(new byte[] { value });
+                                    return new(lineStart, used + 1, Convert.ToHexString(hash.GetHashAndReset()));
+                                }
+                                void TrackTrusted(LocalGameIdentityRecord? trusted, bool gateway)
+                                {
+                                    if (trusted is null || !LocalGameIdentityLine.MeetsSessionTime(trusted,
+                                        baseline.CapturedAt, process.StartedAt!.Value, now)) return;
+                                    var trustedKey = IdentityKey(trusted);
+                                    var previous = gateway ? summary.TrustedGatewayKey : summary.LoginKey;
+                                    summary.TrustedConflict |= previous is not null && previous != trustedKey;
+                                    if (gateway)
+                                    {
+                                        summary.TrustedGatewayKey ??= trustedKey;
+                                        summary.GatewayLine ??= Proof();
+                                    }
+                                    else
+                                    {
+                                        summary.LoginKey ??= trustedKey;
+                                        summary.LoginLine ??= Proof();
+                                    }
+                                }
+                                if (LocalGameTrustedIdentity.TryGateway(line, now, out var gateway)) TrackTrusted(gateway, true);
+                                if (LocalGameTrustedIdentity.TryLogin(line, now, out var login)) TrackTrusted(login, false);
                                 // A quit is not identity evidence; a current reader must not
                                 // resurrect a candidate before it. Conservative even if malformed.
                                 if (line.Contains("<SystemQuit>", StringComparison.OrdinalIgnoreCase) &&
                                     line.Contains("CSystem::Quit", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    if (!LocalGameIdentityLine.TryTimestamp(line, now, out var quitAt, out var resolution)) invalid = true;
-                                    else quit |= LocalGameIdentityLine.MeetsSessionTime(
+                                    if (!LocalGameIdentityLine.TryTimestamp(line, now, out var quitAt, out var resolution)) summary.Invalid = true;
+                                    else summary.Quit |= LocalGameIdentityLine.MeetsSessionTime(
                                         new("", "", quitAt) { ResolutionTicks = resolution },
                                         baseline.CapturedAt, process.StartedAt!.Value, now);
                                 }
                             }
-                            skipPartial = false; first = false; used = 0; afterCr = value == '\r';
+                            first = false; used = 0; afterCr = value == '\r'; lineStart = position;
+                            summary.AfterCr = afterCr;
                         }
-                        else if (!skipPartial)
+                        else
                         {
                             if (used == bytes.Line.Length) return new("limit");
                             bytes.Line[used++] = value;
                         }
                     }
                 }
-                var tailHash = Convert.ToHexString(digest.GetHashAndReset());
+                var tailHash = Convert.ToHexString(digest.GetCurrentHash());
                 if (Describe(handle, path).Length < length ||
-                    (start > 0 && Hash(file, start, budget.Check) != baseline.PrefixHash) ||
                     Hash(file, length - start, budget.Check, start) != tailHash ||
+                    // On an unchanged cached submission the anchor was already
+                    // checked above; the line receipts provide the commit proof.
+                    (!(verifyEvidence && length == start) && !AnchorMatches()) ||
                     identity != PersistentIdentity(handle)) return new("changed");
                 budget.Check();
                 var endLength = Describe(handle, path).Length;
@@ -216,20 +345,42 @@ internal sealed class FreshGameEvidenceReader(Func<GameProcessSession>? processP
                 if (endLength < length) return new("changed");
                 if (endLength > length)
                 {
-                    if (rereads == 3) return new("changed");
-                    previousLength = length;
-                    previousHash = tailHash;
+                    if (endLength > LocalGameEvidenceValidation.MaximumFileBytes) return new("limit");
+                    if (rereads == maxGrowthRounds) return new("changed");
+                    // The writer may have changed earlier bytes since verification
+                    // (including during the process probe). Recheck before resuming.
+                    if (Hash(file, length - start, budget.Check, start) != tailHash || !AnchorMatches())
+                        return new("changed");
                     length = endLength;
                     continue;
                 }
-                if (used != 0 || skipPartial) return new("incomplete");
-                if (invalid || candidates.Count > 1) return new("conflict");
-                if (quit || candidates.Count == 0) return new("waiting");
-                var candidate = candidates.Single().Value;
+                summary.Anchor = anchor.ToArray();
+                summary.AnchorHash = AnchorHash(summary.Anchor);
+                summary.Length = length;
+                if (used != 0) return new("incomplete");
+                if (summary.Invalid || summary.Identities.Count > 1 || summary.TrustedConflict) return new("conflict");
+                var candidate = summary.Candidate;
+                if (summary.Quit || candidate is null) return new("waiting");
+                if (verifyEvidence)
+                {
+                    // Raw UTF-8 bytes include any BOM and the first terminator.
+                    // An optional LF after CR is consumed separately by the parser.
+                    var proofs = new[] { summary.FirstIdentityLine, summary.CandidateLine,
+                        summary.GatewayLine, summary.LoginLine };
+                    foreach (var proof in proofs.OfType<LineProof>().Distinct())
+                        if (Hash(file, proof.Length, budget.Check, proof.Start) != proof.Hash)
+                            return new("changed");
+                    budget.Check();
+                    if (!SameSession(process, _probe(), path, _clock.GetUtcNow()) ||
+                        Describe(handle, path).Length < length || identity != PersistentIdentity(handle)) return new("changed");
+                }
                 // Stable semantic evidence, not a nonce changed by unrelated game log appends.
                 var evidence = identity + SessionKey(process) + candidate.Handle.ToLowerInvariant() +
                     candidate.PlayerId + candidate.ObservedAt.UtcTicks;
-                return new("candidate", candidate.Handle, candidate.ObservedAt, TextHash(evidence));
+                var candidateKey = IdentityKey(candidate);
+                return new("candidate", candidate.Handle, candidate.ObservedAt, TextHash(evidence),
+                    candidateKey == summary.TrustedGatewayKey,
+                    summary.LoginKey is null || candidateKey == summary.LoginKey);
             }
         }
         catch (OperationCanceledException) { return new("cancelled"); }
@@ -265,7 +416,10 @@ internal sealed class FreshGameEvidenceReader(Func<GameProcessSession>? processP
         try { return Convert.ToHexString(SHA256.HashData(bytes)); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
-    private static string Hash(FileStream stream, long length, Action check, long start = 0)
+    private static string IdentityKey(LocalGameIdentityRecord record) =>
+        TextHash(record.Handle.ToLowerInvariant() + "\0" + record.PlayerId);
+    private static string AnchorHash(byte[] anchor) => Convert.ToHexString(SHA256.HashData(anchor));
+    private string Hash(FileStream stream, long length, Action check, long start = 0)
     {
         stream.Position = start;
         var bytes = new byte[16 * 1024];
@@ -277,6 +431,7 @@ internal sealed class FreshGameEvidenceReader(Func<GameProcessSession>? processP
                 check();
                 var read = stream.Read(bytes, 0, (int)Math.Min(length, bytes.Length));
                 if (read == 0) throw new LocalFirstUseException("firstUse.evidence_changed");
+                BytesRead += read;
                 digest.AppendData(bytes.AsSpan(0, read)); length -= read;
             }
             return Convert.ToHexString(digest.GetHashAndReset());

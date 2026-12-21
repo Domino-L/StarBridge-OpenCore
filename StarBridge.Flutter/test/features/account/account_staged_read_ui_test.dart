@@ -73,9 +73,7 @@ void main() {
             expect(h.module.projection.value.canEditPreferences, isFalse);
             expect(
               t
-                  .getSemantics(
-                    find.byKey(const Key('account-save-preferences')),
-                  )
+                  .getSemantics(find.byKey(const Key('account-locale-control')))
                   .getSemanticsData()
                   .hasAction(ui.SemanticsAction.tap),
               isFalse,

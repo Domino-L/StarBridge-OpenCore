@@ -324,7 +324,7 @@ class _CommunityOwnershipExitDialogState
             children: [
               StarBridgeActionButton(
                 controlKey: const Key('ownership-exit-previous'),
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 onActivate: directory.busy || page.offset == 0
                     ? null
                     : (_) => directory.load(
@@ -334,7 +334,7 @@ class _CommunityOwnershipExitDialogState
               ),
               StarBridgeActionButton(
                 controlKey: const Key('ownership-exit-next'),
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 onActivate: directory.busy || page.next == null
                     ? null
                     : (_) => directory.load(offset: page.next!),
@@ -476,7 +476,7 @@ class _CommunityOwnershipExitDialogState
             StarBridgeDialogAction(
               label: t('back'),
               controlKey: const Key('ownership-exit-back'),
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate: model.submitting ? null : (_) => _back(),
             ),
           if (!closed &&
@@ -486,7 +486,7 @@ class _CommunityOwnershipExitDialogState
             StarBridgeDialogAction(
               label: t('reload'),
               controlKey: const Key('ownership-exit-reload'),
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               onActivate:
                   model?.loading == true ||
                       model?.submitting == true ||

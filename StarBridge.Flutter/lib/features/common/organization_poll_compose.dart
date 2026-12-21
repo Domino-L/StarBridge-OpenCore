@@ -478,10 +478,11 @@ class _ComposeState extends State<OrganizationPollCompose> {
                               _removed.add(option);
                             }),
                     ),
-                  TextButton(
-                    onPressed: _options.length == 6 || disabled
+                  StarBridgeActionButton(
+                    kind: StarBridgeActionKind.secondary,
+                    onActivate: _options.length == 6 || disabled
                         ? null
-                        : () => setState(
+                        : (_) => setState(
                             () => _options.add(PollComposeOptionDraft()),
                           ),
                     child: Text(
@@ -538,10 +539,11 @@ class _ComposeState extends State<OrganizationPollCompose> {
                             Wrap(
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                TextButton(
-                                  onPressed: disabled
+                                StarBridgeActionButton(
+                                  kind: StarBridgeActionKind.secondary,
+                                  onActivate: disabled
                                       ? null
-                                      : () async {
+                                      : (_) async {
                                           final now = _now();
                                           final value = await pollPickDateTime(
                                             context,
@@ -608,9 +610,9 @@ class _ComposeState extends State<OrganizationPollCompose> {
                     OrganizationHoloFace(
                       outsideSurface: true,
                       child: StarBridgeActionButton(
-                        kind: StarBridgeActionKind.quiet,
+                        kind: StarBridgeActionKind.secondary,
                         minHeight: s(ActivityPx.buttonHeight),
-                        nativeStyle: TextButton.styleFrom(
+                        nativeStyle: OutlinedButton.styleFrom(
                           foregroundColor: colors.textSecondary,
                           minimumSize: Size(0, s(ActivityPx.buttonHeight)),
                           padding: EdgeInsets.symmetric(

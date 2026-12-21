@@ -158,6 +158,7 @@ bool Win32Window::Create(const std::wstring& title,
   }
 
   UpdateTheme(window);
+  taskbar_dark_foreground_ = SmallIconUsesDarkForeground();
   UpdateTaskbarIcon(dpi);
 
   return OnCreate();
@@ -181,6 +182,13 @@ LRESULT CALLBACK Win32Window::WndProc(HWND const window,
     EnableFullDpiSupportIfAvailable(window);
     that->window_handle_ = window;
   } else if (Win32Window* that = GetThisFromHandle(window)) {
+    // Record session exit before any plugin can consume the message. The
+    // silent-update admission query fails closed during shutdown/logoff.
+    if (message == WM_QUERYENDSESSION) {
+      SetPropW(window, L"StarBridge.SessionEnding", reinterpret_cast<HANDLE>(1));
+    } else if (message == WM_ENDSESSION && wparam == FALSE) {
+      RemovePropW(window, L"StarBridge.SessionEnding");
+    }
     // Restart Manager uses session messages, not the user's close-to-tray
     // gesture. Handle these before Flutter/plugins can consume them. A query
     // or a cancelled shutdown must not destroy the window; only the confirmed
@@ -202,7 +210,16 @@ LRESULT CALLBACK Win32Window::WndProc(HWND const window,
     // Refresh before plugin dispatch; Flutter still receives theme messages.
     if (IsSmallIconThemeMessage(message)) {
       UpdateTheme(window);
-      that->UpdateTaskbarIcon(0);
+      const bool dark = RefreshSmallIconTheme();
+      const UINT dpi = that->TaskbarIconDpi(0);
+      SmallApplicationIconCache retired;
+      if (dark != that->taskbar_dark_foreground_ && retired.Get(dpi, dark)) {
+        // Replace the window slots before retiring the previous theme's cache.
+        that->taskbar_icons_.Swap(retired);
+        that->taskbar_icon_ = nullptr;
+        that->taskbar_dark_foreground_ = dark;
+      }
+      that->UpdateTaskbarIcon(dpi);
     } else if (message == WM_DPICHANGED) {
       that->UpdateTaskbarIcon(HIWORD(wparam));
     } else if (message == WM_DISPLAYCHANGE ||
@@ -389,7 +406,7 @@ UINT Win32Window::TaskbarIconDpi(LPARAM requested) const noexcept {
 }
 
 HICON Win32Window::TaskbarIconForDpi(LPARAM requested) noexcept {
-  return taskbar_icons_.Get(TaskbarIconDpi(requested), SmallIconUsesDarkForeground());
+  return taskbar_icons_.Get(TaskbarIconDpi(requested), taskbar_dark_foreground_);
 }
 
 void Win32Window::UpdateTaskbarIcon(UINT dpi) {
@@ -397,6 +414,8 @@ void Win32Window::UpdateTaskbarIcon(UINT dpi) {
     return;
   }
 
+  big_icon_.Update(window_handle_, TaskbarIconDpi(dpi), taskbar_dark_foreground_,
+                   CurrentSmallIconVariant());
   auto next_icon = TaskbarIconForDpi(dpi);
   taskbar_icon_monitor_ = MonitorFromWindow(window_handle_, MONITOR_DEFAULTTONEAREST);
   if (next_icon == nullptr || next_icon == taskbar_icon_) {
@@ -409,6 +428,7 @@ void Win32Window::UpdateTaskbarIcon(UINT dpi) {
 }
 
 void Win32Window::ReleaseTaskbarIcon() {
+  big_icon_.Reset();
   taskbar_icon_ = nullptr;
   taskbar_icon_monitor_ = nullptr;
   taskbar_icons_.Clear();

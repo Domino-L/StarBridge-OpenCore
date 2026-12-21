@@ -53,7 +53,11 @@ class GameLogHeaderCell extends StatelessWidget {
                 t.colors.success,
               )
             : pendingIdentity
-            ? (text('header.logPendingIdentity'), t.colors.warning)
+            ? value.localIdentityBlocked == 'handleChanged'
+                  ? (text('header.logHandleChanged'), t.colors.warning)
+                  : value.localIdentityBlocked == 'confirmRequired'
+                  ? (text('header.logConfirmRequired'), t.colors.warning)
+                  : (text('header.logPendingAuto'), t.colors.textSecondary)
             : (text('header.logMissing'), t.colors.warning);
         return AccountHeaderCell(
           key: const Key('account-header-log'),

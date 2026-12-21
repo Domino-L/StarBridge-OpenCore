@@ -1,3 +1,8 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../../platform/window/menu_window_preferences.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 
@@ -21,6 +26,7 @@ final class ScmRouteStatus {
     required this.active,
     required this.reason,
     required this.restartRequired,
+    this.checking = false,
   });
 
   final ScmRouteMode mode;
@@ -29,6 +35,7 @@ final class ScmRouteStatus {
 
   /// The saved mode or the newly detected route takes effect after restart.
   final bool restartRequired;
+  final bool checking;
 }
 
 abstract interface class ScmRoutePort {
@@ -57,14 +64,65 @@ abstract interface class ScmRouteRedetectionPort {
   Future<ScmRouteRedetection> redetect();
 }
 
+abstract interface class ScmRouteCheckingProvider {
+  ValueListenable<bool>? get routeChecking;
+}
+
 abstract interface class ScmRouteRedetectionProvider {
   ScmRouteRedetectionPort? get routeRedetection;
 }
 
 final class BridgeScmRoute
     implements ScmRoutePort, ScmRouteRedetectionPort, ScmRouteInvalidationPort {
-  BridgeScmRoute(this._session);
+  BridgeScmRoute._(this._session);
+  static final _routes = Expando<BridgeScmRoute>();
+  factory BridgeScmRoute(BridgeClientSession session) =>
+      _routes[session] ??= BridgeScmRoute._(session);
   final BridgeClientSession _session;
+  bool _requestChecking = true;
+  final _checking = ValueNotifier(false);
+  ValueListenable<bool> get checking => _checking;
+
+  // One startup decision and one menu refresh per connected Host.
+  late final Future<String?> startupRoot = _resolveStartup();
+
+  Future<void> _waitForRecheck() async {
+    if (_session.isClosed) return;
+    final wake = Completer<void>();
+    final timer = Timer(const Duration(seconds: 1), wake.complete);
+    void onClosed() {
+      timer.cancel();
+      if (!wake.isCompleted) wake.complete();
+    }
+
+    _session.closedChanged.addListener(onClosed);
+    try {
+      await wake.future;
+    } finally {
+      _session.closedChanged.removeListener(onClosed);
+    }
+  }
+
+  Future<String?> _resolveStartup() async {
+    if (!_session.hostCapabilities.contains(readRequest)) return null;
+    try {
+      if (!(await read()).checking) return null;
+      _checking.value = true;
+      do {
+        await _waitForRecheck();
+        if (_session.isClosed) return null;
+      } while ((await read()).checking);
+      _checking.value = false;
+      if (_session.hostCapabilities.contains('applicationPreferences.menu')) {
+        return (await BridgeMenuWindowPreferences(_session).read()).scmWebsiteRoot;
+      }
+    } on Object {
+      // Advisory only. Login and normal menu reads remain independent.
+    } finally {
+      _checking.value = false;
+    }
+    return null;
+  }
 
   @override
   Stream<void> get invalidations => _session.events
@@ -115,12 +173,30 @@ final class BridgeScmRoute
   }
 
   @override
-  Future<ScmRouteStatus> read() async => parse(
-    (await _session.request(
+  Future<ScmRouteStatus> read() async {
+    if (_requestChecking) {
+      try {
+        final response = await _session.request(
+          readRequest,
+          payload: const {'schemaVersion': 1, 'acceptsChecking': true},
+        );
+        return parse(response.payload, reading: true);
+      } on BridgeRemoteException catch (error) {
+        if (error.code != 'scmRoute.invalid_request') rethrow;
+        // Older Hosts reject extra fields. All readers share this session.
+        _requestChecking = false;
+      }
+    }
+    final legacy = await _session.request(
       readRequest,
       payload: const {'schemaVersion': 1},
-    )).payload,
-  );
+    );
+    // Transitional Hosts rejected the flag but always sent checking.
+    if (legacy.payload['checking'] is bool) {
+      return parse({...legacy.payload}..remove('checking'));
+    }
+    return parse(legacy.payload);
+  }
 
   @override
   Future<ScmRouteStatus> save(ScmRouteMode mode) async => parse(
@@ -130,7 +206,10 @@ final class BridgeScmRoute
     )).payload,
   );
 
-  static ScmRouteStatus parse(Map<String, Object?> payload) {
+  static ScmRouteStatus parse(
+    Map<String, Object?> payload, {
+    bool reading = false,
+  }) {
     T? pick<T extends Enum>(List<T> values, Object? name) {
       for (final value in values) {
         if (value.name == name) return value;
@@ -143,7 +222,9 @@ final class BridgeScmRoute
     final rawReason = payload['reason'];
     final reason = pick(ScmRouteReason.values, rawReason);
     final restart = payload['restartRequired'];
-    if (payload.length != 4 ||
+    final hasChecking = reading && payload.containsKey('checking');
+    if (payload.length != (hasChecking ? 5 : 4) ||
+        hasChecking && payload['checking'] is! bool ||
         !payload.containsKey('reason') ||
         mode == null ||
         active == null ||
@@ -156,6 +237,7 @@ final class BridgeScmRoute
       active: active,
       reason: reason,
       restartRequired: restart,
+      checking: payload['checking'] == true,
     );
   }
 }

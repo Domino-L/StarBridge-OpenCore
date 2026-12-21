@@ -9,43 +9,34 @@ namespace StarBridge.HostRuntime.Auth;
 internal sealed record ScmRuntimeConfiguration(
     string EnvironmentId,
     bool AccountAccessEnabled,
-    ScmOAuthOptions OAuthOptions,
+    ScmOAuthOptions LocalOptions,
     Uri LegacyRelayBaseUri,
     string TokenVaultPath,
     string LegacyMigrationCredentialPath,
-    string RegionCachePath,
-    string RouteSource)
+    ScmRouteState RouteState)
 {
-    internal ScmRouteState? RouteState { get; init; }
+    internal ScmOAuthOptions OAuthOptions => RouteState.Resolved.Options;
+    internal string RouteSource => RouteState.Resolved.Route.Source;
     internal static HttpClientHandler CreateRegionHttpHandler() => new()
     {
         AllowAutoRedirect = false,
         UseCookies = false,
     };
 
-    internal static async Task<ScmRuntimeConfiguration> ResolveDefaultAsync(
-        string dataRoot,
-        CancellationToken cancellationToken)
+    internal static ScmRuntimeConfiguration StartDefault(string dataRoot) =>
+        Start(CreateDefaultPolicy(), dataRoot, default, null);
+
+    private static RoutePolicy CreateDefaultPolicy()
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
         _ = StarBridgeDotEnv.Load();
         var settings = ScmEnvironmentSettings.Load();
-        var regionCachePath = Path.Combine(dataRoot, settings.RegionCacheFileName);
-        return await ResolveAsync(
-                settings,
-                dataRoot,
-                async (current, token) =>
-                {
-                    using var http = new HttpClient(CreateRegionHttpHandler());
-                    return await new ScmRegionRouter(http, regionCachePath).ResolveAsync(current, token);
-                },
-                cancellationToken,
-                preflightDomestic: async (route, token) =>
-                {
-                    using var http = new HttpClient(CreateRegionHttpHandler());
-                    return await new ScmRegionRouter(http, regionCachePath).PreflightAsync(route, settings, token);
-                })
-            .ConfigureAwait(false);
+        return new RoutePolicy(
+            settings,
+            async (current, token) =>
+            {
+                using var http = new HttpClient(CreateRegionHttpHandler());
+                return await new ScmRegionRouter(http).ResolveAsync(current, token);
+            });
     }
 
     internal static async Task<ScmRuntimeConfiguration> ResolveAsync(
@@ -53,53 +44,73 @@ internal sealed record ScmRuntimeConfiguration(
         string dataRoot,
         Func<ScmEnvironmentSettings, CancellationToken, Task<ScmRegionRoute>> resolveRoute,
         CancellationToken cancellationToken,
-        Action<string>? diagnostic = null,
-        Func<ScmRegionRoute, CancellationToken, Task<ScmRegionRoute>>? preflightDomestic = null)
+        Action<string>? diagnostic = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
         ArgumentNullException.ThrowIfNull(resolveRoute);
-        var userRouting = settings.AccountAccessEnabled && !settings.IsDevelopment && !settings.HasExplicitRouteOverride;
-        Task<ScmRegionRoute> ResolvePolicy(string? fallback, CancellationToken token) =>
-            settings.AccountAccessEnabled && fallback is null
-            ? resolveRoute(settings, token)
-            : Task.FromResult(new ScmRegionRoute(
-                settings.ApiBaseUri,
-                settings.ResourceBaseUri,
-                settings.AccountAccessEnabled ? fallback! : "environment-locked",
-                DateTimeOffset.UtcNow,
-                settings.EffectiveWebSocketBaseUri));
-        var state = new ScmRouteState(Path.Combine(dataRoot, "scm-route-state.json"))
+        var configuration = Start(new RoutePolicy(settings, resolveRoute), dataRoot, cancellationToken, diagnostic);
+        await configuration.RouteState.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return configuration;
+    }
+
+    internal sealed record RoutePolicy(
+        ScmEnvironmentSettings Settings,
+        Func<ScmEnvironmentSettings, CancellationToken, Task<ScmRegionRoute>> ResolveRoute)
+    {
+        internal bool UserRouting => Settings.AccountAccessEnabled && !Settings.IsDevelopment && !Settings.HasExplicitRouteOverride;
+
+        internal Task<ScmRegionRoute> Resolve(string? fallback, CancellationToken token, Action<string>? diagnostic)
         {
-            RegionCachePath = Path.Combine(dataRoot, settings.RegionCacheFileName),
-            PreflightDomestic = preflightDomestic,
-            DetectRoute = (mode, token) => userRouting && mode == "domestic"
-                ? Task.FromResult(ScmRegionRouter.ForcedDomestic())
-                : ResolvePolicy(null, token)
+            token.ThrowIfCancellationRequested();
+            // The classifier logs its own decision. Only routes that bypass it are logged here.
+            if (Settings.AccountAccessEnabled && fallback is null)
+                return ResolveRoute(Settings, token);
+
+            var source = Settings.AccountAccessEnabled ? fallback! : "environment-locked";
+            var route = source is "user-domestic" or "fallback-login-domestic"
+                ? ScmRegionRouter.ForcedDomestic() with { Source = source }
+                : new ScmRegionRoute(Settings.ApiBaseUri, Settings.ResourceBaseUri, source,
+                    DateTimeOffset.UtcNow, Settings.EffectiveWebSocketBaseUri);
+            ScmRegionDiagnostics.WriteRoute(route, diagnostic);
+            return Task.FromResult(route);
+        }
+    }
+
+    private static ScmRouteState CreateRouteState(string dataRoot, Func<RoutePolicy> policy, Action<string>? diagnostic) =>
+        new(Path.Combine(dataRoot, "scm-route-state.json"))
+        {
+            DetectRoute = (mode, token) =>
+            {
+                var current = policy();
+                return current.Resolve(current.UserRouting && mode == "domestic" ? "user-domestic" : null, token, diagnostic);
+            }
         };
-        var fallback = state.StartupFallback(userRouting);
-        ScmRegionRoute route;
-        if (fallback == "user-domestic")
+
+    internal static ScmRouteState CreateLocalRouteState(string dataRoot)
+    {
+        // Device-only startup and preference edits must not even load the online configuration.
+        var policy = new Lazy<RoutePolicy>(CreateDefaultPolicy);
+        var state = CreateRouteState(dataRoot, () => policy.Value, null);
+        state.CaptureLocalStartupMode();
+        return state;
+    }
+
+    internal static ScmRuntimeConfiguration Start(
+        RoutePolicy policy, string dataRoot, CancellationToken cancellationToken, Action<string>? diagnostic)
+    {
+        var settings = policy.Settings;
+        var state = CreateRouteState(dataRoot, () => policy, diagnostic);
+        var fallback = state.StartupFallback(policy.UserRouting);
+        state.Start(async lifetime =>
         {
-            route = ScmRegionRouter.ForcedDomestic();
-            if (preflightDomestic is not null)
-                route = await preflightDomestic(route, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            route = await ResolvePolicy(fallback, cancellationToken).ConfigureAwait(false);
-        }
-        state.SetActive(route);
-        ScmWebsiteRouting.SetActive(route);
-        ScmRegionDiagnostics.WriteRoute(route, diagnostic);
-        return new ScmRuntimeConfiguration(
-            settings.EnvironmentName,
-            settings.AccountAccessEnabled,
-            ScmOAuthOptions.Create(settings, route),
-            settings.RelayBaseUri,
-            Path.Combine(dataRoot, settings.TokenVaultFileName),
-            Path.Combine(dataRoot, settings.LegacyMigrationCredentialFileName),
-            Path.Combine(dataRoot, settings.RegionCacheFileName),
-            route.Source) { RouteState = state };
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime, cancellationToken);
+            var route = await policy.Resolve(fallback, linked.Token, diagnostic).ConfigureAwait(false);
+            linked.Token.ThrowIfCancellationRequested();
+            return (route, ScmOAuthOptions.Create(settings, route));
+        });
+        return new(settings.EnvironmentName, settings.AccountAccessEnabled, ScmOAuthOptions.Create(settings),
+            settings.RelayBaseUri, Path.Combine(dataRoot, settings.TokenVaultFileName),
+            Path.Combine(dataRoot, settings.LegacyMigrationCredentialFileName), state);
     }
 }

@@ -552,8 +552,7 @@ class _PersonalProfilePageState extends State<PersonalProfilePage> {
         final ownerWallpaperId = _editing
             ? _wallpaperDraft ?? projection.wallpaperId
             : projection.wallpaperId;
-        final wallpaperId =
-            hasProfile && !(_visitorPreview && !projection.isPublic)
+        final wallpaperId = hasProfile
             ? ownerWallpaperId
             : PersonalProfileWallpaperCatalog.noneId;
         // The default picture stands in only once a page is shown; while

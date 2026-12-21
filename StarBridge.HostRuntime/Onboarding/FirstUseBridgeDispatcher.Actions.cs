@@ -156,8 +156,7 @@ public sealed partial class FirstUseBridgeDispatcher
                     // Confirm retains its own source/content/context commit guard.
                     if (!currentEvidence.IdentityConfirmed && currentEvidence.EvidenceKey != evidence) throw new LocalFirstUseException("firstUse.evidence_required");
                 }
-                _evidence.Confirm(source, currentEvidence.EvidenceKey!);
-                FinishLogSetup(_local.Read(), view, token);
+                ConfirmAndFinishLogSetup(source, currentEvidence.EvidenceKey!, view, token);
                 break;
             case "finishLogSetup":
                 if (step != "identity" || checkpoint["mode"] as string !=
@@ -184,6 +183,34 @@ public sealed partial class FirstUseBridgeDispatcher
             default: throw new LocalFirstUseException("firstUse.invalid_request");
         }
         return null;
+    }
+
+    private void ConfirmAndFinishLogSetup(string source, string evidence, View view, CancellationToken token,
+        bool automatic = false)
+    {
+        _evidence.Confirm(source, evidence, automatic ? () => !token.IsCancellationRequested &&
+            _mode.LocalMode().Active && _completed.Read() is not null &&
+            _mode.ControlGeneration == view.Generation && _mode.Current == view.Mode : null);
+        FinishLogSetup(_local.Read(), view, token);
+    }
+
+    private (bool Confirmed, string? BlockedReason) TryAutoConfirm(string source, CancellationToken token)
+    {
+        using var work = _work.Enter(token);
+        if (work is null) return (false, "busy");
+        if (!_gate.Wait(0)) return (false, "busy");
+        try
+        {
+            if (_closed || !_mode.LocalMode().Active || _completed.Read() is null)
+                return (false, "setupIncomplete");
+            var view = Capture(work.Token).GetAwaiter().GetResult();
+            return _evidence.TryAutoConfirm(source, work.Token,
+                (key, evidence) => ConfirmAndFinishLogSetup(key, evidence, view, work.Token, automatic: true));
+        }
+        catch (Exception error) when (error is LocalFirstUseException or OperationCanceledException or IOException or
+            UnauthorizedAccessException or InvalidOperationException)
+        { return (false, "notFresh"); }
+        finally { _gate.Release(); }
     }
 
     private void FinishLogSetup(LocalFirstUseSnapshot snapshot, View view, CancellationToken token)

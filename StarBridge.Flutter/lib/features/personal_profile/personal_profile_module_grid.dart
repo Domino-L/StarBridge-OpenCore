@@ -20,7 +20,9 @@ import 'personal_profile_showcase_items.dart';
 import 'personal_profile_showcases.dart';
 import '../gameplay_time/gameplay_time_controller.dart';
 import '../points_shop/points_scope.dart';
-import '../points_shop/points_shop_models.dart' show favoriteShowcaseSlotItemId;
+import '../points_shop/points_shop_models.dart'
+    show favoriteShowcaseSlotItemId, achievementShowcaseSlotItemId;
+import 'profile_showcase_extensions.dart';
 import 'personal_profile_layout.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_module_controls.dart';
@@ -41,6 +43,7 @@ class PersonalProfileModuleGrid extends StatefulWidget {
     this.includeLocalTime = false,
     this.gameplayTime,
     this.achievementPicks,
+    this.onBeginEdit,
     this.onAchievementPicksChanged,
     super.key,
   });
@@ -56,6 +59,7 @@ class PersonalProfileModuleGrid extends StatefulWidget {
   /// The editing draft of the owner's achievement picks.
   final List<String>? achievementPicks;
   final ValueChanged<List<String>>? onAchievementPicksChanged;
+  final VoidCallback? onBeginEdit;
   final bool editing;
   final List<PersonalProfileModuleLayoutItem> layout;
   final ValueChanged<List<PersonalProfileModuleLayoutItem>> onLayoutChanged;
@@ -228,6 +232,10 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
         switch (item.moduleId) {
           // A visitor's list comes from the server; the owner's needs the
           // local achievements scope, which an offline page does not have.
+          final id when ProfileAchievementSlots.isExtra(id) =>
+            widget.isVisitor
+                ? item.achievementIds?.isNotEmpty != true
+                : ProfileAchievementsScope.of(context) == null,
           PersonalProfileShowcaseIds.achievements =>
             widget.isVisitor
                 ? widget.projection.showcaseData.publicAchievements?.isEmpty ??
@@ -253,6 +261,24 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
       if (PersonalProfileModuleIds.isFavorite(moduleId) &&
           !ProfileFavoriteModules.canAdd(normalized, allowed: allowed)) {
         return;
+      }
+      if (ProfileAchievementSlots.isExtra(moduleId)) {
+        final limit =
+            PointsScope.maybeOf(context)?.slots
+                ?.totalOf(achievementShowcaseSlotItemId) ??
+            1;
+        if (ProfileAchievementSlots.ids.indexOf(moduleId) >= limit) return;
+        if (!normalized.any((e) => e.moduleId == moduleId)) {
+          normalized.add(
+            PersonalProfileModuleLayoutItem(
+              moduleId: moduleId,
+              size: PersonalProfileModuleSize.three,
+              isVisible: false,
+              position: -1,
+              achievementIds: const [],
+            ),
+          );
+        }
       }
       _apply(
         context,
@@ -321,6 +347,17 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
           listenable: slots?.changes ?? const AlwaysStoppedAnimation(null),
           builder: (context, _) {
             final limit = allowed();
+            final achievementTotal =
+                (slots?.totalOf(achievementShowcaseSlotItemId) ?? 1).clamp(
+                  1,
+                  ProfileAchievementSlots.ids.length,
+                );
+            final next = ProfileAchievementSlots.ids
+                .take(achievementTotal)
+                .firstWhere(
+                  (id) => !layout.any((e) => e.moduleId == id && e.isVisible),
+                  orElse: () => '',
+                );
             return PersonalProfileLayoutToolbar(
               hiddenModuleIds: [
                 if (widget.projection.local != null &&
@@ -330,12 +367,20 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
                         hasHiddenFavorite) &&
                     ProfileFavoriteModules.visibleCount(layout) >= limit)
                   ProfileFavoriteModules.limitNotice,
-                ...hidden,
+                ...hidden.where(
+                  (id) => !ProfileAchievementSlots.ids.contains(id),
+                ),
+                if (next.isNotEmpty) next,
               ],
               favoriteLimit: limit,
               onAdd: (id) => add(id, allowed()),
             );
           },
+        ),
+        ProfileShowcaseLimitNotice(
+          achievement: true,
+          layout: layout,
+          saved: saved,
         ),
         ProfileShowcaseLimitNotice(
           layout: layout,
@@ -393,9 +438,9 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
                 PersonalProfileModuleIds.isFavorite(item.moduleId) &&
                     widget.projection.local != null
                 ? () => _editShips(item, normalized)
-                : item.moduleId == PersonalProfileShowcaseIds.achievements &&
+                : ProfileAchievementSlots.ids.contains(item.moduleId) &&
                       widget.onAchievementPicksChanged != null
-                ? _pickAchievements
+                ? () => _pickAchievements(item)
                 : null,
             onMoveUp: above == null
                 ? null
@@ -403,10 +448,26 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
             onMoveDown: below == null
                 ? null
                 : () => _swap(normalized, item, below),
-            onRemove: () => _apply(
-              context,
-              PersonalProfileLayout.hide(normalized, item.moduleId),
-            ),
+            onRemove: () {
+              final id = item.moduleId;
+              if (ProfileAchievementSlots.ids.contains(id) &&
+                  ProfileAchievementSlots.count(normalized) > 1) {
+                // Java only projects extras while the first showcase is on.
+                // Promote the next group when removing the first of several.
+                if (id == PersonalProfileShowcaseIds.achievements) {
+                  widget.onAchievementPicksChanged?.call(
+                    ProfileAchievementSlots.groups(normalized).first,
+                  );
+                }
+                _emit(
+                  PersonalProfileLayout.singleColumn(
+                    ProfileAchievementSlots.remove(normalized, id),
+                  ),
+                );
+              } else {
+                _apply(context, PersonalProfileLayout.hide(normalized, id));
+              }
+            },
           )
         : null;
     final ids = item.favoriteShipIds;
@@ -453,23 +514,76 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
           visitorView: widget.visitorView,
           includeLocalTime: widget.includeLocalTime,
           gameplayTime: widget.gameplayTime,
-          achievementPicks: widget.achievementPicks,
+          achievementPicks: item.achievementIds ?? widget.achievementPicks,
+          onEmpty:
+              !widget.isVisitor &&
+                  !widget.visitorView &&
+                  widget.projection.canEdit &&
+                  widget.onAchievementPicksChanged != null &&
+                  (widget.editing || widget.onBeginEdit != null)
+              ? (index) => _fromEmpty(item, index)
+              : null,
           controls: controls,
         ),
       _ => const PersonalProfileUnavailableModule(),
     };
   }
 
-  Future<void> _pickAchievements() async {
+  void _fromEmpty(PersonalProfileModuleLayoutItem item, int index) {
+    if (widget.editing) {
+      _pickAchievements(item, initialSlot: index);
+      return;
+    }
+    final original = widget.projection;
+    widget.onBeginEdit?.call();
+    // The page may decline the editing lease, or switch profiles.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.editing && identical(widget.projection, original)) {
+        _pickAchievements(item, initialSlot: index);
+      }
+    });
+  }
+
+  Future<void> _pickAchievements(
+    PersonalProfileModuleLayoutItem item, {
+    int? initialSlot,
+  }) async {
+    final original = widget.projection;
     final scope = ProfileAchievementsScope.of(context);
     final collection = scope?.collection.value;
     if (collection == null || !collection.isReady) return;
+    final picks =
+        item.achievementIds ?? widget.achievementPicks ?? const <String>[];
+    // An automatic first showcase already displays the latest earned items.
+    // An empty extra showcase, in contrast, really is empty.
+    final useRecent =
+        initialSlot != null &&
+        picks.isEmpty &&
+        !ProfileAchievementSlots.isExtra(item.moduleId);
     final result = await showProfileAchievementPicker(
       context,
       collection: collection,
-      selected: widget.achievementPicks ?? const [],
+      initialSlot: initialSlot,
+      selected: useRecent
+          ? [
+              for (final item in profileOwnerAchievements(collection, picks))
+                item.definition.id,
+            ]
+          : picks,
     );
-    if (mounted && widget.editing && result != null) {
+    if (mounted &&
+        widget.editing &&
+        result != null &&
+        identical(original, widget.projection)) {
+      if (ProfileAchievementSlots.isExtra(item.moduleId)) {
+        _emit([
+          for (final current in widget.layout)
+            current.moduleId == item.moduleId
+                ? current.copyWith(achievementIds: result)
+                : current,
+        ]);
+        return;
+      }
       widget.onAchievementPicksChanged?.call(result);
     }
   }

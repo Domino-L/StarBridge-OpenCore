@@ -58,7 +58,11 @@ String _text(WidgetTester tester, String key) {
   return text.data ?? text.textSpan!.toPlainText();
 }
 
-void _totals(WidgetTester tester, List<AchievementDefinition> shown) {
+void _totals(
+  WidgetTester tester,
+  List<AchievementDefinition> shown, {
+  required int percent,
+}) {
   final strings = AppStrings.of(tester.element(find.byType(AchievementsPage)));
   final owned = shown.where((d) => _awards.containsKey(d.id));
   expect(
@@ -66,7 +70,7 @@ void _totals(WidgetTester tester, List<AchievementDefinition> shown) {
     strings
         .text('achievements.summary')
         .replaceAll('{earned}', '${owned.length}')
-        .replaceAll('{total}', '${shown.length}'),
+        .replaceAll('{total}', '${shown.length} · $percent%'),
   );
   expect(
     _text(tester, 'achievement-total-points'),
@@ -88,14 +92,14 @@ void main() {
     'category totals count and points; search shows all category totals',
     (tester) async {
       await _open(tester, 1600, InteractionSuite.standard);
-      _totals(tester, _catalog);
+      _totals(tester, _catalog, percent: 66);
       await tester.tap(
         find.byKey(const Key('achievement-hall-group-bridge:contract')),
       );
       await tester.pumpAndSettle();
-      _totals(tester, [_catalog[1]]);
+      _totals(tester, [_catalog[1]], percent: 100);
       await chooseHallOption(tester, 'achievement-hall-filter', '尚未收藏');
-      _totals(tester, [_catalog[1]]);
+      _totals(tester, [_catalog[1]], percent: 100);
       await chooseHallOption(tester, 'achievement-hall-filter', '全部');
       await tester.enterText(
         find.byKey(const Key('achievement-hall-search')),
@@ -103,12 +107,12 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(hallCardIds(), ['first-entry']);
-      _totals(tester, _catalog);
+      _totals(tester, _catalog, percent: 66);
       await tester.tap(
         find.byKey(const Key('achievement-hall-group-bridge:hangar')),
       );
       await tester.pumpAndSettle();
-      _totals(tester, [_catalog[2]]);
+      _totals(tester, [_catalog[2]], percent: 0);
       expect(
         tester
             .widget<TextField>(find.byKey(const Key('achievement-hall-search')))

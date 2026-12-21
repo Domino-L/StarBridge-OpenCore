@@ -312,7 +312,7 @@ void main() {
       await open(tester, port);
       await tab(tester, 'contacts');
       final publish = find.widgetWithText(
-        TextButton,
+        OutlinedButton,
         text(tester, 'publishContacts'),
       );
       await tester.ensureVisible(publish);

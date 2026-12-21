@@ -18,6 +18,7 @@ class GameLogView {
     this.match = 'unknown',
     this.enabled = false,
     this.localIdentityConfirmed,
+    this.localIdentityBlocked,
     this.channel = 'LIVE',
     this.selection = 'automatic',
     this.channels = const ['LIVE', 'PTU'],
@@ -40,6 +41,7 @@ class GameLogView {
   });
   final bool visible, busy, enabled;
   final bool? localIdentityConfirmed;
+  final String? localIdentityBlocked;
   final DateTime? observedAt;
   final String state, match, channel, selection, sessionState;
   final String serverState, locationState, shipState;
@@ -105,6 +107,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
   Timer? _timer;
   int _epoch = 0;
   bool _disposed = false, _busy = false;
+  bool _errorFromRead = false;
   String? _identity;
   bool get _signedOut =>
       account.value.sessionState == AccountSessionState.signedOut;
@@ -137,6 +140,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
     _context = null;
     _identity = null;
     _busy = false;
+    _errorFromRead = false;
     _timer?.cancel();
     value = GameLogView(
       visible:
@@ -178,7 +182,10 @@ class GameLogController extends ValueNotifier<GameLogView> {
       }
       await run();
     } on Object {
-      if (_current(epoch)) value = _error('picker');
+      if (_current(epoch)) {
+        _errorFromRead = false;
+        value = _error('picker');
+      }
     } finally {
       if (_current(epoch)) {
         _busy = false;
@@ -194,6 +201,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
     state: value.state,
     enabled: value.enabled,
     localIdentityConfirmed: value.localIdentityConfirmed,
+    localIdentityBlocked: value.localIdentityBlocked,
     channel: value.channel,
     selection: value.selection,
     channels: value.channels,
@@ -225,6 +233,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
     match: value.match,
     enabled: value.enabled,
     localIdentityConfirmed: value.localIdentityConfirmed,
+    localIdentityBlocked: value.localIdentityBlocked,
     channel: value.channel,
     selection: value.selection,
     channels: value.channels,
@@ -402,11 +411,14 @@ class GameLogController extends ValueNotifier<GameLogView> {
       }
       final retainedError =
           command == 'read' &&
+              !_errorFromRead &&
               value.error != 'unavailable' &&
               value.error != 'ownerPending' &&
               value.error != 'accountChanged'
           ? value.error
           : null;
+      // Polling failures recover automatically; action failures remain visible.
+      _errorFromRead = false;
       value = GameLogView(
         visible: true,
         observedAt: body['observedAtUtc'] is String
@@ -416,6 +428,14 @@ class GameLogController extends ValueNotifier<GameLogView> {
         state: body['state'] as String,
         enabled: body['enabled'] as bool,
         localIdentityConfirmed: body['localIdentityConfirmed'] as bool?,
+        localIdentityBlocked:
+            body['localIdentityBlocked'] is String &&
+                const [
+                  'handleChanged',
+                  'confirmRequired',
+                ].contains(body['localIdentityBlocked'])
+            ? body['localIdentityBlocked'] as String
+            : null,
         channel: body['channel'] as String,
         selection: body['selection'] as String,
         channels: List<String>.unmodifiable(
@@ -450,6 +470,7 @@ class GameLogController extends ValueNotifier<GameLogView> {
       }
     } on BridgeRemoteException catch (error) {
       if (_current(epoch)) {
+        _errorFromRead = command == 'read';
         // A rejected owner is not proof of a game Handle mismatch. Resolve the
         // authoritative account again on the next read, preserving epoch guards.
         if (error.code == 'gameLog.accountChanged') _context = null;
@@ -466,7 +487,10 @@ class GameLogController extends ValueNotifier<GameLogView> {
         );
       }
     } on Object {
-      if (_current(epoch)) value = _error('unavailable');
+      if (_current(epoch)) {
+        _errorFromRead = command == 'read';
+        value = _error('unavailable');
+      }
     } finally {
       if (_current(epoch)) {
         _busy = false;

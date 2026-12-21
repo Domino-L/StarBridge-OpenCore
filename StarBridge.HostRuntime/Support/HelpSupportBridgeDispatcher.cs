@@ -10,7 +10,8 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
 {
     public static IReadOnlyList<string> Capabilities { get; } =
         ["helpSupport.history", "helpSupport.stats", "helpSupport.feedback", "helpSupport.openScm", "helpSupport.openRsiOrganization",
-         "helpSupport.openRsiProfileSettings", "helpSupport.openRsiCitizen", "helpSupport.openGitHub", "helpSupport.openWebsite"];
+         "helpSupport.openRsiProfileSettings", "helpSupport.openRsiCitizen", "helpSupport.openGitHub", "helpSupport.openWebsite",
+         "helpSupport.openRsiStatus"];
     // Our own public pages (user 11-16). Fixed addresses; nothing caller-supplied.
     internal const string GitHubUrl = "https://github.com/Domino-L/StarBridge-OpenCore";
     internal const string WebsiteUrl = "https://scstarbridge.com/";
@@ -113,14 +114,19 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
                 _openRsiOrganization(new Uri(Account.RsiAvatarImage.ProfileSettingsUrl));
                 return Reply(request, new { schemaVersion = 1, opened = true });
             }
-            if (request.Name is "helpSupport.openGitHub" or "helpSupport.openWebsite")
+            if (request.Name is "helpSupport.openGitHub" or "helpSupport.openWebsite" or "helpSupport.openRsiStatus")
             {
                 using var linkWork = _network?.Enter(cancellationToken);
                 if (_network is not null && linkWork is null) return Error(request, "offline");
                 cancellationToken.ThrowIfCancellationRequested();
                 linkWork?.RequireCurrent();
                 if (_disposed || request.SessionGeneration != _generation()) return Error(request, "unavailable");
-                _openPublicPage(new Uri(request.Name == "helpSupport.openGitHub" ? GitHubUrl : WebsiteUrl));
+                _openPublicPage(new Uri(request.Name switch
+                {
+                    "helpSupport.openGitHub" => GitHubUrl,
+                    "helpSupport.openRsiStatus" => "https://status.robertsspaceindustries.com/",
+                    _ => WebsiteUrl
+                }));
                 return Reply(request, new { schemaVersion = 1, opened = true });
             }
             if (request.Name == "helpSupport.openScm")

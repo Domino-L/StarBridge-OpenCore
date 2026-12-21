@@ -47,6 +47,11 @@ public sealed record DesktopNotification(Guid Id, bool Test, int Invitations, in
     internal bool DeferWhileSuppressed { get; init; }
     public ContinuousPlayNotificationContent? ContinuousPlay { get; init; }
     public DateTimeOffset? PresentUntil { get; init; }
+    // Request-local author evidence, never part of a bridge response or a renewed read.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTimeOffset? OfficialFleetAuthorValidUntil { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<DateTimeOffset>? OfficialFleetAuthorNow { get; init; }
     public Func<CancellationToken, Task<bool>>? RevalidateBeforePresent { get; init; }
     // Both initial native presentation and a deferred queue drain use this seam.
     // Never hold the native Dispatcher or a settings lock during the read.

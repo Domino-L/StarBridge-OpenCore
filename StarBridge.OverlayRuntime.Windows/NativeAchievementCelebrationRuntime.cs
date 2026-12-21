@@ -116,11 +116,13 @@ public sealed class NativeAchievementCelebrationRuntime : IAchievementCelebratio
     private IAchievementCelebrationSurface? CreateSurface(AchievementCelebration notice)
     {
         if (!notice.IsCurrent()) return null;
+        var (mirrored, atTop) = AchievementCelebrationPlacement.Orientation(notice.Reminders.Position);
         var card = new AchievementCelebrationCard(_locale(), _light(), _reduce() || !SystemParameters.ClientAreaAnimation,
             notice.AchievementId, notice.Rank, notice.DisplayName, notice.LocalImagePath, notice.ContractRecord, notice.SummaryCount,
             notice.RarityTier, notice.RarityBasisPoints, scmType: notice.ScmType,
             progressDone: notice.Progress?.Done ?? 0, progressTotal: notice.Progress?.Total ?? 0,
-            progressStep: notice.Progress is { } progress ? AchievementCelebrationCard.ProgressStep(_locale(), progress) : null);
+            progressStep: notice.Progress is { } progress ? AchievementCelebrationCard.ProgressStep(_locale(), progress) : null,
+            mirrored: mirrored, atTop: atTop);
         try
         {
             var surface = CreateHiddenSurface(card);
@@ -137,7 +139,8 @@ public sealed class NativeAchievementCelebrationRuntime : IAchievementCelebratio
             Content = new System.Windows.Controls.Viewbox
             {
                 Child = card, Stretch = Stretch.Uniform, StretchDirection = System.Windows.Controls.StretchDirection.DownOnly,
-                HorizontalAlignment = System.Windows.HorizontalAlignment.Right, VerticalAlignment = System.Windows.VerticalAlignment.Bottom
+                HorizontalAlignment = card.Mirrored ? System.Windows.HorizontalAlignment.Left : System.Windows.HorizontalAlignment.Right,
+                VerticalAlignment = card.AtTop ? System.Windows.VerticalAlignment.Top : System.Windows.VerticalAlignment.Bottom
             },
             WindowStyle = WindowStyle.None,
             ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, ShowActivated = false, Topmost = true,
@@ -219,7 +222,7 @@ public sealed class NativeAchievementCelebrationRuntime : IAchievementCelebratio
             var area = screen.WorkingArea;
             var dpi = GetDpiForWindow(_hwnd);
             if (area == _lastArea && dpi == _lastDpi) return;
-            var placement = AchievementCelebrationPlacement.ForWorkArea(area, dpi);
+            var placement = AchievementCelebrationPlacement.ForWorkArea(area, dpi, card.Mirrored, card.AtTop);
             var bounds = placement.Bounds;
             if (!SetWindowPos(_hwnd, new IntPtr(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x10))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());

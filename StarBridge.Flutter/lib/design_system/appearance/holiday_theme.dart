@@ -106,6 +106,8 @@ final class HolidayMarkArt {
 final class HolidayTheme {
   const HolidayTheme({
     required this.id,
+    this.day,
+    this.dayAfterStart = 0,
     required this.start,
     required this.end,
     required this.iconVariant,
@@ -116,7 +118,8 @@ final class HolidayTheme {
     required this.printDark,
     required this.printLight,
     this.frameBackdrop,
-  });
+    this.startByYear,
+  }) : assert(day != null || startByYear != null);
 
   /// 稳定的标识，用于设置、日志和以后服务器下发时对上号。
   final String id;
@@ -125,6 +128,17 @@ final class HolidayTheme {
   /// 可以跨年（end 早于 start 即跨年）。
   final HolidayDate start;
   final HolidayDate end;
+
+  /// 农历节日每年公历日期不同：这里按年给出开始日，持续天数照 [start] 到
+  /// [end]；表里没有的年份不生效。固定日期的节日不用给。
+  final Map<int, HolidayDate>? startByYear;
+
+  /// 固定日期节日的当天，独立于主题的起止日期。按年取日期的节日不用给，
+  /// 当天是那年开始日之后的第 [dayAfterStart] 天。
+  final HolidayDate? day;
+
+  /// 给了 [startByYear] 时，节日当天在开始日之后第几天（0 就是开始日）。
+  final int dayAfterStart;
 
   /// 运行时换给窗口、任务栏、托盘的图标名；`default` 表示平时的图标。
   final String iconVariant;
@@ -143,11 +157,52 @@ final class HolidayTheme {
 
   bool get crossesYearEnd => end.compareTo(start) < 0;
 
+  /// 在 [year] 年开始的那一次生效区间（首尾两天的零点）；那年没有就返回 null。
+  ({DateTime first, DateTime last})? windowIn(int year) {
+    final movable = startByYear;
+    if (movable == null) {
+      return (
+        first: start.at(year),
+        last: end.at(crossesYearEnd ? year + 1 : year),
+      );
+    }
+    final first = movable[year]?.at(year);
+    if (first == null) return null;
+    // 按日历日数天数，不受夏令时影响。
+    final days = DateTime.utc(
+      2001,
+      end.month,
+      end.day,
+    ).difference(DateTime.utc(2001, start.month, start.day)).inDays;
+    return (
+      first: first,
+      last: DateTime(first.year, first.month, first.day + days),
+    );
+  }
+
+  /// [year] 年的节日当天（本地零点）；按年取日期而那年不在表里时返回 null。
+  DateTime? dayIn(int year) {
+    final movable = startByYear;
+    if (movable != null) {
+      final first = movable[year];
+      return first == null
+          ? null
+          : DateTime(year, first.month, first.day + dayAfterStart);
+    }
+    return day?.at(year);
+  }
+
   /// [local] 这一天是否在生效区间里。
   bool containsDate(DateTime local) {
-    final date = HolidayDate(local.month, local.day);
-    if (!crossesYearEnd) return start <= date && date <= end;
-    return date >= start || date <= end;
+    final date = DateTime(local.year, local.month, local.day);
+    for (final year in [local.year - 1, local.year]) {
+      final window = windowIn(year);
+      if (window == null) continue;
+      if (!date.isBefore(window.first) && !date.isAfter(window.last)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   SurfacePrintSpec printFor(AppearanceMode mode) =>
@@ -223,6 +278,7 @@ final class HolidayTheme {
 /// 圣诞（H3 定稿）。生效 12-11 到 12-31（含），按本机本地日期（用户 D652 12-11 周五起，D653 12-31 止；元旦另做 0.7.4.x）。
 final HolidayTheme xmasHolidayTheme = HolidayTheme(
   id: 'xmas',
+  day: HolidayDate(12, 25),
   frameBackdrop: const ShellFrameBackdrop(randomSnow: true),
   start: HolidayDate(12, 11),
   end: HolidayDate(12, 31),

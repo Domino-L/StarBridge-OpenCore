@@ -198,15 +198,24 @@ void main() {
     await t.pump();
     await t.tap(room.action('send'));
     await t.pump();
-    final id = fixture.operations('send').single.payload['clientMessageId'];
-    await t.pump(const Duration(seconds: 40));
+    final original = fixture.operations('send').single.payload;
+    expect(original['clientMessageId'], isNotEmpty);
+    // The bridge times out after 15s per attempt. With 1s and 2s backoff,
+    // the first two automatic resends start at 16s and 33s.
+    await t.pump(const Duration(seconds: 16));
+    expect(fixture.operations('send'), hasLength(2));
+    await t.pump(const Duration(seconds: 24));
     await t.pump();
+    final sends = fixture.operations('send');
+    expect(sends, hasLength(3));
+    expect(sends.map((request) => request.payload), everyElement(original));
+    // The composer was cleared on acceptance. An empty send adds no request.
     await t.tap(room.action('send'));
     await t.pump();
-    expect(fixture.operations('send').length, 2);
-    expect(fixture.operations('send').last.payload['clientMessageId'], id);
+    expect(fixture.operations('send'), hasLength(3));
     fixture.finishSend();
     await t.pumpAndSettle();
+    expect(find.text('same room text'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 }

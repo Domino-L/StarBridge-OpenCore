@@ -85,7 +85,9 @@ internal sealed class ContractRecordStore(string root)
         using var lease = Open(owner); var state = lease.Read();
         if (!state.Runs.TryGetValue(observation.MissionId, out var run) || run.AcceptedAt != observation.AcceptedAt ||
             run.CompletedAt != observation.CompletedAt || run.ArrivedAt != observation.ArrivedAt ||
-            run.Owner != observation.Owner || run.Deaths != observation.Deaths) return;
+            run.Owner != observation.Owner || run.Deaths != observation.Deaths &&
+            !(observation is { Contract: ContractAchievementPolicy.Orison, CompleteRun: true, ArrivedAt: not null, Deaths: 1 }
+                && run.Deaths == 0)) return;
         foreach (var id in receipt.NewlyEarned)
             if (run.Lines(id) is not null) state.Awards.TryAdd(id, new(receipt.EarnedAt[id], run));
         // Only the local best run changes; the original award date and grant remain intact.

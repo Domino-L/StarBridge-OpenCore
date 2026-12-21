@@ -9,6 +9,7 @@ import '../communities/community_activity.dart';
 import '../onboarding/connection_mode_port.dart';
 import 'official_fleet_bridge_values.dart' as wire;
 import 'official_fleet_members_models.dart';
+import 'official_fleet_connected_members.dart';
 import 'official_fleet_members_port.dart';
 import 'official_fleet_read_failure.dart';
 
@@ -156,7 +157,11 @@ final class BridgeOfficialFleetMembersAdapter
       final runtime = _session.hostCapabilities.contains(
         'officialFleet.runtimeMembers',
       );
-      if (watchActivity && runtime) {
+      if (watchActivity &&
+          runtime &&
+          !_session.hostCapabilities.contains(
+            'officialFleet.connectedMembers',
+          )) {
         _activity.configureHintStrategy(
           CommunityActivityHintStrategy(
             sourceRef: query.sourceRef,
@@ -172,7 +177,10 @@ final class BridgeOfficialFleetMembersAdapter
             },
           ),
         );
-      } else if (watchActivity) {
+      } else if (watchActivity &&
+          !_session.hostCapabilities.contains(
+            'officialFleet.connectedMembers',
+          )) {
         retireRuntimeActivity();
       }
       final account = await _session.request(
@@ -184,6 +192,59 @@ final class BridgeOfficialFleetMembersAdapter
           account.accountContext == null) {
         throw const BridgeFormatException('Current SCM session required.');
       }
+      OfficialFleetConnectedMembers? connected;
+      if (_session.hostCapabilities.contains(
+        'officialFleet.connectedMembers',
+      )) {
+        try {
+          final payload = await readConnectedFleetPages(query.sourceRef, (
+            payload,
+          ) async {
+            final reply = await _session.request(
+              'officialFleet.getConnectedMembers',
+              accountContext: account.accountContext,
+              payload: payload,
+              timeout: const Duration(seconds: 12),
+            );
+            return reply.payload;
+          });
+          if (payload != null) {
+            connected = OfficialFleetConnectedMembers.parse(
+              payload,
+              query.sourceRef,
+              parseOfficialFleetMembers,
+            );
+          }
+        } on Object {
+          /* Older/missing projection uses the shipped runtime lane. */
+        }
+      }
+      if (watchActivity &&
+          _session.hostCapabilities.contains(
+            'officialFleet.connectedMembers',
+          )) {
+        _activity.configureHintStrategy(
+          CommunityActivityHintStrategy(
+            sourceRef: query.sourceRef,
+            command: 'officialFleet.waitConnectedActivity',
+            capability: 'officialFleet.connectedMembers',
+            payload: {'schemaVersion': 1, 'sourceRef': query.sourceRef},
+          ),
+        );
+      }
+      if (connected != null && query.filter != OfficialFleetMemberFilter.all) {
+        return connected.filtered(query, parseOfficialFleetMembers);
+      }
+      if (query.filter != OfficialFleetMemberFilter.all) {
+        return OfficialFleetMemberDirectorySnapshot.unavailable(
+          query: query,
+          failureKey: 'officialFleet.members.error.unavailable',
+        );
+      }
+      // The SCM directory remains all-only when r54 is unavailable.
+      final directoryQuery = query.copyWith(
+        filter: OfficialFleetMemberFilter.all,
+      );
       final response = await _session.request(
         runtime
             ? 'officialFleet.getRuntimeMembers'
@@ -194,16 +255,17 @@ final class BridgeOfficialFleetMembersAdapter
           'schemaVersion': runtime ? 2 : 1,
           'sourceRef': query.sourceRef,
           'search': query.search,
-          'filter': query.filter.name,
+          'filter': directoryQuery.filter.name,
           'pageNumber': query.pageNumber,
           'pageSize': query.pageSize,
         },
       );
-      return parseOfficialFleetMembers(
-        response.payload,
-        query,
-        runtime: runtime,
+      final parsed = parseOfficialFleetMembers(
+        connected?.overlay(response.payload) ?? response.payload,
+        directoryQuery,
+        runtime: runtime || connected != null,
       );
+      return connected?.attach(parsed) ?? parsed;
     } on Object catch (error) {
       // The module retains the same authorized query on transient failures.
       return OfficialFleetMemberDirectorySnapshot.unavailable(
@@ -235,6 +297,15 @@ OfficialFleetMemberDirectorySnapshot parseOfficialFleetMembers(
   if (runtime ? payload['schemaVersion'] != 2 : payload['schemaVersion'] != 1) {
     throw const BridgeFormatException('Invalid member schema.');
   }
+  final connectedCounts =
+      runtime &&
+      payload['runtimeCapabilities'] is Map &&
+      (payload['runtimeCapabilities'] as Map)['onlineCount'] == true &&
+      (payload['runtimeCapabilities'] as Map)['inGameCount'] == true &&
+      payload['onlineCount'] is int &&
+      payload['inGameCount'] is int &&
+      (payload['onlineCount'] as int) >= (payload['inGameCount'] as int) &&
+      (payload['inGameCount'] as int) >= 0;
   if (runtime) {
     final caps = payload['runtimeCapabilities'];
     final filters = payload['supportedFilters'];
@@ -246,11 +317,13 @@ OfficialFleetMemberDirectorySnapshot parseOfficialFleetMembers(
           'ship',
           'location',
         ].any((key) => caps[key] != true) ||
-        caps['onlineCount'] != false ||
-        caps['inGameCount'] != false ||
+        caps['onlineCount'] != connectedCounts ||
+        caps['inGameCount'] != connectedCounts ||
         filters is! List ||
-        filters.length != 1 ||
-        filters.single != 'all') {
+        (connectedCounts
+            ? filters.length != 3 ||
+                  !filters.toSet().containsAll(['all', 'online', 'inGame'])
+            : filters.length != 1 || filters.single != 'all')) {
       throw const BridgeFormatException('Invalid runtime handshake.');
     }
   }
@@ -261,14 +334,14 @@ OfficialFleetMemberDirectorySnapshot parseOfficialFleetMembers(
       payload['search'] != query.search ||
       payload['pageNumber'] != query.pageNumber ||
       payload['pageSize'] != query.pageSize ||
-      payload['filter'] != 'all' ||
-      query.filter != OfficialFleetMemberFilter.all ||
+      payload['filter'] != query.filter.name ||
+      !connectedCounts && query.filter != OfficialFleetMemberFilter.all ||
       payload['coverage'] != 'scmRegisteredMembers' ||
       total == null ||
       pages == null ||
       pages != (total == 0 ? 1 : (total / query.pageSize).ceil()) ||
-      payload['onlineCount'] != null ||
-      payload['inGameCount'] != null ||
+      !connectedCounts && payload['onlineCount'] != null ||
+      !connectedCounts && payload['inGameCount'] != null ||
       rows is! List ||
       rows.length > query.pageSize ||
       rows.length > total) {
@@ -490,18 +563,23 @@ OfficialFleetMemberDirectorySnapshot parseOfficialFleetMembers(
     members: members,
     totalCount: total,
     totalPages: pages,
-    onlineCount: null,
-    inGameCount: null,
+    onlineCount: connectedCounts ? payload['onlineCount'] as int : null,
+    inGameCount: connectedCounts ? payload['inGameCount'] as int : null,
+    supportedFilters: connectedCounts
+        ? OfficialFleetMemberFilter.values.toSet()
+        : const {OfficialFleetMemberFilter.all},
     coverage: OfficialFleetRosterCoverage.scmRegisteredMembers,
-    // Only the successful schema2 handshake supplies these four runtime
-    // columns. Neither identity linkage nor a transport capability supplies
-    // counts or additional filters; schema1 remains identity-only.
+    // The legacy schema2 handshake supplies four columns. Complete r54
+    // projections additionally supply counts and filters; schema1 stays
+    // identity-only. Transport capability alone never enables either.
     runtimeCapabilities: runtime
-        ? const OfficialFleetMemberRuntimeCapabilities(
+        ? OfficialFleetMemberRuntimeCapabilities(
             presence: true,
             server: true,
             ship: true,
             location: true,
+            onlineCount: connectedCounts,
+            inGameCount: connectedCounts,
           )
         : const OfficialFleetMemberRuntimeCapabilities.none(),
   );

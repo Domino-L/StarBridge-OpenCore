@@ -8,6 +8,9 @@ import '../../shared/auxiliary_window_memory.dart';
 
 import 'package:flutter/services.dart';
 
+import '../common/chat_bubble_skin_source.dart';
+import '../common/ordered_send_queue.dart';
+import '../direct_messages/direct_message_outgoing_bubble.dart';
 import '../common/chat_reply_widgets.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
@@ -373,79 +376,46 @@ class TradeChatOutgoingBubble extends StatelessWidget {
     required this.refresh,
     required this.resend,
     required this.remove,
+    this.avatar,
     super.key,
   });
   final MarketChatOutgoing message;
   final VoidCallback refresh, resend, remove;
+  final String? avatar;
   @override
   Widget build(BuildContext context) {
-    final t = context.tokens;
-    final (color, label) = switch (message.status) {
-      'uncertain' => (
-        MarketplacePalette.attention,
-        chatText(context, '未确认：没有收到 SCM 回执，不会自动重发'),
-      ),
-      'rejected' => (
-        t.colors.danger,
-        chatText(context, '未发出：{reason}', {
-          'reason':
-              message.reason != null &&
-                  !message.reason!.startsWith('marketplace.')
-              ? message.reason!
-              : chatText(context, 'SCM 未接受'),
-        }),
-      ),
-      _ => (t.colors.textSecondary, chatText(context, '发送中…')),
-    };
+    final uncertain = message.status == 'uncertain';
+    final rejected = message.status == 'rejected';
+    final reason = message.reason;
+    final label = uncertain
+        ? chatText(context, '没收到回执，不会自动重发')
+        : chatText(context, '未发出：{reason}', {
+            'reason': reason != null && reason.isNotEmpty && !reason.startsWith('marketplace.')
+                ? reason
+                : chatText(context, 'SCM 未接受'),
+          });
     Widget link(String text, VoidCallback onTap, String key) =>
-        StarBridgeActionButton(
-          controlKey: ValueKey(('trade-chat-outgoing', key, message.hashCode)),
-          kind: StarBridgeActionKind.quiet,
-          hoverFace: false,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          minHeight: 20,
-          onActivate: (_) => onTap(),
-          child: Text(
-            text,
-            style: TextStyle(
-              fontSize: 11,
-              color: color,
-              decoration: TextDecoration.underline,
-            ),
-          ),
+        OutgoingMessageLink(
+          text,
+          onTap,
+          ValueKey(('trade-chat-outgoing', key, message.hashCode)),
         );
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Container(
-            constraints: const BoxConstraints(maxWidth: 460),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: t.colors.accent.withValues(alpha: .10),
-              border: Border.all(color: color.withValues(alpha: .5)),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              message.content,
-              style: const TextStyle(fontSize: 13, height: 1.5),
-            ),
-          ),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(label, style: TextStyle(fontSize: 11, color: color)),
-              if (message.status == 'uncertain') ...[
-                link(chatText(context, '刷新查看'), refresh, 'refresh'),
-                link(chatText(context, '再发一次'), resend, 'resend'),
-              ],
-              if (message.status == 'rejected')
-                link(chatText(context, '移除'), remove, 'remove'),
-            ],
-          ),
+    return OutgoingMessageBubble(
+      id: message.clientMessageId,
+      state: uncertain || rejected ? DirectOutgoingState.failed : DirectOutgoingState.sending,
+      avatar: avatar,
+      senderRef: ChatBubbleSkinSourceScope.selfOf(context),
+      // Neither resending nor removing is the default alert action.
+      onRetry: null,
+      failureMessage: label,
+      failureActions: [
+        if (uncertain) ...[
+          link(chatText(context, '刷新查看'), refresh, 'refresh'),
+          link(chatText(context, '再发一次'), resend, 'resend'),
         ],
-      ),
+        if (rejected) link(chatText(context, '移除'), remove, 'remove'),
+      ],
+      child: Text(message.content, style: const TextStyle(fontSize: 13, height: 1.5)),
     );
   }
 }

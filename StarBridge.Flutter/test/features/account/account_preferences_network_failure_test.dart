@@ -45,7 +45,9 @@ void main() {
       expect(draft.locale, 'en-US');
       expect(draft.hasChanges, isTrue);
       final reads = port.readCount;
-      await tester.tap(find.byKey(const Key('account-message-action')));
+      final retry = find.byKey(const Key('account-message-action'));
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
       await tester.pumpAndSettle();
       expect(port.readCount, greaterThan(reads));
       expect(draft.locale, 'en-US');

@@ -84,7 +84,9 @@ void main() {
       await tester.tap(find.byKey(const Key('member-role-close')));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, copy(tester, 'cancel')));
+      await tester.tap(
+        find.widgetWithText(OutlinedButton, copy(tester, 'cancel')),
+      );
       await tester.pumpAndSettle();
       expect(
         tester
@@ -126,7 +128,7 @@ void main() {
           expect(port.writes, 0);
           expect(find.textContaining('→ 领航员'), findsOneWidget);
           await tester.tap(
-            find.widgetWithText(TextButton, copy(tester, 'cancel')),
+            find.widgetWithText(OutlinedButton, copy(tester, 'cancel')),
           );
           await tester.pumpAndSettle();
           expect(port.writes, 0);

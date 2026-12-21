@@ -65,7 +65,10 @@ Finder primary() => find.descendant(
 Finder cancel() => find.descendant(
   of: find.byType(AlertDialog).last,
   matching: find.byWidgetPredicate(
-    (w) => w is StarBridgeActionButton && w.kind == StarBridgeActionKind.quiet,
+    (w) =>
+        w is StarBridgeActionButton &&
+        w.kind == StarBridgeActionKind.secondary &&
+        w.controlKey == null,
   ),
 );
 Finder password({bool form = true}) {

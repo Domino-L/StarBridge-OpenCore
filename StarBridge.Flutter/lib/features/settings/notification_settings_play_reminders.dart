@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_select_form_field.dart';
 import '../../app/localization/app_strings.dart';
-import '../../design_system/icons/icon_semantic.dart';
-import '../../design_system/tokens/starbridge_tokens.dart';
-import 'notification_settings_common.dart';
+import '../../design_system/interaction/starbridge_switch.dart';
+import 'v2/settings_layout.dart';
 import 'notification_settings_models.dart';
+import 'notification_save_queue.dart';
 
 class ContinuousPlayReminderPanel extends StatelessWidget {
   const ContinuousPlayReminderPanel({
@@ -22,50 +22,46 @@ class ContinuousPlayReminderPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final reminder = settings.continuousPlay;
-    final tokens = context.tokens;
-    return NotificationSettingsPanel(
+
+    final strings = AppStrings.of(context);
+    String t(String key) => strings.text('settings.notification.play.$key');
+    return SettingsGroup(
       key: const Key('notification-continuous-play-panel'),
-      icon: StarBridgeIconSemantic.playtime,
-      titleKey: 'settings.notification.play.title',
-      descriptionKey: 'settings.notification.play.description',
-      accentColor: tokens.colors.warning,
-      child: Column(
-        children: [
-          NotificationToggleRow(
-            settingKey: const Key('notification-play-enabled'),
-            titleKey: 'settings.notification.play.enabled.title',
-            descriptionKey: 'settings.notification.play.enabled.description',
+      title: t('title'),
+      footnote: t('description'),
+      rows: [
+        SettingsRow(
+          title: t('enabled.title'),
+          hint: t('enabled.description'),
+          enabled: enabled,
+          trailing: StarBridgeSwitch(
+            controlKey: const Key('notification-play-enabled'),
+            label: t('enabled.title'),
             value: reminder.enabled,
-            enabled: enabled,
-            onChanged: (value) => onSave(
-              settings.copyWith(
-                continuousPlay: reminder.copyWith(enabled: value),
-              ),
-            ),
-            showDivider: false,
-            badgeKey: 'settings.notification.scope.device',
+            onChanged: !enabled
+                ? null
+                : (v) => onSave(
+                    settings.copyWith(
+                      continuousPlay: reminder.copyWith(enabled: v),
+                    ),
+                  ),
           ),
-          SizedBox(height: tokens.space.sm),
-          _ReminderIntervals(
-            value: reminder,
-            enabled: enabled && reminder.enabled,
-            onFirstChanged: (minutes) => onSave(
-              settings.copyWith(
-                continuousPlay: reminder.copyWith(
-                  firstReminderMinutes: minutes,
-                ),
-              ),
-            ),
-            onRepeatChanged: (minutes) => onSave(
-              settings.copyWith(
-                continuousPlay: reminder.copyWith(
-                  repeatReminderMinutes: minutes,
-                ),
-              ),
+        ),
+        _ReminderIntervals(
+          value: reminder,
+          enabled: enabled && reminder.enabled,
+          onFirstChanged: (minutes) => onSave(
+            settings.copyWith(
+              continuousPlay: reminder.copyWith(firstReminderMinutes: minutes),
             ),
           ),
-        ],
-      ),
+          onRepeatChanged: (minutes) => onSave(
+            settings.copyWith(
+              continuousPlay: reminder.copyWith(repeatReminderMinutes: minutes),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -85,8 +81,6 @@ class _ReminderIntervals extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final tokens = context.tokens;
     final selectors = <Widget>[
       _IntervalSelector(
         key: const Key('notification-play-first'),
@@ -107,49 +101,7 @@ class _ReminderIntervals extends StatelessWidget {
         onChanged: onRepeatChanged,
       ),
     ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final stacked = constraints.maxWidth < 640;
-        return Container(
-          padding: EdgeInsets.all(tokens.space.sm),
-          decoration: BoxDecoration(
-            color: tokens.surfaces.ground.fill,
-            border: Border.all(
-              color: tokens.surfaces.panel.border,
-              width: tokens.stroke.hairline,
-            ),
-            borderRadius: tokens.shape.small,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                strings.text('settings.notification.play.intervals.title'),
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              SizedBox(height: tokens.space.xs),
-              if (stacked)
-                Column(
-                  children: [
-                    selectors.first,
-                    SizedBox(height: tokens.space.sm),
-                    selectors.last,
-                  ],
-                )
-              else
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: selectors.first),
-                    SizedBox(width: tokens.space.md),
-                    Expanded(child: selectors.last),
-                  ],
-                ),
-            ],
-          ),
-        );
-      },
-    );
+    return Column(children: selectors);
   }
 }
 
@@ -174,21 +126,18 @@ class _IntervalSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          strings.text(titleKey),
-          style: Theme.of(context).textTheme.labelMedium,
-        ),
-        SizedBox(height: tokens.space.xxs),
-        Text(
-          strings.text(descriptionKey),
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        SizedBox(height: tokens.space.xs),
-        StarBridgeSelectFormField<int>(
+
+    return SettingsRow(
+      title: strings.text(titleKey),
+      hint: strings.text(descriptionKey),
+      enabled: enabled,
+      trailing: SizedBox(
+        width: 154,
+        child: StarBridgeSelectFormField<int>(
+          key: ValueKey((
+            value,
+            NotificationSaveScope.of(context)?.reverts('play'),
+          )),
           identity: ('notification-play-interval', titleKey),
           controlKey: ValueKey('$titleKey-control'),
           semanticLabel: strings.text(titleKey),
@@ -209,7 +158,7 @@ class _IntervalSelector extends StatelessWidget {
                 }
               : null,
         ),
-      ],
+      ),
     );
   }
 }

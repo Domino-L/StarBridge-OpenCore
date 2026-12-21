@@ -153,7 +153,7 @@ class _StarBridgeDangerConfirmState extends State<StarBridgeDangerConfirm> {
       actions: [
         StarBridgeActionButton(
           controlKey: const ValueKey('starbridge-danger-confirm-cancel'),
-          kind: StarBridgeActionKind.quiet,
+          kind: StarBridgeActionKind.secondary,
           autofocus: true,
           onActivate: (source) =>
               dismissStarBridgeDialog(context, source: source, result: false),

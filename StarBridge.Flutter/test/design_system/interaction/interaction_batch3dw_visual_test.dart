@@ -7,7 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/features/settings/help_support_waiting.dart';
-import 'package:starbridge_flutter/features/settings/notification_editor_frame.dart';
+import 'package:starbridge_flutter/features/settings/notification_save_queue.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_common.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_models.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_module.dart';
@@ -205,7 +205,7 @@ void main() {
           final name =
               '${suite.name}-$locale-${light ? 'light' : 'dark'}-${scale.toInt()}';
           testWidgets(
-            '$name actual local notification owner wait and failed draft stay visible at scroll bottom',
+            '$name actual local notification owner wait and failure stay visible at scroll bottom',
             (t) async {
               size(t, const Size(430, 850));
               final port = _localPort();
@@ -227,7 +227,7 @@ void main() {
                   t.element(find.byType(NotificationSettingsPage)),
                 );
                 expect(
-                  find.text(strings.text('settings.notification.title')),
+                  find.text(strings.text('settings.notification.v2.title')),
                   findsOneWidget,
                 );
                 expect(
@@ -239,13 +239,23 @@ void main() {
                   findsNothing,
                 );
                 final preview = find.byKey(
-                  const Key('notification-preview-hiddenDetails'),
+                  const Key('notification-preview-control'),
                 );
                 await t.ensureVisible(preview);
                 await t.pump();
                 await t.tap(preview);
-                await notificationMotionFrames(t, count: 2);
-                expect(port.writes, isEmpty);
+                await notificationMotionFrames(t);
+                final choice = find
+                    .text(
+                      strings.text(
+                        'settings.notification.preview.hidden.title',
+                      ),
+                    )
+                    .last;
+                port.pendingWrite = answer;
+                await t.ensureVisible(choice);
+                await t.tap(choice);
+                await notificationMotionFrames(t);
                 final content = find.byKey(
                   const Key('notification-settings-content'),
                 );
@@ -257,13 +267,7 @@ void main() {
                 final scroll = t.state<ScrollableState>(scrollFinder);
                 await _dragToBottom(t, content, scroll);
                 final offset = scroll.position.pixels;
-                final save = find.byKey(const Key('notification-save'));
-                _visible(t, save);
-                port.pendingWrite = answer;
-                await t.tap(save);
                 await notificationMotionFrames(t, count: 2);
-                // Never force a scroll after feedback insertion; that would
-                // hide a misplaced module wait at the beginning of the body.
                 expect(scroll.position.pixels, closeTo(offset, .01));
                 expect(port.writes, hasLength(1));
                 expect(port.writes.single.$2, 11);
@@ -275,11 +279,11 @@ void main() {
                 final wait = find.byType(HelpSupportWaiting);
                 expect(wait, findsOneWidget);
                 _visible(t, wait);
-                _visible(t, save);
+
                 expect(find.byType(LinearProgressIndicator), findsNothing);
-                final drafts = NotificationDraftScope.of(t.element(content))!;
-                expect(drafts.saving, isTrue);
-                expect(drafts.dirty, isTrue);
+                final queue = NotificationSaveScope.of(t.element(content))!;
+                expect(queue.busy, isTrue);
+                expect(queue.pending('preview'), isTrue);
                 // Only after proving no automatic jump, explicitly drag the
                 // original preview trigger back into the reduced viewport.
                 // This proves access without disguising feedback insertion.
@@ -304,8 +308,8 @@ void main() {
                   module.projection.value.settings!.previewMode,
                   NotificationPreviewMode.sourceOnly,
                 );
-                expect(drafts.failed, isTrue);
-                expect(drafts.dirty, isTrue);
+                expect(queue.busy, isFalse);
+                expect(queue.pending('preview'), isFalse);
                 expect(find.byType(HelpSupportWaiting), findsNothing);
                 final failure = find.byType(NotificationFailureBanner);
                 expect(failure, findsOneWidget);
@@ -315,7 +319,7 @@ void main() {
                   t,
                   find.byKey(const Key('notification-failure-retry')),
                 );
-                _visible(t, save);
+                _visible(t, preview);
                 expect(port.writes, hasLength(1));
                 await _save(t, '$name-local-failure');
                 expect(t.takeException(), isNull);
@@ -339,7 +343,7 @@ void main() {
     }
 
     testWidgets(
-      '$suite theme-only full review workspace retains visible panel titles and staged content',
+      '$suite theme-only full review workspace retains visible panel titles and controls',
       (t) async {
         size(t, const Size(430, 850));
         final port = NotificationMotionPort();
@@ -360,11 +364,11 @@ void main() {
             t.element(find.byType(NotificationSettingsPage)),
           );
           for (final key in [
-            'settings.notification.title',
-            'settings.notification.channels.title',
-            'settings.notification.preview.title',
-            'settings.notification.sources.title',
-            'settings.notification.activity.title',
+            'settings.notification.v2.title',
+            'settings.notification.v2.methods',
+            'settings.notification.v2.preview',
+            'settings.notification.v2.sources',
+            'settings.notification.v2.activity',
             'settings.notification.play.title',
           ]) {
             expect(find.text(strings.text(key)), findsOneWidget);

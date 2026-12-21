@@ -6,7 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/features/common/organization_communication.dart';
 import 'package:starbridge_flutter/features/communities/community_settings_workspace.dart';
 import 'package:starbridge_flutter/features/communities/example_communities.dart';
@@ -20,16 +20,18 @@ import 'package:starbridge_flutter/features/settings/local_privacy_controller.da
 import 'package:starbridge_flutter/features/settings/local_privacy_port.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_settings.dart';
 import 'package:starbridge_flutter/features/settings/notification_organization_options.dart';
+import 'package:starbridge_flutter/features/settings/notification_organization_preset.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_models.dart';
 import 'package:starbridge_flutter/features/settings/official_runtime_privacy_port.dart';
 import 'package:starbridge_flutter/features/settings/organization_personal_settings.dart';
+import 'package:starbridge_flutter/features/settings/organization_privacy_detail_page.dart';
 import 'package:starbridge_flutter/features/settings/organization_privacy_pane.dart';
 import 'package:starbridge_flutter/features/settings/player_activity_controller.dart';
 import 'package:starbridge_flutter/features/settings/player_activity_dialog.dart';
-import 'package:starbridge_flutter/features/settings/privacy_scope_editor.dart';
 import 'package:starbridge_flutter/features/settings/privacy_publication_port.dart';
 
 import '../friends/social_layout_test.dart' show app, loadFonts, size;
+import 'organization_notification_finders.dart';
 
 const _joinedAt = '2026-01-01T00:00:00Z';
 const _officialSource = 'officialFleet:7';
@@ -256,17 +258,27 @@ Future<void> _capture(
       '未连接 Host、账号或服务，未保存设置。截图仅说明当前实现，不代表线上或主树验收。\n\n'
       '${_captions.join('\n')}\n\n'
       '隐私内容超过一屏时按实际滚动位置连续截图，所有字段保持展开。'
-      '聊天下拉图展示真实菜单，常态图展示未被菜单遮挡的说明与时段。\n\n'
+      '通知图分别展示默认预设和关闭聊天消息后的自定义草稿。\n\n'
       '运行（StarBridge.Flutter 目录；先检查测试占用并精简当前进程 PATH）：\n\n'
       '```powershell\n'
       "\$env:STARBRIDGE_TEST_VISUAL_DIR='<截图输出目录>'\n"
       "\$env:FLUTTER_ROOT='<Flutter SDK 目录>'\n"
       "& (Join-Path \$env:FLUTTER_ROOT 'bin/cache/dart-sdk/bin/dart.exe') "
       "(Join-Path \$env:FLUTTER_ROOT 'bin/cache/flutter_tools.snapshot') "
-      'test --no-pub test/features/settings/privacy_preview_test.dart\n'
+      'test --no-pub --concurrency=1 test/features/settings/privacy_preview_test.dart\n'
       '```\n',
     );
   });
+}
+
+void _expectCommunityEditor() {
+  final detail = find.byType(OrganizationPrivacyDetailPage);
+  expect(detail, findsOneWidget);
+  for (final field in ['presence', 'ship', 'location', 'server']) {
+    final control = find.byKey(Key('org-privacy-field-$field'));
+    expect(find.descendant(of: detail, matching: control), findsOneWidget);
+  }
+  expect(find.byKey(const Key('org-privacy-follow')), findsOneWidget);
 }
 
 // Preserve the window size and real scroll layout; do not shrink or stitch UI.
@@ -278,10 +290,7 @@ Future<void> _capturePrivacy(
   bool official = false,
 }) async {
   final pane = find.byType(OrganizationPrivacyPane);
-  expect(
-    find.byKey(const Key('organization-personal-result')),
-    official ? findsNothing : findsOneWidget,
-  );
+  expect(find.byKey(const Key('organization-personal-result')), findsNothing);
   if (official) {
     for (final field in ['presence', 'ship', 'location', 'server']) {
       expect(
@@ -290,11 +299,7 @@ Future<void> _capturePrivacy(
       );
     }
   } else {
-    expect(find.byType(PrivacyScopeEditor), findsOneWidget);
-    expect(
-      tester.widget<PrivacyScopeEditor>(find.byType(PrivacyScopeEditor)).fields,
-      hasLength(4),
-    );
+    _expectCommunityEditor();
   }
   final scroll =
       (official
@@ -342,16 +347,21 @@ Future<void> _captureNotifications(
     find.byKey(const Key('organization-notification-save-options')),
     official ? findsNothing : findsOneWidget,
   );
-  if (official) {
-    expect(find.text('断线期间的新公告会合并成一条提醒。'), findsOneWidget);
-    expect(find.textContaining('当前没有独立活动提醒'), findsNothing);
-  } else {
-    expect(find.textContaining('按组织汇总为一条提醒'), findsOneWidget);
-    expect(find.textContaining('首次使用不汇总'), findsOneWidget);
-    expect(find.textContaining('跳过的提醒不补发'), findsOneWidget);
-    expect(find.textContaining('当前没有独立活动提醒'), findsOneWidget);
+  expect(selectedPreset(tester, source), OrganizationPreset.all);
+  expect(
+    organizationSwitch(source, 'tasks'),
+    official ? findsNothing : findsOneWidget,
+  );
+  expect(switchValue(tester, source, 'chat'), isTrue);
+  expect(switchValue(tester, source, 'announcement'), isTrue);
+  expect(find.text('每天定时不提醒'), findsOneWidget);
+  expect(find.text('这段时间不弹出、不响声，过后不补。'), findsOneWidget);
+  for (final field in ['start', 'end']) {
+    expect(
+      find.byKey(Key('organization-quiet-$field-$source')),
+      findsOneWidget,
+    );
   }
-  expect(find.text('每天定时免打扰'), findsOneWidget);
   expect(
     find.textContaining('Alt+8'),
     official ? findsOneWidget : findsNothing,
@@ -360,27 +370,34 @@ Future<void> _captureNotifications(
     tester,
     key,
     prefix,
-    '新增聊天设置、公告选择及启动／恢复汇总说明、当前活动提醒说明、每日免打扰时段；'
-    '${official ? '保留主舰队召集提醒独立说明。' : '社区组织没有召集及其提醒说明。'}',
+    official ? '主舰队的聊天消息、公告、定时时段和独立召集说明。' : '社区组织的聊天消息、公告、待办和定时时段。',
   );
-  await tester.tap(find.byKey(ValueKey('organization-chat-$source')));
-  await tester.pumpAndSettle();
-  expect(find.text('提醒'), findsWidgets);
-  expect(find.text('不提醒'), findsWidgets);
-  expect(find.text(official ? '跟随提醒模式' : '跟随上方提醒模式'), findsWidgets);
+  await tapOrganizationControl(tester, organizationSwitch(source, 'chat'));
+  expect(selectedPreset(tester, source), OrganizationPreset.custom);
+  expect(switchValue(tester, source, 'chat'), isFalse);
+  expect(switchValue(tester, source, 'announcement'), isTrue);
   await _capture(
     tester,
     key,
     '$prefix-chat-options',
-    '新增聊天下拉选项：跟随上方提醒模式、提醒、不提醒。',
+    '关闭聊天消息后，预设自动变为自定义，公告仍开启。',
   );
 }
 
+// The keyed checkmark ignores pointers. The tile owns activation.
+Finder fleetPrivacyTile(String name) => find.ancestor(
+  of: find.byKey(Key('privacy-official-fleet-$name')),
+  matching: find.byType(StarBridgeCheckboxTile),
+);
+
 Future<LocalPrivacyController> pumpFleetLeaveWorkspace(
-  WidgetTester tester,
-) async {
-  size(tester, const Size(1440, 900));
-  final privacy = LocalPrivacyController(_Privacy('PREVIEW', '示例社区'));
+  WidgetTester tester, {
+  LocalPrivacyPort? port,
+  Locale locale = const Locale('zh', 'CN'),
+  Size viewport = const Size(1440, 900),
+}) async {
+  size(tester, viewport);
+  final privacy = LocalPrivacyController(port ?? _PublishedPrivacy('applied'));
   final communication = OrganizationCommunication(null);
   final rally = OfficialFleetRallyController(
     const UnavailableOfficialFleetRallyPort(),
@@ -397,22 +414,28 @@ Future<LocalPrivacyController> pumpFleetLeaveWorkspace(
   );
   await tester.pumpWidget(
     app(
-      OrganizationPersonalSettings(
-        privacy: privacy,
-        notificationSources: () => _Notifications('PREVIEW', '示例社区'),
-        child: OfficialFleetManageWorkspace(
-          fleet: fleet,
-          projection: OfficialFleetProjection.fromSnapshot(
-            OfficialFleetSnapshot.available(
+      Builder(
+        builder: (context) => Localizations.override(
+          context: context,
+          locale: locale,
+          child: OrganizationPersonalSettings(
+            privacy: privacy,
+            notificationSources: () => _Notifications('PREVIEW', '示例社区'),
+            child: OfficialFleetManageWorkspace(
               fleet: fleet,
-              freshness: OfficialFleetFreshness.live,
-              resourceVersion: 1,
-              observedAtUtc: DateTime.utc(2026, 1, 1),
+              projection: OfficialFleetProjection.fromSnapshot(
+                OfficialFleetSnapshot.available(
+                  fleet: fleet,
+                  freshness: OfficialFleetFreshness.live,
+                  resourceVersion: 1,
+                  observedAtUtc: DateTime.utc(2026, 1, 1),
+                ),
+              ),
+              communication: communication,
+              rally: rally,
+              onBack: () async {},
             ),
           ),
-          communication: communication,
-          rally: rally,
-          onBack: () async {},
         ),
       ),
     ),
@@ -430,94 +453,80 @@ void main() {
     ('withdrawn', '共享已暂停'),
     ('withdrawalPending', '正在撤回共享'),
   ]) {
-    testWidgets('main fleet shares one status and discards changes: $state', (
-      tester,
-    ) async {
-      size(tester, const Size(1440, 900));
-      final privacy = LocalPrivacyController(_PublishedPrivacy(state));
-      addTearDown(privacy.dispose);
-      await tester.pumpWidget(
-        app(OrganizationPrivacyPane(controller: privacy, mainFleet: true)),
-      );
-      await tester.pumpAndSettle();
-
-      final status = find.byKey(const Key('organization-privacy-status'));
-      final save = find.byKey(const Key('organization-privacy-save'));
-      expect(status, findsOneWidget);
-      expect(tester.widget<Text>(status).data, message);
-      expect(save, findsNothing);
-      expect(privacy.officialDraftFields, 15);
-
-      final location = find.ancestor(
-        of: find.byKey(const Key('privacy-official-fleet-location')),
-        matching: find.byType(StarBridgeSwitch),
-      );
-      await tester.tap(location);
-      await tester.pumpAndSettle();
-      expect(save, findsOneWidget);
-      expect(find.text('有 1 项改动还没保存'), findsOneWidget);
-      expect(tester.widget<Text>(status).data, message);
-      expect(privacy.officialDraftFields, 11);
-
-      await tester.tap(find.byKey(const Key('organization-privacy-discard')));
-      await tester.pumpAndSettle();
-      expect(save, findsNothing);
-      expect(privacy.officialDraftFields, 15);
-      await tester.pumpWidget(const SizedBox());
-    });
-  }
-  for (final choice in ['discard', 'save']) {
-    testWidgets('main fleet reread keeps an unsaved community draft: $choice', (
-      tester,
-    ) async {
-      size(tester, const Size(1440, 900));
-      final port = _ScopeFailsOnce();
-      final privacy = LocalPrivacyController(port);
-      addTearDown(privacy.dispose);
-      await tester.pumpWidget(
-        app(OrganizationPrivacyPane(controller: privacy, mainFleet: true)),
-      );
-      await tester.pumpAndSettle();
-      final retry = find.byKey(const Key('organization-privacy-retry'));
-      expect(retry, findsOneWidget);
-
-      // An unsaved community edit made elsewhere on the settings page.
-      privacy.editCommunity(
-        CommunitySharingScope(
-          code: 'PREVIEW',
-          joinedAt: _joinedAt,
-          fields: 1,
-          administratorsCanView: false,
-          allMembersCanView: true,
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(privacy.dirty, isTrue);
-      int communityFields() => privacy.draft!.communities!
-          .singleWhere((s) => s.code == 'PREVIEW')
-          .fields;
-      expect(communityFields(), 1);
-
-      await tester.tap(retry);
-      await tester.pumpAndSettle();
-      if (find.byKey(const Key('privacy-leave-dialog')).evaluate().isNotEmpty) {
-        await tester.tap(find.byKey(Key('privacy-leave-$choice')));
+    testWidgets(
+      'main fleet keeps one publication status across instant saves: $state',
+      (tester) async {
+        size(tester, const Size(1440, 900));
+        final privacy = LocalPrivacyController(_PublishedPrivacy(state));
+        addTearDown(privacy.dispose);
+        await tester.pumpWidget(
+          app(OrganizationPrivacyPane(controller: privacy, mainFleet: true)),
+        );
         await tester.pumpAndSettle();
-      }
-      // Discard: only the main fleet scope is reread. Save: the main fleet has
-      // nothing to save, so the page stays as it is. Either way the community
-      // draft survives.
-      if (choice == 'discard') {
-        expect(port.officialReads, greaterThanOrEqualTo(2));
-        expect(privacy.officialScopeFailed, isFalse);
-      }
-      expect(privacy.dirty, isTrue);
-      expect(communityFields(), 1);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    });
+
+        final status = find.byKey(const Key('organization-privacy-status'));
+        final save = find.byKey(const Key('organization-privacy-save'));
+        expect(status, findsOneWidget);
+        expect(tester.widget<Text>(status).data, message);
+        expect(save, findsNothing);
+        expect(privacy.officialDraftFields, 15);
+
+        await tester.tap(fleetPrivacyTile('location'));
+        await tester.pumpAndSettle();
+        expect(save, findsNothing);
+        expect(
+          find.byKey(const Key('organization-privacy-discard')),
+          findsNothing,
+        );
+        expect(tester.widget<Text>(status).data, message);
+        expect(privacy.officialScope?.fields, 11);
+        expect(privacy.officialDirty, isFalse);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
   }
-  testWidgets('main fleet sharing restores discarded fields and saves once', (
+  testWidgets('main fleet reread keeps an unsaved community draft', (
+    tester,
+  ) async {
+    size(tester, const Size(1440, 900));
+    final port = _ScopeFailsOnce();
+    final privacy = LocalPrivacyController(port);
+    addTearDown(privacy.dispose);
+    await tester.pumpWidget(
+      app(OrganizationPrivacyPane(controller: privacy, mainFleet: true)),
+    );
+    await tester.pumpAndSettle();
+    final retry = find.byKey(const Key('organization-privacy-retry'));
+    expect(retry, findsOneWidget);
+
+    // An unsaved community edit made elsewhere on the settings page.
+    privacy.editCommunity(
+      CommunitySharingScope(
+        code: 'PREVIEW',
+        joinedAt: _joinedAt,
+        fields: 1,
+        administratorsCanView: false,
+        allMembersCanView: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(privacy.dirty, isTrue);
+    int communityFields() => privacy.draft!.communities!
+        .singleWhere((s) => s.code == 'PREVIEW')
+        .fields;
+    expect(communityFields(), 1);
+
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('privacy-leave-dialog')), findsNothing);
+    expect(port.officialReads, 2);
+    expect(privacy.officialScopeFailed, isFalse);
+    expect(privacy.dirty, isTrue);
+    expect(communityFields(), 1);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('each main fleet checkbox saves its bit once and keeps rank', (
     tester,
   ) async {
     size(tester, const Size(1440, 900));
@@ -529,41 +538,25 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final location = find.ancestor(
-      of: find.byKey(const Key('privacy-official-fleet-location')),
-      matching: find.byType(StarBridgeSwitch),
-    );
-    final discard = find.byKey(const Key('organization-privacy-discard'));
-    final save = find.byKey(const Key('organization-privacy-save'));
-    expect(save, findsNothing);
-
-    await tester.tap(location);
-    await tester.pumpAndSettle();
-    expect(privacy.officialDraftFields, 11);
-    expect(tester.widget<StarBridgeSwitch>(location).value, isFalse);
-    expect(discard.hitTestable(), findsOneWidget);
-    expect(save.hitTestable(), findsOneWidget);
-
-    await tester.tap(discard);
-    await tester.pumpAndSettle();
-    expect(privacy.officialDraftFields, 15);
-    expect(privacy.officialDraftAudience, 2);
-    expect(tester.widget<StarBridgeSwitch>(location).value, isTrue);
-    expect(discard, findsNothing);
-    expect(save, findsNothing);
-    expect(port.saves, 0);
-
-    await tester.tap(location);
-    await tester.pumpAndSettle();
-    expect(save.hitTestable(), findsOneWidget);
-    await tester.tap(save);
-    await tester.pumpAndSettle();
-    expect(port.saves, 1);
-    expect(privacy.officialScope?.savedFields, 11);
-    expect(privacy.officialDraftFields, 11);
-    expect(tester.widget<StarBridgeSwitch>(location).value, isFalse);
-    expect(discard, findsNothing);
-    expect(save, findsNothing);
+    var expected = 15, writes = 0;
+    for (final (name, bit) in [
+      ('presence', LocalPrivacySettings.presence),
+      ('server', LocalPrivacySettings.server),
+      ('ship', LocalPrivacySettings.ship),
+      ('location', LocalPrivacySettings.location),
+    ]) {
+      final tile = fleetPrivacyTile(name);
+      for (final value in [false, true]) {
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        expected ^= bit;
+        expect(port.saves, ++writes);
+        expect(privacy.officialScope?.savedFields, expected);
+        expect(privacy.officialDraftAudience, 2);
+        expect(tester.widget<StarBridgeCheckboxTile>(tile).value, value);
+        expect(privacy.officialDirty, isFalse);
+      }
+    }
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -622,7 +615,7 @@ void main() {
       tester,
       key,
       '01-main-fleet-privacy',
-      '主舰队“我的共享”包含四项实时共享及星级可见门槛。',
+      '主舰队“隐私”包含四项实时共享及星级可见门槛。',
       official: true,
     );
     await tester.tap(
@@ -633,7 +626,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('community keeps the personal note and its existing editors', (
+  testWidgets('community shows the personal note only for notifications', (
     tester,
   ) async {
     size(tester, const Size(1440, 900));
@@ -666,15 +659,16 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('settings-nav-privacy')));
     await tester.pumpAndSettle();
     final summary = find.byKey(const Key('organization-personal-result'));
-    expect(summary, findsOneWidget);
-    expect(find.byType(PrivacyScopeEditor), findsOneWidget);
+    expect(summary, findsNothing);
+    _expectCommunityEditor();
     expect(find.byKey(const Key('privacy-official-audience')), findsNothing);
     expect(find.byKey(const ValueKey('settings-nav-sharing')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('settings-nav-notifications')));
     await tester.pumpAndSettle();
     expect(summary, findsOneWidget);
-    expect(find.textContaining('当前没有独立活动提醒'), findsOneWidget);
+    expect(selectedPreset(tester, _communitySource), OrganizationPreset.all);
+    expect(organizationSwitch(_communitySource, 'tasks'), findsOneWidget);
     expect(
       find.byKey(const Key('organization-notification-save-options')),
       findsOneWidget,

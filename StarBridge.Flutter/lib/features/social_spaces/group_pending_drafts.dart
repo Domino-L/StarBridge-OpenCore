@@ -1,113 +1,225 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
-
-import '../../app/localization/app_strings.dart';
-import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../platform/bridge/bridge_client_session.dart';
 import '../../shared/conversation_drafts.dart';
 import '../../shared/draft_submission.dart';
-import 'social_spaces_controller.dart';
+import '../common/ordered_send_queue.dart';
+import 'bridge_social_spaces.dart';
 
-/// Unconfirmed group sends are independent of the currently edited draft.
-/// Rebuilding a window never replays them automatically.
-class GroupPendingDrafts extends StatefulWidget {
-  const GroupPendingDrafts({
-    required this.model,
-    required this.drafts,
-    required this.draftKey,
-    required this.revision,
-    required this.confirm,
-    super.key,
-  });
-  final SocialSpacesController model;
+final class SpaceOutgoing extends OrderedOutgoing {
+  SpaceOutgoing(this.bridge, this.ref, this.token, this.drafts)
+    : super(token.id, (token.value['text'] as String).trim(), DateTime.now());
+
+  final BridgeSocialSpaces bridge;
+  final SpaceRef ref;
+  final DraftSubmission token;
   final ConversationDrafts? drafts;
-  final String draftKey;
-  final int revision;
-  final Future<void> Function(DraftSubmission) confirm;
+  bool saved = false;
+  int? get replyToId => (token.value['reply'] as Map?)?['id'] as int?;
   @override
-  State<GroupPendingDrafts> createState() => _GroupPendingDraftsState();
+  SpaceRef get queueKey => ref;
 }
 
-class _GroupPendingDraftsState extends State<GroupPendingDrafts> {
-  List<DraftSubmission> _pending = [];
-  int _epoch = 0;
-  @override
-  void initState() {
-    super.initState();
-    widget.model.addListener(_refresh);
-    _refresh();
-  }
+typedef _Result = ({SocialSpaceMessage? receipt, String? error});
+typedef _Listener = void Function(SpaceRef? ref, SocialSpaceMessage? receipt);
 
-  @override
-  void didUpdateWidget(GroupPendingDrafts oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.model != widget.model) {
-      oldWidget.model.removeListener(_refresh);
-      widget.model.addListener(_refresh);
-    }
-    if (oldWidget.revision != widget.revision ||
-        oldWidget.draftKey != widget.draftKey ||
-        oldWidget.drafts != widget.drafts) {
-      _refresh();
-    }
-  }
+/// One outbox per Host session. A page without a window draft service can
+/// still be closed and reopened within this session. A detached window also
+/// persists its tokens for the next opening, without replaying them on load.
+final class GroupPendingDrafts {
+  static final _sessions = Expando<GroupPendingDrafts>();
+  static GroupPendingDrafts of(BridgeClientSession session) =>
+      _sessions[session] ??= GroupPendingDrafts._(session);
 
-  void _refresh() => unawaited(_load());
-  Future<void> _load() async {
-    final epoch = ++_epoch;
-    try {
-      final values =
-          await widget.drafts?.pendingSubmissions(widget.draftKey) ?? [];
-      if (!mounted || epoch != _epoch) return;
-      final confirmed = {
-        for (final message in widget.model.messages)
-          if (message.isSelf) message.clientMessageId,
-      };
-      for (final token in values.toList()) {
-        if (confirmed.contains(token.id)) {
-          await widget.confirm(token);
-          values.remove(token);
-        }
+  GroupPendingDrafts._(BridgeClientSession session) {
+    session.observeGenerationChanges((_, _) => clear());
+    session.events.listen((event) {
+      if (event.name == 'account.changed' ||
+          event.name == 'bootstrap.invalidated') {
+        clear();
       }
-      if (mounted && epoch == _epoch) setState(() => _pending = values);
-    } catch (_) {
-      // Preserve the last visible retry state if persistence is unavailable.
+    });
+    session.hostCapabilityChanges.addListener(() {
+      if (!session.hostCapabilities.contains(BridgeSocialSpaces.capability)) {
+        clear();
+      }
+    });
+    session.closedChanged.addListener(clear);
+  }
+
+  final listeners = <_Listener>{};
+  late final _queue = _SpaceQueue(this);
+  int _epoch = 0;
+  void clear() {
+    _epoch++;
+    _writes = Future.value();
+    _queue.clear();
+  }
+
+  void _changed([SpaceRef? ref, SocialSpaceMessage? receipt]) {
+    for (final listener in listeners.toList()) {
+      listener(ref, receipt);
     }
   }
 
-  Future<void> _retry(DraftSubmission token) async {
-    if (widget.model.sending) return;
-    final sent = await widget.model.send(
-      (token.value['text'] as String).trim(),
-      replyToId: (token.value['reply'] as Map?)?['id'] as int?,
-      clientMessageId: token.id,
+  List<SpaceOutgoing> forRoom(SpaceRef? ref) =>
+      _queue.entries.where((e) => e.ref == ref).toList();
+
+  // Serialize local read/modify/write adapters too. A second submission may
+  // start saving before the first receipt, never before its pending write.
+  Future<void> _writes = Future.value();
+  Future<void> _persist(Future<void> Function() write) {
+    final epoch = _epoch;
+    final result = _writes.then((_) async {
+      if (epoch == _epoch) await write();
+    });
+    _writes = result.catchError((Object _) {});
+    return result;
+  }
+
+  Future<void>? _prepare(SpaceOutgoing entry) {
+    final drafts = entry.drafts;
+    if (drafts == null || entry.saved) return null;
+    return _persist(() async {
+      await drafts.begin(entry.token);
+      entry.saved = true;
+    });
+  }
+
+  void _confirmed(SpaceOutgoing entry) {
+    final drafts = entry.drafts;
+    if (drafts == null) return;
+    // If cleanup is unavailable, the next history read can retire this id.
+    unawaited(
+      _persist(() async {
+        await drafts.confirm(entry.token);
+      }).catchError((Object _) {}),
     );
-    if (!mounted) return;
-    if (sent) await widget.confirm(token);
-    _refresh();
+  }
+
+  Future<void> restore(
+    BridgeSocialSpaces bridge,
+    SpaceRef ref,
+    ConversationDrafts drafts,
+    Iterable<SocialSpaceMessage> Function() history,
+    bool Function() current,
+  ) async {
+    final epoch = _epoch;
+    try {
+      await _writes;
+      if (!current() || epoch != _epoch) return;
+      final tokens = await drafts.pendingSubmissions('group:${ref.key}');
+      if (!current() || epoch != _epoch) return;
+      for (final token in tokens) {
+        if (token.key != 'group:${ref.key}' || token.value['text'] is! String) {
+          continue;
+        }
+        _queue.restoreFailed(
+          SpaceOutgoing(bridge, ref, token, drafts)..saved = true,
+        );
+      }
+      reconcile(ref, history());
+    } on Object {
+      // Do not replace an unreadable pending slot with an empty one.
+    }
+  }
+
+  void enqueue(
+    BridgeSocialSpaces bridge,
+    SpaceRef ref,
+    DraftSubmission token,
+    ConversationDrafts? drafts,
+  ) {
+    final revision = token.value['revision'];
+    final existing = forRoom(ref)
+        .where(
+          (e) =>
+              e.id == token.id ||
+              revision != null && e.token.value['revision'] == revision,
+        )
+        .firstOrNull;
+    if (existing != null) {
+      _queue.retry(existing.id);
+      return;
+    }
+    _queue.submit(SpaceOutgoing(bridge, ref, token, drafts));
+  }
+
+  void retry(SpaceRef ref, String id) {
+    if (forRoom(ref).any((e) => e.id == id)) _queue.retry(id);
+  }
+
+  void reconcile(SpaceRef ref, Iterable<SocialSpaceMessage> history) {
+    final ids = {
+      for (final row in history)
+        if (row.isSelf) row.clientMessageId,
+    };
+    _queue.reconcileWhere(
+      (entry) => entry.ref == ref && ids.contains(entry.id),
+    );
+  }
+}
+
+final class _SpaceQueue extends OrderedSendQueue<SpaceOutgoing, _Result> {
+  _SpaceQueue(this.owner)
+    : super(
+        changed: owner._changed,
+        prepare: owner._prepare,
+        confirmed: owner._confirmed,
+      );
+  final GroupPendingDrafts owner;
+
+  @override
+  Future<_Result> Function(SpaceOutgoing) resolveSender() => _send;
+
+  Future<_Result> _send(SpaceOutgoing entry) async {
+    try {
+      final receipt = await entry.bridge.write(
+        'send',
+        (value) => SocialSpaceMessage.fromJson(value as Map),
+        ref: entry.ref,
+        current: () => entries.contains(entry),
+        fields: {
+          'clientMessageId': entry.id,
+          'body': entry.text,
+          'replyToId': ?entry.replyToId,
+        },
+      );
+      return (receipt: receipt, error: null);
+    } on BridgeClientException catch (error) {
+      // Core reports uncertain writes (including HTTP 5xx) as outcome_unknown.
+      // A rate limit is an explicit refusal even when marked retryable.
+      const uncertain = {
+        'socialSpaces.outcome_unknown',
+        'bridge.timeout',
+        'bridge.disconnected',
+      };
+      return (
+        receipt: null,
+        error: uncertain.contains(error.code) ? null : error.code,
+      );
+    }
   }
 
   @override
-  void dispose() {
-    _epoch++;
-    widget.model.removeListener(_refresh);
-    super.dispose();
+  bool confirms(SpaceOutgoing entry, _Result result) {
+    final row = result.receipt;
+    return row != null &&
+        row.isSelf &&
+        row.clientMessageId == entry.id &&
+        row.body == entry.text &&
+        row.sequence > 0;
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      for (final token in _pending)
-        Row(
-          children: [
-            Expanded(child: Text(token.value['text'] as String, maxLines: 2)),
-            StarBridgeActionButton(
-              controlKey: ValueKey('group-retry-${token.id}'),
-              onActivate: widget.model.sending ? null : (_) => _retry(token),
-              child: Text(AppStrings.of(context).text('direct.send.retry')),
-            ),
-          ],
-        ),
-    ],
-  );
+  String? rejection(_Result result) => result.error;
+
+  @override
+  void Function(SpaceOutgoing, _Result) get onResult => _finish;
+
+  void _finish(SpaceOutgoing entry, _Result result) {
+    if (entry.state != DirectOutgoingState.confirmed) return;
+    owner._changed(entry.ref, result.receipt);
+    reconcileWhere((e) => identical(e, entry));
+  }
 }

@@ -19,7 +19,9 @@ public sealed partial class GameLogRuntime
         var owner = _owner;
         bool Current() => !_disposed && !token.IsCancellationRequested && _recordingAllowed() &&
             !AccountSlotBlocked && _current() == owner;
-        if (Current()) notifier.Flush(context, Current, _missionRecords);
+        if (!Current()) return;
+        notifier.Flush(context, Current, _missionRecords);
+        FlushContractLog(context, Current);
     }
 
     // A skipped sample may have hidden an incoming share: mark it before breaking the read.
@@ -27,6 +29,6 @@ public sealed partial class GameLogRuntime
     {
         var (missions, identified) = _reader.TakeDamagedContractLine();
         _session.ContractCollaboration?.ObserveReadInterruption(missions, identified);
-        BreakContractReading();
+        BreakContractReading(_reader.ReplacingGameSession ? "read_break" : "damaged");
     }
 }

@@ -22,7 +22,9 @@ public sealed partial class AccountBridgeRuntime
                 throw new ArgumentException();
             var save = request.Name == "account.scmRouteSave";
             var fields = request.Payload.EnumerateObject().Select(p => p.Name).ToArray();
-            var expected = save ? new[] { "schemaVersion", "mode" } : new[] { "schemaVersion" };
+            var hasChecking = request.Name == "account.scmRouteRead" && fields.Contains("acceptsChecking");
+            var expected = save ? new[] { "schemaVersion", "mode" } :
+                hasChecking ? new[] { "schemaVersion", "acceptsChecking" } : new[] { "schemaVersion" };
             if (fields.Length != expected.Length || fields.Except(expected).Any() || fields.Distinct().Count() != fields.Length ||
                 request.Payload.GetProperty("schemaVersion").GetInt32() != 1)
                 throw new ArgumentException();
@@ -38,6 +40,12 @@ public sealed partial class AccountBridgeRuntime
                 result = scm is null
                     ? await RouteState.RedetectAsync(token).ConfigureAwait(false)
                     : await scm.RedetectScmRouteAsync(RouteState, token).ConfigureAwait(false);
+            }
+            else if (hasChecking && request.Payload.GetProperty("acceptsChecking").GetBoolean())
+            {
+                var checking = RouteState.Checking;
+                var state = RouteState.Inspect();
+                result = BridgePayload.KeepNulls(new { state.Mode, state.Active, state.Reason, state.RestartRequired, checking });
             }
             else
             {

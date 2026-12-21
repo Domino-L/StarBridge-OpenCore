@@ -96,10 +96,25 @@ class _ChatAvatarState extends State<ChatAvatar> {
     final isSelf = widget.isSelf;
     final actions = widget.actions;
     final allowProfileUrl = widget.allowProfileUrl;
-    final fallback = StarBridgeIcon(
-      StarBridgeIconSemantic.account,
-      size: size * .65,
-    );
+    // Without a picture, the name's first character, as in the friends
+    // window and the side bar (one avatar rule everywhere).
+    final initial = label.trim().isEmpty ? null : label.trim().characters.first;
+    final Widget fallback = initial == null
+        ? StarBridgeIcon(StarBridgeIconSemantic.account, size: size * .65)
+        : Padding(
+            padding: const EdgeInsets.all(4),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                initial,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: size * .5,
+                  color: context.tokens.colors.textPrimary,
+                ),
+              ),
+            ),
+          );
     Widget picture = fallback;
     final value = widget.source;
     if (value != null) {

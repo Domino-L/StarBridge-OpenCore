@@ -385,6 +385,7 @@ final class AchievementCollectionController
         percentages: result.percentages,
         tiers: result.tiers,
         contractRecords: result.contractRecords,
+        completedContracts: result.completedContracts,
         catalog: result.catalog,
         ownedIds: result.ownedIds,
         progress: permanentMilestones
@@ -440,6 +441,7 @@ final class AchievementCollectionController
     ownedIds: previous.ownedIds,
     unknownIds: previous.unknownIds,
     progress: previous.progress,
+    completedContracts: previous.completedContracts,
     rarityState: previous.rarityState,
     percentages: previous.percentages,
     tiers: previous.tiers,

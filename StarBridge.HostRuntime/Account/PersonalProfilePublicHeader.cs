@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using StarBridge.Core.Profiles;
 using StarBridge.HostRuntime.Marketplace;
 
 namespace StarBridge.HostRuntime.Account;
@@ -124,12 +125,12 @@ internal sealed record PersonalProfilePublicFacts(
 }
 
 /// <summary>DEPLOY-QUEUE §4: what a visitor outside a profile's visibility may still see — callsign,
-/// avatar and the trade window. Parsed by whitelist; any other field is a protocol error, so a server
+/// avatar, wallpaper, introduction and the trade window. Parsed by whitelist; any other field is a protocol error, so a server
 /// change can never leak more than this through the Host.</summary>
 internal sealed record PersonalProfilePublicHeader(
     string Visibility, string Callsign, string? AvatarAssetId, PersonalProfileTradeWindow? TradeWindow,
     string FleetAffiliationStatus = "unavailable", bool Defaulted = false, bool NameMasked = false,
-    PersonalProfilePublicFacts? Facts = null)
+    PersonalProfilePublicFacts? Facts = null, string? WallpaperId = null, string? Introduction = null)
 {
     internal const string AcceptHeader = "X-StarBridge-Profile-Accept";
     internal const string AcceptValue = "public-header-v1";
@@ -179,8 +180,8 @@ internal sealed record PersonalProfilePublicHeader(
         var header = root.GetProperty("publicHeader");
         var v2 = root.GetProperty("schemaVersion").GetInt32() == 2;
         string[] allowed = v2
-            ? ["avatarAssetId", "avatarOrigin", "callSignOrigin", "callsign", "defaulted", "facts", "nameMasked", "tradeWindow"]
-            : ["avatarAssetId", "avatarOrigin", "callSignOrigin", "callsign", "tradeWindow"];
+            ? ["avatarAssetId", "avatarOrigin", "callSignOrigin", "callsign", "defaulted", "facts", "nameMasked", "tradeWindow", "wallpaperId", "introduction"]
+            : ["avatarAssetId", "avatarOrigin", "callSignOrigin", "callsign", "tradeWindow", "wallpaperId", "introduction"];
         if (header.ValueKind != JsonValueKind.Object || header.EnumerateObject().Any(p => !allowed.Contains(p.Name, StringComparer.Ordinal)) ||
             header.EnumerateObject().Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != header.EnumerateObject().Count())
             throw new JsonException("Invalid public header.");
@@ -200,7 +201,11 @@ internal sealed record PersonalProfilePublicHeader(
             if (header.TryGetProperty(origin, out var o) && o.ValueKind is not (JsonValueKind.Null or JsonValueKind.String))
                 throw new JsonException("Invalid public header origin.");
         var window = header.TryGetProperty("tradeWindow", out var w) ? PersonalProfileTradeWindow.Parse(w) : null;
-        if (!v2) return new(visibility, callsign, avatar, window, affiliationStatus);
+        // Match the online profile patch limits in AccountBridgeDispatcher.
+        var wallpaper = OptionalText(header, "wallpaperId", 80);
+        var introduction = OptionalText(header, "introduction", PersonalProfileContractPolicy.MaximumIntroductionLength);
+        if (!v2) return new(visibility, callsign, avatar, window, affiliationStatus,
+            WallpaperId: wallpaper, Introduction: introduction);
         var defaulted = header.GetProperty("defaulted");
         var masked = header.GetProperty("nameMasked");
         if (defaulted.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
@@ -210,7 +215,17 @@ internal sealed record PersonalProfilePublicHeader(
         // An explicit visibility choice never carries the extra facts; a never-saved page is private by default.
         if (facts is not null && !defaulted.GetBoolean() || defaulted.GetBoolean() && visibility != "private")
             throw new JsonException("Invalid public header flags.");
-        return new(visibility, callsign, avatar, window, affiliationStatus, defaulted.GetBoolean(), masked.GetBoolean(), facts);
+        return new(visibility, callsign, avatar, window, affiliationStatus, defaulted.GetBoolean(), masked.GetBoolean(),
+            facts, wallpaper, introduction);
+    }
+
+    private static string? OptionalText(JsonElement header, string key, int maxLength)
+    {
+        if (!header.TryGetProperty(key, out var field) || field.ValueKind == JsonValueKind.Null) return null;
+        if (field.ValueKind != JsonValueKind.String || field.GetString() is not { } text ||
+            text.Length > maxLength || text.Any(char.IsControl))
+            throw new JsonException($"Invalid public {key}.");
+        return text;
     }
 
     internal object ToBridge() => new
@@ -223,7 +238,8 @@ internal sealed record PersonalProfilePublicHeader(
         publicHeader = new
         {
             callSign = Callsign, avatarAssetId = AvatarAssetId, tradeWindow = TradeWindow?.ToPayload(),
-            // Null values are not written: an answer without these facts keeps exactly the original keys.
+            // Null values are not written: older answers keep exactly the original keys.
+            wallpaperId = WallpaperId, introduction = Introduction,
             defaulted = Defaulted ? true : (bool?)null, nameMasked = NameMasked ? true : (bool?)null, facts = Facts?.ToPayload()
         }
     };

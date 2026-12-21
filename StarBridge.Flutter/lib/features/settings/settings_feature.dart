@@ -6,6 +6,7 @@ import '../../app/routing/screen_reading_route.dart';
 import 'settings_models.dart';
 import 'settings_page.dart';
 import 'settings_entry_dialog.dart';
+import 'v2/settings_search_index.dart';
 
 typedef SettingsContentBuilder = Widget Function(BuildContext context);
 
@@ -17,6 +18,8 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
   SettingsContentBuilder? diagnosticsBuilder,
   SettingsContentBuilder? helpSupportBuilder,
   SettingsContentBuilder? screenReadingBuilder,
+  SettingsContentBuilder? personalizationBuilder,
+  SettingsContentBuilder? dataRecordsBuilder,
   DestinationLeaveGuard? confirmPrivacyLeave,
   DestinationLeaveGuard? confirmNotificationsLeave,
   Map<String, SettingsEntryOpener> entryOpeners = const {},
@@ -45,6 +48,7 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
     buildDestination: (_) => SettingsEntryOverrides(
       openers: entryOpeners,
       child: SettingsPage(
+        searchResultsBuilder: buildSettingsSearchResults,
         initialSection: SettingsSection.syncPrivacy,
         helpSupportBuilder: helpSupportBuilder,
         accountAndIdentityBuilder: accountAndIdentityBuilder,
@@ -53,6 +57,8 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
         notificationsBuilder: notificationsBuilder,
         diagnosticsBuilder: diagnosticsBuilder,
         screenReadingBuilder: screenReadingBuilder,
+        personalizationBuilder: personalizationBuilder,
+        dataRecordsBuilder: dataRecordsBuilder,
         confirmPrivacyLeave: confirmPrivacyLeave,
         confirmNotificationsLeave: confirmNotificationsLeave,
       ),
@@ -70,6 +76,7 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
     buildDestination: (_) => SettingsEntryOverrides(
       openers: entryOpeners,
       child: SettingsPage(
+        searchResultsBuilder: buildSettingsSearchResults,
         initialSection: SettingsSection.generalData,
         helpSupportBuilder: helpSupportBuilder,
         accountAndIdentityBuilder: accountAndIdentityBuilder,
@@ -78,6 +85,66 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
         notificationsBuilder: notificationsBuilder,
         diagnosticsBuilder: diagnosticsBuilder,
         screenReadingBuilder: screenReadingBuilder,
+        personalizationBuilder: personalizationBuilder,
+        dataRecordsBuilder: dataRecordsBuilder,
+        confirmPrivacyLeave: confirmPrivacyLeave,
+        confirmNotificationsLeave: confirmNotificationsLeave,
+      ),
+    ),
+  );
+  yield FeatureDescriptor(
+    id: 'settings-personalization',
+    route: '/settings/personalization',
+    labelKey: 'settings.personalization',
+    descriptionKey: 'settings.personalization.description',
+    icon: StarBridgeIconSemantic.scene,
+    navigationRegion: NavigationRegion.shortcut,
+    navigationParentId: 'settings',
+    order: 5,
+    confirmLeave: confirmLeave,
+    buildDestination: (_) => SettingsEntryOverrides(
+      openers: entryOpeners,
+      child: SettingsPage(
+        searchResultsBuilder: buildSettingsSearchResults,
+        initialSection: SettingsSection.personalization,
+        helpSupportBuilder: helpSupportBuilder,
+        accountAndIdentityBuilder: accountAndIdentityBuilder,
+        generalDataBuilder: generalDataBuilder,
+        syncPrivacyBuilder: syncPrivacyBuilder,
+        notificationsBuilder: notificationsBuilder,
+        diagnosticsBuilder: diagnosticsBuilder,
+        screenReadingBuilder: screenReadingBuilder,
+        personalizationBuilder: personalizationBuilder,
+        dataRecordsBuilder: dataRecordsBuilder,
+        confirmPrivacyLeave: confirmPrivacyLeave,
+        confirmNotificationsLeave: confirmNotificationsLeave,
+      ),
+    ),
+  );
+  yield FeatureDescriptor(
+    id: 'settings-data',
+    route: '/settings/data',
+    labelKey: 'settings.dataRecords',
+    descriptionKey: 'settings.dataRecords.description',
+    icon: StarBridgeIconSemantic.cache,
+    navigationRegion: NavigationRegion.shortcut,
+    navigationParentId: 'settings',
+    order: 6,
+    confirmLeave: confirmLeave,
+    buildDestination: (_) => SettingsEntryOverrides(
+      openers: entryOpeners,
+      child: SettingsPage(
+        searchResultsBuilder: buildSettingsSearchResults,
+        initialSection: SettingsSection.dataRecords,
+        helpSupportBuilder: helpSupportBuilder,
+        accountAndIdentityBuilder: accountAndIdentityBuilder,
+        generalDataBuilder: generalDataBuilder,
+        syncPrivacyBuilder: syncPrivacyBuilder,
+        notificationsBuilder: notificationsBuilder,
+        diagnosticsBuilder: diagnosticsBuilder,
+        screenReadingBuilder: screenReadingBuilder,
+        personalizationBuilder: personalizationBuilder,
+        dataRecordsBuilder: dataRecordsBuilder,
         confirmPrivacyLeave: confirmPrivacyLeave,
         confirmNotificationsLeave: confirmNotificationsLeave,
       ),
@@ -101,6 +168,7 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
       openers: entryOpeners,
       child: SettingsPage(
         key: notificationPage,
+        searchResultsBuilder: buildSettingsSearchResults,
         initialSection: SettingsSection.notifications,
         helpSupportBuilder: helpSupportBuilder,
         accountAndIdentityBuilder: accountAndIdentityBuilder,
@@ -109,6 +177,8 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
         notificationsBuilder: notificationsBuilder,
         diagnosticsBuilder: diagnosticsBuilder,
         screenReadingBuilder: screenReadingBuilder,
+        personalizationBuilder: personalizationBuilder,
+        dataRecordsBuilder: dataRecordsBuilder,
         confirmPrivacyLeave: confirmPrivacyLeave,
         confirmNotificationsLeave: confirmNotificationsLeave,
       ),
@@ -128,6 +198,7 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
       buildDestination: (_) => SettingsEntryOverrides(
         openers: entryOpeners,
         child: SettingsPage(
+          searchResultsBuilder: buildSettingsSearchResults,
           initialSection: SettingsSection.screenReading,
           helpSupportBuilder: helpSupportBuilder,
           accountAndIdentityBuilder: accountAndIdentityBuilder,
@@ -136,6 +207,8 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
           notificationsBuilder: notificationsBuilder,
           diagnosticsBuilder: diagnosticsBuilder,
           screenReadingBuilder: screenReadingBuilder,
+          personalizationBuilder: personalizationBuilder,
+          dataRecordsBuilder: dataRecordsBuilder,
           confirmPrivacyLeave: confirmPrivacyLeave,
           confirmNotificationsLeave: confirmNotificationsLeave,
         ),
@@ -157,6 +230,7 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
     buildDestination: (_) => SettingsEntryOverrides(
       openers: entryOpeners,
       child: SettingsPage(
+        searchResultsBuilder: buildSettingsSearchResults,
         initialSection: SettingsSection.accountIdentity,
         helpSupportBuilder: helpSupportBuilder,
         accountAndIdentityBuilder: accountAndIdentityBuilder,
@@ -165,6 +239,8 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
         notificationsBuilder: notificationsBuilder,
         diagnosticsBuilder: diagnosticsBuilder,
         screenReadingBuilder: screenReadingBuilder,
+        personalizationBuilder: personalizationBuilder,
+        dataRecordsBuilder: dataRecordsBuilder,
         confirmPrivacyLeave: confirmPrivacyLeave,
         confirmNotificationsLeave: confirmNotificationsLeave,
       ),

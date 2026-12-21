@@ -278,14 +278,14 @@ internal static class FlutterUpdateMirrorTests
             Require(transport.Requests.Count == 0, "cancelled operation retried");
         }
         Console.WriteLine("PASS mirror download transport, partial stream, size, hash, signature/publisher retry and residue cleanup");
-        await MetadataAndCache();
+        await Metadata();
         return;
 
         FlutterInstallerUpdateSource Source(Handler handler, bool? region, List<string> events) =>
             new(V1, Manifests, "windows-x64", "0.7.2.1", keys, handler, () => region, events.Add);
     }
 
-    private static async Task MetadataAndCache()
+    private static async Task Metadata()
     {
         const string encoded = "jp|https://jp.example.invalid/v2.json;hk|https://hk.example.invalid/v2.json";
         Require(FlutterUpdateMirror.ParseMetadata(encoded).Select(m => m.Region).SequenceEqual(new[] { "jp", "hk" }), "metadata order");
@@ -313,29 +313,24 @@ internal static class FlutterUpdateMirrorTests
             Require((await source.CheckForUpdateAsync()).Status == "channel-unconfigured", "environment supplied URL");
             Require(FlutterUpdateMirror.ParseMetadata(encoded)[0].Region == "jp", "environment reordered metadata");
         } finally { Environment.SetEnvironmentVariable(envName, old); }
+    }
+
+    internal static Task MirrorClassificationIsProcessLocal()
+    {
         var root = NewRoot();
         try {
-            var path = Path.Combine(root, "scm-region-cache.json");
-            var now = DateTimeOffset.UtcNow;
-            Require(ScmRegionRouter.ReadCachedClassification(path, now) is null, "missing region cache");
+            var path = Path.Combine(root, "scm-route-state.json");
+            var state = new ScmRouteState(path);
             foreach (var region in new bool?[] { true, false, null }) {
-                WriteCache(now, 4, region);
-                Require(ScmRegionRouter.ReadCachedClassification(path, now) == region, "existing SCM classification");
+                state.SetActive(ScmRegionRouter.ForcedDomestic() with { Source = region == true ? "region-api" : "environment", IsCN = region });
+                Require(state.Classification == region && new ScmRouteState(path).Classification is null, "instance-only classification");
             }
-            foreach (var time in new[] { now.AddDays(-2), now.AddMinutes(1) }) {
-                WriteCache(time, 4, true);
-                Require(ScmRegionRouter.ReadCachedClassification(path, now) is null, "stale/future cache used");
+            foreach (var source in new[] { "user-domestic", "user-overseas", "fallback-login", "fallback-login-domestic" }) {
+                state.SetActive(ScmRegionRouter.ForcedDomestic() with { Source = source });
+                Require(state.Classification is null, "route selection is not a classification");
             }
-            WriteCache(now, 3, true);
-            Require(ScmRegionRouter.ReadCachedClassification(path, now) is null, "unsupported cache schema");
-            File.WriteAllText(path, "broken", Encoding.UTF8);
-            Require(ScmRegionRouter.ReadCachedClassification(path, now) is null, "malformed cache");
-            File.Delete(path);
-            void WriteCache(DateTimeOffset time, int schema, bool? domestic) => File.WriteAllText(path,
-                JsonSerializer.Serialize(new { ApiBaseUri = "https://ignored.example.invalid/", ResourceBaseUri = "https://ignored.example.invalid/",
-                    ResolvedAt = time, WebSocketBaseUri = "https://ignored.example.invalid/", SchemaVersion = schema, IsCN = domestic }), Encoding.UTF8);
         } finally { Directory.Delete(root); }
-        Console.WriteLine("PASS mirror compiled metadata validation, environment isolation and read-only SCM cache");
+        return Task.CompletedTask;
     }
 
     private static string NewRoot() {

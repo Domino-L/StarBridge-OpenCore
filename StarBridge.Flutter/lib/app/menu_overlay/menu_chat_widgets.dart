@@ -46,6 +46,9 @@ class MenuChatHeader extends StatelessWidget {
   );
 }
 
+bool menuChatCompact(BuildContext context, double width) =>
+    width / MediaQuery.textScalerOf(context).scale(1) < 380;
+
 /// Keep the client's chat anatomy. Only a genuinely narrow reading column
 /// drops portraits; names, time, content and actions remain available.
 class MenuChatMessage extends StatelessWidget {
@@ -57,6 +60,7 @@ class MenuChatMessage extends StatelessWidget {
     required this.child,
     this.portrait,
     this.bubbleItem,
+    this.sentAt,
   });
   final bool incoming;
   final String sender, time;
@@ -65,11 +69,13 @@ class MenuChatMessage extends StatelessWidget {
 
   /// D394: an equipped bubble item, drawn static (no motion in the menu).
   final String? bubbleItem;
+  final DateTime? sentAt;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) => ChatMessageBubble(
       legacyLayout: true,
+      sentAt: sentAt,
       skin: switch (bubbleItem) {
         final String id => resolveChatBubbleSkin(id, context),
         null => null,
@@ -77,9 +83,7 @@ class MenuChatMessage extends StatelessWidget {
       incoming: incoming,
       sender: sender,
       time: time,
-      compact:
-          constraints.maxWidth / MediaQuery.textScalerOf(context).scale(1) <
-          380,
+      compact: menuChatCompact(context, constraints.maxWidth),
       avatarWidget: portrait ?? MenuInlineAvatar(name: sender),
       child: child,
     ),

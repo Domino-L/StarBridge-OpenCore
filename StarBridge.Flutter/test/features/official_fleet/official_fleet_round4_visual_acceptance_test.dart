@@ -233,7 +233,7 @@ AppComposition _composition(_Roster roster, _JoinedCommunity community) =>
             sid: 'ROUND4',
             name: '合成主舰队',
             officialRankName: 'Officer',
-            officialRankValue: 4,
+            officialRankValue: 2, // D786: Officer, 4★ (stars = 6 - value)
             profile: OfficialFleetProfileDetails(
               memberCount: roster.count,
               rsiDescription: '第四轮完整页面合成资料。',

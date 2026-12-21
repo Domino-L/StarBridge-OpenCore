@@ -88,9 +88,13 @@ ChatMessageBubble _expectRow(
     continued ? findsNothing : findsOneWidget,
     reason: id,
   );
+  // A one-character sender such as 我 can also be the avatar's initial.
+  final names = find.descendant(of: row, matching: find.text(bubble.sender));
   expect(
-    find.descendant(of: row, matching: find.text(bubble.sender)),
-    continued || !showsName ? findsNothing : findsOneWidget,
+    names.evaluate().where(
+      (e) => e.findAncestorWidgetOfExactType<ChatAvatar>() == null,
+    ),
+    continued || !showsName ? isEmpty : hasLength(1),
     reason: id,
   );
   expect(

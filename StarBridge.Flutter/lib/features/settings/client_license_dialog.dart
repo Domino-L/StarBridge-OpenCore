@@ -165,7 +165,7 @@ class _ClientLicenseDialogState extends State<ClientLicenseDialog> {
                       child: Text(t('retry')),
                     ),
                   StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
+                    kind: StarBridgeActionKind.secondary,
                     controlKey: const Key('client-license-close'),
                     onActivate: (source) =>
                         dismissStarBridgeDialog(context, source: source),

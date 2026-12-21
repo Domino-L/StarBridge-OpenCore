@@ -270,7 +270,7 @@ class _DataLocationDialogState extends State<DataLocationDialog> {
           actions: [
             StarBridgeDialogAction(
               label: dataLocationCopy(dialogContext, 'keep'),
-              kind: StarBridgeActionKind.quiet,
+              kind: StarBridgeActionKind.secondary,
               controlKey: const Key('data-location-keep'),
               onActivate: (source) {
                 if (!mounted ||
@@ -434,7 +434,7 @@ class _DataLocationDialogState extends State<DataLocationDialog> {
         if (!_loading && _location == null)
           StarBridgeDialogAction(
             label: t('retry'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             controlKey: const Key('data-location-retry'),
             onActivate: _busy
                 ? null

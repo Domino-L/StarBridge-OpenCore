@@ -9,7 +9,9 @@ import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/localization/help_support_strings.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
 import 'package:starbridge_flutter/design_system/brand/scm_brand_mark.dart';
-import 'package:starbridge_flutter/design_system/icons/starbridge_icon.dart';
+import 'package:starbridge_flutter/features/settings/help_support_feedback_content.dart';
+import 'package:starbridge_flutter/features/settings/v2/settings_layout.dart';
+import 'package:starbridge_flutter/features/settings/settings_entry_dialog.dart';
 import 'package:starbridge_flutter/design_system/style_registry.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
@@ -20,12 +22,28 @@ import 'package:starbridge_flutter/features/settings/help_support_port.dart';
 import 'package:starbridge_flutter/features/settings/spiritual_support_button.dart';
 
 import 'daily_support_test.dart' show FakeSupport;
+import 'silent_update_ui_test.dart' show FakeUpdates;
 
 import 'package:starbridge_flutter/features/settings/help_support_live_content.dart';
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+void _size(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _tap(WidgetTester tester, String key) async {
+  final target = find.byKey(Key(key));
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
 
 void main() {
   // User 11-10: "不展示这个按钮". The help page no longer shows daily support;
@@ -37,7 +55,7 @@ void main() {
     addTearDown(support.changed.close);
     await tester.pumpWidget(
       _app(
-        HelpSupportSettingsPage(port: _ScmLinkFake(), dailySupport: support),
+        HelpSupportSettingsPage(port: _SupportFake(), dailySupport: support),
       ),
     );
     await tester.pumpAndSettle();
@@ -182,7 +200,7 @@ void main() {
     },
   );
   testWidgets('SCM affiliation opens website only on click', (tester) async {
-    final port = _ScmLinkFake();
+    final port = _SupportFake();
     await tester.pumpWidget(_app(HelpSupportSettingsPage(port: port)));
     await tester.pumpAndSettle();
     expect(find.textContaining('旗下应用'), findsNothing);
@@ -201,10 +219,10 @@ void main() {
         'assets/brand/scm_wordmark.png',
       ]),
     );
-    expect(port.calls, 0);
+    expect(port.names, isEmpty);
     await tester.tap(find.byKey(const Key('help-scm-team')));
     await tester.pumpAndSettle();
-    expect(port.calls, 1);
+    expect(port.names, ['helpSupport.openScm']);
     expect(tester.takeException(), isNull);
   });
   for (final count in <Object?>[null, 0, 42, -1, 'invalid']) {
@@ -278,10 +296,7 @@ void main() {
     testWidgets('SCM user count fits a narrow window in $locale', (
       tester,
     ) async {
-      tester.view.physicalSize = const Size(390, 760);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      _size(tester, const Size(390, 760));
       await tester.pumpWidget(
         _app(
           SingleChildScrollView(
@@ -308,22 +323,18 @@ void main() {
       testWidgets('support live cards fit narrow layout $locale $mode', (
         tester,
       ) async {
-        tester.view.physicalSize = const Size(390, 760);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
+        _size(tester, const Size(390, 760));
         await tester.pumpWidget(
           _app(
-            HelpSupportSettingsPage(
-              initialTopic: HelpSupportTopic.updates,
-              port: _SupportFake(),
-            ),
+            HelpSupportSettingsPage(port: _SupportFake()),
             locale: locale,
             mode: mode,
           ),
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+        expect(find.text('0.1.0+1'), findsOneWidget);
+        await _tap(tester, 'help-history');
         final recoveryAdvice = switch (locale.countryCode) {
           'CN' => '更新安装中途中断时，请直接用完整安装包安装最新版，不要装回旧版本。',
           'TW' => '更新安裝中途中斷時，請直接用完整安裝包安裝最新版，不要裝回舊版本。',
@@ -336,11 +347,8 @@ void main() {
           _ => 'keeping their files so the next update can proceed.',
         };
         expect(find.textContaining(retirementAdvice), findsOneWidget);
-        await tester.ensureVisible(
-          find.byKey(const Key('help-topic-button-feedback')),
-        );
-        await tester.tap(find.byKey(const Key('help-topic-button-feedback')));
-        await tester.pumpAndSettle();
+        await _tap(tester, 'help-dialog-close');
+        await _tap(tester, 'help-write-feedback');
         final expectedScope = switch (locale.countryCode) {
           'CN' => '提出建议或功能需求时',
           'TW' => '提出建議或功能需求時',
@@ -428,66 +436,158 @@ void main() {
       expect(port.sends, 1);
     },
   );
-  testWidgets('shows the four help topics and the complete log catalog', (
+  for (final mode in [AppearanceMode.dark, AppearanceMode.light]) {
+    testWidgets(
+      'Windows help groups align and feedback fits the first screen $mode',
+      (tester) async {
+        _size(tester, const Size(1280, 800));
+        final updates = FakeUpdates();
+        await tester.pumpWidget(
+          _app(HelpSupportSettingsPage(automaticUpdates: updates), mode: mode),
+        );
+        await tester.pumpAndSettle();
+        final groups = find.byType(SettingsGroup);
+        expect(tester.widgetList<SettingsGroup>(groups).map((g) => g.title), [
+          '反馈与建议',
+          '更新与版本',
+          '游戏日志识别',
+          '说明与声明',
+        ]);
+        final first = tester.getRect(groups.first);
+        expect(first.top, greaterThan(0));
+        expect(first.bottom, lessThanOrEqualTo(800));
+        expect(first.width, settingsContentMaxWidth);
+        for (var i = 1; i < 4; i++) {
+          final rect = tester.getRect(groups.at(i));
+          expect(rect.left, first.left);
+          expect(
+            rect.top,
+            greaterThan(tester.getRect(groups.at(i - 1)).bottom),
+          );
+        }
+        expect(
+          tester.widget<ScmBrandMark>(find.byType(ScmBrandMark)).framed,
+          isFalse,
+        );
+        await _tap(tester, 'automatic-update-setting');
+        expect(updates.enabled, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
+  }
+
+  testWidgets('a working update service shows no warning or unavailable hint', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1280, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    await tester.pumpWidget(_app(const HelpSupportSettingsPage()));
+    final updates = FakeUpdates();
+    var checks = 0;
+    await tester.pumpWidget(
+      _app(
+        SettingsEntryOverrides(
+          openers: {'application-updates': (_) async => checks++},
+          child: HelpSupportSettingsPage(
+            port: _SupportFake(),
+            automaticUpdates: updates,
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
-
-    expect(find.byKey(const Key('settings-help-support-page')), findsOneWidget);
-    for (final topic in HelpSupportTopic.values) {
-      expect(
-        find.byKey(Key('help-topic-button-${topic.name}')),
-        findsOneWidget,
-      );
-    }
-    for (var index = 0; index < 10; index++) {
-      expect(find.byKey(Key('help-log-category-$index')), findsOneWidget);
-    }
-    expect(find.byKey(const Key('help-log-category-10')), findsNothing);
-    expect(find.textContaining('不会自动上传地点代码'), findsNothing);
-
-    await tester.ensureVisible(find.byKey(const Key('help-log-category-4')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('help-log-category-4')));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('不会自动上传地点代码'), findsOneWidget);
+    final strings = helpSupportZhCn;
+    expect(find.text('无法读取或保存自动更新设置，请重试。'), findsNothing);
+    expect(find.text(strings['help.version.checkUnavailable']!), findsNothing);
+    expect(find.text('重试'), findsNothing);
+    await _tap(tester, 'help-check-updates');
+    expect(checks, 1);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('keeps legal notices and fankit attribution together', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1280, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
+  testWidgets('the log dialog expands all ten categories', (tester) async {
     await tester.pumpWidget(_app(const HelpSupportSettingsPage()));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('help-topic-button-notices')));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('help-log-category-0')), findsNothing);
+    await _tap(tester, 'help-log-catalog');
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byKey(const Key('help-log-category-10')), findsNothing);
+    const topics = [
+      'session',
+      'identity',
+      'server',
+      'ship',
+      'location',
+      'health',
+      'contracts',
+      'achievements',
+      'records',
+      'confidence',
+    ];
+    for (var index = 0; index < topics.length; index++) {
+      final body = helpSupportZhCn['help.log.${topics[index]}.body']!;
+      expect(find.text(body), findsNothing);
+      await _tap(tester, 'help-log-category-$index');
+      expect(find.text(body), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+  });
 
-    expect(find.byKey(const Key('help-topic-notices')), findsOneWidget);
-    expect(find.byKey(const Key('help-cig-fankit-notice')), findsOneWidget);
-    expect(find.byKey(const Key('help-third-party-licenses')), findsOneWidget);
+  testWidgets('notices open independently and keep the license opener', (
+    tester,
+  ) async {
+    var opens = 0;
+    await tester.pumpWidget(
+      _app(
+        SettingsEntryOverrides(
+          openers: {
+            'client-license': (_) async {
+              opens++;
+            },
+          },
+          child: const HelpSupportSettingsPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tap(tester, 'help-privacy');
+    for (var index = 0; index < 5; index++) {
+      expect(find.byKey(Key('help-legal-section-$index')), findsOneWidget);
+    }
     expect(find.text('非官方说明'), findsOneWidget);
+    await _tap(tester, 'help-dialog-close');
+    await _tap(tester, 'help-open-fankit');
+    expect(find.byKey(const Key('help-cig-fankit-notice')), findsOneWidget);
+    await _tap(tester, 'help-dialog-close');
+    await _tap(tester, 'help-distribution');
+    expect(find.textContaining('THIRD-PARTY-NOTICES.md'), findsOneWidget);
+    await _tap(tester, 'client-license-open');
+    expect(opens, 1);
+  });
+
+  testWidgets('history and stats read only on demand and can reload', (
+    tester,
+  ) async {
+    final port = _SupportFake();
+    await tester.pumpWidget(_app(HelpSupportSettingsPage(port: port)));
+    await tester.pumpAndSettle();
+    expect(port.reads, ['applicationUpdates.check']);
+    for (final (entry, name, text) in [
+      ('help-history', 'helpSupport.history', 'v0.6.6 · Synthetic release'),
+      ('help-stats', 'helpSupport.stats', '社区组织数量'),
+    ]) {
+      await _tap(tester, entry);
+      expect(find.text(text), findsOneWidget);
+      await _tap(tester, 'help-read-reload-$name');
+      expect(port.reads.where((r) => r == name), hasLength(2));
+      await _tap(tester, 'help-dialog-close');
+    }
   });
 
   testWidgets('says how the in-game menu takes focus', (tester) async {
-    tester.view.physicalSize = const Size(1280, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    _size(tester, const Size(1280, 900));
 
     await tester.pumpWidget(_app(const HelpSupportSettingsPage()));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('help-topic-button-notices')));
-    await tester.pumpAndSettle();
+    await _tap(tester, 'help-privacy');
     final section = find.text('游戏安全与信息准确性');
     await tester.ensureVisible(section);
     await tester.tap(section);
@@ -511,19 +611,11 @@ void main() {
       LicenseRegistry.reset();
       StarBridgeThirdPartyLicenses.registerAtStartup();
       addTearDown(LicenseRegistry.reset);
-      tester.view.physicalSize = const Size(1280, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      _size(tester, const Size(1280, 900));
 
       await tester.pumpWidget(_app(const HelpSupportSettingsPage()));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('help-topic-button-notices')));
-      await tester.pumpAndSettle();
-      final action = find.byKey(const Key('help-open-third-party-licenses'));
-      await tester.ensureVisible(action);
-      await tester.tap(action);
-      await tester.pumpAndSettle();
+      await _tap(tester, 'help-open-third-party-licenses');
 
       expect(find.byType(ThirdPartyLicenseBrowser), findsOneWidget);
       expect(find.text('Source Sans 3'), findsWidgets);
@@ -533,54 +625,19 @@ void main() {
   testWidgets('does not present an unconnected update action as working', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1280, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    _size(tester, const Size(1280, 900));
 
     await tester.pumpWidget(_app(const HelpSupportSettingsPage()));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('help-topic-button-updates')));
     await tester.pumpAndSettle();
 
     final button = tester.widget<OutlinedButton>(
       find.byKey(const Key('help-check-updates')),
     );
     expect(button.onPressed, isNull);
-    expect(find.textContaining('暂时无法读取，请重试。'), findsWidgets);
-  });
-
-  testWidgets('copies the SCM team feedback group number', (tester) async {
-    tester.view.physicalSize = const Size(1280, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    String? clipboardText;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
-          if (call.method == 'Clipboard.setData') {
-            clipboardText =
-                (call.arguments as Map<Object?, Object?>)['text'] as String?;
-          }
-          return null;
-        });
-    addTearDown(
-      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform, null),
+    expect(
+      find.text(helpSupportZhCn['help.version.checkUnavailable']!),
+      findsOneWidget,
     );
-
-    await tester.pumpWidget(_app(const HelpSupportSettingsPage()));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('help-topic-button-feedback')));
-    await tester.pumpAndSettle();
-    final copyButton = find.byKey(const Key('help-copy-feedback-team-group'));
-    await tester.ensureVisible(copyButton);
-    await tester.tap(copyButton);
-    await tester.pump();
-
-    expect(clipboardText, '588620092');
-    expect(find.text('SCM 团队群号已复制。'), findsOneWidget);
   });
 
   // User 11-22: one QQ group only (the SCM team group) plus email; the old
@@ -605,18 +662,20 @@ void main() {
 
       await tester.pumpWidget(_app(const HelpSupportSettingsPage()));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('help-topic-button-feedback')));
-      await tester.pumpAndSettle();
       expect(find.text('SCM 星海舰桥反馈群'), findsNothing);
-      expect(find.textContaining('5342' '68220'), findsNothing);
       expect(find.byKey(const Key('help-copy-feedback-group')), findsNothing);
       expect(find.text('SCM 团队 QQ 反馈群'), findsOneWidget);
-      expect(find.textContaining('如果希望加入我们，也请进入此群'), findsOneWidget);
-      expect(find.text('邮箱：scstarbridge.app@gmail.com'), findsOneWidget);
+      expect(find.textContaining('也可以加群反馈'), findsOneWidget);
+      expect(find.text('scstarbridge.app@gmail.com'), findsOneWidget);
       for (final (key, value, notice) in [
-        ('help-copy-feedback-team-group', '588620092', 'SCM 团队群号已复制。'),
+        (
+          'help-copy-feedback-team-group',
+          HelpSupportFeedbackContent.contacts.first.value,
+          'SCM 团队群号已复制。',
+        ),
         ('help-copy-feedback-email', 'scstarbridge.app@gmail.com', '邮箱地址已复制。'),
       ]) {
+        expect(find.text(value), findsOneWidget);
         final button = find.byKey(Key(key));
         await tester.ensureVisible(button);
         await tester.tap(button);
@@ -628,50 +687,11 @@ void main() {
     },
   );
 
-  // User 11-16: "反馈群第一个用星海舰桥logo 中间用scmlogo". Email keeps its
-  // glyph; the SCM artwork is tinted only on the light theme.
-  for (final mode in [AppearanceMode.dark, AppearanceMode.light]) {
-    testWidgets(
-      'feedback cards show the SCM mark, then the email mark ($mode)',
-      (tester) async {
-        await tester.pumpWidget(
-          _app(const HelpSupportSettingsPage(), mode: mode),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('help-topic-button-feedback')));
-        await tester.pumpAndSettle();
-        final light = mode == AppearanceMode.light;
-
-        expect(find.byKey(const Key('help-feedback-mark-group')), findsNothing);
-
-        final team = find.byKey(const Key('help-feedback-mark-team-group'));
-        final scm = tester.widget<Image>(
-          find.descendant(of: team, matching: find.byType(Image)),
-        );
-        expect((scm.image as AssetImage).assetName, ScmBrandMark.markAssetPath);
-        expect(scm.color != null, light);
-        expect(scm.colorBlendMode, light ? BlendMode.srcIn : null);
-        expect(tester.getSize(team), const Size(26, 26));
-
-        final email = find.byKey(const Key('help-feedback-mark-email'));
-        expect(
-          find.descendant(of: email, matching: find.byType(StarBridgeIcon)),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: email, matching: find.byType(Image)),
-          findsNothing,
-        );
-        expect(tester.takeException(), isNull);
-      },
-    );
-  }
-
   // User 11-16: StarBridge icon opens our website, GitHub icon our repository.
   testWidgets('StarBridge and GitHub icons open their pages only on click', (
     tester,
   ) async {
-    final port = _LinkFake();
+    final port = _SupportFake();
     await tester.pumpWidget(_app(HelpSupportSettingsPage(port: port)));
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('GitHub'), findsOneWidget);
@@ -693,7 +713,7 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(
-        _app(HelpSupportSettingsPage(port: _LinkFake()..fail = true)),
+        _app(HelpSupportSettingsPage(port: _SupportFake()..fail = true)),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key(key)));
@@ -703,26 +723,18 @@ void main() {
     });
   }
 
-  testWidgets('uses the compact topic picker without overflowing', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(720, 760);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets('uses compact settings rows without overflowing', (tester) async {
+    _size(tester, const Size(720, 760));
 
     await tester.pumpWidget(_app(const HelpSupportSettingsPage()));
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.byKey(const Key('help-topic-button-feedback')), findsOneWidget);
+    expect(find.byKey(const Key('help-write-feedback')), findsOneWidget);
   });
 
   testWidgets('opens from the production settings navigation', (tester) async {
-    tester.view.physicalSize = const Size(1280, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    _size(tester, const Size(1280, 900));
 
     await tester.pumpWidget(
       _app(
@@ -744,6 +756,22 @@ void main() {
   });
 
   test('help copy exists in every supported locale', () {
+    for (final copy in [helpSupportZhTw, helpSupportEnUs]) {
+      expect(copy.keys.toSet(), helpSupportZhCn.keys.toSet());
+    }
+    for (final copy in [helpSupportZhTw, helpSupportZhCn]) {
+      expect(copy.values.join(), isNot(matches(RegExp('飞船|飛船|星桥使用概况|星橋使用概況'))));
+    }
+    expect(helpSupportZhCn['help.log.ship.title'], '舰船识别与状态保留');
+    expect(helpSupportZhCn['help.log.confidence.title'], '识别结果有多可靠');
+    expect(helpSupportZhTw['help.log.confidence.title'], '辨識結果有多可靠');
+    expect(
+      helpSupportEnUs['help.log.confidence.title'],
+      'How reliable recognition is',
+    );
+    expect(helpSupportZhCn['help.version.stats'], '星海舰桥使用概况');
+    expect(helpSupportZhTw['help.version.stats'], '星海艦橋使用概況');
+    expect(helpSupportEnUs['help.version.stats'], 'StarBridge usage overview');
     for (final locale in AppStrings.supportedLocales) {
       final strings = AppStrings.resolve(locale);
       for (final key in helpSupportZhCn.keys) {
@@ -757,34 +785,10 @@ void main() {
   });
 }
 
-class _ScmLinkFake implements HelpSupportPort {
-  int calls = 0;
-  @override
-  Future<Map<String, dynamic>> read(String name) async {
-    expect(name, 'helpSupport.openScm');
-    calls++;
-    return {'schemaVersion': 1, 'opened': true};
-  }
-
-  @override
-  Future<void> send(String contact, String message) async {}
-}
-
-class _LinkFake implements HelpSupportPort {
+class _SupportFake implements HelpSupportPort {
   final names = <String>[];
   bool fail = false;
-  @override
-  Future<Map<String, dynamic>> read(String name) async {
-    names.add(name);
-    if (fail) throw StateError('Support unavailable');
-    return {'schemaVersion': 1, 'opened': true};
-  }
-
-  @override
-  Future<void> send(String contact, String message) async {}
-}
-
-class _SupportFake implements HelpSupportPort {
+  final reads = <String>[];
   List<dynamic>? historyEntries;
   Object? accountCount;
   Object? scmUserCount;
@@ -797,40 +801,48 @@ class _SupportFake implements HelpSupportPort {
   }
 
   @override
-  Future<Map<String, dynamic>> read(String name) async => switch (name) {
-    'applicationUpdates.check' => {
-      'schemaVersion': 1,
-      'state': 'channel-unconfigured',
-      'currentVersion': '0.1.0+1',
-      'availableVersion': null,
-      'notes': null,
-    },
-    'helpSupport.history' => {
-      'schemaVersion': 1,
-      'edition': 'starbridge',
-      'entries':
-          historyEntries ??
-          [
-            {
-              'version': '0.6.6',
-              'publishedOn': '2026-08-18',
-              'title': 'Synthetic release',
-              'summary': 'Summary',
-              'highlights': ['One change'],
-            },
-          ],
-    },
-    _ => {
-      'schemaVersion': 1,
-      if (accountCount != null) 'registeredAccountCount': accountCount,
-      if (scmUserCount != null) 'scmUserCount': scmUserCount,
-      'downloadCount': 5,
-      'onlineUserCount': 2,
-      'fleetCount': 3,
-      'overlayUsageSeconds': 3600,
-      'updatedAt': '2026-09-15T12:00:00Z',
-    },
-  };
+  Future<Map<String, dynamic>> read(String name) async {
+    if (name.startsWith('helpSupport.open')) {
+      names.add(name);
+      if (fail) throw StateError('Support unavailable');
+      return {'schemaVersion': 1, 'opened': true};
+    }
+    reads.add(name);
+    return switch (name) {
+      'applicationUpdates.check' => {
+        'schemaVersion': 1,
+        'state': 'channel-unconfigured',
+        'currentVersion': '0.1.0+1',
+        'availableVersion': null,
+        'notes': null,
+      },
+      'helpSupport.history' => {
+        'schemaVersion': 1,
+        'edition': 'starbridge',
+        'entries':
+            historyEntries ??
+            [
+              {
+                'version': '0.6.6',
+                'publishedOn': '2026-08-18',
+                'title': 'Synthetic release',
+                'summary': 'Summary',
+                'highlights': ['One change'],
+              },
+            ],
+      },
+      _ => {
+        'schemaVersion': 1,
+        if (accountCount != null) 'registeredAccountCount': accountCount,
+        if (scmUserCount != null) 'scmUserCount': scmUserCount,
+        'downloadCount': 5,
+        'onlineUserCount': 2,
+        'fleetCount': 3,
+        'overlayUsageSeconds': 3600,
+        'updatedAt': '2026-09-15T12:00:00Z',
+      },
+    };
+  }
 }
 
 Widget _app(

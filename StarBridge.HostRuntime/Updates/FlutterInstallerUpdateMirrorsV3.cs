@@ -23,8 +23,13 @@ internal static class FlutterInstallerUpdateMirrorsV3
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-                timeout.CancelAfter(mirrorTimeout ?? TimeSpan.FromSeconds(30));
+                timeout.CancelAfter(mirrorTimeout ?? UpdateTimeBudget.ManifestAttempt);
                 using var response = await http.GetAsync(new Uri(ordered[i].Url), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+                {
+                    diagnostics.Add($"manifest={i + 1} result=manifest-absent");
+                    continue;
+                }
                 if (response.StatusCode != HttpStatusCode.OK) throw new HttpRequestException();
                 if (response.Content.Headers.ContentLength is > FlutterInstallerManifestV3.MaximumManifestBytes)
                     throw new InvalidDataException();

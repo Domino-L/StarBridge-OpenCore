@@ -39,7 +39,7 @@ internal static class OfficialFleetNotificationTests
                 pendingManagement: (_, count) => pending.Add(count));
             await runtime.TickAsync();
             Check(sink.Notices.Count == 0, "existing official history starts at a quiet baseline");
-            // 0.7.3: fleet chat raises a card only when chat cards are turned on for the source.
+            // Exercise an explicit opt-in independently of the default.
             settings.SavePolicies(host.CurrentContext!, 0, Guid.NewGuid().ToString("N"),
                 [new(NotificationPolicyStore.OfficialFleet("officialFleet:" + handler.Fleet), NotificationSourceMode.Normal) { TypeRules = [new("chat", "enabled")] }],
                 () => true, extended: true);

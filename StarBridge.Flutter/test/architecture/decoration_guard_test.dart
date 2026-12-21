@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-const _pendingBaseline = 48;
+const _pendingBaseline = 46;
 const _baseline =
     'test/architecture/component_guard_baseline/decoration_painters.tsv';
 

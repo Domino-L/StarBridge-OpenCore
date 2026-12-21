@@ -85,8 +85,8 @@ void main() {
       notificationInviteCue,
       notificationMessageCue,
     ]);
-    expect(find.text('试听邀请音'), findsOneWidget);
-    expect(find.text('试听消息音'), findsOneWidget);
+    expect(find.text('邀请音'), findsOneWidget);
+    expect(find.text('消息音'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
@@ -232,7 +232,7 @@ void main() {
         expect(
           tester
               .widget<OutlinedButton>(
-                find.widgetWithText(OutlinedButton, '试听普通通知'),
+                find.widgetWithText(OutlinedButton, '普通通知'),
               )
               .onPressed,
           isNull,
@@ -244,16 +244,14 @@ void main() {
         expect(
           find.descendant(
             of: find.byType(NotificationAudioPanel),
-            matching: find.byType(SwitchListTile),
+            matching: find.byType(Switch),
           ),
           findsOneWidget,
         );
-        expect(port.writes, 0);
-        await tester.tap(find.byKey(const Key('notification-save')));
-        await tester.pumpAndSettle();
+
         expect(port.writes, 1);
-        await tester.ensureVisible(find.text('试听普通通知'));
-        await tester.tap(find.text('试听普通通知'));
+        await tester.ensureVisible(find.text('普通通知'));
+        await tester.tap(find.text('普通通知'));
         await tester.pumpAndSettle();
         expect(port.plays, 1);
         expect(find.text('已开始试听'), findsOneWidget);
@@ -261,9 +259,7 @@ void main() {
         await tester.ensureVisible(find.byKey(const Key('audio-enabled')));
         await tester.tap(find.byKey(const Key('audio-enabled')));
         await tester.pumpAndSettle();
-        expect(port.value.enabled, isTrue);
-        await tester.tap(find.byKey(const Key('notification-save')));
-        await tester.pumpAndSettle();
+        expect(port.writes, 2);
         expect(port.value.enabled, isFalse);
         expect(audio.canPreview, isFalse);
         if (const bool.fromEnvironment('AUDIO_CAPTURE')) {

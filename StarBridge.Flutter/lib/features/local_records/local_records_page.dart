@@ -9,6 +9,7 @@ import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../shared/date_field.dart';
+import 'journal/view/journal_parts.dart';
 import 'local_records_controller.dart';
 import 'local_records_port.dart';
 
@@ -21,8 +22,12 @@ final class LocalRecordsPage extends StatefulWidget {
   const LocalRecordsPage({
     required this.port,
     required this.sectionBuilder,
+    this.embedded = false,
     super.key,
   });
+
+  /// Inside the journal: cards only, under its own heading, without a page.
+  final bool embedded;
 
   final LocalRecordsPort port;
   final LocalRecordsSectionBuilder sectionBuilder;
@@ -34,6 +39,8 @@ final class LocalRecordsPage extends StatefulWidget {
 class _LocalRecordsPageState extends State<LocalRecordsPage> {
   late LocalRecordsController _controller;
   bool _picking = false;
+  // Inside the journal the old tools stay folded until asked for.
+  bool _open = false;
 
   @override
   void initState() {
@@ -96,6 +103,12 @@ class _LocalRecordsPageState extends State<LocalRecordsPage> {
   Widget build(BuildContext context) {
     final space = context.tokens.space;
     final copy = _RecordsCopy(context);
+    if (widget.embedded) {
+      return ListenableBuilder(
+        listenable: _controller,
+        builder: (context, _) => _embedded(context, copy),
+      );
+    }
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) => SingleChildScrollView(
@@ -123,12 +136,71 @@ class _LocalRecordsPageState extends State<LocalRecordsPage> {
     );
   }
 
+  Widget _embedded(BuildContext context, _RecordsCopy copy) {
+    final strings = AppStrings.of(context);
+    final style = JournalStyle(context);
+    // With nothing to hide, or something to explain, show the cards as they are.
+    final folds = _controller.summary?.state == LocalRecordsState.ok;
+    final open = !folds || _open || _controller.importStatus?.running == true;
+    return Column(
+      key: const Key('local-records-embedded'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (folds)
+          Padding(
+            padding: const EdgeInsets.only(top: 24),
+            child: JournalCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                spacing: 12,
+                children: [
+                  Text(strings.text('journal.other'), style: style.head),
+                  Expanded(
+                    child: Text(
+                      strings.text('journal.otherNote'),
+                      style: style.note,
+                    ),
+                  ),
+                  JournalButton(
+                    strings.text(open ? 'journal.collapse' : 'journal.expand'),
+                    key: const Key('journal-other-toggle'),
+                    onPressed: () => setState(() => _open = !open),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (open)
+          for (final section in _sections(copy)) ...[
+            const SizedBox(height: 12),
+            section,
+          ],
+      ],
+    );
+  }
+
   Widget _card({String? title, required List<Widget> children}) {
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: context.tokens.space.sm,
       children: children,
     );
+    if (widget.embedded) {
+      return JournalCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
+          children: [
+            if (title != null)
+              Builder(
+                builder: (context) =>
+                    Text(title, style: JournalStyle(context).head),
+              ),
+            content,
+          ],
+        ),
+      );
+    }
     return title == null
         ? StarBridgeSurface(role: SurfaceRole.panel, child: content)
         : widget.sectionBuilder(title: title, child: content);
@@ -475,7 +547,12 @@ class _RecordsButton extends StatelessWidget {
   Widget build(BuildContext context) => Align(
     alignment: AlignmentDirectional.centerStart,
     child: StarBridgeActionButton(
-      kind: StarBridgeActionKind.quiet,
+      // The journal uses outlined buttons throughout.
+      kind:
+          context.findAncestorWidgetOfExactType<LocalRecordsPage>()?.embedded ??
+              false
+          ? StarBridgeActionKind.secondary
+          : StarBridgeActionKind.quiet,
       onActivate: onPressed == null ? null : (_) => onPressed!(),
       child: Text(label),
     ),
@@ -489,7 +566,7 @@ class _SettingsLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _RecordsButton(
     copy.text('settings'),
-    onPressed: () => openLocalRecordsDestination(context, '/settings'),
+    onPressed: () => openLocalRecordsDestination(context, '/settings/data'),
   );
 }
 

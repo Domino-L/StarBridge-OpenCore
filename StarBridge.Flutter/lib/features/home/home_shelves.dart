@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/appearance/appearance_scope.dart';
 import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -174,7 +175,7 @@ class _HomeShelvesState extends State<HomeShelves> {
     ];
     final gap = widget.compact ? 29.0 : 40.0;
     return ColoredBox(
-      color: context.tokens.surfaces.ground.fill,
+      color: context.pageGroundFill,
       child: Padding(
         padding: EdgeInsets.only(top: widget.compact ? 18 : 24, bottom: 28),
         child: Column(
@@ -193,6 +194,19 @@ class _HomeShelvesState extends State<HomeShelves> {
                 child: HomeShelfSection(
                   key: Key('home-shelf-${visible[i].name}'),
                   data: provided[visible[i]]!,
+                  cards: _layout.cardsFor(provided[visible[i]]!),
+                  onSwapCards: visible[i] == HomeShelfId.today && _canArrange
+                      ? (first, second) {
+                          if (_epoch != epoch) return;
+                          _change(
+                            _layout.swapCards(
+                              provided[visible[i]]!,
+                              first,
+                              second,
+                            ),
+                          );
+                        }
+                      : null,
                   inset: widget.inset,
                   compact: widget.compact,
                   reduceMotion: widget.reduceMotion,

@@ -416,7 +416,7 @@ class _GameIdentityVerificationPanelState
             ),
           ),
           StarBridgeActionButton(
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             controlKey: const Key('game-identity-open-rsi'),
             onActivate: (_) async {
               final opened = await widget.port.openRsiProfile();
@@ -531,7 +531,7 @@ class _GameIdentityVerificationPanelState
                         runSpacing: tokens.space.sm,
                         children: [
                           StarBridgeActionButton(
-                            kind: StarBridgeActionKind.quiet,
+                            kind: StarBridgeActionKind.secondary,
                             controlKey: const Key('game-identity-cancel'),
                             onActivate: _closed ? null : _close,
                             child: Text(_text('cancel')),

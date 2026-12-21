@@ -9,8 +9,9 @@ import 'help_support_action.dart';
 
 Future<bool> confirmPrivacySharingSuggestion(
   BuildContext context,
-  List<String> items,
-) async {
+  List<String> items, {
+  bool saveImmediately = false,
+}) async {
   final strings = AppStrings.of(context);
   String t(String key) => strings.text('settings.privacy.suggestion.$key');
   return await showStarBridgeDialog<bool>(
@@ -23,7 +24,9 @@ Future<bool> confirmPrivacySharingSuggestion(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(t('confirmList')),
+              Text(
+                saveImmediately ? t('confirmInstantList') : t('confirmList'),
+              ),
               for (final item in items)
                 Padding(
                   padding: EdgeInsets.only(top: context.tokens.space.xs),

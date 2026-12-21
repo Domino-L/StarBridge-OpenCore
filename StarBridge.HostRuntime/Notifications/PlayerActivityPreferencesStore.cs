@@ -11,7 +11,58 @@ namespace StarBridge.HostRuntime.Notifications;
 // 0.7.4 D564 (12-03): a scope never saved defaults to community members + friends (2|4 = 6); a saved scope stays.
 internal sealed record PlayerActivityPreferences(bool Enabled = true, int Scope = 6, int Position = 3,
     bool Online = true, bool Offline = true, bool StartedGame = true, bool StoppedGame = false,
-    bool BackgroundOnly = true, bool ReduceInGame = true, bool OfficialFleet = true);
+    bool BackgroundOnly = true, bool ReduceInGame = true, bool OfficialFleet = true,
+    PlayerActivityTargetRule[]? TargetRules = null)
+{
+    internal PlayerActivityTargetRule[] Rows(bool fleet)
+    {
+        PlayerActivityTargetRule Default(string kind, bool enabled) =>
+            new(kind, null, enabled, Online, Offline, StartedGame, StoppedGame);
+        var saved = TargetRules ?? [];
+        // The legacy audience switches are also writable by older Hosts.
+        PlayerActivityTargetRule Row(string kind, bool enabled) =>
+            saved.FirstOrDefault(r => r.Kind == kind) is { } known
+                ? known with { Enabled = enabled } : Default(kind, enabled);
+        List<PlayerActivityTargetRule> rows = [Row("allFriends", (Scope & 4) != 0), Row("allOrganizations", (Scope & 2) != 0)];
+        if (fleet) rows.Add(Row("officialFleet", OfficialFleet));
+        foreach (var rule in saved)
+            if (rule.Kind is "organization" or "person") rows.Add(rule);
+            else if (rule.Kind == "currentRoom") rows.Add(rule with { Enabled = (Scope & 1) != 0 });
+        if ((Scope & 1) != 0 && saved.All(r => r.Kind != "currentRoom")) rows.Add(Default("currentRoom", true));
+        return rows.ToArray();
+    }
+}
+
+internal sealed record PlayerActivityTargetRule(string Kind, string? Id, bool Enabled, bool Online,
+    bool Offline, bool StartedGame, bool StoppedGame)
+{
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
+
+    // Ignore future properties, but never accept missing booleans or ambiguous overrides.
+    internal static PlayerActivityTargetRule[] Parse(JsonElement array)
+    {
+        if (array.ValueKind != JsonValueKind.Array || array.GetArrayLength() > 300) throw new FormatException();
+        var seen = new HashSet<(string, string?)>();
+        var rows = new List<PlayerActivityTargetRule>();
+        foreach (var row in array.EnumerateArray())
+        {
+            var kind = row.GetProperty("kind").GetString();
+            var id = row.TryGetProperty("id", out var field) ? field.GetString() : null;
+            if (kind is not ("allFriends" or "allOrganizations" or "currentRoom" or "officialFleet" or "person" or "organization") ||
+                (kind is "person" or "organization" ? id is not { Length: 64 } || !id.All(char.IsAsciiHexDigitLower) : id != null) ||
+                !seen.Add((kind, id))) throw new FormatException();
+            rows.Add(new(kind, id, row.GetProperty("enabled").GetBoolean(), row.GetProperty("online").GetBoolean(),
+                row.GetProperty("offline").GetBoolean(), row.GetProperty("startedGame").GetBoolean(),
+                row.GetProperty("stoppedGame").GetBoolean()));
+        }
+        if (!seen.Contains(("allFriends", null)) || !seen.Contains(("allOrganizations", null))) throw new FormatException();
+        return rows.ToArray();
+    }
+}
+internal sealed record PlayerActivityChoice(string Id, string Name, string? Code = null, int? MemberCount = null);
+internal sealed record PlayerActivityDirectory(PlayerActivityChoice[]? Organizations = null, PlayerActivityChoice[]? Friends = null);
 internal sealed record PlayerActivityPreferencesSnapshot(string Revision, PlayerActivityPreferences Value,
     bool DoNotDisturb = false, int CooldownSeconds = 60);
 internal sealed class PlayerActivityPreferencesConflictException : IOException;
@@ -50,7 +101,7 @@ internal sealed class PlayerActivityPreferencesStore
         {
             ensureCurrent?.Invoke();
             var (mainRevision, doc) = ReadDocument();
-            _ = Parse(doc);
+            var prior = Parse(doc);
             var (_, fleetRevision) = ReadOfficialFleetState();
             if (Combine(mainRevision, fleetRevision) != expectedRevision) throw new PlayerActivityPreferencesConflictException();
             doc["EnablePlayerActivityNotifications"] = value.Enabled;
@@ -62,7 +113,41 @@ internal sealed class PlayerActivityPreferencesStore
             doc["NotifyPlayerStoppedGame"] = value.StoppedGame;
             doc["PlayerActivityBackgroundOnly"] = value.BackgroundOnly;
             doc["ReducePlayerActivityNotificationsInGame"] = value.ReduceInGame;
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(doc, new JsonSerializerOptions { WriteIndented = true });
+            if (value.TargetRules is { } rows)
+            {
+                if (!writeOfficialFleet && prior.TargetRules?.FirstOrDefault(r => r.Kind == "officialFleet") is { } fleet &&
+                    rows.All(r => r.Kind != "officialFleet"))
+                {
+                    rows = [.. rows, fleet];
+                    value = value with { TargetRules = rows };
+                }
+                var node = JsonSerializer.SerializeToNode(rows, PlayerActivityTargetRule.Json)!;
+                PlayerActivityTargetRule.Parse(JsonSerializer.SerializeToElement(node));
+                doc["PlayerActivityTargetRules"] = node;
+            }
+            else if (prior.TargetRules != null)
+            {
+                // A legacy edit only changes the axes it can express. Keep individual exceptions.
+                var updated = prior.TargetRules.Select(row => row with {
+                    Enabled = row.Kind switch {
+                        "allFriends" => (value.Scope & 4) != 0,
+                        "allOrganizations" => (value.Scope & 2) != 0,
+                        "currentRoom" => (value.Scope & 1) != 0,
+                        "officialFleet" when writeOfficialFleet => value.OfficialFleet,
+                        _ => row.Enabled
+                    },
+                    Online = value.Online == prior.Online ? row.Online : value.Online,
+                    Offline = value.Offline == prior.Offline ? row.Offline : value.Offline,
+                    StartedGame = value.StartedGame == prior.StartedGame ? row.StartedGame : value.StartedGame,
+                    StoppedGame = value.StoppedGame == prior.StoppedGame ? row.StoppedGame : value.StoppedGame
+                }).ToList();
+                if ((value.Scope & 1) != 0 && updated.All(r => r.Kind != "currentRoom"))
+                    updated.Add(new("currentRoom", null, true, value.Online, value.Offline, value.StartedGame, value.StoppedGame));
+                doc["PlayerActivityTargetRules"] = JsonSerializer.SerializeToNode(updated, PlayerActivityTargetRule.Json);
+                value = value with { TargetRules = updated.ToArray() };
+            }
+            // Compact encoding keeps 100 organizations plus 100 people within the legacy file limit.
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(doc);
             if (bytes.Length > 65536) throw new InvalidDataException();
             ensureCurrent?.Invoke();
             CheckPaths(); Directory.CreateDirectory(_root);
@@ -163,7 +248,11 @@ internal sealed class PlayerActivityPreferencesStore
             Bool(d,"NotifyPlayerOnline",true),Bool(d,"NotifyPlayerOffline",true),
             Bool(d,"NotifyPlayerStartedGame",true),Bool(d,"NotifyPlayerStoppedGame",false),
             Bool(d,"PlayerActivityBackgroundOnly",true),Bool(d,"ReducePlayerActivityNotificationsInGame",true));
-        Validate(v); return v;
+        Validate(v);
+        if (!d.TryGetPropertyValue("PlayerActivityTargetRules", out var rows)) return v;
+        try { return v with { TargetRules = PlayerActivityTargetRule.Parse(JsonSerializer.SerializeToElement(rows)) }; }
+        catch (Exception e) when (e is FormatException or InvalidOperationException or KeyNotFoundException or JsonException)
+        { throw new InvalidDataException("Invalid activity rules.", e); }
     }
     private static bool Bool(JsonObject d,string key,bool fallback) => !d.ContainsKey(key) ? fallback :
         d[key] is JsonValue n && n.TryGetValue<bool>(out var v) ? v : throw new InvalidDataException();

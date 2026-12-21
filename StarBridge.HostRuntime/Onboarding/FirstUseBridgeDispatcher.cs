@@ -52,7 +52,9 @@ public sealed partial class FirstUseBridgeDispatcher : IBridgeRequestDispatcher
         _mode.ReturningAtStartup = startup.Read().Eligibility == "returning";
         _completion = account.FirstUseCompletion ?? throw new InvalidOperationException("First-use completion owner missing.");
         _local = new(root); _completed = new(root);
-        _evidence = new(_local, current: () => !_closed && _mode.AllowsLocalIdentitySetup);
+        _evidence = new(_local, current: () => !_closed && _mode.AllowsLocalIdentitySetup,
+            setupComplete: () => _mode.LocalMode().Active && _completed.Read() is not null);
+        account.AttachFirstUseAutoConfirm(TryAutoConfirm);
     }
     public event Action<BridgeEnvelope>? EventReady { add { } remove { } }
 

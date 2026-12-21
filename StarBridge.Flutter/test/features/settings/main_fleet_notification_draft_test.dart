@@ -2,13 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
+import 'package:starbridge_flutter/features/settings/notification_organization_preset.dart';
 import 'package:starbridge_flutter/features/settings/bridge_notification_sources.dart';
 import 'package:starbridge_flutter/features/settings/notification_organization_options.dart';
 import 'package:starbridge_flutter/features/settings/notification_settings_models.dart';
 import 'package:starbridge_flutter/features/settings/organization_notification_pane.dart';
 
 import '../friends/social_layout_test.dart' show app, loadFonts, size;
+import 'organization_notification_finders.dart';
 
 final _community = 'organization:${'a' * 64}';
 final _official = 'officialFleet:${'b' * 64}';
@@ -83,13 +84,18 @@ void main() {
     final save = find.byKey(
       const Key('organization-notification-save-options'),
     );
-    final quiet = find.ancestor(
-      of: find.byKey(ValueKey('organization-quiet-$_official')),
-      matching: find.byType(StarBridgeSwitch),
-    );
+    final quiet = organizationSwitch(_official, 'quiet');
     expect(save, findsNothing);
-    expect(find.text('跟随提醒模式'), findsOneWidget);
-    expect(find.textContaining('当前没有独立活动提醒'), findsNothing);
+    expect(selectedPreset(tester, _official), OrganizationPreset.all);
+    expect(organizationSwitch(_official, 'tasks'), findsNothing);
+    expect(find.text('仅关键变化'), findsNothing);
+    final x = tester.getCenter(quiet).dx;
+    for (final item in ['chat', 'announcement']) {
+      expect(
+        tester.getCenter(organizationSwitch(_official, item)).dx,
+        closeTo(x, 0.5),
+      );
+    }
 
     await tester.tap(quiet);
     await tester.pumpAndSettle();

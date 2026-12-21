@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../composition/app_composition.dart';
 import '../../features/onboarding/bridge_onboarding_adapter.dart';
 import '../../features/onboarding/onboarding_entry.dart';
+import '../shell/widgets/first_use_window_bar.dart';
 import 'first_use_onboarding_flow.dart';
 import 'startup_prompt_queue.dart';
 
@@ -118,6 +119,11 @@ final class ProductFirstUseFlow {
         context,
         _port!,
         isCurrent: () => supported,
+        registerWindowClose: queue.firstUseClose.register,
+        windowBar: (header) => FirstUseWindowBar(
+          windowChrome: composition.windowChrome,
+          child: header,
+        ),
         onOpening: () {
           opened = true;
           manualEntryAvailable.value = false;

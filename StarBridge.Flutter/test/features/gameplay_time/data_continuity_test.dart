@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/features/gameplay_time/gameplay_account_total.dart';
 import 'package:starbridge_flutter/features/gameplay_time/gameplay_time_controller.dart';
 import 'package:starbridge_flutter/features/gameplay_time/gameplay_time_panel.dart';
@@ -31,14 +32,20 @@ void main() {
     expect(find.text('已停止记录'), findsNothing);
     expect(
       tester
-          .widget<Switch>(find.byKey(const Key('gameplay-time-record-switch')))
+          .widget<StarBridgeSwitch>(
+            find.ancestor(
+              of: find.byKey(const Key('gameplay-time-record-switch')),
+              matching: find.byType(StarBridgeSwitch),
+            ),
+          )
           .value,
       isFalse,
     );
+    // Every step follows the user's language (12-10): no shared Simplified copy.
     for (final locale in AppStrings.supportedLocales) {
       expect(
         AppStrings.resolve(locale).text('gameplay.consentPendingIdentity'),
-        pendingCopy,
+        _continuity(locale)['gameplay.consentPendingIdentity'],
       );
     }
     // Missing optional field from an older Host preserves the existing status.
@@ -98,26 +105,12 @@ void main() {
     await tester.binding.setSurfaceSize(null);
   });
   for (final locale in AppStrings.supportedLocales) {
-    test(
-      'fixed continuity copy is available without internal keys: $locale',
-      () {
-        final strings = AppStrings.resolve(locale);
-        expect(strings.text('gameplay.deviceStorage'), '本机累计只保存在这台电脑上。');
-        expect(strings.text('gameplay.accountTotal'), '账号累计 {hours} 小时');
-        expect(strings.text('gameplay.accountEmpty'), '账号还没有云端累计');
-        expect(strings.text('gameplay.accountUnavailable'), '账号累计暂时读不到');
-        expect(strings.text('profile.ownerRead.neverSaved'), '这个账号还没有保存过个人页');
-        expect(strings.text('profile.ownerRead.retry'), '重试');
-        expect(
-          strings.text('profile.local.onlySaved'),
-          '这些改动只保存在这台电脑上，换电脑后看不到。',
-        );
-        expect(
-          strings.text('profile.error.ownerReadFailed'),
-          '暂时读不到你的个人页，稍后重试',
-        );
-      },
-    );
+    test("continuity copy is in the locale's own language: $locale", () {
+      final strings = AppStrings.resolve(locale);
+      _continuity(locale).forEach((key, value) {
+        expect(strings.text(key), value, reason: key);
+      });
+    });
   }
   testWidgets('bridge read failure clears the previous account number', (
     tester,
@@ -130,13 +123,13 @@ void main() {
       support.app(GameplayTimePanel(controller: h.controller)),
     );
     await tester.pumpAndSettle();
-    expect(find.text('账号累计 10 小时'), findsOneWidget);
+    expect(find.text('10 小时'), findsOneWidget);
     h.remoteError = 'bridge.host_error';
     await tester.runAsync(h.controller.retry);
     await tester.pumpAndSettle();
-    expect(find.text('账号累计 10 小时'), findsNothing);
-    expect(find.text('账号累计暂时读不到'), findsOneWidget);
-    expect(find.text('账号累计 0 小时'), findsNothing);
+    expect(find.text('10 小时'), findsNothing);
+    expect(find.text('暂时读不到'), findsOneWidget);
+    expect(find.text('0 小时'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await h.close(tester);
   });
@@ -152,16 +145,16 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(h.controller.value.accountTotalState, state);
-      expect(find.text('本机累计只保存在这台电脑上。'), findsOneWidget);
+      expect(find.text('账号累计'), findsOneWidget);
       expect(
         find.text(switch (state) {
-          'available' => '账号累计 10 小时',
-          'empty' => '账号还没有云端累计',
-          _ => '账号累计暂时读不到',
+          'available' => '10 小时',
+          'empty' => '还没有云端累计',
+          _ => '暂时读不到',
         }),
         findsOneWidget,
       );
-      expect(find.text('账号累计 0 小时'), findsNothing);
+      expect(find.text('0 小时'), findsNothing);
       await tester.pumpWidget(const SizedBox());
       await h.close(tester);
     });
@@ -212,7 +205,7 @@ void main() {
       );
       expect(find.text('本机累计只保存在这台电脑上。'), findsNothing);
       expect(find.descendant(of: band, matching: find.text('5')), findsNothing);
-      expect(find.text('账号累计 617 小时'), findsNothing);
+      expect(find.text('617 小时'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       profile.dispose();
@@ -255,3 +248,44 @@ void main() {
     expect(ownerAccountMinutes(view(account: 'empty'), 30), 30);
   });
 }
+
+Map<String, String> _continuity(Locale locale) => switch ((
+  locale.languageCode,
+  locale.countryCode,
+)) {
+  ('zh', 'TW') => const {
+    'gameplay.consentPendingIdentity': '正在確認遊戲身分，確認後按你在引導裡的選擇開始記錄。',
+    'gameplay.deviceStorage': '本機累計只保存在這台電腦上。',
+    'gameplay.accountTotal': '帳號累計 {hours} 小時',
+    'gameplay.accountEmpty': '帳號還沒有雲端累計',
+    'gameplay.accountUnavailable': '帳號累計暫時讀不到',
+    'profile.ownerRead.neverSaved': '這個帳號還沒有儲存過個人頁',
+    'profile.ownerRead.retry': '重試',
+    'profile.local.onlySaved': '這些變更只儲存在這台電腦上，換電腦後看不到。',
+    'profile.error.ownerReadFailed': '暫時讀不到你的個人頁，稍後重試',
+  },
+  ('zh', _) => const {
+    'gameplay.consentPendingIdentity': '正在确认游戏身份，确认后按你在引导里的选择开始记录。',
+    'gameplay.deviceStorage': '本机累计只保存在这台电脑上。',
+    'gameplay.accountTotal': '账号累计 {hours} 小时',
+    'gameplay.accountEmpty': '账号还没有云端累计',
+    'gameplay.accountUnavailable': '账号累计暂时读不到',
+    'profile.ownerRead.neverSaved': '这个账号还没有保存过个人页',
+    'profile.ownerRead.retry': '重试',
+    'profile.local.onlySaved': '这些改动只保存在这台电脑上，换电脑后看不到。',
+    'profile.error.ownerReadFailed': '暂时读不到你的个人页，稍后重试',
+  },
+  _ => const {
+    'gameplay.consentPendingIdentity': 'Confirming your game identity. Recording then follows the choice you made during setup.',
+    'gameplay.deviceStorage': 'The total on this PC is stored only on this PC.',
+    'gameplay.accountTotal': 'Account total {hours} hr',
+    'gameplay.accountEmpty': 'No account total in the cloud yet',
+    'gameplay.accountUnavailable': 'Account total unavailable right now',
+    'profile.ownerRead.neverSaved':
+        'This account has not saved a profile page yet',
+    'profile.ownerRead.retry': 'Retry',
+    'profile.local.onlySaved': 'These changes are saved only on this PC and will not show on another PC.',
+    'profile.error.ownerReadFailed':
+        'Your profile page cannot be read right now. Try again later.',
+  },
+};

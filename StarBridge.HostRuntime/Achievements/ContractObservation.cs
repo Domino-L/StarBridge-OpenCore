@@ -32,11 +32,14 @@ public sealed record ContractAchievementReceipt(int SchemaVersion, Dictionary<st
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, int>? ContractProgress { get; init; }
-    public AchievementSnapshot Snapshot => new(SchemaVersion, EarnedAt, AchievementSnapshot.MergeProgress(Progress, ContractProgress));
+    public int? CompletedContracts { get; init; }
+    public AchievementSnapshot Snapshot => new(SchemaVersion, EarnedAt, AchievementSnapshot.MergeProgress(Progress, ContractProgress))
+        { CompletedContracts = CompletedContracts };
     public void Validate()
     {
         Snapshot.Validate();
-        if (NewlyEarned is null || NewlyEarned.Length > 6 || NewlyEarned.Distinct().Count() != NewlyEarned.Length ||
+        // Six contract awards, plus up to four totals when a history crosses several thresholds at once.
+        if (NewlyEarned is null || NewlyEarned.Length > 10 || NewlyEarned.Distinct().Count() != NewlyEarned.Length ||
             NewlyEarned.Any(id => !ContractAchievementPolicy.IsAward(id) || !EarnedAt.ContainsKey(id)))
             throw new InvalidDataException("Invalid contract receipt.");
     }

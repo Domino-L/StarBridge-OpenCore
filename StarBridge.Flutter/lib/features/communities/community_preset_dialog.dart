@@ -311,7 +311,7 @@ class _CommunityPresetDialogState extends State<CommunityPresetDialog> {
             _imported == null)
           StarBridgeDialogAction(
             label: t('retry'),
-            kind: StarBridgeActionKind.quiet,
+            kind: StarBridgeActionKind.secondary,
             onActivate: _busy ? null : (_) => _load(),
           ),
         if (_import && _catalog != null && _imported == null)

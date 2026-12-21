@@ -80,7 +80,11 @@ class NotificationSourceRuleRow extends StatelessWidget {
     required this.onChanged,
     this.mainFleet = false,
     this.selectedMode,
+    this.preset,
   });
+
+  /// Replaces the three-mode selector for an organization source.
+  final Widget? preset;
 
   final bool mainFleet;
   final NotificationSourceMode? selectedMode;
@@ -96,16 +100,18 @@ class NotificationSourceRuleRow extends StatelessWidget {
       return OrganizationSettingsSurface(
         child: OrganizationSettingsFieldRow(
           title: strings.text('settings.notification.sources.mode'),
-          control: SizedBox(
-            width: 160,
-            child: _SourceModeSelector(
-              sourceRef: rule.sourceRef,
-              value: selectedMode ?? rule.mode,
-              enabled: enabled,
-              onChanged: onChanged,
-              mainFleet: true,
-            ),
-          ),
+          control:
+              preset ??
+              SizedBox(
+                width: 160,
+                child: _SourceModeSelector(
+                  sourceRef: rule.sourceRef,
+                  value: selectedMode ?? rule.mode,
+                  enabled: enabled,
+                  onChanged: onChanged,
+                  mainFleet: true,
+                ),
+              ),
         ),
       );
     }
@@ -168,12 +174,17 @@ class NotificationSourceRuleRow extends StatelessWidget {
               ),
             ],
           );
-          final selector = _SourceModeSelector(
-            sourceRef: rule.sourceRef,
-            value: rule.mode,
-            enabled: enabled,
-            onChanged: onChanged,
-          );
+          final selector = preset != null
+              ? SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: preset,
+                )
+              : _SourceModeSelector(
+                  sourceRef: rule.sourceRef,
+                  value: rule.mode,
+                  enabled: enabled,
+                  onChanged: onChanged,
+                );
           if (constraints.maxWidth < 720) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -188,7 +199,7 @@ class NotificationSourceRuleRow extends StatelessWidget {
             children: [
               Expanded(child: identity),
               SizedBox(width: tokens.space.md),
-              SizedBox(width: 430, child: selector),
+              preset != null ? preset! : SizedBox(width: 430, child: selector),
             ],
           );
         },

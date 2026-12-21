@@ -11,6 +11,7 @@ final class HolidayBoundaryClock extends ChangeNotifier
     with WidgetsBindingObserver {
   HolidayBoundaryClock({
     HolidayCalendar? calendar,
+    this.trackCountdown = false,
     DateTime Function()? now,
     Timer Function(Duration, void Function())? schedule,
   }) : _calendar = calendar ?? BuiltInHolidayCalendar(),
@@ -21,6 +22,8 @@ final class HolidayBoundaryClock extends ChangeNotifier
   }
 
   final HolidayCalendar _calendar;
+  final bool trackCountdown;
+  HolidayCountdown? get countdown => _calendar.countdown(_now());
   final DateTime Function() _now;
   final Timer Function(Duration, void Function()) _schedule;
   Timer? _timer;
@@ -36,7 +39,9 @@ final class HolidayBoundaryClock extends ChangeNotifier
       return;
     }
     final now = _now();
-    final boundary = _calendar.nextChangeAfter(now);
+    final boundary = trackCountdown
+        ? _calendar.nextCountdownChange(now)
+        : _calendar.nextChangeAfter(now);
     nextCheck = boundary;
     _timer = _schedule(boundary.difference(now), wake);
   }
@@ -63,5 +68,21 @@ final class HolidayBoundaryClock extends ChangeNotifier
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+}
+
+class HolidayCountdownScope extends InheritedNotifier<HolidayBoundaryClock> {
+  const HolidayCountdownScope({
+    required super.notifier,
+    required super.child,
+    super.key,
+  });
+
+  static HolidayCountdown? of(BuildContext context, DateTime? override) {
+    final clock = context
+        .dependOnInheritedWidgetOfExactType<HolidayCountdownScope>()
+        ?.notifier;
+    if (override == null && clock != null) return clock.countdown;
+    return BuiltInHolidayCalendar().countdown(override ?? DateTime.now());
   }
 }

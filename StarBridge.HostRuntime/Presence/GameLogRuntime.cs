@@ -128,7 +128,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
                 InvalidateLivePresence("handle");
         }
         _reader.SourceReset += _cityArrivals.Clear;
-        _reader.SourceReset += _contractEvents.Clear;
+        _reader.SourceReset += () => DiscardContractEvents("source_reset");
         _reader.ContractReadInterrupted += ContractReadInterrupted;
         _session.ContractFault += ContractReadFault;
         _session.ContractReadingBlocked = () => _contractReadFaulted;
@@ -254,6 +254,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
             _lastOutageIdentityLine = -1;
             _transientIdentityReader.Reset();
             BreakContractReading();
+            _contractLogEvents.Clear();
             _lease?.Dispose(); _lease = null; _settings = null; _owner = default;
             _observation = new("notSelected"); _error = null; _stopped = false;
             _reader.Reset(); _recentReader.Reset();
@@ -404,6 +405,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
         var settings = _settings!;
         var mayHold = false;
         var confirmedThisSample = false;
+        _contractHistoryFaultsAtSample = _contractTracker?.HistoryFaults ?? 0;
         GameLogIdentityObservation? recent = null;
         if (!settings.Enabled || _stopped)
         {

@@ -52,6 +52,7 @@ int main() {
         "invalid-pointer-sized-request-is-bounded");
   const int sets = window.sets;
   const HICON big = Query(hwnd, ICON_BIG, 96);
+  Check(big != nullptr, "default-big-icon-must-be-explicit-for-light-taskbar");
   for (const int dpi : {96, 120, 144, 192, 240, 288, 384}) {
     const int expected = MulDiv(24, dpi, 96);
     for (const WPARAM kind : {ICON_SMALL, ICON_SMALL2}) {

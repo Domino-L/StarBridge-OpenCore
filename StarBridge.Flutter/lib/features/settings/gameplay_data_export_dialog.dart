@@ -199,7 +199,7 @@ class _GameplayDataExportDialogState extends State<GameplayDataExportDialog> {
         StarBridgeDialogAction(
           label: t('close'),
           controlKey: const Key('settings-entry-close'),
-          kind: StarBridgeActionKind.quiet,
+          kind: StarBridgeActionKind.secondary,
           onActivate: (source) {
             if (!mounted ||
                 epoch != _epoch ||

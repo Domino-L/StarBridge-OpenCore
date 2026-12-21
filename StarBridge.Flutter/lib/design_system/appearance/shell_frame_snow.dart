@@ -57,6 +57,7 @@ class ShellFrameSnowPainter extends CustomPainter {
     this.devicePixelRatio = 1,
     this.onShape,
     this.onGrain,
+    this.decorationsOnly = false,
   });
 
   /// 测试用：每放下一个大元素回报一次。
@@ -64,6 +65,9 @@ class ShellFrameSnowPainter extends CustomPainter {
 
   /// 测试用：每放下一颗白色雪粒回报一次。
   final void Function(HolidayShape shape)? onGrain;
+
+  /// 叠在用户自己的背景图上：只画远处雪点、六角雪花和灯串，不画底色、光斑、松枝和大雪团。
+  final bool decorationsOnly;
   final int seed;
   final bool dark;
   final ShellFrameFireworksCache cache;
@@ -71,28 +75,40 @@ class ShellFrameSnowPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    cache.paint(canvas, size, devicePixelRatio, (seed, dark), _draw);
+    cache.paint(canvas, size, devicePixelRatio, (
+      seed,
+      dark,
+      decorationsOnly,
+    ), _draw);
   }
 
   @override
   bool shouldRepaint(ShellFrameSnowPainter old) =>
-      old.seed != seed || old.dark != dark;
+      old.seed != seed ||
+      old.dark != dark ||
+      old.decorationsOnly != decorationsOnly;
+
+  /// 不经缓存直接画，给装饰规则测试逐笔检查用。
+  @visibleForTesting
+  void drawContent(Canvas canvas, Size size) => _draw(canvas, size);
 
   void _draw(Canvas canvas, Size size) {
     final s = math.max(size.width / 1280, size.height / 720);
     final rng = math.Random(seed);
     final bounds = Offset.zero & size;
-    canvas.drawRect(
-      bounds,
-      Paint()
-        ..shader = ui.Gradient.linear(
-          Offset.zero,
-          Offset(size.width * .35, size.height),
-          dark
-              ? HolidayXmasBackdropPalette.baseDark
-              : HolidayXmasBackdropPalette.baseLight,
-        ),
-    );
+    if (!decorationsOnly) {
+      canvas.drawRect(
+        bounds,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            Offset.zero,
+            Offset(size.width * .35, size.height),
+            dark
+                ? HolidayXmasBackdropPalette.baseDark
+                : HolidayXmasBackdropPalette.baseLight,
+          ),
+      );
+    }
     double between(double a, double b) => a + rng.nextDouble() * (b - a);
     final spacing = HolidaySpacing(onShape, onGrain);
     // 在设计坐标里按边缘浓度做拒绝采样；avoidText 时不落在文字区里。
@@ -115,7 +131,7 @@ class ShellFrameSnowPainter extends CustomPainter {
     final warm = dark
         ? HolidayXmasBackdropPalette.bokehDark
         : HolidayXmasBackdropPalette.bokehLight;
-    final bokehCount = 10 + rng.nextInt(7);
+    final bokehCount = decorationsOnly ? 0 : 10 + rng.nextInt(7);
     for (var i = 0; i < bokehCount; i++) {
       final p = sample(.05);
       if (p == null) continue;
@@ -135,7 +151,7 @@ class ShellFrameSnowPainter extends CustomPainter {
     canvas.restore();
 
     // 2) 松枝：顶栏中段空档（标题和右侧控件之间）里挂下来的虚化剪影。
-    _pine(canvas, s, rng);
+    if (!decorationsOnly) _pine(canvas, s, rng);
 
     // 3) 雪：远（很小、很淡、偏蓝）和中两层白色雪粒、近处大而虚的雪团。
     // 它们和六角雪花守同一套规则：带模糊、不透明度有上限、彼此隔开、不进文字区。
@@ -191,28 +207,32 @@ class ShellFrameSnowPainter extends CustomPainter {
     _crystals(canvas, s, rng, flake, spacing);
 
     // 大而虚的雪团放在雪花之后挑位置，只填离雪花远的地方。
-    layer(
-      (26 * mix[2]).round(),
-      5,
-      HolidayDecorationLimits.maxFlakeRadius - 1,
-      .26,
-      3.2,
-      flake,
-      avoidText: true,
-    );
+    if (!decorationsOnly) {
+      layer(
+        (26 * mix[2]).round(),
+        5,
+        HolidayDecorationLimits.maxFlakeRadius - 1,
+        .26,
+        3.2,
+        flake,
+        avoidText: true,
+      );
+    }
 
     // 雪粒最后挑位置：只补在雪花和雪团之外的空处。
     const grainAlpha = HolidayDecorationLimits.maxFlakeOpacity;
-    layer(
-      (380 * mix[1]).round(),
-      1.4,
-      HolidayDecorationLimits.maxGrainRadius,
-      grainAlpha,
-      0,
-      flake,
-      avoidText: true,
-      grain: true,
-    );
+    if (!decorationsOnly) {
+      layer(
+        (380 * mix[1]).round(),
+        1.4,
+        HolidayDecorationLimits.maxGrainRadius,
+        grainAlpha,
+        0,
+        flake,
+        avoidText: true,
+        grain: true,
+      );
+    }
     layer(
       (900 * mix[0]).round(),
       .8,
@@ -254,7 +274,7 @@ class ShellFrameSnowPainter extends CustomPainter {
       return 1;
     }
 
-    const sigma = [1.7, 1.4, 2.2];
+    const sigma = [.9, .7, 1.1];
     const alpha = [.32, .46, .30];
     final count = 3 + rng.nextInt(3) + rng.nextInt(3);
     final byDepth = <int, List<(Offset, double, double)>>{0: [], 1: [], 2: []};
@@ -322,7 +342,7 @@ class ShellFrameSnowPainter extends CustomPainter {
         : HolidayXmasBackdropPalette.pineLight;
     canvas.saveLayer(
       null,
-      Paint()..imageFilter = HolidayDecorationLimits.blur(1.6, s),
+      Paint()..imageFilter = HolidayDecorationLimits.blur(.9, s),
     );
     final branches = 2 + rng.nextInt(2);
     for (var b = 0; b < branches; b++) {
@@ -363,11 +383,8 @@ class ShellFrameSnowPainter extends CustomPainter {
     final wire = dark
         ? HolidayXmasBackdropPalette.wireDark
         : HolidayXmasBackdropPalette.wireLight;
-    // 电线和灯泡整串隔着一层模糊。
-    canvas.saveLayer(
-      null,
-      Paint()..imageFilter = HolidayDecorationLimits.blur(0, s),
-    );
+    // 电线和灯泡画清楚，只有光晕是糊的（用户 12-12 选定）：它们只有一两像素，
+    // 套上模糊下限会整个化开。
     final wirePaint = Paint()
       ..color = wire.withValues(alpha: dark ? .65 : .48)
       ..style = PaintingStyle.stroke
@@ -402,9 +419,8 @@ class ShellFrameSnowPainter extends CustomPainter {
     for (var y = 66 + 30 + phase2 - 60; y < 725; y += 60) {
       if (y > 66) points.add(Offset(1.5 + 6, y));
     }
-    canvas.restore();
     final level = dark ? 1.0 : .85;
-    // 光晕（模糊）+ 灯泡（清晰小点）。
+    // 淡光晕（模糊）+ 灯泡（清晰小点）。
     canvas.saveLayer(
       null,
       Paint()..imageFilter = HolidayDecorationLimits.blur(2.4, s),
@@ -416,15 +432,11 @@ class ShellFrameSnowPainter extends CustomPainter {
       colors.add(c);
       canvas.drawCircle(
         p * s,
-        4.4 * s,
-        Paint()..color = c.withValues(alpha: .34 * level),
+        5 * s,
+        Paint()..color = c.withValues(alpha: .2 * level),
       );
     }
     canvas.restore();
-    canvas.saveLayer(
-      null,
-      Paint()..imageFilter = HolidayDecorationLimits.blur(0, s),
-    );
     for (var k = 0; k < points.length; k++) {
       canvas.drawCircle(
         points[k] * s,
@@ -432,6 +444,5 @@ class ShellFrameSnowPainter extends CustomPainter {
         Paint()..color = colors[k].withValues(alpha: .78 * level),
       );
     }
-    canvas.restore();
   }
 }

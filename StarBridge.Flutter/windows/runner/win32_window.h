@@ -91,9 +91,7 @@ class Win32Window {
   // Update the window frame's theme to match the system theme.
   static void UpdateTheme(HWND const window);
 
-  // Loads the taskbar icon at the monitor's native pixel size. Windows uses
-  // the small window icon for the taskbar; providing it explicitly avoids a
-  // second 32-to-24 pixel resampling pass at 100% display scaling.
+  // Set both Shell icon sizes; consumers vary across Windows versions.
   void UpdateTaskbarIcon(UINT dpi);
 
   // WM_GETICON lParam is the consumer's requested DPI, not the window's DPI.
@@ -114,6 +112,8 @@ class Win32Window {
   // Borrowed current icon; the per-window cache owns all returned handles.
   HICON taskbar_icon_ = nullptr;
   SmallApplicationIconCache taskbar_icons_;
+  BigApplicationIcon big_icon_;
+  bool taskbar_dark_foreground_ = true;
   HMONITOR taskbar_icon_monitor_ = nullptr;
 };
 

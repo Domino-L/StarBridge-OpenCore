@@ -6,6 +6,7 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_action_r
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/features/settings/general_settings_page.dart';
+import 'package:starbridge_flutter/features/settings/settings_models.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
@@ -25,10 +26,7 @@ void main() {
             scopedApp(GeneralSettingsPage(preferences: owner), suite),
           );
           await t.pumpAndSettle();
-          for (final id in [
-            'general-language-control-en-US',
-            'general-appearance-light',
-          ]) {
+          for (final id in ['general-language-control-en-US']) {
             expect(
               find.ancestor(
                 of: find.byKey(Key(id)),
@@ -37,6 +35,20 @@ void main() {
               findsOneWidget,
             );
           }
+          await t.pumpWidget(
+            scopedApp(
+              GeneralSettingsPage(
+                preferences: owner,
+                section: SettingsSection.personalization,
+              ),
+              suite,
+            ),
+          );
+          await t.pumpAndSettle();
+          expect(
+            find.byKey(const Key('general-appearance-light')),
+            findsOneWidget,
+          );
           expect(
             find.ancestor(
               of: find.byKey(const Key('general-reduce-motion')),
@@ -44,6 +56,10 @@ void main() {
             ),
             findsOneWidget,
           );
+          await t.pumpWidget(
+            scopedApp(GeneralSettingsPage(preferences: owner), suite),
+          );
+          await t.pumpAndSettle();
           expect(
             find.ancestor(
               of: find.byKey(const Key('general-exit-application')),
@@ -66,7 +82,13 @@ void main() {
         await owner.attachStore(store);
         try {
           await t.pumpWidget(
-            scopedApp(GeneralSettingsPage(preferences: owner), suite),
+            scopedApp(
+              GeneralSettingsPage(
+                preferences: owner,
+                section: SettingsSection.personalization,
+              ),
+              suite,
+            ),
           );
           await t.pumpAndSettle();
           await t.tap(find.byKey(const Key('general-appearance-light')));

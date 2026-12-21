@@ -9,7 +9,10 @@ public enum OverlayMemberChangeKind
 
 /// <summary>What the event list should do with one teammate change.</summary>
 /// <param name="Key">Merge key of the line: a new line when <paramref name="Update"/> is false, else the line to rewrite.</param>
-public readonly record struct OverlayMemberChangeLine(string Key, string Title, string Detail, bool Update);
+public readonly record struct OverlayMemberChangeLine(string Key, string Title, string Detail, bool Update)
+{
+    public int NameLength { get; init; }
+}
 
 /// <summary>
 /// Flood control for teammate changes (server, ship, place), as decided for the visor overlay:
@@ -33,7 +36,7 @@ public sealed class OverlayMemberChangeFlood
 
     private readonly Dictionary<string, (DateTimeOffset Started, List<string> Parts)> _people = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _recent = new(StringComparer.OrdinalIgnoreCase);
-    private (DateTimeOffset Started, List<string> Parts)? _same;
+    private (DateTimeOffset Started, List<(string Name, string Text)> Parts)? _same;
     private (DateTimeOffset Started, Dictionary<OverlayMemberChangeKind, int> Counts)? _others;
 
     public static string KindTitle(OverlayMemberChangeKind kind, bool zh) => kind switch
@@ -72,7 +75,10 @@ public sealed class OverlayMemberChangeFlood
                 return new(PersonKey(personKey), title, string.Join(" · ", line.Parts.TakeLast(3)), Update: true);
             }
             _people[personKey] = (now, [part]);
-            return new(PersonKey(personKey), KindTitle(kind, zh), detail, Update: false);
+            return new(PersonKey(personKey), KindTitle(kind, zh), detail, Update: false)
+            {
+                NameLength = detail.StartsWith(name, StringComparison.Ordinal) ? name.Length : 0
+            };
         }
 
         if (sameServer)
@@ -80,10 +86,15 @@ public sealed class OverlayMemberChangeFlood
             var update = _same is { } same && now - same.Started <= SummaryWindow;
             if (!update) _same = (now, []);
             var parts = _same!.Value.Parts;
-            parts.Add($"{name} {part}");
-            var text = string.Join(" · ", parts.TakeLast(2)) +
+            parts.Add((name, $"{name} {part}"));
+            var text = string.Join(" · ", parts.TakeLast(2).Select(item => item.Text)) +
                 (parts.Count > 2 ? zh ? $" 等 {parts.Count} 条" : $" and {parts.Count - 2} more" : "");
-            return new(SameServerKey, zh ? "同服成员" : "Your server", text, update);
+            // The first of the last two changes can belong to someone who has already left.
+            var firstName = parts[Math.Max(0, parts.Count - 2)].Name;
+            return new(SameServerKey, zh ? "同服成员" : "Your server", text, update)
+            {
+                NameLength = text.StartsWith(firstName, StringComparison.Ordinal) ? firstName.Length : 0
+            };
         }
 
         var countsUpdate = _others is { } others && now - others.Started <= SummaryWindow;

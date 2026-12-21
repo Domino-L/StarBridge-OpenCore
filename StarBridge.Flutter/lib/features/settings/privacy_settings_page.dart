@@ -1,39 +1,41 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:starbridge_interaction/starbridge_interaction.dart';
-
-import '../../design_system/interaction/starbridge_action_button.dart';
-import '../../design_system/interaction/starbridge_action_row.dart';
-import '../../design_system/interaction/starbridge_activation_origin.dart';
-import '../../design_system/interaction/starbridge_alert_dialog.dart';
-import '../../design_system/interaction/starbridge_dialog.dart';
-import '../../design_system/interaction/starbridge_interaction_theme.dart';
-import 'help_support_action.dart';
-import 'help_support_waiting.dart';
-
 import 'dart:async';
 
-import 'package:flutter/scheduler.dart';
-
-import 'privacy_page_drafts.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../design_system/interaction/starbridge_switch.dart';
+import '../../platform/bridge/bridge_client_session.dart';
+import 'direct_message_privacy_module.dart';
+import 'direct_message_privacy_setting.dart';
+import 'friend_request_privacy_module.dart';
+import 'friend_request_privacy_setting.dart';
+import 'friend_sharing_controller.dart';
+import 'recently_played_privacy_module.dart';
+import 'recently_played_privacy_setting.dart';
 import 'local_privacy_controller.dart';
 import 'local_privacy_page.dart';
-import 'direct_message_privacy_module.dart';
-import 'friend_request_privacy_module.dart';
-import 'recently_played_privacy_module.dart';
+import 'local_privacy_scope_sections.dart';
+import 'local_privacy_settings.dart';
 import 'sync_privacy_module.dart';
-import 'sync_privacy_page.dart';
+import 'organization_privacy_group.dart';
+import 'organization_privacy_navigation.dart';
+import 'organization_privacy_editor.dart';
+import 'privacy_matrix_mapping.dart';
+import 'privacy_page_drafts.dart';
+import 'privacy_v2_scope.dart';
+import 'privacy_bridge_editors.dart';
+import 'sharing_consent_view.dart';
+import '../communities/community_hangar_sharing_dialog.dart';
+import '../communities/community_hangar_sharing_port.dart';
+import '../personal_profile/profile_auto_zone.dart';
+import '../../design_system/interaction/starbridge_dialog.dart';
 import 'event_sharing_page.dart';
-import 'friend_sharing_setting.dart';
 import 'game_id_visibility_setting.dart';
-import '../../platform/bridge/bridge_client_session.dart';
+import 'v2/settings_layout.dart';
+import 'v2/settings_visibility_matrix.dart';
 
-enum PrivacySettingsSection { scopes, account, events }
-
-/// Keeps domain ownership independent while sharing one editor transaction.
+/// One page; the existing account/domain owners still acknowledge each write.
 class PrivacySettingsPage extends StatefulWidget {
   const PrivacySettingsPage({
     required this.localPrivacy,
@@ -44,539 +46,657 @@ class PrivacySettingsPage extends StatefulWidget {
     this.scmOnly,
     this.eventSession,
     this.leaderboardSetting,
+    this.shipSharing,
     super.key,
   });
-
   final LocalPrivacyController localPrivacy;
   final SyncPrivacyModule syncPrivacy;
   final DirectMessagePrivacyModule? directMessagePrivacy;
   final FriendRequestPrivacyModule? friendRequestPrivacy;
   final RecentlyPlayedPrivacyModule? recentlyPlayedPrivacy;
-
-  /// SCM account without a linked legacy account: relay-only settings explain
-  /// that instead of reporting a changed account.
   final ValueListenable<bool>? scmOnly;
   final BridgeClientSession? eventSession;
   final Widget? leaderboardSetting;
-
+  final CommunityHangarSharingPort? shipSharing;
   @override
   State<PrivacySettingsPage> createState() => _PrivacySettingsPageState();
 }
 
 class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
-  PrivacySettingsSection selected = PrivacySettingsSection.scopes;
-  final drafts = PrivacyPageDrafts();
-  final _visibleSharingSuggestions = <Object>{};
-  StreamSubscription? _accountEvents;
-  bool _saving = false;
-  InteractionSource _waitSource = InteractionSource.programmatic;
-  int _waitPhase = 0;
-  InteractionSource _selectionSource = InteractionSource.programmatic;
-  bool _wasPublishing = false;
-  InteractionSource _publicationSource = InteractionSource.programmatic;
-  int _publicationPhase = 0;
-  bool get _dirty => drafts.dirty || widget.localPrivacy.dirty;
-  bool get _canSave => _dirty || widget.localPrivacy.canSave;
+  late final queue = privacyQueueFor(widget.localPrivacy);
+  late final PrivacyBridgeEditors bridgeEditors;
+  FriendSharingController? get friends => bridgeEditors.friends;
+  PrivacyPageDrafts get drafts => bridgeEditors.drafts;
+  StreamSubscription? _events;
+  bool _ownLocalEdit = false;
+  int _observedEpoch = 0;
+  final _navigation = OrganizationPrivacyNavigationController();
+  Future<bool> _allowLeave() async => true;
+
+  LocalPrivacyController get local => widget.localPrivacy;
+  String t(String key) => AppStrings.of(context).text(key);
+  String v(String key) => t('settings.v2.privacy.$key');
 
   @override
   void initState() {
     super.initState();
-    drafts.addListener(_changed);
-    widget.localPrivacy.addListener(_changed);
-    privacyPageLeaveGuards[widget.localPrivacy] = _confirmLeave;
-    _accountEvents = widget.eventSession?.events.listen((event) {
+    bridgeEditors = privacyBridgeEditorsFor(
+      local,
+      widget.eventSession,
+      widget.scmOnly,
+    );
+    bridgeEditors.acquire();
+    // This guard belongs to the account editor, including while writes finish
+    // after this route has been removed.
+    privacyPageLeaveGuards[local] = _allowLeave;
+    _observedEpoch = local.scopeEpoch;
+    local.addListener(_localChanged);
+    local.organizationPrivacy.initialize();
+    local.open();
+    unawaited(widget.syncPrivacy.initialize());
+    unawaited(widget.directMessagePrivacy?.initialize());
+    unawaited(widget.friendRequestPrivacy?.initialize());
+    unawaited(widget.recentlyPlayedPrivacy?.initialize());
+    unawaited(widget.friendRequestPrivacy?.refreshIfUnavailable());
+    unawaited(widget.directMessagePrivacy?.refreshIfUnavailable());
+    unawaited(widget.recentlyPlayedPrivacy?.refreshIfUnavailable());
+    _events = widget.eventSession?.events.listen((event) {
       if (event.name == 'account.changed' ||
           event.name == 'bootstrap.invalidated') {
+        queue.retire();
         drafts.discard();
+        if (mounted) _navigation.reset();
       }
     });
   }
 
-  void _changed() {
+  // Existing advanced editors edit this same controller. Submit those edits
+  // immediately, without bringing back their former page save bar.
+  void _localChanged() {
+    if (_observedEpoch != local.scopeEpoch) {
+      _observedEpoch = local.scopeEpoch;
+      queue.retire();
+      drafts.discard();
+    }
     if (!mounted) return;
-    if (widget.localPrivacy.publicationBusy && !_wasPublishing) {
-      _publicationSource = captureStarBridgeActivationSource()();
-      _publicationPhase++;
+    if (_ownLocalEdit ||
+        local.organizationPrivacy.writing ||
+        !local.dirty ||
+        local.saving ||
+        local.publicationBusy) {
+      return;
     }
-    _wasPublishing = widget.localPrivacy.publicationBusy;
-    if (SchedulerBinding.instance.schedulerPhase ==
-        SchedulerPhase.persistentCallbacks) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) setState(() {});
-      });
-    } else {
-      setState(() {});
-    }
-  }
-
-  void _suggestionVisibilityChanged(Object suggestion, bool visible) {
-    if (!mounted) return;
-    final wasEmpty = _visibleSharingSuggestions.isEmpty;
-    if (visible) {
-      _visibleSharingSuggestions.add(suggestion);
-    } else {
-      _visibleSharingSuggestions.remove(suggestion);
-    }
-    if (wasEmpty != _visibleSharingSuggestions.isEmpty) setState(() {});
-  }
-
-  void _discard() {
-    drafts.discard();
-    widget.localPrivacy.discard();
-  }
-
-  Future<bool> _save() async {
-    if (_saving) return false;
-    setState(() {
-      _saving = true;
-      _waitSource = captureStarBridgeActivationSource()();
-      _waitPhase++;
-    });
-    final epoch = drafts.epoch;
-    final localDraft = widget.localPrivacy.draft;
-    try {
-      final remoteOk = await drafts.save();
-      if (!mounted || epoch != drafts.epoch) return false;
-      if (drafts.saveConflicted) return false;
-      if (!identical(localDraft, widget.localPrivacy.draft)) return false;
-      // Domains acknowledge independently. A failed remote group must not
-      // block explicit local edits or their normal publication apply/stop path.
-      // Untouched first-use suggestions must not become saved consent/grants.
-      // A main fleet reconfirmation is submitted although nothing is dirty.
-      final localOk =
-          !widget.localPrivacy.dirty &&
-              !widget.localPrivacy.officialSubmitRequired ||
-          await widget.localPrivacy.save(explicitEditsOnly: !remoteOk);
-      return remoteOk && localOk;
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<bool> _confirmLeave() {
-    final completeActivation = captureStarBridgeActivationCompletion();
-    return runStarBridgeActivation<bool>(
-      currentStarBridgeActivationSource,
-      () async {
-        if (_saving ||
-            widget.localPrivacy.saving ||
-            widget.localPrivacy.publicationBusy) {
-          return false;
-        }
-        if (!_dirty) return true;
-        final epoch = drafts.epoch;
-        final strings = AppStrings.of(context);
-        String t(String key) => strings.text('privacy.local.$key');
-        final result = await showStarBridgeDialog<String>(
-          context,
-          barrierDismissible: false,
-          builder: (context) => StarBridgeAlertDialog(
-            key: const Key('privacy-leave-dialog'),
-            title: t('leaveTitle'),
-            message: strings.text('settings.privacy.page.leave'),
-            actions: [
-              StarBridgeDialogAction.close(
-                label: t('stay'),
-                controlKey: const Key('privacy-leave-cancel'),
-                result: 'cancel',
-              ),
-              StarBridgeDialogAction(
-                label: t('discard'),
-                controlKey: const Key('privacy-leave-discard'),
-                kind: StarBridgeActionKind.danger,
-                onActivate: (source) => dismissStarBridgeDialog<String>(
-                  context,
-                  source: source,
-                  result: 'discard',
-                ),
-              ),
-              StarBridgeDialogAction(
-                label: strings.text('settings.privacy.page.save'),
-                controlKey: const Key('privacy-leave-save'),
-                kind: StarBridgeActionKind.primary,
-                onActivate: (source) => dismissStarBridgeDialog<String>(
-                  context,
-                  source: source,
-                  result: 'save',
-                ),
-              ),
-            ],
-          ),
-        );
-        completeActivation(currentStarBridgeActivationSource);
-        if (!mounted || epoch != drafts.epoch) return false;
-        if (result == 'save') return _save();
-        if (result == 'discard') {
-          _discard();
-          return true;
-        }
-        return false;
-      },
+    final before = local.savedSettings ?? LocalPrivacySettings.editorDefaults;
+    final edited = local.draft!;
+    _change(
+      'advanced-local',
+      'more',
+      true,
+      () => false,
+      (_) => _saveLocal(
+        (settings) => privacyRebaseLocal(settings, before, edited),
+      ),
     );
   }
 
   @override
   void dispose() {
-    privacyPageLeaveGuards[widget.localPrivacy] = null;
-    widget.localPrivacy.removeListener(_changed);
-    drafts.removeListener(_changed);
-    // Async writes may still finish; the epoch prevents the remaining groups.
-    drafts.discard();
-    unawaited(_accountEvents?.cancel());
-    drafts.dispose();
+    local.closeEditor();
+    final leaveEpoch = local.scopeEpoch;
+    // Domain owners and account barriers outlive the removed route until all
+    // accepted writes have settled. Only then release editor-owned readers.
+    unawaited(
+      Future.wait([queue.settled, drafts.settled, bridgeEditors.editorsSettled])
+          .then((_) async {
+            local.removeListener(_localChanged);
+            await _events?.cancel();
+
+            if (privacyPageLeaveGuards[local] == _allowLeave) {
+              privacyPageLeaveGuards[local] = null;
+            }
+            if (bridgeEditors.editorErrorKey != null &&
+                local.scopeEpoch == leaveEpoch) {
+              queue.reportFailure('more', bridgeEditors.editorErrorKey!);
+            }
+            if (drafts.failed && local.scopeEpoch == leaveEpoch) {
+              queue.reportFailure('more', 'privacy.local.saveFailed');
+            }
+          }),
+    );
+    _navigation.dispose();
+    bridgeEditors.release(
+      Future.wait([queue.settled, drafts.settled, bridgeEditors.editorsSettled])
+          .then((_) {}),
+      () {},
+    );
     super.dispose();
   }
 
-  Future<void> _select(PrivacySettingsSection next) async {
-    if (next == selected) return;
-    if (_saving) return;
-    if (!mounted) return;
-    setState(() {
-      selected = next;
-      _selectionSource = currentStarBridgeActivationSource;
-    });
+  Future<bool> _saveLocal(
+    LocalPrivacySettings Function(LocalPrivacySettings) edit, {
+    int? officialFields,
+  }) async {
+    if (!local.canEdit || local.draft == null) return false;
+    _ownLocalEdit = true;
+    try {
+      if (officialFields == null) {
+        local.edit(
+          edit(local.savedSettings ?? LocalPrivacySettings.editorDefaults),
+        );
+      } else {
+        if (!local.canEditOfficial) return false;
+        local.editOfficialFields(officialFields);
+      }
+      final ok = await local.save(
+        explicitEditsOnly: true,
+        officialOnly: officialFields != null,
+      );
+      if (!ok) {
+        final reason = local.errorKey;
+        local.discard();
+        local.errorKey = reason;
+      }
+      return ok;
+    } finally {
+      _ownLocalEdit = false;
+    }
+  }
+
+  void _change(
+    String id,
+    String group,
+    bool next,
+    bool Function() confirmed,
+    Future<bool> Function(bool) submit, {
+    String Function()? failure,
+  }) {
+    final epoch = local.scopeEpoch;
+    queue.change(
+      field: id,
+      group: group,
+      value: next,
+      confirmed: confirmed,
+      submit: (value) =>
+          epoch == local.scopeEpoch ? submit(value) : Future.value(false),
+      failure: failure ?? () => local.errorKey ?? 'privacy.local.saveFailed',
+    );
+  }
+
+  bool _matrixValue(String row, int column) {
+    final bit = privacyLocalBits[row]!;
+    final settings = local.savedSettings ?? local.draft;
+    if (column == 0) {
+      if (friends != null) {
+        return friends!.fields &
+                (row == 'presence'
+                    ? 1
+                    : row == 'server'
+                    ? 4
+                    : privacyFriendBits[row]!) !=
+            0;
+      }
+      final defaults =
+          widget.syncPrivacy.projection.value.settings?.friendDefaults;
+      return defaults != null && privacyFriendValue(defaults, row);
+    }
+    if (settings == null) return false;
+    if (column == 1) return settings.roomFields & bit != 0;
+    if (column == 2) return (local.officialScope?.fields ?? 0) & bit != 0;
+    return local.organizationPrivacy.fields & bit != 0;
+  }
+
+  bool _offered(int column) => switch (column) {
+    0 =>
+      friends != null
+          ? friends!.snapshot != null
+          : widget.syncPrivacy.projection.value.settings != null,
+    1 => local.draft != null,
+    2 =>
+      local.officialRuntimePrivacySupported &&
+          local.officialScope?.state == 'available' &&
+          local.officialScope?.canSave == true,
+    _ =>
+      local.organizationPrivacy.ready &&
+          local.communitySharingSupported &&
+          !local.communityTargetsFailed &&
+          local.communityTargets != null &&
+          local.communityTargets!.communities.isNotEmpty,
+  };
+
+  void _matrixChange(String row, int column, bool next) {
+    final id = 'matrix-$row-$column';
+    _change(
+      id,
+      'matrix',
+      next,
+      () => _matrixValue(row, column),
+      (value) async {
+        if (column == 0) {
+          final owner = friends;
+          if (owner != null) {
+            if (!owner.canEdit) return false;
+            final fields = privacySetBit(
+              owner.fields,
+              privacyFriendBits[row]!,
+              value,
+            );
+            await owner.saveFields(fields);
+            return owner.error == null && owner.fields == fields;
+          }
+          final current = widget.syncPrivacy.projection.value.settings;
+          return current != null &&
+              await widget.syncPrivacy.save(
+                current.copyWith(
+                  friendDefaults: privacyEditFriend(
+                    current.friendDefaults,
+                    row,
+                    value,
+                  ),
+                ),
+              );
+        }
+        if (column == 1) {
+          return _saveLocal((s) => privacyEditRoom(s, row, value));
+        }
+        if (column == 2) {
+          return _saveLocal(
+            (s) => s,
+            officialFields: privacySetBit(
+              local.officialDraftFields ?? 0,
+              privacyLocalBits[row]!,
+              value,
+            ),
+          );
+        }
+        return local.organizationPrivacy.setDefault(
+          privacySetBit(
+            local.organizationPrivacy.fields,
+            privacyLocalBits[row]!,
+            value,
+          ),
+        );
+      },
+      failure: () {
+        if (column == 0 && friends?.error != null) {
+          return sharingBlockedKey(friends?.error) ??
+              'settings.privacy.friends.unavailable';
+        }
+        return local.errorKey ?? 'privacy.local.saveFailed';
+      },
+    );
+  }
+
+  String _roomSummary(int fields) {
+    final count = [1, 2, 4, 8].where((bit) => fields & bit != 0).length;
+    return count == 0
+        ? v('roomNone')
+        : v('roomCount').replaceAll('{n}', '$count');
+  }
+
+  Widget _switch(
+    String id,
+    String title,
+    String hint,
+    bool confirmed,
+    ValueChanged<bool>? onChanged,
+  ) => SettingsRow(
+    id: id,
+    title: title,
+    enabled: onChanged != null,
+    hint: hint,
+    trailing: StarBridgeSwitch(
+      controlKey: Key(id),
+      label: title,
+      value: queue.value(id, confirmed),
+      onChanged: onChanged,
+    ),
+    below: queue.pending(id) ? Text(t('privacy.local.saving')) : null,
+  );
+
+  String _columnReason(String column, String reason) =>
+      Localizations.localeOf(context).languageCode == 'zh'
+      ? '$column：$reason'
+      : '$column: $reason';
+
+  String? _error(String group) {
+    final key = queue.errors[group];
+    return key == null
+        ? null
+        : t(
+            key == 'privacy.local.saveFailed'
+                ? 'settings.v2.privacy.saveFailed'
+                : key,
+          );
   }
 
   @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final strings = AppStrings.of(context);
-    final local = widget.localPrivacy;
-    final footerStatus = drafts.failed
-        ? 'settings.privacy.page.failed'
-        : drafts.saveConflicted
-        ? 'settings.privacy.page.conflict'
-        : _dirty
-        ? 'privacy.local.dirty'
-        : local.officialReconfirmRequired
-        ? 'settings.privacy.page.reconfirm'
-        : selected == PrivacySettingsSection.scopes && local.draft == null
-        ? 'settings.privacy.page.notLoaded'
-        : null;
-    return PrivacyDraftScope(
+  Widget build(BuildContext context) => PrivacyV2Scope(
+    queue: queue,
+    child: PrivacyDraftScope(
       drafts: drafts,
-      child: Column(
-        key: const Key('privacy-settings-page'),
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: tokens.surfaces.chrome.fill,
-              border: Border(
-                bottom: BorderSide(
-                  color: tokens.surfaces.chrome.border,
-                  width: tokens.stroke.hairline,
-                ),
-              ),
-            ),
-            child: Padding(
-              padding: EdgeInsetsDirectional.fromSTEB(
-                tokens.space.xl,
-                tokens.space.sm,
-                tokens.space.xl,
-                tokens.space.sm,
-              ),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: StarBridgeInteractionRegion(
-                    child: Builder(
-                      builder: (context) {
-                        final sections = [
-                          PrivacySettingsSection.scopes,
-                          if (widget.eventSession != null)
-                            PrivacySettingsSection.events,
-                          PrivacySettingsSection.account,
-                        ];
-                        return SuiteSelectionTrack(
-                          style: TrackStyle.tabs,
-                          items: [
-                            for (final section in sections)
-                              TrackItem(
-                                id: section.name,
-                                label: strings.text(switch (section) {
-                                  PrivacySettingsSection.scopes =>
-                                    'settings.privacy.sections.scopes',
-                                  PrivacySettingsSection.account =>
-                                    'settings.privacy.sections.account',
-                                  PrivacySettingsSection.events =>
-                                    'settings.privacy.events.title',
-                                }),
-                              ),
-                          ],
-                          selected: sections.indexOf(selected),
-                          changeSource: _selectionSource,
-                          onChanged: (index, source) =>
-                              runStarBridgeSynchronousActivation(
-                                source,
-                                () => _select(sections[index]),
-                              ),
-                          layoutBuilder: (context, layout) => Row(
-                            children: [
-                              Expanded(
-                                child: layout.anchor(
-                                  PrivacySettingsSection.scopes.name,
-                                  _PrivacySectionButton(
-                                    section: PrivacySettingsSection.scopes,
-                                    selected:
-                                        selected ==
-                                        PrivacySettingsSection.scopes,
-                                    titleKey:
-                                        'settings.privacy.sections.scopes',
-                                    descriptionKey: 'settings.privacy.sections.scopesDescription',
-                                    focusNode: layout.focusNode(
-                                      PrivacySettingsSection.scopes.name,
-                                    ),
-                                    onPressed: (section) => layout.activate(
-                                      section.name,
-                                      currentStarBridgeActivationSource,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              SizedBox(width: tokens.space.sm),
-                              if (widget.eventSession != null) ...[
-                                Expanded(
-                                  child: layout.anchor(
-                                    PrivacySettingsSection.events.name,
-                                    _PrivacySectionButton(
-                                      section: PrivacySettingsSection.events,
-                                      selected:
-                                          selected ==
-                                          PrivacySettingsSection.events,
-                                      titleKey: 'settings.privacy.events.title',
-                                      descriptionKey:
-                                          'settings.privacy.events.contexts',
-                                      focusNode: layout.focusNode(
-                                        PrivacySettingsSection.events.name,
-                                      ),
-                                      onPressed: (section) => layout.activate(
-                                        section.name,
-                                        currentStarBridgeActivationSource,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                SizedBox(width: tokens.space.sm),
-                              ],
-                              Expanded(
-                                child: layout.anchor(
-                                  PrivacySettingsSection.account.name,
-                                  _PrivacySectionButton(
-                                    section: PrivacySettingsSection.account,
-                                    selected:
-                                        selected ==
-                                        PrivacySettingsSection.account,
-                                    titleKey:
-                                        'settings.privacy.sections.account',
-                                    descriptionKey: 'settings.privacy.sections.accountDescription',
-                                    focusNode: layout.focusNode(
-                                      PrivacySettingsSection.account.name,
-                                    ),
-                                    onPressed: (section) => layout.activate(
-                                      section.name,
-                                      currentStarBridgeActivationSource,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Expanded(
-            child: IndexedStack(
-              index: selected.index,
-              children: [
-                LocalPrivacyPage(
-                  controller: widget.localPrivacy,
-                  showSaveBar: false,
-                ),
-                SyncPrivacyPage(
-                  accountSectionSelected:
-                      selected == PrivacySettingsSection.account,
-                  gameIdVisibility: widget.eventSession == null
-                      ? null
-                      : GameIdVisibilitySetting(session: widget.eventSession!),
-                  leaderboardSetting: widget.leaderboardSetting,
-                  friendSharing: widget.eventSession == null
-                      ? null
-                      : FriendSharingSetting(
-                          session: widget.eventSession!,
-                          onSuggestionVisibilityChanged:
-                              _suggestionVisibilityChanged,
-                        ),
-                  showLegacyEvents: widget.eventSession == null,
-                  module: widget.syncPrivacy,
-                  directMessagePrivacy: widget.directMessagePrivacy,
-                  friendRequestPrivacy: widget.friendRequestPrivacy,
-                  recentlyPlayedPrivacy: widget.recentlyPlayedPrivacy,
-                  scmOnly: widget.scmOnly,
-                ),
-                if (widget.eventSession != null)
-                  EventSharingPage(
-                    session: widget.eventSession!,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([
+          local,
+          local.organizationPrivacy,
+          queue,
+          drafts,
+          bridgeEditors,
+          widget.syncPrivacy.projection,
+          ?friends,
+        ]),
+        builder: (context, _) {
+          final settings = local.savedSettings ?? local.draft;
+          return OrganizationPrivacyNavigation(
+            controller: _navigation,
+            privacy: local,
+            editors: bridgeEditors,
+            hangar: widget.shipSharing,
+            sections: {
+              if (widget.eventSession case final session?) ...{
+                'events': (
+                  v('events'),
+                  (_) => EventSharingPage(
+                    session: session,
+                    embedded: true,
+                    controllerFactory: () => bridgeEditors.events,
                     scmOnly: widget.scmOnly,
-                    onSuggestionVisibilityChanged: _suggestionVisibilityChanged,
-                  )
-                else
-                  const SizedBox.shrink(),
-              ],
-            ),
-          ),
-          if (_visibleSharingSuggestions.isEmpty ||
-              footerStatus != null ||
-              _saving ||
-              local.publicationBusy ||
-              local.officialSubmitRequired) ...[
-            const Divider(height: 1),
-            Padding(
-              padding: EdgeInsets.all(tokens.space.md),
-              child: Wrap(
-                alignment: WrapAlignment.end,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 12,
-                runSpacing: 8,
-                children: [
-                  if (_saving || local.publicationBusy)
-                    SizedBox(
-                      width: 240,
-                      child: HelpSupportWaiting(
-                        key: _saving
-                            ? ValueKey(('privacy-page-saving', _waitPhase))
-                            : ValueKey((
-                                'privacy-page-publication',
-                                _publicationPhase,
-                              )),
-                        label: strings.text(
-                          _saving
-                              ? 'privacy.local.saving'
-                              : 'privacy.scope.live.publishing',
-                        ),
-                        source: _saving ? _waitSource : _publicationSource,
+                    enabled: settings?.publicationEnabled != false,
+                    onOpenOrganizations: _navigation.openAll,
+                  ),
+                ),
+                'gameId': (
+                  v('gameId'),
+                  (_) => GameIdVisibilitySetting(
+                    session: session,
+                    enabled: settings?.publicationEnabled != false,
+                    controllerFactory: () => bridgeEditors.gameId,
+                  ),
+                ),
+              },
+              if (local.draft != null)
+                'room': (
+                  v('roomDisclosure'),
+                  (_) => LocalPrivacyRoomSection(controller: local),
+                ),
+            },
+            main: SettingsPageLayout(
+              key: const Key('privacy-settings-page'),
+              title: v('title'),
+              description: v('description'),
+              status: Semantics(
+                liveRegion: true,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 24),
+                  child: Text(
+                    bridgeEditors.savingEditors
+                        ? t('privacy.local.saving')
+                        : bridgeEditors.editorErrorKey == null
+                        ? ''
+                        : '${v('saveFailed')} ${t(bridgeEditors.editorErrorKey!)}',
+                  ),
+                ),
+              ),
+              children: [
+                SettingsGroup(
+                  title: v('live'),
+                  footnoteWarning: _error('live') != null,
+                  footnote:
+                      _error('live') ??
+                      (local.status == LocalPrivacyStatus.ready ||
+                              local.errorKey == null
+                          ? null
+                          : t(local.errorKey!)),
+                  rows: [
+                    _switch(
+                      'privacy-live-sharing',
+                      v('master'),
+                      settings == null
+                          ? t('settings.privacy.page.notLoaded')
+                          : v('defaultOn'),
+                      settings?.publicationEnabled ?? true,
+                      settings == null
+                          ? null
+                          : (next) => _change(
+                              'privacy-live-sharing',
+                              'live',
+                              next,
+                              () =>
+                                  local.savedSettings?.publicationEnabled ??
+                                  true,
+                              (value) => _saveLocal(
+                                (s) => s.copyWith(publicationEnabled: value),
+                              ),
+                            ),
+                    ),
+                  ],
+                ),
+                SettingsGroup(
+                  title: v('matrix'),
+                  footnoteWarning: _error('matrix') != null,
+                  // Each reason names its column, so a greyed column is never
+                  // left unexplained.
+                  footnote: [
+                    if (!_offered(0))
+                      _columnReason(
+                        v('friends'),
+                        t('settings.privacy.friends.unavailable'),
                       ),
-                    )
-                  else
-                    Text(
-                      strings.text(
-                        footerStatus ?? 'settings.privacy.page.noUnsavedChanges',
+                    if (!_offered(1))
+                      _columnReason(
+                        v('room'),
+                        t('settings.privacy.page.notLoaded'),
+                      ),
+                    if (local.officialReconfirmRequired) v('reconfirm'),
+                    if (!_offered(2))
+                      _columnReason(
+                        v('fleet'),
+                        t(
+                          !local.officialRuntimePrivacySupported
+                              ? 'privacy.scope.fleet.unavailable'
+                              : local.officialScopeFailed
+                              ? 'privacy.official.failed'
+                              : local.officialScopeReading
+                              ? 'privacy.official.loading'
+                              : 'privacy.official.unavailable',
+                        ),
+                      ),
+                    _columnReason(
+                      v('organizationDefault'),
+                      v(
+                        !local.communitySharingSupported
+                            ? 'organizationsUnsupported'
+                            : local.communityTargetsFailed
+                            ? 'organizationsFailed'
+                            : local.communityTargets == null
+                            ? 'organizationsLoading'
+                            : local.communityTargets!.communities.isEmpty
+                            ? 'organizationsNone'
+                            : 'organizationsAppliesToAll',
                       ),
                     ),
-                  const SizedBox(width: 16),
-                  HelpSupportAction(
-                    controlKey: const Key('privacy-discard'),
-                    onActivate: _dirty && !_saving ? (_) => _discard() : null,
-                    child: Text(strings.text('privacy.local.discard')),
-                  ),
-                  HelpSupportAction(
-                    controlKey: const Key('privacy-save'),
-                    kind: StarBridgeActionKind.primary,
-                    onActivate: _canSave && !_saving
-                        ? (source) =>
-                              runStarBridgeActivation<void>(source, () async {
-                                await _save();
-                              })
-                        : null,
-                    child: Text(strings.text('settings.privacy.page.save')),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _PrivacySectionButton extends StatelessWidget {
-  const _PrivacySectionButton({
-    required this.section,
-    required this.selected,
-    required this.titleKey,
-    required this.descriptionKey,
-    required this.onPressed,
-    required this.focusNode,
-  });
-
-  final PrivacySettingsSection section;
-  final bool selected;
-  final String titleKey;
-  final String descriptionKey;
-  final ValueChanged<PrivacySettingsSection> onPressed;
-  final FocusNode focusNode;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    final tokens = context.tokens;
-    return StarBridgeActionRow(
-      controlKey: Key('privacy-section-${section.name}'),
-      focusNode: focusNode,
-      semanticSelected: selected,
-      semanticLabel:
-          '${strings.text(titleKey)}. ${strings.text(descriptionKey)}',
-      onActivate: (_, source) => onPressed(section),
-      child: ExcludeSemantics(
-        child: Material(
-          color: selected
-              ? tokens.colors.accentSoft
-              : tokens.surfaces.panel.fill,
-          borderRadius: tokens.shape.small,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 58),
-            padding: EdgeInsetsDirectional.fromSTEB(
-              tokens.space.md,
-              tokens.space.sm,
-              tokens.space.md,
-              tokens.space.sm,
-            ),
-            decoration: BoxDecoration(
-              border: Border.all(
-                color: selected
-                    ? tokens.colors.accent
-                    : tokens.surfaces.panel.border,
-                width: selected
-                    ? tokens.stroke.regular
-                    : tokens.stroke.hairline,
-              ),
-              borderRadius: tokens.shape.small,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  strings.text(titleKey),
-                  maxLines: 1,
-                  overflow: TextOverflow.fade,
-                  softWrap: false,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: selected
-                        ? tokens.colors.accent
-                        : tokens.colors.textPrimary,
-                  ),
+                    if (_error('matrix') != null) _error('matrix')!,
+                  ].join('\n'),
+                  rows: [
+                    KeyedSubtree(
+                      key: settingsRowKey('privacy-matrix'),
+                      child: SettingsVisibilityMatrix(
+                        columns: [
+                          v('friends'),
+                          v('room'),
+                          v('fleet'),
+                          v('organizationDefault'),
+                        ],
+                        rows: [
+                          for (final row in privacyMatrixRows) (row, v(row)),
+                        ],
+                        cell: (row, column) => !_offered(column)
+                            ? VisibilityCell.unavailable
+                            : queue.pending('matrix-$row-$column')
+                            ? VisibilityCell.pending
+                            : _matrixValue(row, column)
+                            ? VisibilityCell.on
+                            : VisibilityCell.off,
+                        pendingValue: (row, column) => queue.value(
+                          'matrix-$row-$column',
+                          _matrixValue(row, column),
+                        ),
+                        semanticCell: (row, column) =>
+                            '${[v('friends'), v('room'), v('fleet'), v('organizationDefault')][column]} · ${v(row)}',
+                        onChanged: _matrixChange,
+                      ),
+                    ),
+                  ],
                 ),
-                SizedBox(height: tokens.space.xxs),
-                Text(
-                  strings.text(descriptionKey),
-                  maxLines: 1,
-                  overflow: TextOverflow.fade,
-                  softWrap: false,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: tokens.colors.textSecondary),
+                OrganizationPrivacyGroup(
+                  controller: local,
+                  onOpen: _navigation.openDetail,
+                  onOpenAll: _navigation.openAll,
+                ),
+                SettingsGroup(
+                  title: v('contact'),
+                  footnote: _error('contact'),
+                  rows: [
+                    FriendRequestPrivacySetting(
+                      module: widget.friendRequestPrivacy,
+                    ),
+                    DirectMessagePrivacySetting(
+                      module: widget.directMessagePrivacy,
+                    ),
+                    RecentlyPlayedPrivacySetting(
+                      module: widget.recentlyPlayedPrivacy,
+                      scmOnly: widget.scmOnly,
+                    ),
+                    // Coming later: a greyed switch with the reason, not a
+                    // bare sentence.
+                    widget.leaderboardSetting ??
+                        _switch(
+                          'privacy-leaderboard',
+                          v('leaderboard'),
+                          v('leaderboardUnavailable'),
+                          false,
+                          null,
+                        ),
+                    if (ProfileAutoZoneScope.of(context) case final zone?)
+                      _switch(
+                        'privacy-auto-zone',
+                        t('profile.collab.autoZone'),
+                        t(
+                          zone.inherited
+                              ? 'profile.collab.autoZoneInherited'
+                              : 'profile.collab.autoZoneHint',
+                        ),
+                        zone.enabled,
+                        zone.onChanged,
+                      ),
+                  ],
+                ),
+                SettingsGroup(
+                  footnote: queue.pending('advanced-local')
+                      ? t('privacy.local.saving')
+                      : _error('more') ??
+                            (drafts.failed ? v('saveFailed') : null) ??
+                            (widget.eventSession == null ||
+                                    widget
+                                            .shipSharing
+                                            ?.hangarSharingAvailable !=
+                                        true
+                                ? v('greyUnavailable')
+                                : null),
+                  rows: [
+                    KeyedSubtree(
+                      key: settingsRowKey('privacy-more'),
+                      child: SettingsMoreRows(
+                        label: v('more'),
+                        countLabel: v('five'),
+                        rows: [
+                          _switch(
+                            'privacy-confirmed-location',
+                            v('confirmedLocation'),
+                            v('defaultOn'),
+                            settings?.effectiveHideLowConfidenceLocation ??
+                                true,
+                            local.locationConfidenceSupported &&
+                                    settings != null
+                                ? (next) => _change(
+                                    'privacy-confirmed-location',
+                                    'more',
+                                    next,
+                                    () =>
+                                        local
+                                            .savedSettings
+                                            ?.effectiveHideLowConfidenceLocation ??
+                                        true,
+                                    (value) => _saveLocal(
+                                      (s) => s.copyWith(
+                                        hideLowConfidenceLocation: value,
+                                      ),
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          SettingsRow(
+                            id: 'privacy-events',
+                            title: v('events'),
+                            hint: v('eventsHint'),
+                            enabled: widget.eventSession != null,
+                            trailing: const SettingsChevron(),
+                            onActivate: widget.eventSession == null
+                                ? null
+                                : (_) => _navigation.openSection('events'),
+                          ),
+                          SettingsRow(
+                            id: 'privacy-game-id',
+                            title: v('gameId'),
+                            hint: v('gameIdHint'),
+                            enabled: widget.eventSession != null,
+                            trailing: const SettingsChevron(),
+                            onActivate: widget.eventSession == null
+                                ? null
+                                : (_) => _navigation.openSection('gameId'),
+                          ),
+                          SettingsRow(
+                            id: 'privacy-room-disclosure',
+                            title: v('roomDisclosure'),
+                            hint: v('roomDisclosureHint'),
+                            enabled: local.draft != null,
+                            trailing: SettingsChevron(
+                              value: local.draft == null
+                                  ? null
+                                  : _roomSummary(local.draft!.roomFields),
+                            ),
+                            onActivate: local.draft == null
+                                ? null
+                                : (_) => _navigation.openSection('room'),
+                          ),
+                          SettingsRow(
+                            title: v('ships'),
+                            enabled:
+                                widget.shipSharing?.hangarSharingAvailable ==
+                                true,
+                            trailing: const SettingsChevron(),
+                            onActivate:
+                                widget.shipSharing?.hangarSharingAvailable ==
+                                    true
+                                ? (_) => showStarBridgeDialog<bool>(
+                                    context,
+                                    barrierDismissible: false,
+                                    builder: (_) =>
+                                        CommunityHangarSharingDialog(
+                                          port: widget.shipSharing!,
+                                        ),
+                                  )
+                                : null,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
-          ),
-        ),
+          );
+        },
       ),
-    );
-  }
+    ),
+  );
 }

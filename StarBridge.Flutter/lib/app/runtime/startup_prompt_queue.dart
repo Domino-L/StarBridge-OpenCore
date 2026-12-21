@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../global_quiet/global_quiet_source.dart';
+import 'first_use_close_guard.dart';
 
 /// Serializes automatic prompts at the root navigator. Manual routes always win.
 /// Callers own persistence and account eligibility; this module owns timing.
@@ -33,7 +34,12 @@ final class StartupPromptQueue extends NavigatorObserver
     wake();
   }
 
-  bool get hasBlockingRoute => _routes.any((r) => r.isActive && !r.isFirst);
+  final firstUseClose = FirstUseCloseGuard();
+  Iterable<Route<dynamic>> get _blockingRoutes =>
+      _routes.where((r) => r.isActive && !r.isFirst);
+  bool get hasBlockingRoute => _blockingRoutes.isNotEmpty;
+  Future<bool> closeFirstUse() =>
+      firstUseClose.close(_blockingRoutes.singleOrNull);
   bool get _foreground => switch (WidgetsBinding.instance.lifecycleState) {
     null || AppLifecycleState.resumed => true,
     _ => false,

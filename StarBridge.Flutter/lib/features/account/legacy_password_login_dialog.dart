@@ -286,7 +286,7 @@ class _LegacyPasswordLoginDialogState extends State<LegacyPasswordLoginDialog> {
                       Align(
                         alignment: AlignmentDirectional.centerStart,
                         child: StarBridgeActionButton(
-                          kind: StarBridgeActionKind.quiet,
+                          kind: StarBridgeActionKind.secondary,
                           controlKey: const Key('legacy-login-recovery'),
                           onActivate: !_current || _busy || verified
                               ? null
@@ -347,13 +347,13 @@ class _LegacyPasswordLoginDialogState extends State<LegacyPasswordLoginDialog> {
                       spacing: tokens.space.sm,
                       children: [
                         StarBridgeActionButton(
-                          kind: StarBridgeActionKind.quiet,
+                          kind: StarBridgeActionKind.secondary,
                           controlKey: const Key('legacy-login-close'),
                           onActivate: _closed ? null : _finish,
                           child: Text(strings.text('account.recovery.close')),
                         ),
                         StarBridgeActionButton(
-                          kind: StarBridgeActionKind.quiet,
+                          kind: StarBridgeActionKind.secondary,
                           controlKey: const Key('legacy-login-skip'),
                           onActivate: !_current || _busy ? null : _finish,
                           child: Text(text('skip')),

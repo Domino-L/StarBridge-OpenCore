@@ -1,7 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/composition/account_shell_chrome.dart';
+import 'package:starbridge_flutter/app/shell/chrome/in_memory_shell_chrome.dart';
+import 'package:starbridge_flutter/app/shell/social_window_access.dart';
+import 'package:starbridge_flutter/app/startup/startup_session.dart';
+import 'package:starbridge_flutter/features/account/account_module.dart';
+import 'package:starbridge_flutter/features/account/account_payload_decoder.dart';
 import 'package:starbridge_flutter/app/social_windows/window_draft_store.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/account/account_port.dart';
@@ -12,6 +19,116 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 void main() {
+  for (final terminal in ['signedOut', 'signedIn']) {
+    testWidgets('restoring opens shell without authority until $terminal', (tester) async {
+      final previousPlatform = debugDefaultTargetPlatformOverride;
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      final host = _AccountHostHarness(accountState: terminal, restoringReads: 2);
+      addTearDown(host.closeTransport);
+      final module = createAccountModule(host.adapter);
+      final startup = StartupSession()..markPresented();
+      final chrome = AccountShellChrome(base: InMemoryShellChrome(), account: module);
+      try {
+        AccountActionResult? result;
+        unawaited(module.initialize().then<void>((value) {
+          result = value;
+        }));
+        await tester.pump();
+        final pending = module.projection.value;
+        expect(pending.restoring, isTrue);
+        expect(host.requestNames, ['account.getCurrent']);
+        expect(result, isNull);
+        startup.resolvePreparation(preferencesConfirmed: true, account: pending);
+        expect(startup.value, StartupPhase.ready);
+        expect(pending.sessionState, AccountSessionState.loading);
+        expect(pending.isSignedIn || pending.canEditPreferences, isFalse);
+        expect(pending.route, isNull);
+        expect(chrome.projection.value.accountActivityKey, 'account.loading');
+        expect(socialWindowDisabledReason('/friends', chrome.projection.value),
+            'socialWindow.signInRequired');
+        await tester.pump(const Duration(milliseconds: 999));
+        expect(host.requests, hasLength(1));
+        await tester.pump(const Duration(milliseconds: 1));
+        expect(host.requestNames, List.filled(2, 'account.getCurrent'));
+        expect(result, isNull);
+        for (final request in host.requests) {
+          expect(request.accountContext, isNull);
+          expect(request.payload, {'schemaVersion': 1, 'acceptsRestoring': true});
+        }
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+        expect(host.requestNames.where((n) => n == 'account.getCurrent'), hasLength(3));
+        expect(result?.outcome, AccountActionOutcome.completed);
+        expect(module.projection.value.restoring, isFalse);
+        expect(module.projection.value.sessionState.name, terminal);
+        startup.resolveAccount(module.projection.value, firstContentSettled: false);
+        expect(startup.value, StartupPhase.ready);
+        expect(chrome.projection.value.accountSignedIn, terminal == 'signedIn');
+        await tester.pump(const Duration(seconds: 2));
+        expect(host.requestNames.where((n) => n == 'account.getCurrent'), hasLength(3));
+      } finally {
+        debugDefaultTargetPlatformOverride = previousPlatform;
+        startup.dispose();
+        chrome.dispose();
+        module.dispose();
+        await tester.pump();
+      }
+    });
+  }
+
+  for (final stop in ['abandon', 'generation', 'dispose']) {
+    testWidgets('restoring cancels the pending poll on $stop', (tester) async {
+      final host = _AccountHostHarness(accountState: 'signedOut', restoringReads: 1);
+      addTearDown(host.close);
+      final display = host.adapter.restoreDisplay;
+      Timer? poll;
+      Object? failure;
+      unawaited(
+        display.readStartup(
+          const Duration(seconds: 60),
+          createTimer: (delay, callback) => poll = Timer(delay, callback),
+        ).then<void>(
+          (_) => fail('A cancelled startup read returned a snapshot'),
+          onError: (Object error) {
+            failure = error;
+          },
+        ),
+      );
+      await tester.pump();
+      expect(poll?.isActive, isTrue);
+      switch (stop) {
+        case 'abandon':
+          host.adapter.abandonStalledRead();
+        case 'generation':
+          host._session.advanceGeneration(8);
+        case 'dispose':
+          display.dispose();
+      }
+      expect(poll?.isActive, isFalse);
+      await tester.pump();
+      expect(
+        failure,
+        stop == 'generation'
+            ? isA<BridgeStaleGenerationException>()
+            : isA<BridgeCancelledException>(),
+      );
+      await tester.pump(const Duration(seconds: 2));
+      expect(host.requestNames, ['account.getCurrent']);
+    });
+  }
+
+  test('invalid_envelope retries once without acceptsRestoring', () async {
+    final host = _AccountHostHarness(accountState: 'signedOut', oldHost: true);
+    addTearDown(host.close);
+    expect((await host.adapter.read()).snapshot?.sessionState, AccountSessionState.signedOut);
+    expect(host.requests.map((r) => r.payload), [
+      {'schemaVersion': 1, 'acceptsRestoring': true},
+      {'schemaVersion': 1},
+    ]);
+    expect(() => AccountPayloadDecoder.sessionState(
+        {'schemaVersion': 1, 'state': 'restoring'}), throwsA(isA<BridgeFormatException>()));
+  });
+
   test('Host logout followed by offline readback keeps local drafts', () async {
     final harness = _LifecycleAccountHostHarness(logoutReadbackOffline: true);
     addTearDown(harness.close);
@@ -1262,6 +1379,8 @@ void main() {
 
 final class _AccountHostHarness {
   _AccountHostHarness({
+    this.restoringReads = 0,
+    this.oldHost = false,
     bool compatibilityAvailable = false,
     bool recoveryAvailable = false,
     bool legacyLoginAvailable = false,
@@ -1291,7 +1410,7 @@ final class _AccountHostHarness {
       connection: pair.client,
       sessionGeneration: 7,
     );
-    adapter = BridgeAccountAdapter(_session);
+    adapter = BridgeAccountAdapter(_session, startup: restoringReads > 0 || oldHost);
     if (avatarAvailable ||
         compatibilityAvailable ||
         linkAvailable ||
@@ -1313,6 +1432,8 @@ final class _AccountHostHarness {
   }
 
   final bool identityAllowsMismatch;
+  int restoringReads;
+  final bool oldHost;
   final bool advanceGenerationOnFirstRead;
   bool _advancedGeneration = false;
   final bool actionsAvailable;
@@ -1354,6 +1475,7 @@ final class _AccountHostHarness {
       subject: 'synthetic-subject',
     );
     final errorCode = switch (request.name) {
+      'account.getCurrent' when oldHost && requests.length == 1 => 'bridge.invalid_envelope',
       'account.getCompatibilityState' => compatibilityError,
       'account.linkLegacyAccount' => linkError,
       'profile.getSelf' => profileError,
@@ -1380,7 +1502,12 @@ final class _AccountHostHarness {
       );
       return;
     }
+    final restoring = request.name == 'account.getCurrent' && restoringReads > 0;
+    if (restoring) restoringReads--;
     final payload = switch (request.name) {
+      'account.getCurrent' when restoring => <String, Object?>{
+        'schemaVersion': 1, 'state': 'restoring',
+      },
       'account.readAvatar' => <String, Object?>{
         'schemaVersion': 1,
         'imageData': 'data:image/png;base64,synthetic-java-avatar',
@@ -1504,7 +1631,7 @@ final class _AccountHostHarness {
         correlationId: request.correlationId,
         sessionGeneration: request.sessionGeneration,
         accountContext:
-            request.name == 'account.getCurrent' &&
+            restoring || request.name == 'account.getCurrent' &&
                 accountState != 'signedIn' &&
                 !accountState.startsWith('legacy')
             ? null
@@ -1532,6 +1659,10 @@ final class _AccountHostHarness {
 
   Future<void> close() async {
     await adapter.close();
+    await closeTransport();
+  }
+
+  Future<void> closeTransport() async {
     await _subscription.cancel();
     await _session.close();
     await _host.close();

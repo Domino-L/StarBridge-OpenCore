@@ -35,7 +35,7 @@ void main() {
       'levski': '抵达尼克斯星系的列夫斯基',
       'grimhex': '抵达耶拉小行星带里的六角湾',
       'pyroMajors': '抵达派罗的死局空间站、轨道讣闻站和废墟空间站',
-      'pyroAll': '抵达派罗的全部 23 个空间站（不含星门）',
+      'pyroAll': '抵达派罗全部 11 个营业中的空间站',
       'contractFirst': '由你本人首次完成一整单合约，阶段目标完成不算',
       'contractTsgLead': '作为任务主完整完成一次“需要战术打击群”合约',
       'contractTsgComplete': '完整完成一次“需要战术打击群”合约',
@@ -114,8 +114,11 @@ void main() {
         'contractTsgSwift',
         'contractTsgDeathless',
       ]) {
-        final condition = achievementsZhCn['achievements.$key.condition']!
-            .replaceAll('{minutes}', '90');
+        // The 0.7.3 notes are history: pyroAll counted 23 stations then (D970).
+        final condition = key == 'pyroAll'
+            ? '抵达派罗的全部 23 个空间站（不含星门）'
+            : achievementsZhCn['achievements.$key.condition']!
+                  .replaceAll('{minutes}', '90');
         expect(
           lines.any((line) => line.contains(condition)),
           isTrue,

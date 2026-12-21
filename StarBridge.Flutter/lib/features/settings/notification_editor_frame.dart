@@ -188,7 +188,7 @@ class _NotificationEditorFrameState extends State<NotificationEditorFrame> {
             actions: [
               StarBridgeDialogAction(
                 controlKey: const Key('notification-leave-stay'),
-                kind: StarBridgeActionKind.quiet,
+                kind: StarBridgeActionKind.secondary,
                 onActivate: (source) => choose('stay', source),
                 label: stay,
               ),

@@ -6,15 +6,16 @@ namespace StarBridge.HostRuntime.Onboarding;
 internal sealed record LocalLogEvidenceObservation(string State, string? SourceKey = null,
     string? EvidenceKey = null, bool RequiresFreshEvidence = false, string? Handle = null,
     DateTimeOffset? ObservedAt = null, string? Origin = null, bool ScopeChecked = false,
-    bool IdentityConfirmed = false);
+    bool IdentityConfirmed = false, bool TrustedGateway = false, bool LoginConsistent = true);
 
 /// <summary>
-/// Device-local source/evidence owner. Select/Refresh are explicit commands;
+/// Device-local source/evidence owner. Automatic refresh is current-session-only;
 /// Current is a side-effect-free read, not a hidden scan or progress write.
 /// Confirm revalidates real evidence under the store's commit guard.
 /// </summary>
 internal sealed class LocalLogEvidenceOwner(LocalFirstUseStore store,
-    Func<GameProcessSession>? processProbe = null, TimeProvider? time = null, Func<bool>? current = null)
+    Func<GameProcessSession>? processProbe = null, TimeProvider? time = null, Func<bool>? current = null,
+    Func<bool>? setupComplete = null)
 {
     private readonly object _gate = new();
     private readonly TimeProvider _clock = time ?? TimeProvider.System;
@@ -26,6 +27,8 @@ internal sealed class LocalLogEvidenceOwner(LocalFirstUseStore store,
     private LocalFirstUseSource? _cachedSource;
     private string? _stamp;
     private DateTimeOffset _checkedAt;
+    private bool _autoConfirming;
+    private string? _autoCommitBlocked;
 
     internal LocalLogEvidenceObservation Current
     {
@@ -57,7 +60,8 @@ internal sealed class LocalLogEvidenceOwner(LocalFirstUseStore store,
         }
     }
 
-    internal LocalLogEvidenceObservation Refresh(string expectedSourceKey, CancellationToken cancellation = default)
+    internal LocalLogEvidenceObservation Refresh(string expectedSourceKey, CancellationToken cancellation = default,
+        bool currentSessionOnly = false)
     {
         lock (_gate)
         {
@@ -75,7 +79,7 @@ internal sealed class LocalLogEvidenceOwner(LocalFirstUseStore store,
                 }
                 var fresh = _fresh.Read(source.LogPath, source.Version, source.Baseline!, cancellation);
                 if (fresh.State == "candidate") return Remember(snapshot, source, fresh.State, fresh.Handle,
-                    fresh.ObservedAt, "freshSession", false, fresh.EvidenceStamp);
+                    fresh.ObservedAt, "freshSession", false, fresh.EvidenceStamp, fresh.TrustedGateway, fresh.LoginConsistent);
                 if (fresh.State == "changed")
                 {
                     var replacement = _fresh.Capture(source.LogPath, source.Version, cancellation);
@@ -96,9 +100,11 @@ internal sealed class LocalLogEvidenceOwner(LocalFirstUseStore store,
                     snapshot = store.InvalidateSourceIdentity(snapshot.Revision, Op(), source.SourceKey, _current);
                     source = Selected(snapshot)!;
                 }
-                return Remember(snapshot, source, live.State, live.Handle, live.ObservedAt, "current", false, live.EvidenceStamp);
+                return Remember(snapshot, source, live.State, live.Handle, live.ObservedAt, "current", false, live.EvidenceStamp, live.TrustedGateway, live.LoginConsistent);
             }
             if (live.State is not ("notRunning" or "processUnknown" or "waiting")) return Remember(snapshot, source, live.State);
+            // A background attempt never scans archives or promotes old evidence.
+            if (currentSessionOnly) return Remember(snapshot, source, live.State);
             if (source.ConfirmedProfileId is { } profileId)
             {
                 // A confirmed local association survives game exit. It does NOT claim
@@ -126,7 +132,7 @@ internal sealed class LocalLogEvidenceOwner(LocalFirstUseStore store,
         }
     }
 
-    internal LocalLogEvidenceObservation Confirm(string sourceKey, string evidenceKey)
+    internal LocalLogEvidenceObservation Confirm(string sourceKey, string evidenceKey, Func<bool>? guard = null)
     {
         lock (_gate)
         {
@@ -138,11 +144,11 @@ internal sealed class LocalLogEvidenceOwner(LocalFirstUseStore store,
             var stamp = _stamp;
             bool Check()
             {
-                if (!_current() || Selected(store.Read()) != source) return false;
+                if (!_current() || guard?.Invoke() == false || Selected(store.Read()) != source) return false;
                 if (observed.Origin == "confirmedLocal")
                 {
                     _fresh.CheckSelection(source.LogPath, source.Version);
-                    var live = _fresh.ReadCurrent(source.LogPath, source.Version);
+                    var live = _fresh.ReadCurrent(source.LogPath, source.Version, verifyEvidence: true);
                     // Returning to a confirmed source is an explicit reactivation,
                     // not automatic profile merging or SCM verification.
                     return source.ConfirmedProfileId is not null && !source.NeedsFreshGameEvidence &&
@@ -154,8 +160,19 @@ internal sealed class LocalLogEvidenceOwner(LocalFirstUseStore store,
                     var value = _history.Scan(source.LogPath, source.Version);
                     return value.State == "candidate" && value.ScopeChecked && value.ScopeStamp == stamp;
                 }
-                var fresh = observed.Origin == "freshSession" ? _fresh.Read(source.LogPath, source.Version, source.Baseline!) :
-                    _fresh.ReadCurrent(source.LogPath, source.Version);
+                var fresh = observed.Origin == "freshSession" ? _fresh.Read(source.LogPath, source.Version, source.Baseline!, verifyEvidence: true) :
+                    _fresh.ReadCurrent(source.LogPath, source.Version, verifyEvidence: true);
+                if (fresh.State == "changed")
+                {
+                    Invalidate();
+                    throw new LocalFirstUseException("firstUse.evidence_required");
+                }
+                if (_autoConfirming && fresh.State == "candidate")
+                {
+                    _autoCommitBlocked = !fresh.TrustedGateway ? "confirmRequired" :
+                        !fresh.LoginConsistent ? "handleChanged" : null;
+                    if (_autoCommitBlocked is not null) return false;
+                }
                 return fresh.State == "candidate" && fresh.EvidenceStamp == stamp;
             }
             var proof = new LocalIdentityProof(sourceKey, evidenceKey, observed.Handle!, observed.ObservedAt!.Value,
@@ -174,9 +191,63 @@ internal sealed class LocalLogEvidenceOwner(LocalFirstUseStore store,
         }
     }
 
+    // Automatic confirmation uses exactly the explicit confirmation commit guard.
+    // The dispatcher supplies its shared Confirm + FinishLogSetup operation.
+    internal (bool Confirmed, string? BlockedReason) TryAutoConfirm(string sourceKey,
+        CancellationToken cancellation = default, Action<string, string>? confirm = null)
+    {
+        if (!Monitor.TryEnter(_gate)) return (false, "busy");
+        try
+        {
+            if (!_current() || setupComplete?.Invoke() != true) return (false, "setupIncomplete");
+            var snapshot = store.Read();
+            var source = Selected(snapshot);
+            if (source is null || source.SourceKey != sourceKey || source.ConfirmedProfileId is not null)
+                return (false, "notFresh");
+            if (source.ListeningEnabled == false) return (false, "listeningOff");
+            if (!FreshGameEvidenceReader.Matches(_probe(), source.LogPath, _clock.GetUtcNow()))
+                return (false, "notRunning");
+            var evidence = Refresh(sourceKey, cancellation, currentSessionOnly: true);
+            if (evidence.State != "candidate" || evidence.RequiresFreshEvidence ||
+                evidence.Origin is not ("freshSession" or "current")) return (false, "notFresh");
+            if (!evidence.TrustedGateway) return (false, "confirmRequired");
+            if (!evidence.LoginConsistent) return (false, "handleChanged");
+            snapshot = store.Read();
+            if (snapshot.Profiles.Count != 0 && !snapshot.Profiles.Any(p =>
+                p.Handle.Equals(evidence.Handle, StringComparison.OrdinalIgnoreCase)))
+                return (false, "handleChanged");
+            cancellation.ThrowIfCancellationRequested();
+            if (!_current() || setupComplete?.Invoke() != true) return (false, "setupIncomplete");
+            // Recheck the exact evidence bytes before handing authority to any
+            // shared confirm callback; Confirm also repeats this inside the store guard.
+            var rechecked = evidence.Origin == "freshSession"
+                ? _fresh.Read(source.LogPath, source.Version, source.Baseline!, cancellation, verifyEvidence: true)
+                : _fresh.ReadCurrent(source.LogPath, source.Version, cancellation, verifyEvidence: true);
+            if (rechecked.State != "candidate" || rechecked.EvidenceStamp != _stamp)
+            {
+                Invalidate();
+                return (false, "notFresh");
+            }
+            _autoCommitBlocked = null;
+            _autoConfirming = true;
+            try
+            {
+                if (confirm is null) Confirm(sourceKey, evidence.EvidenceKey!, () => setupComplete?.Invoke() == true);
+                else confirm(sourceKey, evidence.EvidenceKey!);
+            }
+            finally { _autoConfirming = false; }
+            return (true, null);
+        }
+        catch (Exception error) when (error is LocalFirstUseException or OperationCanceledException or IOException or
+            UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException or
+            System.Security.SecurityException)
+        { return (false, _autoCommitBlocked ?? "notFresh"); }
+        finally { _autoCommitBlocked = null; Monitor.Exit(_gate); }
+    }
+
     private LocalLogEvidenceObservation Remember(LocalFirstUseSnapshot snapshot, LocalFirstUseSource source,
         string state, string? handle = null, DateTimeOffset? at = null, string? origin = null,
-        bool scopeChecked = false, string? stamp = null)
+        bool scopeChecked = false, string? stamp = null, bool trustedGateway = false, bool loginConsistent = true)
     {
         var candidate = state == "candidate";
         var key = candidate && _cachedSource == source && _stamp == stamp && _cached?.Origin == origin
@@ -185,7 +256,7 @@ internal sealed class LocalLogEvidenceOwner(LocalFirstUseStore store,
         _cached = new(state, source.SourceKey, key, source.NeedsFreshGameEvidence && origin != "freshSession",
             candidate ? handle : null, candidate ? at : null, origin, scopeChecked,
             candidate && profile is not null && snapshot.ActiveProfileId == profile.Id &&
-                profile.Handle.Equals(handle, StringComparison.OrdinalIgnoreCase));
+                profile.Handle.Equals(handle, StringComparison.OrdinalIgnoreCase), trustedGateway, loginConsistent);
         _cachedSource = source; _stamp = stamp; _checkedAt = _clock.GetUtcNow();
         return _cached;
     }

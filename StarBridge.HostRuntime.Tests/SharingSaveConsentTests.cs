@@ -281,7 +281,7 @@ internal static partial class LocalPrivacyPublicationGuardTests
                 membershipEpoch = "scm-observed-membership-row-v1:30" };
             var revision = new string(_officialReduced ? 'c' : 'b', 32);
             var version = new string(_officialReduced ? 'e' : 'a', 64);
-            var features = new { protocolVersion = 1, read = true, upload = true, report = true, reduce = true };
+            var features = new { protocolVersion = 1, read = true, upload = true, report = OfficialImageReport, reduce = true };
             var imageConsent = new { count = 0, grantRefs = Array.Empty<string>() };
             var selection = _officialReduced ? OfficialRetained : MixedOfficialSelection ? new[] { "A", "B" } : Array.Empty<string>();
             var strategy = MixedOfficialSelection ? "organizationPool" : "notShared";

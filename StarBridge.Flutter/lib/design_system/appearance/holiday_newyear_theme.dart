@@ -11,6 +11,7 @@ import 'shell_frame_backdrop.dart';
 /// 印花是红灯笼、金色小烟花、金星和金点。
 final HolidayTheme newyearHolidayTheme = HolidayTheme(
   id: 'newyear',
+  day: HolidayDate(1, 1),
   frameBackdrop: const ShellFrameBackdrop(
     dark: AssetImage('assets/brand/holiday/newyear_chrome_dark.png'),
     light: AssetImage('assets/brand/holiday/newyear_chrome_light.png'),

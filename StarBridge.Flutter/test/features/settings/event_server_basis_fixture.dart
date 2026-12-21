@@ -1,3 +1,5 @@
+import 'event_frozen_intent_fixture.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -7,7 +9,9 @@ import 'package:starbridge_flutter/app/runtime/community_sharing_recovery.dart';
 import 'package:starbridge_flutter/features/settings/community_sharing.dart';
 import 'package:starbridge_flutter/features/settings/event_scope_editor.dart';
 import 'package:starbridge_flutter/features/settings/event_sharing_controller.dart';
-import 'package:starbridge_flutter/features/settings/event_sharing_page.dart';
+
+import 'event_sharing_workspace_fixture.dart';
+
 import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_settings.dart';
 import 'package:starbridge_flutter/features/settings/privacy_page_drafts.dart';
@@ -28,6 +32,7 @@ const _off = EventSharingChoice(enabled: false, selectedTypes: 47);
 class BasisFixture {
   final h = BasisHarness();
   final drafts = PrivacyPageDrafts();
+  final intent = FrozenEventIntentFixture();
   late final privacy = LocalPrivacyController(port);
   late final port = SharingFixture()
     ..targets = CommunitySharingTargets(communities: [a, b])
@@ -74,7 +79,7 @@ class BasisFixture {
       app(
         PrivacyDraftScope(
           drafts: drafts,
-          child: EventSharingPage(session: h.session),
+          child: EventSharingTestWorkspace(session: h.session),
         ),
       ),
     );
@@ -86,7 +91,7 @@ class BasisFixture {
       .singleWhere((e) => e.scopeKey == 'event-$code');
 
   void edit(WidgetTester t, String code, EventSharingChoiceEdit change) =>
-      editor(t, code).onChanged(change);
+      intent.capture(t, code, change);
 
   void seedRefusal() {
     recovery.rememberPending(

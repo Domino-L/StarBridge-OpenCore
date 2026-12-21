@@ -1,3 +1,5 @@
+import 'package:starbridge_flutter/features/settings/notification_save_queue.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -19,7 +21,7 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import 'interaction_batch3do_test.dart' show act, loadFonts, scopedApp, size;
+import 'interaction_batch3do_test.dart' show loadFonts, scopedApp, size;
 import 'interaction_batch3dw_test.dart' show NotificationMotionPort;
 import '../../features/settings/player_activity_test.dart' as player show data;
 
@@ -98,8 +100,8 @@ class _Peer {
         ),
       );
 
-  Future<void> acknowledgeHeld() async {
-    for (final request in held) {
+  Future<void> acknowledgeHeld({bool firstOnly = false}) async {
+    for (final request in firstOnly ? held.take(1) : held) {
       final id = request.correlationId!;
       if (answered.add(id)) {
         await _reply(request, _play(5, false));
@@ -199,7 +201,7 @@ Future<void> _keyboardStage(WidgetTester t, Finder row) async {
 void main() {
   setUpAll(loadFonts);
   testWidgets(
-    'connected Play forced keyed page replacement retires old held save without touching new owner draft',
+    'connected Play forced keyed page replacement retires old held save without touching new owner write',
     (t) async {
       size(t, const Size(1280, 1100));
       final peer = _Peer();
@@ -228,18 +230,18 @@ void main() {
         final panel = find.byType(ContinuousPlayConnectedPanel);
         expect(panel, findsOneWidget);
         expect(find.byType(NotificationConnectedPanels), findsOneWidget);
-        expect(find.byType(NotificationEditorFrame), findsOneWidget);
+        expect(find.byType(NotificationSaveFrame), findsOneWidget);
         final oldPanelState = t.state(panel);
         final oldConnectedState = t.state(
           find.byType(NotificationConnectedPanels),
         );
-        final oldFrameState = t.state(find.byType(NotificationEditorFrame));
+        final oldFrameState = t.state(find.byType(NotificationSaveFrame));
         final oldController = t
             .widget<ContinuousPlayConnectedPanel>(panel)
             .controller;
         final oldConfirmed = oldController.value.settings!;
-        final oldDrafts = NotificationDraftScope.of(t.element(panel))!;
-        final oldEpoch = oldDrafts.epoch;
+        final oldQueue = NotificationSaveScope.of(t.element(panel))!;
+
         expect(oldConfirmed.revision, 4);
         expect(oldConfirmed.enabled, isTrue);
         expect(notificationLeaveGuards[oldModule], isNotNull);
@@ -259,18 +261,11 @@ void main() {
         await t.pump();
         await t.tap(row);
         await _frames(t, count: 2);
-        expect(oldDrafts.dirty, isTrue);
-        expect(oldDrafts.saving, isFalse);
+        expect(oldQueue.busy, isTrue);
+
         expect(oldController.value.settings, same(oldConfirmed));
         expect(t.widget<StarBridgeSwitch>(row).value, isFalse);
-        expect(peer.held, isEmpty);
-        await act(
-          t,
-          find.byKey(const Key('notification-save')),
-          'keyboard',
-          '保存更改',
-        );
-        await _frames(t, count: 2);
+
         expect(peer.held, hasLength(1));
         expect(peer.answered, isEmpty);
         final request = peer.held.single;
@@ -284,8 +279,7 @@ void main() {
         expect(request.accountContext, isNull);
         expect(oldController.value.busy, isTrue);
         expect(oldController.value.settings, same(oldConfirmed));
-        expect(oldDrafts.saving, isTrue);
-        expect(oldDrafts.dirty, isTrue);
+        expect(oldQueue.busy, isTrue);
         expect(oldNotifications.writes, isEmpty);
 
         // Deliberately force an unmount while save is held. This does NOT
@@ -308,36 +302,36 @@ void main() {
         expect(find.byKey(newKey), findsOneWidget);
         expect(oldPanelState.mounted, isFalse);
         expect(oldConnectedState.mounted, isFalse);
+        expect(oldQueue.pending(oldController), isFalse);
         expect(oldFrameState.mounted, isFalse);
         // The real group owns Controller.dispose; debug ChangeNotifier rejects
         // adding a listener after disposal. Do not require its busy bit to clear.
         expect(() => oldController.addListener(() {}), throwsFlutterError);
-        expect(oldDrafts.epoch, oldEpoch + 1);
         expect(notificationLeaveGuards[oldModule], isNull);
         expect(notificationLeaveGuards[newModule], isNotNull);
         expect(panel, findsOneWidget);
         expect(find.byType(NotificationConnectedPanels), findsOneWidget);
-        expect(find.byType(NotificationEditorFrame), findsOneWidget);
+        expect(find.byType(NotificationSaveFrame), findsOneWidget);
         final newPanelState = t.state(panel);
         final newConnectedState = t.state(
           find.byType(NotificationConnectedPanels),
         );
-        final newFrameState = t.state(find.byType(NotificationEditorFrame));
+        final newFrameState = t.state(find.byType(NotificationSaveFrame));
         final newController = t
             .widget<ContinuousPlayConnectedPanel>(panel)
             .controller;
         final newConfirmed = newController.value.settings!;
-        final newDrafts = NotificationDraftScope.of(t.element(panel))!;
-        final newEpoch = newDrafts.epoch;
+        final newQueue = NotificationSaveScope.of(t.element(panel))!;
+
         expect(newController, isNot(same(oldController)));
-        expect(newDrafts, isNot(same(oldDrafts)));
+        expect(newQueue, isNot(same(oldQueue)));
         expect(newController.value.busy, isFalse);
         expect(newController.value.failed, isFalse);
         expect(newConfirmed.revision, 4);
         expect(newConfirmed.enabled, isTrue);
         expect(newConfirmed.firstMinutes, 120);
         expect(newConfirmed.repeatMinutes, 120);
-        expect(newDrafts.dirty, isFalse);
+        expect(newQueue.busy, isFalse);
         expect(
           peer.requests.where((r) => r.name == 'playReminder.read'),
           hasLength(2),
@@ -345,8 +339,7 @@ void main() {
         expect(peer.held, hasLength(1));
         expect(peer.answered, isEmpty);
 
-        // Stage a genuinely new dirty editor by actual pointer input, without
-        // mutating the Controller/projection or sending a second save.
+        // A fresh edit must stay pending when the retired owner receives its reply.
         await t.ensureVisible(row);
         await t.pump();
         await t.pump();
@@ -355,10 +348,8 @@ void main() {
         await _frames(t, count: 2);
         expect(t.widget<StarBridgeSwitch>(row).value, isFalse);
         expect(newController.value.settings, same(newConfirmed));
-        expect(newDrafts.dirty, isTrue);
-        expect(newDrafts.saving, isFalse);
-        expect(newDrafts.failed, isFalse);
-        expect(newDrafts.value('notification-play', (true, 120, 120)), (
+        expect(newQueue.pending(newController), isTrue);
+        expect(newQueue.intent<(bool, int, int)>(newController), (
           false,
           120,
           120,
@@ -369,16 +360,16 @@ void main() {
         final requestsBeforeAck = List<BridgeEnvelope>.of(peer.requests);
         expect(
           peer.requests.where((r) => r.name.endsWith('.save')),
-          hasLength(1),
+          hasLength(2),
         );
 
         // _Peer intentionally returns fixed rev4 on reads. This checks that
         // an OLD late rev5 receipt cannot contaminate a NEW already-read
         // snapshot; it does not claim authoritative Host read-after-write
         // consistency or account-change reconciliation.
-        await peer.acknowledgeHeld();
+        await peer.acknowledgeHeld(firstOnly: true);
         await _frames(t, count: 8);
-        expect(peer.held, hasLength(1));
+        expect(peer.held, hasLength(2));
         expect(peer.answered, {request.correlationId!});
         expect(
           peer.requests,
@@ -387,7 +378,7 @@ void main() {
         );
         expect(
           peer.requests.where((r) => r.name.endsWith('.save')),
-          hasLength(1),
+          hasLength(2),
         );
         expect(oldNotifications.writes, isEmpty);
         expect(newNotifications.writes, isEmpty);
@@ -400,19 +391,16 @@ void main() {
           same(newConnectedState),
         );
         expect(
-          t.state(find.byType(NotificationEditorFrame)),
+          t.state(find.byType(NotificationSaveFrame)),
           same(newFrameState),
         );
         expect(
           t.widget<ContinuousPlayConnectedPanel>(panel).controller,
           same(newController),
         );
-        expect(NotificationDraftScope.of(t.element(panel)), same(newDrafts));
-        expect(newDrafts.epoch, newEpoch);
-        expect(newDrafts.dirty, isTrue);
-        expect(newDrafts.saving, isFalse);
-        expect(newDrafts.failed, isFalse);
-        expect(newDrafts.value('notification-play', (true, 120, 120)), (
+        expect(NotificationSaveScope.of(t.element(panel)), same(newQueue));
+        expect(newQueue.pending(newController), isTrue);
+        expect(newQueue.intent<(bool, int, int)>(newController), (
           false,
           120,
           120,
@@ -420,10 +408,10 @@ void main() {
         expect(newController.value.settings, same(newConfirmed));
         expect(newController.value.settings!.revision, 4);
         expect(newController.value.settings!.enabled, isTrue);
-        expect(newController.value.busy, isFalse);
+        expect(newController.value.busy, isTrue);
         expect(newController.value.failed, isFalse);
         expect(t.widget<StarBridgeSwitch>(row).value, isFalse);
-        expect(t.widget<StarBridgeSwitch>(row).onChanged, isNotNull);
+        expect(t.widget<StarBridgeSwitch>(row).onChanged, isNull);
         expect(newModule.projection.value, same(newProjection));
         expect(newModule.projection.value.settings, same(newSavedSettings));
         expect(newModule.projection.value.revision, newSavedRevision);
@@ -449,12 +437,12 @@ void main() {
         );
         expect(
           peer.requests.where((r) => r.name.endsWith('.save')),
-          hasLength(1),
+          hasLength(2),
         );
-        expect(peer.held, hasLength(1));
+        expect(peer.held, hasLength(2));
         expect(newController.value.settings, same(newConfirmed));
-        expect(newDrafts.dirty, isTrue);
-        expect(newDrafts.value('notification-play', (true, 120, 120)), (
+        expect(newQueue.pending(newController), isTrue);
+        expect(newQueue.intent<(bool, int, int)>(newController), (
           false,
           120,
           120,
@@ -477,189 +465,7 @@ void main() {
     timeout: const Timeout(Duration(seconds: 45)),
   );
   testWidgets(
-    'connected Play Scan real pointer stage keyboard commit keeps held wire receipt and local wait static',
-    (t) async {
-      size(t, const Size(1280, 1100));
-      final peer = _Peer();
-      final notifications = _notifications();
-      final module = createNotificationSettingsModule(notifications);
-      ContinuousPlayController? actual;
-      VoidCallback? observed;
-      final risingSources = <InteractionSource>[];
-      try {
-        await module.initialize();
-        await t.pumpWidget(
-          scopedApp(
-            SizedBox.expand(
-              child: NotificationSettingsPage(
-                module: module,
-                session: peer.session,
-              ),
-            ),
-            InteractionSuite.scan,
-          ),
-        );
-        await _frames(t, count: 6);
-        final panel = find.byType(ContinuousPlayConnectedPanel);
-        expect(panel, findsOneWidget);
-        final controller = t
-            .widget<ContinuousPlayConnectedPanel>(panel)
-            .controller;
-        actual = controller;
-        final confirmed = controller.value.settings!;
-        expect(confirmed.revision, 4);
-        expect(confirmed.enabled, isTrue);
-        expect(confirmed.firstMinutes, 120);
-        expect(confirmed.repeatMinutes, 120);
-        expect(
-          peer.requests.where((r) => r.name == 'playReminder.read'),
-          hasLength(1),
-        );
-        expect(peer.held, isEmpty);
-        var wasBusy = controller.value.busy;
-        observed = () {
-          final busy = controller.value.busy;
-          if (busy && !wasBusy) {
-            // Observe the real synchronous owner notification's zone. The
-            // asynchronous host incoming listener is not a UI-source witness.
-            risingSources.add(captureStarBridgeActivationSource()());
-          }
-          wasBusy = busy;
-        };
-        controller.addListener(observed);
-
-        final row = find
-            .ancestor(
-              of: find.byKey(const Key('notification-play-enabled')),
-              matching: find.byType(StarBridgeSwitch),
-            )
-            .first;
-        await t.ensureVisible(row);
-        await t.pump();
-        await t.pump();
-        await t.tap(row);
-        await _frames(t, count: 2);
-        final drafts = NotificationDraftScope.of(t.element(panel))!;
-        expect(drafts.dirty, isTrue);
-        expect(drafts.saving, isFalse);
-        expect(peer.held, isEmpty);
-        expect(risingSources, isEmpty);
-        expect(controller.value.settings, same(confirmed));
-        expect(t.widget<StarBridgeSwitch>(row).value, isFalse);
-        expect(notifications.writes, isEmpty);
-
-        await act(
-          t,
-          find.byKey(const Key('notification-save')),
-          'keyboard',
-          '保存更改',
-        );
-        await _frames(t, count: 2);
-        expect(
-          peer.held,
-          hasLength(1),
-          reason:
-              'The actual save callback must reach the original Bridge port.',
-        );
-        expect(peer.answered, isEmpty);
-        expect(risingSources, [InteractionSource.keyboard]);
-        expect(
-          t.widget<ContinuousPlayConnectedPanel>(panel).controller,
-          same(controller),
-        );
-        final request = peer.held.single;
-        expect(request.payload, {
-          'schemaVersion': 1,
-          'expectedRevision': 4,
-          'enabled': false,
-          'firstReminderMinutes': 120,
-          'repeatReminderMinutes': 120,
-        });
-        expect(request.accountContext, isNull);
-        expect(controller.value.settings, same(confirmed));
-        expect(controller.value.settings!.revision, 4);
-        expect(controller.value.settings!.enabled, isTrue);
-        expect(controller.value.busy, isTrue);
-        expect(drafts.saving, isTrue);
-        expect(drafts.dirty, isTrue);
-        expect(t.widget<StarBridgeSwitch>(row).onChanged, isNull);
-        expect(
-          module.projection.value.operation,
-          NotificationSettingsOperation.none,
-        );
-        expect(notifications.writes, isEmpty);
-        expect(
-          peer.requests.where((r) => r.name.endsWith('.save')),
-          hasLength(1),
-        );
-
-        // This is the proven regression checkpoint, after real owner provenance,
-        // payload and unchanged-confirmed facts. Do not inspect only Frame's
-        // outer save wait, which already receives the keyboard source.
-        final frames = find.descendant(
-          of: panel,
-          matching: find.byType(SuiteBusyFrame),
-        );
-        final labels = find.descendant(
-          of: panel,
-          matching: find.byType(SuiteBusyLabel),
-        );
-        expect(frames, findsOneWidget);
-        expect(labels, findsOneWidget);
-        for (final element in [...frames.evaluate(), ...labels.evaluate()]) {
-          expect(
-            InteractionScope.of(element).reduceMotion ||
-                !TickerMode.valuesOf(element).enabled,
-            isTrue,
-            reason: 'The real Play owner began under keyboard commit, not the earlier pointer stage; its local wait must be static.',
-          );
-        }
-
-        await peer.acknowledgeHeld();
-        await _frames(t, count: 6);
-        expect(controller.value.settings!.revision, 5);
-        expect(controller.value.settings!.enabled, isFalse);
-        expect(controller.value.settings!.firstMinutes, 120);
-        expect(controller.value.settings!.repeatMinutes, 120);
-        expect(controller.value.busy, isFalse);
-        expect(controller.value.failed, isFalse);
-        expect(drafts.saving, isFalse);
-        expect(drafts.dirty, isFalse);
-        expect(drafts.failed, isFalse);
-        expect(peer.held, hasLength(1));
-        expect(peer.answered, hasLength(1));
-        expect(
-          peer.requests.where((r) => r.name == 'playReminder.read'),
-          hasLength(1),
-        );
-        expect(
-          peer.requests.where((r) => r.name.endsWith('.save')),
-          hasLength(1),
-        );
-        expect(notifications.writes, isEmpty);
-        expect(risingSources, [InteractionSource.keyboard]);
-        expect(t.takeException(), isNull);
-      } finally {
-        final listener = observed;
-        if (listener != null) {
-          actual?.removeListener(listener);
-        }
-        // Only cleanup releases a held receipt after a red assertion; there
-        // is no early ack to make the local waiting checkpoint pass.
-        await peer.acknowledgeHeld();
-        await _frames(t, count: 2);
-        await t.pumpWidget(const SizedBox.shrink());
-        module.dispose();
-        await t.runAsync(() async {
-          await peer.close();
-        });
-      }
-    },
-    timeout: const Timeout(Duration(seconds: 45)),
-  );
-
-  testWidgets(
-    'connected Play Scan real keyboard stage pointer commit keeps held wire receipt and local wait dynamic',
+    'connected Play Scan real keyboard change keeps held wire receipt and local wait static',
     (t) async {
       size(t, const Size(1280, 1100));
       final peer = _Peer();
@@ -721,22 +527,13 @@ void main() {
         await t.pump();
         await _keyboardStage(t, row);
         await _frames(t, count: 2);
-        final drafts = NotificationDraftScope.of(t.element(panel))!;
-        expect(drafts.dirty, isTrue);
-        expect(drafts.saving, isFalse);
-        expect(peer.held, isEmpty);
-        expect(risingSources, isEmpty);
+        final queue = NotificationSaveScope.of(t.element(panel))!;
+        expect(queue.busy, isTrue);
+
         expect(controller.value.settings, same(confirmed));
         expect(t.widget<StarBridgeSwitch>(row).value, isFalse);
         expect(notifications.writes, isEmpty);
 
-        await act(
-          t,
-          find.byKey(const Key('notification-save')),
-          'pointer',
-          '保存更改',
-        );
-        await _frames(t, count: 2);
         expect(
           peer.held,
           hasLength(1),
@@ -744,7 +541,7 @@ void main() {
               'The actual save callback must reach the original Bridge port.',
         );
         expect(peer.answered, isEmpty);
-        expect(risingSources, [InteractionSource.pointer]);
+        expect(risingSources, [InteractionSource.keyboard]);
         expect(
           t.widget<ContinuousPlayConnectedPanel>(panel).controller,
           same(controller),
@@ -762,8 +559,7 @@ void main() {
         expect(controller.value.settings!.revision, 4);
         expect(controller.value.settings!.enabled, isTrue);
         expect(controller.value.busy, isTrue);
-        expect(drafts.saving, isTrue);
-        expect(drafts.dirty, isTrue);
+        expect(queue.busy, isTrue);
         expect(t.widget<StarBridgeSwitch>(row).onChanged, isNull);
         expect(
           module.projection.value.operation,
@@ -775,8 +571,9 @@ void main() {
           hasLength(1),
         );
 
-        // This inverse regression retains real pointer waiting feedback,
-        // rather than making every request static to fix keyboard submission.
+        // This is the proven regression checkpoint, after real owner provenance,
+        // payload and unchanged-confirmed facts. Do not inspect only Frame's
+        // outer save wait, which already receives the keyboard source.
         final frames = find.descendant(
           of: panel,
           matching: find.byType(SuiteBusyFrame),
@@ -791,13 +588,10 @@ void main() {
           expect(
             InteractionScope.of(element).reduceMotion ||
                 !TickerMode.valuesOf(element).enabled,
-            isFalse,
-            reason: 'The real Play owner began under pointer commit, not the earlier keyboard stage; its local wait must retain motion.',
+            isTrue,
+            reason: 'The real Play owner began under keyboard commit, not the earlier pointer stage; its local wait must be static.',
           );
         }
-
-        expect(t.widget<SuiteBusyFrame>(frames).busy, isTrue);
-        expect(InteractionScope.of(t.element(frames)).animates, isTrue);
 
         await peer.acknowledgeHeld();
         await _frames(t, count: 6);
@@ -807,9 +601,8 @@ void main() {
         expect(controller.value.settings!.repeatMinutes, 120);
         expect(controller.value.busy, isFalse);
         expect(controller.value.failed, isFalse);
-        expect(drafts.saving, isFalse);
-        expect(drafts.dirty, isFalse);
-        expect(drafts.failed, isFalse);
+        expect(queue.busy, isFalse);
+
         expect(peer.held, hasLength(1));
         expect(peer.answered, hasLength(1));
         expect(
@@ -821,7 +614,7 @@ void main() {
           hasLength(1),
         );
         expect(notifications.writes, isEmpty);
-        expect(risingSources, [InteractionSource.pointer]);
+        expect(risingSources, [InteractionSource.keyboard]);
         expect(t.takeException(), isNull);
       } finally {
         final listener = observed;
@@ -843,7 +636,7 @@ void main() {
   );
 
   testWidgets(
-    'connected Play Scan keyboard save rejection retains draft and explicit pointer retry owns dynamic wait',
+    'connected Play Scan real pointer change keeps held wire receipt and local wait dynamic',
     (t) async {
       size(t, const Size(1280, 1100));
       final peer = _Peer();
@@ -905,22 +698,186 @@ void main() {
         await t.pump();
         await t.tap(row);
         await _frames(t, count: 2);
-        final drafts = NotificationDraftScope.of(t.element(panel))!;
-        expect(drafts.dirty, isTrue);
-        expect(drafts.saving, isFalse);
-        expect(peer.held, isEmpty);
-        expect(risingSources, isEmpty);
+        final queue = NotificationSaveScope.of(t.element(panel))!;
+        expect(queue.busy, isTrue);
+
         expect(controller.value.settings, same(confirmed));
         expect(t.widget<StarBridgeSwitch>(row).value, isFalse);
         expect(notifications.writes, isEmpty);
 
-        await act(
-          t,
-          find.byKey(const Key('notification-save')),
-          'keyboard',
-          '保存更改',
+        expect(
+          peer.held,
+          hasLength(1),
+          reason:
+              'The actual save callback must reach the original Bridge port.',
         );
+        expect(peer.answered, isEmpty);
+        expect(risingSources, [InteractionSource.pointer]);
+        expect(
+          t.widget<ContinuousPlayConnectedPanel>(panel).controller,
+          same(controller),
+        );
+        final request = peer.held.single;
+        expect(request.payload, {
+          'schemaVersion': 1,
+          'expectedRevision': 4,
+          'enabled': false,
+          'firstReminderMinutes': 120,
+          'repeatReminderMinutes': 120,
+        });
+        expect(request.accountContext, isNull);
+        expect(controller.value.settings, same(confirmed));
+        expect(controller.value.settings!.revision, 4);
+        expect(controller.value.settings!.enabled, isTrue);
+        expect(controller.value.busy, isTrue);
+        expect(queue.busy, isTrue);
+        expect(t.widget<StarBridgeSwitch>(row).onChanged, isNull);
+        expect(
+          module.projection.value.operation,
+          NotificationSettingsOperation.none,
+        );
+        expect(notifications.writes, isEmpty);
+        expect(
+          peer.requests.where((r) => r.name.endsWith('.save')),
+          hasLength(1),
+        );
+
+        // This inverse regression retains real pointer waiting feedback,
+        // rather than making every request static to fix keyboard submission.
+        final frames = find.descendant(
+          of: panel,
+          matching: find.byType(SuiteBusyFrame),
+        );
+        final labels = find.descendant(
+          of: panel,
+          matching: find.byType(SuiteBusyLabel),
+        );
+        expect(frames, findsOneWidget);
+        expect(labels, findsOneWidget);
+        for (final element in [...frames.evaluate(), ...labels.evaluate()]) {
+          expect(
+            InteractionScope.of(element).reduceMotion ||
+                !TickerMode.valuesOf(element).enabled,
+            isFalse,
+            reason: 'The real Play owner began under pointer commit, not the earlier keyboard stage; its local wait must retain motion.',
+          );
+        }
+
+        expect(t.widget<SuiteBusyFrame>(frames).busy, isTrue);
+        expect(InteractionScope.of(t.element(frames)).animates, isTrue);
+
+        await peer.acknowledgeHeld();
+        await _frames(t, count: 6);
+        expect(controller.value.settings!.revision, 5);
+        expect(controller.value.settings!.enabled, isFalse);
+        expect(controller.value.settings!.firstMinutes, 120);
+        expect(controller.value.settings!.repeatMinutes, 120);
+        expect(controller.value.busy, isFalse);
+        expect(controller.value.failed, isFalse);
+        expect(queue.busy, isFalse);
+
+        expect(peer.held, hasLength(1));
+        expect(peer.answered, hasLength(1));
+        expect(
+          peer.requests.where((r) => r.name == 'playReminder.read'),
+          hasLength(1),
+        );
+        expect(
+          peer.requests.where((r) => r.name.endsWith('.save')),
+          hasLength(1),
+        );
+        expect(notifications.writes, isEmpty);
+        expect(risingSources, [InteractionSource.pointer]);
+        expect(t.takeException(), isNull);
+      } finally {
+        final listener = observed;
+        if (listener != null) {
+          actual?.removeListener(listener);
+        }
+        // Only cleanup releases a held receipt after a red assertion; there
+        // is no early ack to make the local waiting checkpoint pass.
+        await peer.acknowledgeHeld();
         await _frames(t, count: 2);
+        await t.pumpWidget(const SizedBox.shrink());
+        module.dispose();
+        await t.runAsync(() async {
+          await peer.close();
+        });
+      }
+    },
+    timeout: const Timeout(Duration(seconds: 45)),
+  );
+
+  testWidgets(
+    'connected Play Scan keyboard save rejection reverts and explicit pointer retry owns dynamic wait',
+    (t) async {
+      size(t, const Size(1280, 1100));
+      final peer = _Peer();
+      final notifications = _notifications();
+      final module = createNotificationSettingsModule(notifications);
+      ContinuousPlayController? actual;
+      VoidCallback? observed;
+      final risingSources = <InteractionSource>[];
+      try {
+        await module.initialize();
+        await t.pumpWidget(
+          scopedApp(
+            SizedBox.expand(
+              child: NotificationSettingsPage(
+                module: module,
+                session: peer.session,
+              ),
+            ),
+            InteractionSuite.scan,
+          ),
+        );
+        await _frames(t, count: 6);
+        final panel = find.byType(ContinuousPlayConnectedPanel);
+        expect(panel, findsOneWidget);
+        final controller = t
+            .widget<ContinuousPlayConnectedPanel>(panel)
+            .controller;
+        actual = controller;
+        final confirmed = controller.value.settings!;
+        expect(confirmed.revision, 4);
+        expect(confirmed.enabled, isTrue);
+        expect(confirmed.firstMinutes, 120);
+        expect(confirmed.repeatMinutes, 120);
+        expect(
+          peer.requests.where((r) => r.name == 'playReminder.read'),
+          hasLength(1),
+        );
+        expect(peer.held, isEmpty);
+        var wasBusy = controller.value.busy;
+        observed = () {
+          final busy = controller.value.busy;
+          if (busy && !wasBusy) {
+            // Observe the real synchronous owner notification's zone. The
+            // asynchronous host incoming listener is not a UI-source witness.
+            risingSources.add(captureStarBridgeActivationSource()());
+          }
+          wasBusy = busy;
+        };
+        controller.addListener(observed);
+
+        final row = find
+            .ancestor(
+              of: find.byKey(const Key('notification-play-enabled')),
+              matching: find.byType(StarBridgeSwitch),
+            )
+            .first;
+        await t.ensureVisible(row);
+        await t.pump();
+        await t.pump();
+        await _keyboardStage(t, row);
+        await _frames(t, count: 2);
+        final queue = NotificationSaveScope.of(t.element(panel))!;
+        expect(queue.busy, isTrue);
+
+        expect(controller.value.settings, same(confirmed));
+        expect(t.widget<StarBridgeSwitch>(row).value, isFalse);
+        expect(notifications.writes, isEmpty);
+
         expect(
           peer.held,
           hasLength(1),
@@ -946,8 +903,7 @@ void main() {
         expect(controller.value.settings!.revision, 4);
         expect(controller.value.settings!.enabled, isTrue);
         expect(controller.value.busy, isTrue);
-        expect(drafts.saving, isTrue);
-        expect(drafts.dirty, isTrue);
+        expect(queue.busy, isTrue);
         expect(t.widget<StarBridgeSwitch>(row).onChanged, isNull);
         expect(
           module.projection.value.operation,
@@ -990,18 +946,17 @@ void main() {
         expect(controller.value.settings!.enabled, isTrue);
         expect(controller.value.busy, isFalse);
         expect(controller.value.failed, isTrue);
-        expect(drafts.saving, isFalse);
-        expect(drafts.dirty, isTrue);
-        expect(drafts.failed, isTrue);
+        expect(queue.busy, isFalse);
+        expect(queue.pending(controller), isFalse);
         expect(
           find.byKey(const Key('continuous-play-failure')),
           findsOneWidget,
         );
-        expect(t.widget<StarBridgeSwitch>(row).value, isFalse);
+        expect(t.widget<StarBridgeSwitch>(row).value, isTrue);
         expect(
           t.widget<StarBridgeSwitch>(row).onChanged,
           isNotNull,
-          reason: 'The original editor is enabled again; the rejected draft remains editable.',
+          reason: 'Failed controls revert and can be changed again.',
         );
         // No timer or presentation listener may retry the rejected request.
         await _frames(t, count: 3);
@@ -1015,13 +970,9 @@ void main() {
         );
         expect(notifications.writes, isEmpty);
 
-        // Only this actual pointer activation submits the retained draft.
-        await act(
-          t,
-          find.byKey(const Key('notification-save')),
-          'pointer',
-          '保存更改',
-        );
+        await t.ensureVisible(row);
+        await t.pump();
+        await t.tap(row);
         await _frames(t, count: 2);
         expect(peer.held, hasLength(2));
         expect(peer.answered, hasLength(1));
@@ -1038,9 +989,8 @@ void main() {
         expect(controller.value.settings!.revision, 4);
         expect(controller.value.settings!.enabled, isTrue);
         expect(controller.value.busy, isTrue);
-        expect(drafts.saving, isTrue);
-        expect(drafts.dirty, isTrue);
-        expect(drafts.failed, isFalse);
+        expect(queue.busy, isTrue);
+
         expect(t.widget<StarBridgeSwitch>(row).onChanged, isNull);
         expect(
           module.projection.value.operation,
@@ -1070,9 +1020,8 @@ void main() {
         expect(controller.value.settings!.repeatMinutes, 120);
         expect(controller.value.busy, isFalse);
         expect(controller.value.failed, isFalse);
-        expect(drafts.saving, isFalse);
-        expect(drafts.dirty, isFalse);
-        expect(drafts.failed, isFalse);
+        expect(queue.busy, isFalse);
+
         expect(peer.held, hasLength(2));
         expect(peer.answered, hasLength(2));
         expect(

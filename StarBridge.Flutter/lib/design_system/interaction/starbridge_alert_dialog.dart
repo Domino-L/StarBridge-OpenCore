@@ -13,7 +13,7 @@ class StarBridgeDialogAction {
   const StarBridgeDialogAction({
     required this.label,
     this.onActivate,
-    this.kind = StarBridgeActionKind.quiet,
+    this.kind = StarBridgeActionKind.secondary,
     this.tone,
     this.autofocus = false,
     this.controlKey,
@@ -25,7 +25,7 @@ class StarBridgeDialogAction {
   const StarBridgeDialogAction.close({
     required this.label,
     this.result,
-    this.kind = StarBridgeActionKind.quiet,
+    this.kind = StarBridgeActionKind.secondary,
     this.tone,
     this.autofocus = false,
     this.controlKey,
@@ -40,7 +40,7 @@ class StarBridgeDialogAction {
   final ValueChanged<InteractionSource>? onActivate;
   final StarBridgeActionKind kind;
 
-  /// Semantic colour on top of [kind] (e.g. a quiet danger text button).
+  /// Semantic colour on top of [kind] (e.g. an outlined danger button).
   final ActionTone? tone;
   final bool autofocus;
   final Key? controlKey;

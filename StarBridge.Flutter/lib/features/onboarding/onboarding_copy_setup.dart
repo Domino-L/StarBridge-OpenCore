@@ -13,7 +13,13 @@ const onboardingSetupWords = <String, (String, String, String)>{
     '登入後可使用好友、社群等需要帳號的功能。略過後可以隨時從帳號與識別登入。',
     'Sign in to use friends, communities and other account features. You can also sign in later from Account and identity.',
   ),
-  'setupSignIn': ('登录', '登入', 'Sign in'),
+  'setupSignIn': ('使用 SCM 账号登录', '使用 SCM 帳號登入', 'Sign in with SCM'),
+  'setupSignInStatus': ('还没有登录', '還沒有登入', 'Not signed in'),
+  'setupSignInScm': (
+    '星海舰桥使用 SCM 账号登录，不需要另外注册。',
+    '星海艦橋使用 SCM 帳號登入，不需要另外註冊。',
+    'StarBridge uses your SCM account. No separate sign-up is needed.',
+  ),
   'setupDone': (
     '设置完成。之后可以在账号与识别中修改游戏日志或登录。',
     '設定完成。之後可以在帳號與識別中修改遊戲日誌或登入。',
@@ -30,9 +36,9 @@ const onboardingSetupWords = <String, (String, String, String)>{
     'The account’s game identity differs from the selected log. Check the log or account and retry.',
   ),
   'signInEvidenceRequired': (
-    '所选日志还没有可核对的游戏身份。检查日志后重试。',
-    '所選日誌還沒有可核對的遊戲身分。檢查日誌後重試。',
-    'The selected log has no game identity to check yet. Check the log and retry.',
+    '还没在游戏日志里找到你的游戏身份。请启动游戏并登录，然后重试。',
+    '還沒在遊戲日誌裡找到你的遊戲身分。請啟動遊戲並登入，然後重試。',
+    'Your game identity is not in the game log yet. Start the game and sign in, then retry.',
   ),
   'signInVerifyRequired': (
     '账号的游戏身份尚未通过验证。到 SCM 检查验证状态后重试。',
@@ -362,8 +368,8 @@ const onboardingSetupWords = <String, (String, String, String)>{
   ),
   'appBehavior.title': ('启动与关闭方式', '啟動與關閉方式', 'Startup and closing'),
   'appBehavior.intro': (
-    'StarBridge 在后台运行时，才能在游戏里显示浮层、响应快捷键、识别游戏并记录游玩时长。请按你的习惯各选一项。',
-    'StarBridge 在背景執行時，才能在遊戲裡顯示浮層、回應快速鍵、識別遊戲並記錄遊玩時長。請依你的習慣各選一項。',
+    '星海舰桥在后台运行时，才能在游戏里显示浮层、响应快捷键、识别游戏并记录游玩时长。请按你的习惯各选一项。',
+    '星海艦橋在背景執行時，才能在遊戲裡顯示浮層、回應快速鍵、識別遊戲並記錄遊玩時長。請依你的習慣各選一項。',
     'StarBridge needs to run in the background to show the in-game overlay, respond to shortcuts, recognize the game and record play time. Pick one option for each.',
   ),
   'appBehavior.q.startup': ('开机时', '開機時', 'When Windows starts'),
@@ -410,8 +416,8 @@ const onboardingSetupWords = <String, (String, String, String)>{
     'For occasional use or a cleaner startup',
   ),
   'appBehavior.manual.p1': (
-    '只在你打开 StarBridge 时运行',
-    '只在你開啟 StarBridge 時執行',
+    '只在你打开星海舰桥时运行',
+    '只在你開啟星海艦橋時執行',
     'Runs only while you have StarBridge open',
   ),
   'appBehavior.manual.p2': (

@@ -82,8 +82,19 @@ final class BridgeOnboardingAdapter
             }
             return _request('onboarding.execute', payload);
           })
-        : _request('onboarding.execute', payload);
+        : _request(
+            'onboarding.execute',
+            payload,
+            // Picking a log by hand waits on the system file dialog inside
+            // the Host request; the default 15 s ran out while the user browsed.
+            timeout: action == OnboardingAction.selectLog
+                ? manualPickTimeout
+                : null,
+          );
   }
+
+  /// Same allowance as the other Host file pickers (hangar, achievements).
+  static const manualPickTimeout = Duration(minutes: 5);
 
   @override
   Future<OnboardingReply> selectLogCandidate(
@@ -142,8 +153,9 @@ final class BridgeOnboardingAdapter
 
   Future<OnboardingReply> _request(
     String name,
-    Map<String, Object?> payload,
-  ) async {
+    Map<String, Object?> payload, {
+    Duration? timeout,
+  }) async {
     final generation = session.activeGeneration;
     final operation = ++_operation;
     late final BridgeEnvelope response;
@@ -151,6 +163,7 @@ final class BridgeOnboardingAdapter
       response = await session.request(
         name,
         payload: {'schemaVersion': 1, ...payload},
+        timeout: timeout,
       );
     } on Object catch (error) {
       if (operation == _operation) _invalidate();

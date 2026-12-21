@@ -230,7 +230,7 @@ class _CommunityWideImageCropState extends State<CommunityWideImageCrop> {
               spacing: 8,
               children: [
                 StarBridgeActionButton(
-                  kind: StarBridgeActionKind.quiet,
+                  kind: StarBridgeActionKind.secondary,
                   controlKey: const Key('community-wide-crop-cancel'),
                   onActivate: busy
                       ? null
