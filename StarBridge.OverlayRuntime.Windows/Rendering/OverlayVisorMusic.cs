@@ -31,6 +31,7 @@ internal sealed record OverlayVisorMusic
     public TimeSpan AnimationTime { get; init; }
     /// <summary>24 bands, lows first, 0..1, and their falling peaks.</summary>
     public ImmutableArray<float> Bands { get; init; } = ImmutableArray<float>.Empty;
+    internal ImmutableArray<float> MeterBands { get; init; } = ImmutableArray<float>.Empty;
     public ImmutableArray<float> BandPeaks { get; init; } = ImmutableArray<float>.Empty;
     public float LeftLevel { get; init; }
     public float RightLevel { get; init; }
@@ -41,6 +42,23 @@ internal sealed record OverlayVisorMusic
     /// <summary>The latest beats, oldest first: how long ago (seconds) and how strong.</summary>
     public ImmutableArray<(double AgeSeconds, float Strength)> RecentBeats { get; init; } = ImmutableArray<(double, float)>.Empty;
     public long BeatCount { get; init; }
+    // Nightfall only. Age is relative to the sample clock, negative for a scheduled pulse.
+    private readonly (double Age, float Strength, long Count, bool Predicted)? pulse;
+    private readonly float envelope;
+    internal (double Age, float Strength, long Count, bool Predicted)? NightfallPulse
+    {
+        get => pulse;
+        init
+        {
+            pulse = value;
+            // Compute once for every layer of this snapshot, including the cached title.
+            PulseAge = value is { } p ? (float)Math.Max(0, p.Age + (p.Predicted ? 0.050 : 0)) : 0;
+            envelope = value is { Strength: > 0 } hit ? hit.Strength * MathF.Pow(0.5f, PulseAge / 0.120f) : 0;
+        }
+    }
+    internal float PulseAge { get; private init; }
+    internal float PulseEnvelope => Playing ? envelope : 0;
+
     public int? Tempo { get; init; }
     public OverlayTempoState TempoState { get; init; }
     /// <summary>Previous spectrum readings, oldest first (up to 21).</summary>

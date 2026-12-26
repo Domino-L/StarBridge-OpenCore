@@ -149,6 +149,49 @@ Future<void> showForm(
 
 void main() {
   setUpAll(loadFonts);
+  testWidgets('D1086 preserves IME composition and rejects overflow as a unit', (
+    tester,
+  ) async {
+    final port = FormPort();
+    await showForm(tester, port, const Locale('zh', 'CN'));
+    final field = find.byKey(const Key('create-code'));
+    String text() => tester.widget<EditableText>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    ).controller.text;
+    await tester.enterText(find.byKey(const Key('create-name')), '星');
+    await tester.enterText(field, '星海ABC');
+    await tester.pumpAndSettle();
+    expect(find.text('7/10'), findsOneWidget);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '星海ABCxinghai',
+        composing: TextRange(start: 5, end: 12),
+        selection: TextSelection.collapsed(offset: 12),
+      ),
+    );
+    await tester.pump();
+    expect(text(), '星海ABCxinghai');
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '星海ABC星海',
+        selection: TextSelection.collapsed(offset: 7),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(text(), '星海ABC');
+    expect(find.text(communityCreationCopy['codeTooLong']!.$1), findsOneWidget);
+    await tester.tap(find.byKey(const Key('community-create-submit')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(port.writes, isEmpty);
+    await tester.enterText(field, '星 海');
+    await tester.pumpAndSettle();
+    expect(find.text(communityCreationCopy['codeCharacters']!.$1), findsOneWidget);
+    await tester.enterText(field, '星海探索队');
+    await tester.pumpAndSettle();
+    expect(find.text('10/10'), findsOneWidget);
+    expect(find.text(communityCreationCopy['codeCharacters']!.$1), findsNothing);
+  });
   testWidgets(
     'Formal page enters the confirmed organization and preserves other memberships',
     (tester) async {

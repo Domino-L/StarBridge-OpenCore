@@ -13,7 +13,9 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 import '../../features/achievements/achievement_collection_controller_test.dart'
     show achievementTestAccount;
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
-import 'interaction_batch3eo_test.dart' show IdeasProbe, activate, key;
+import 'draft_dialog_test_support.dart';
+import 'interaction_batch3ae_test.dart' show action;
+import 'interaction_batch3eo_test.dart' show activate, key;
 import 'interaction_batch3i_test.dart' show scopedApp;
 
 class _ArtPort implements AchievementCollectionPort {
@@ -63,7 +65,6 @@ void main() {
               AchievementsPage(
                 account: account,
                 port: _ArtPort(),
-                ideas: IdeasProbe(),
               ),
               suite,
             ),
@@ -89,14 +90,17 @@ void main() {
         await t.pumpAndSettle();
         await activate(t, key('achievement-detail-close'), 'pointer');
         await t.pumpAndSettle();
-        await activate(t, key('achievement-contribute'), 'pointer');
-        await t.pumpAndSettle();
-        await t.enterText(
-          key('achievement-idea-name'),
-          'A voyage worth remembering',
+        await t.pumpWidget(const SizedBox());
+        await t.pumpWidget(
+          RepaintBoundary(
+            key: frame,
+            child: scopedApp(draftPage(draftPort()), suite),
+          ),
         );
-        await activate(t, key('achievement-idea-close'), 'pointer');
         await t.pumpAndSettle();
+        await action(t, draftOpen, 'pointer');
+        await typeDraft(t, 'name', 'A voyage worth remembering');
+        await action(t, draftLeave, 'pointer');
         await capture(frame, '${suite.name}-discard');
         expect(t.takeException(), isNull);
       } finally {

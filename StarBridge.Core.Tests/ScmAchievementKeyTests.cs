@@ -32,12 +32,7 @@ internal static class ScmAchievementKeyTests
             var key = ScmAchievementKey.FromWire(type, title, name);
             var (group, quality) = AchievementQualityPolicy.MatchScm(key);
             var expectedQuality = Enum.Parse<AchievementQuality>(row.GetProperty("quality").GetString()!, true);
-            int? points = group is null ? null : quality switch
-            {
-                AchievementQuality.Gold => 1500,
-                AchievementQuality.Cyan => 600,
-                _ => 250,
-            };
+            int? points = group is null ? null : AchievementQualityPolicy.PointsFor(quality);
             var expectedPoints = row.GetProperty("points");
             if (key.Title != row.GetProperty("key").GetString() ||
                 group != row.GetProperty("group").GetString() || quality != expectedQuality ||

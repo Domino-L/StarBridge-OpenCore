@@ -1,3 +1,4 @@
+import 'profile_achievement_uniqueness.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_showcases.dart';
 
@@ -64,10 +65,28 @@ abstract final class ProfileAchievementSlots {
     ];
   }
 
+  static List<PersonalProfileModuleLayoutItem> uniqueLayout(
+    List<PersonalProfileModuleLayoutItem> layout,
+    List<String>? main,
+  ) {
+    final clean = uniqueAchievementGroups<String>([
+      main,
+      ...groups(layout),
+    ], (id) => id);
+    return [
+      for (final item in layout)
+        if (isExtra(item.moduleId))
+          item.copyWith(achievementIds: clean[ids.indexOf(item.moduleId)])
+        else
+          item,
+    ];
+  }
+
   static List<PersonalProfileModuleLayoutItem> attach(
     List<PersonalProfileModuleLayoutItem> layout,
     Object? raw, {
     required bool editable,
+    List<String>? main,
   }) {
     final groups = raw is List ? raw.take(ids.length - 1).toList() : const [];
     final byId = {for (final item in layout) item.moduleId: item};
@@ -87,7 +106,7 @@ abstract final class ProfileAchievementSlots {
         ),
       );
     }
-    return result;
+    return uniqueLayout(result, main);
   }
 
   static List<PersonalProfileModuleLayoutItem> remove(

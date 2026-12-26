@@ -83,7 +83,10 @@ void main() {
       final marker = tester.widget<Container>(
         find.byKey(const ValueKey('menu-open-overlay')),
       );
-      expect(marker.color, enabled ? BridgeInk.blue : Colors.transparent);
+      expect(
+        (marker.decoration! as BoxDecoration).color,
+        enabled ? BridgeInk.blue : Colors.transparent,
+      );
       final action = tester.widget<BridgeMenuAction>(
         find.byKey(const ValueKey('menu-tool-overlay')),
       );

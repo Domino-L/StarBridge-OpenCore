@@ -179,6 +179,10 @@ void main() {
       'ShellFrameScrimPainter',
       'UserBackdropPainter',
       '_QuietBehindText',
+      // 品质边框，清晰描边，不属于节日朦胧装饰。
+      '_GradientFrame',
+      // 榜单名次提示卡的角线和底线，清晰描边，不属于节日朦胧装饰。
+      '_PlaceLines',
     };
     final rows = File(
       'test/architecture/component_guard_baseline/decoration_painters.tsv',
@@ -193,13 +197,13 @@ void main() {
       final source = File(path).readAsStringSync();
       expect(
         source,
-        contains('HolidayDecorationLimits.blur('),
-        reason: '$path：装饰要带模糊，见 holiday_decoration_limits.dart',
+        matches(RegExp(r'HolidayDecorationLimits\.(blur|mask)\(')),
+        reason: '$path：装饰要用 HolidayDecorationLimits.blur 或 mask',
       );
       expect(
         RegExp(r'(ImageFilter|MaskFilter)\.blur\(').hasMatch(source),
         isFalse,
-        reason: '$path：用 HolidayDecorationLimits.blur，别绕过下限',
+        reason: '$path：用 HolidayDecorationLimits.blur 或 mask，别绕过下限',
       );
     }
     expect(
@@ -208,6 +212,10 @@ void main() {
         sigmaX: HolidayDecorationLimits.minBlur,
         sigmaY: HolidayDecorationLimits.minBlur,
       ),
+    );
+    expect(
+      HolidayDecorationLimits.mask(0, 1),
+      ui.MaskFilter.blur(ui.BlurStyle.normal, HolidayDecorationLimits.minBlur),
     );
   });
 }

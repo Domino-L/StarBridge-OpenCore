@@ -23,9 +23,11 @@ MarketRow listingPickable(MarketRow row) {
 class BridgeMarketplaceListingsPort implements MarketplaceListingsPort, MarketplaceListingLookup, MarketplaceListingResults, MarketplaceListingSections {
   BridgeMarketplaceListingsPort(this.port);
   final BridgeMarketplacePort port;
+  // Items are picked here to be listed; looking things up in the hall is not narrowed.
+  static const _tradable = {'scope': 'TRADABLE'};
   @override
   Future<List<MarketRow>> searchItems(String query, {int category = 0, int page = 1}) async =>
-      (await port.read('search', keyword: query, category: category, page: page)).rows.map(listingPickable).toList();
+      (await port.read('search', keyword: query, category: category, page: page, options: _tradable)).rows.map(listingPickable).toList();
   @override
   Future<List<MarketRow>> categories() async => (await port.read('categories')).rows;
   @override
@@ -44,7 +46,7 @@ class BridgeMarketplaceListingsPort implements MarketplaceListingsPort, Marketpl
       case ListingReadSection.timeZones:
         return {'zones': (await port.read('timezones')).rows};
       case ListingReadSection.items:
-        return {'items': (await port.read('search')).rows.map(listingPickable).toList()};
+        return {'items': (await port.read('search', options: _tradable)).rows.map(listingPickable).toList()};
       case ListingReadSection.locations:
         return {'locations': (await port.read('locations')).rows};
     }

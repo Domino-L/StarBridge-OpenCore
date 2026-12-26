@@ -10,6 +10,25 @@ public sealed partial class GameLogRuntime
     internal Func<string, FleetEvent?>? EventParser { set => _session.EventParser = value; }
     private bool _contractReadFaulted;
     private ContractRunTracker? _contractTracker;
+    private sealed record PendingAttach(BridgeAccountContext Authentication, long Generation,
+        GameLogIdentityReader.AttachPoint Point);
+    private PendingAttach? _pendingAttach;
+
+    private void CapturePendingAttach(GameplayContinuity state)
+    {
+        if (_contractTracker is null || _pendingAttach is not null || _stopped ||
+            state.Authentication is not { } authentication) return;
+        try
+        {
+            if (GameLogIdentityReader.CaptureAttachPoint(_probe()) is { } point)
+                _pendingAttach = new(authentication, state.Generation, point);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or
+            GameplayTimeException or ArgumentException or NotSupportedException)
+        {
+            // No trustworthy boundary. Keep the normal historical startup policy.
+        }
+    }
     private void ContractStep(Action action)
     {
         if (_contractReadFaulted) return;
@@ -49,7 +68,9 @@ public sealed partial class GameLogRuntime
     private void SubscribeContractEvidence()
     {
         if (_contractEvidenceSubscribed) return;
-        _session.ContractEvidence += AddContractEvidence;
+        // Only contract evidence (including deaths) uses the pending owner's
+        // append boundary. Other consumers retain the ordinary EOF gate.
+        _session.ContractEvidence += (e, live) => AddContractEvidence(e, live || _reader.AppendedDuringAttach);
         _session.OrisonEvidence += AddContractEvidence;
         _reader.ContractSessionEnded += AddSessionEnd;
         _session.ContractLogEvidenceRead += (e, live) =>
@@ -103,6 +124,9 @@ public sealed partial class GameLogRuntime
     private readonly List<(FleetEvent Event, bool Live)> _interruptedSiegeEvents = [];
     private readonly Dictionary<(string Reason, int Count), DateTimeOffset> _contractDropTimes = [];
     private readonly HashSet<(BridgeAccountContext Owner, string Mission)> _contractUncertain = [];
+    // Only a previously verified binding can admit newly sampled live evidence.
+    private sealed record ContractBinding(BridgeAccountContext Owner, long Generation, string HandleHash);
+    private ContractBinding? _contractBinding;
     private DateTimeOffset? _contractSampleAt;
     // A multiline notice keeps its first timestamp and can finish after a batch drains.
     // Retain the latest cutoff for the reader's lifetime, including across clock rollback.
@@ -116,6 +140,9 @@ public sealed partial class GameLogRuntime
         lock (_sync) {
             SubscribeContractEvidence();
             _contractHistory = history;
+            _heldStore = new(store);
+            _checkedSlot = null;
+            _held = null;
             _contractTracker = new(store, records: records, history: history, liveCompletion: observation =>
             {
                 var owner = _owner;
@@ -145,6 +172,7 @@ public sealed partial class GameLogRuntime
     }
     private void DiscardContractEvents(string reason)
     {
+        _contractBinding = null;
         if (reason == "damaged" && _contractTracker is not null)
             _interruptedSiegeEvents.AddRange(_contractEvents.Take(8192 - _interruptedSiegeEvents.Count));
         else _interruptedSiegeEvents.Clear();
@@ -172,7 +200,12 @@ public sealed partial class GameLogRuntime
     private int _orisonEventCount;
     private void AddContractEvidence(FleetEvent e, bool live)
     {
-        if (_contractTracker is null && _missionRecords is null || _settings?.Channel != "LIVE") return;
+        if (_contractTracker is null && _missionRecords is null) return;
+        if (_settings?.Channel != "LIVE")
+        {
+            IdentityGateJournal.Changed("gamelog-contract-drop", "code=channel");
+            return;
+        }
         if (_contractReadFaulted)
         {
             if (_owner.Context is { } faultOwner && e.Contract is { } uncertain)
@@ -215,7 +248,7 @@ public sealed partial class GameLogRuntime
         var readToken = _contractReadToken;
         bool Current() => !readToken.IsCancellationRequested && !_disposed && AccountSlotCurrent() &&
             _owner == owner && string.Equals(expected, _verifiedHandle(), StringComparison.OrdinalIgnoreCase);
-        if (!complete || handle is null || expected is null || !expected.Equals(handle, StringComparison.OrdinalIgnoreCase) ||
+        if (_held is not null || !complete || handle is null || expected is null || !expected.Equals(handle, StringComparison.OrdinalIgnoreCase) ||
             !Current() || _settings?.Channel != "LIVE" || _error is not null || owner.Context is null)
         { BreakContractReading("source_rejected"); return; }
         try
@@ -237,6 +270,33 @@ public sealed partial class GameLogRuntime
         // The identity is only used to finish this private batch; presence stays offline.
         if (_observation.State == "waiting" && _reader.CleanlyEndedContractHandle is { } endedHandle)
         { PersistContractSource(endedHandle, true, _reader.ContractOwnershipCovered, continuationOnly: false); return; }
+        if (_contractTracker is not null && !token.IsCancellationRequested && AccountSlotCurrent() &&
+            !_reader.IdentityInvalidated && _error is null && _settings?.Channel == "LIVE" &&
+            _owner.Context is { } bound && _observation is { State: "identified", Handle: { } observed })
+        {
+            var binding = new ContractBinding(bound, _owner.Generation, IdentityHash(observed));
+            if (_held != null && (_held.HandleHash != binding.HandleHash ||
+                expected != null && !expected.Equals(observed, StringComparison.OrdinalIgnoreCase)))
+            {
+                RejectHeld("handle");
+                BreakContractReading("handle_mismatch");
+                return;
+            }
+            if (expected is null && binding == _contractBinding)
+            {
+                HoldContracts(binding, token);
+                return;
+            }
+            if (expected is not null && expected.Equals(observed, StringComparison.OrdinalIgnoreCase))
+            {
+                _contractBinding = binding;
+                RecoverContracts(binding, expected, token);
+            }
+            else _contractBinding = null;
+        }
+        else if (_reader.IdentityInvalidated && _held != null)
+        { RejectHeld("handle"); BreakContractReading("read_rejected"); return; }
+        else _contractBinding = null;
         if (token.IsCancellationRequested || !AccountSlotCurrent() || _reader.IdentityInvalidated ||
             _error is not null || expected is null || _settings?.Channel != "LIVE" ||
             _observation.State is not ("identified" or "reading" or "notRunning"))

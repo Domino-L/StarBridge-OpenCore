@@ -35,6 +35,21 @@ final class Conversation {
   final int unread;
   bool get request =>
       state == 'request_incoming' || state == 'request_outgoing';
+  Conversation withUnread(int count) => Conversation(
+    ref,
+    name,
+    preview,
+    time,
+    count,
+    state,
+    avatar: avatar,
+    conversationKey: conversationKey,
+    gameId: gameId,
+    presence: presence,
+    lastOnlineDays: lastOnlineDays,
+    orderContext: orderContext,
+  );
+
   Conversation withoutPresence() => presence == null && lastOnlineDays == null
       ? this
       : Conversation(

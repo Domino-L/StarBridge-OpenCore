@@ -719,6 +719,7 @@ final class LoadingMetrics {
     'communities.ships': 'communities.ships',
     'communities.chat': 'communities.chat',
     'communities.media': 'communities.media',
+    'communities.memberAvatars': 'communities.memberAvatars',
     'directMessages.read': 'messages.read',
     'overlay.getState': 'overlay.state',
     'overlay.getWorkspace': 'overlay.workspace',

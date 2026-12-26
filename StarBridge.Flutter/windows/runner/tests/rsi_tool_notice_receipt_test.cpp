@@ -122,6 +122,15 @@ int main(int argc, char** argv) {
   RemoveDirectoryW((local / L"StarBridge").c_str());
 
   // LocalAppData moved to another place: spelled through a link, expected is final.
+  // The real StarBridge\Notices folder is made here directly: some sandboxed
+  // test runners refuse to create a directory through a junction (the call
+  // reports "already exists"), while files through it still work. Folder
+  // creation itself is covered by the first acknowledgement above.
+  // Only the sandbox blocks this; on a real user's machine Write() does create
+  // StarBridge\Notices through a redirected LocalAppData, and that path is the
+  // one left untested here. If this suite ever runs outside the sandbox (e.g.
+  // in CI), delete the line below so the redirected case creates the folders.
+  fs::create_directories(folder.expected);
   const auto alias = root / L"alias";
   const bool moved = Junction(alias, local);
   const NoticeFolder redirected{alias / L"StarBridge" / L"Notices", folder.expected};

@@ -402,14 +402,14 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
         Func<bool>? isCurrent = null,
         Func<IReadOnlyList<PlayerRow>, string>? currentDetail = null,
         bool isDeviceLocal = false,
-        string? displayName = null)
+        string? displayName = null, string? contractMarkup = null)
     {
         if (_disposed || !_settings.ShowEventNotifications)
         {
             return;
         }
 
-        _viewModel.QueueGameEventNotification(eventType, title, detail, important, positive, isCurrent, currentDetail, isDeviceLocal, displayName);
+        _viewModel.QueueGameEventNotification(eventType, title, detail, important, positive, isCurrent, currentDetail, isDeviceLocal, displayName, contractMarkup);
         PublishStateToRenderer(forceEventPulse: true);
     }
 
@@ -423,6 +423,10 @@ internal sealed partial class OverlayCompositionHudWindow : IOverlayHost, IDispo
         _viewModel.QueueCommunicationEvent(title, detail);
         PublishStateToRenderer(forceEventPulse: false);
     }
+
+    // The visor never draws a room reminder on top (0.7.3), and a notice source with nothing to show keeps its own line there.
+    // Claiming such a reminder as shown makes the client drop its card, and the player sees neither.
+    internal bool DrawsRoomReminder => !VisorSelected && _viewModel.ModuleEmptyStates.Notice is null;
 
     internal bool TryShowLiveCommunicationEvent(Guid id, string title, string detail, int minimumSeconds = 0)
     {

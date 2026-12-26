@@ -76,6 +76,15 @@ internal static class DailySupportTests
             new { schemaVersion = 1 }, SupportHost.Owner));
         if (unknown.Response.Error?.Code != BridgeErrorCodes.CapabilityUnavailable || probe.Calls != 2)
             throw new Exception("Unknown sponsor command became available.");
+        // Removed with the achievement idea form; an older client gets the ordinary refusal and nothing is sent.
+        foreach (var name in new[] { "account.achievementIdeaSubmit", "achievementIdeas.pickImage" })
+        {
+            var retired = await composite.DispatchAsync(BridgeEnvelope.Request(name, Guid.NewGuid().ToString("N"), 1,
+                new { schemaVersion = 1 }, SupportHost.Owner));
+            if (AccountBridgeRuntime.AdvertisedCapabilities.Contains(name) || probe.Calls != 2 ||
+                retired.Response.Error?.Code != BridgeErrorCodes.CapabilityUnavailable)
+                throw new Exception($"Retired request {name} is still available.");
+        }
         Console.WriteLine("PASS sponsor read/claim cross real composite and allowlist; wire receipt, ownership and generation preserved");
     }
 

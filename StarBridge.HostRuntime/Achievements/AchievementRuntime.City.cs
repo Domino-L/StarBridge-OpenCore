@@ -8,7 +8,7 @@ internal sealed partial class AchievementRuntime
     private readonly CityAchievementOutbox? _cityStore;
     private readonly object _citySync = new();
     private readonly Dictionary<string, CityArrivalEvidence> _cityEvidence = [];
-    private sealed record CityRetry(int Failures, long NextAttempt, bool Cleanup);
+    private sealed record CityRetry(int Failures, long NextAttempt, bool Cleanup, bool Network);
     // Owned by TickAsync's gate and cleared on account/generation changes. Reads and other cities
     // cannot reset a rejected city's deadline, including forced page refreshes and newly queued evidence.
     private readonly Dictionary<string, CityRetry> _cityRetries = [];
@@ -59,7 +59,8 @@ internal sealed partial class AchievementRuntime
     }
 
     private async Task<AchievementSnapshot> UpdateCitiesAsync(BridgeAccountContext owner, long generation,
-        AchievementSnapshot snapshot, Func<bool> current, CancellationToken token)
+        AchievementSnapshot snapshot, Func<bool> current, CancellationToken token,
+        Action<AchievementSnapshot> publish)
     {
         if (_cityStore is null) return snapshot;
         CityObservation[] pending;
@@ -74,10 +75,11 @@ internal sealed partial class AchievementRuntime
             {
                 // A cloud confirmation ends an upload's wait at once; a failing local cleanup keeps its own deadline.
                 if (_cityRetries.TryGetValue(observation.City, out var retry) && _time.GetUtcNow().UtcTicks < retry.NextAttempt &&
-                    (retry.Cleanup || !snapshot.EarnedAt.ContainsKey(id))) continue;
+                    !(_recovering && retry.Network) && (retry.Cleanup || !snapshot.EarnedAt.ContainsKey(id))) continue;
                 if (!snapshot.EarnedAt.ContainsKey(id))
                 {
-                    var receipt = await _remote.ObserveCityAsync(owner, generation, observation, token).ConfigureAwait(false);
+                    var receipt = await AwaitTransportAsync(
+                        _remote.ObserveCityAsync(owner, generation, observation, token), token).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested(); if (!current()) return snapshot;
                     receipt.Validate();
                     if (!receipt.EarnedAt.ContainsKey(id)) throw new InvalidDataException("City acknowledgement is missing.");
@@ -86,6 +88,7 @@ internal sealed partial class AchievementRuntime
                         if (JourneyAchievementPolicy.IsAward(earned) && current()) _seriesEarned?.Invoke(generation, earned, 0, receipt.EarnedAt[earned]);
                     if (current()) PublishJourneyProgress(generation, receipt);
                     snapshot = snapshot.MergeConfirmed(receipt.Snapshot);
+                    publish(snapshot);
                 }
                 cleaning = true;
                 lock (_citySync)
@@ -98,8 +101,7 @@ internal sealed partial class AchievementRuntime
                 }
                 _cityRetries.Remove(observation.City); // Only a finished cleanup resets the failures.
             }
-            catch (Exception error) when (error is not OperationCanceledException and not Account.AccountBridgeHostException &&
-                !token.IsCancellationRequested && current())
+            catch (Exception error) when (current())
             {
                 var failures = Math.Min(5, (_cityRetries.GetValueOrDefault(observation.City)?.Failures ?? 0) + 1);
                 // Same exponential rule as read failures, with a four-second floor: 4/8/16/30/30.
@@ -107,7 +109,7 @@ internal sealed partial class AchievementRuntime
                 // mismatched identity is a 403), 429, or a receipt this client cannot accept.
                 // Never remove the original observation on rejection.
                 var delay = AchievementObservationRetry.DelaySeconds(error, failures);
-                _cityRetries[observation.City] = new(failures, _time.GetUtcNow().AddSeconds(delay).UtcTicks, cleaning);
+                _cityRetries[observation.City] = new(failures, _time.GetUtcNow().AddSeconds(delay).UtcTicks, cleaning, !cleaning && NetworkFailure(error));
             }
         }
         return snapshot;

@@ -8,6 +8,9 @@ import '../../design_system/interaction/starbridge_action_button.dart';
 import 'tools_style.dart';
 import 'catalog_controller.dart';
 import 'catalog_search.dart';
+import 'catalog_blueprint_owned.dart';
+import 'blueprint_records_controller.dart';
+import 'blueprint_records_port.dart';
 import 'catalog_blueprint_grid.dart';
 import '../common/organization_workspace_frame.dart';
 import '../common/organization_holo.dart';
@@ -28,11 +31,13 @@ class CatalogPage extends StatefulWidget {
     required this.port,
     this.selection,
     this.recordsPort,
+    this.blueprintPort,
     this.onBack,
     this.recent,
   });
   final CatalogKind kind;
   final CatalogPort port;
+  final BlueprintRecordsPort? blueprintPort;
   final MissionRecordsPort? recordsPort;
   final Object? selection;
   final VoidCallback? onBack;
@@ -41,8 +46,11 @@ class CatalogPage extends StatefulWidget {
   State<CatalogPage> createState() => _CatalogPageState();
 }
 
-class _CatalogPageState extends State<CatalogPage> {
+class _CatalogPageState extends State<CatalogPage>
+    with MissionRecordsVisibility<CatalogPage> {
   late final CatalogController c;
+  late final BlueprintRecordsController owned;
+  @override
   late final MissionRecordsController records;
   bool _narrow = false;
   @override
@@ -53,13 +61,17 @@ class _CatalogPageState extends State<CatalogPage> {
       widget.port,
       onViewed: (row) => widget.recent?.view(widget.kind, row),
     );
+    owned = BlueprintRecordsController(
+      widget.kind == CatalogKind.blueprints ? widget.blueprintPort : null,
+    );
+    unawaited(owned.load());
     records = MissionRecordsController(
       widget.kind == CatalogKind.missions ? widget.recordsPort : null,
+      active: false,
       onImported: () {
         unawaited(widget.recent?.imported(DateTime.now()));
       },
     );
-    if (widget.kind == CatalogKind.missions) unawaited(records.load());
     unawaited(c.start(widget.selection));
     unawaited(_prepareRecent());
   }
@@ -74,6 +86,7 @@ class _CatalogPageState extends State<CatalogPage> {
 
   @override
   void dispose() {
+    owned.dispose();
     records.dispose();
     c.dispose();
     super.dispose();
@@ -91,6 +104,7 @@ class _CatalogPageState extends State<CatalogPage> {
               port: widget.port,
               selection: selection,
               recordsPort: widget.recordsPort,
+              blueprintPort: widget.blueprintPort,
               recent: widget.recent,
               onBack: () => Navigator.of(context).pop(),
             ),
@@ -103,6 +117,7 @@ class _CatalogPageState extends State<CatalogPage> {
 
   Future<void> _openRecords() async {
     c.setVisible(false);
+    recordsRouteOpen = true;
     final detail = await Navigator.of(context).push<CatalogRow>(
       MaterialPageRoute(
         settings: const RouteSettings(name: '/tools/missions/records'),
@@ -113,9 +128,15 @@ class _CatalogPageState extends State<CatalogPage> {
         ),
       ),
     );
+    recordsRouteOpen = false;
     if (!mounted) return;
     c.setVisible(true);
     if (detail != null && records.visible) c.showResolvedDetail(detail);
+  }
+
+  void _refresh() {
+    if (owned.visible && !owned.busy) unawaited(owned.load());
+    unawaited(c.refresh());
   }
 
   void _back() {
@@ -133,8 +154,9 @@ class _CatalogPageState extends State<CatalogPage> {
   @override
   Widget build(BuildContext context) => ToolsSurface(
     child: ListenableBuilder(
-      listenable: Listenable.merge([c, records]),
+      listenable: Listenable.merge([c, records, owned]),
       builder: (context, _) {
+        owned.learn(c.rows);
         final strings = AppStrings.of(context), p = context.tokens;
         String t(String key) => strings.text('catalog.$key');
         final mission = widget.kind == CatalogKind.missions;
@@ -161,7 +183,7 @@ class _CatalogPageState extends State<CatalogPage> {
                         ToolsAction(
                           key: const Key('catalog-refresh'),
                           outlined: true,
-                          onPressed: c.loading ? null : c.refresh,
+                          onPressed: c.loading ? null : _refresh,
                           label: t('refresh'),
                         ),
                       ],
@@ -254,7 +276,7 @@ class _CatalogPageState extends State<CatalogPage> {
                         ToolsAction(
                           key: const Key('catalog-refresh'),
                           outlined: true,
-                          onPressed: c.loading ? null : c.refresh,
+                          onPressed: c.loading ? null : _refresh,
                           label: t('refresh'),
                         ),
                       ],
@@ -390,7 +412,14 @@ class _CatalogPageState extends State<CatalogPage> {
       ),
     ),
   );
+  Widget _narrowResultLabel(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: Text(_resultLabel(context)),
+  );
   List<Widget> _narrowList(BuildContext context) => [
+    if (owned.visible) _narrowResultLabel(context),
+    if (owned.visible)
+      BlueprintOwnedPanel(owned, c, key: const Key("blueprint-owned-panel")),
     CatalogSearch(c),
     ExpansionTile(
       key: const Key('catalog-filter-expander'),
@@ -402,10 +431,7 @@ class _CatalogPageState extends State<CatalogPage> {
         ),
       ],
     ),
-    Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Text(_resultLabel(context)),
-    ),
+    if (!owned.visible) _narrowResultLabel(context),
     if (c.rows.isEmpty)
       _empty(context)
     else ...[
@@ -413,7 +439,11 @@ class _CatalogPageState extends State<CatalogPage> {
         if (widget.kind == CatalogKind.blueprints)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: CatalogBlueprintCard(controller: c, row: row),
+            child: CatalogBlueprintCard(
+              controller: c,
+              row: row,
+              owned: blueprintOwned(row, owned.keys),
+            ),
           )
         else
           CatalogTableRow(
@@ -478,6 +508,8 @@ class _CatalogPageState extends State<CatalogPage> {
         style: Theme.of(context).textTheme.titleSmall,
       ),
       const SizedBox(height: 10),
+      if (owned.visible)
+        BlueprintOwnedPanel(owned, c, key: const Key("blueprint-owned-panel")),
       CatalogSearch(c),
       const SizedBox(height: 14),
       Expanded(
@@ -493,8 +525,11 @@ class _CatalogPageState extends State<CatalogPage> {
                   crossAxisSpacing: 12,
                 ),
                 itemCount: c.rows.length,
-                itemBuilder: (context, index) =>
-                    CatalogBlueprintCard(controller: c, row: c.rows[index]),
+                itemBuilder: (context, index) => CatalogBlueprintCard(
+                  controller: c,
+                  row: c.rows[index],
+                  owned: blueprintOwned(c.rows[index], owned.keys),
+                ),
               ),
       ),
       _pager(context),

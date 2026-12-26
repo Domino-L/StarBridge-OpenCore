@@ -21,6 +21,7 @@ internal static class LocalGameplayTimeTests
         var tests = new (string Name, Action Test)[] {
             ("deferred explicit choices transfer only after confirmed identity", DeferredChoices),
             ("deferred consent retry after locked writer counts once", DeferredRetry),
+            ("an unowned statistics choice is asked again", UnownedChoice),
             ("identity and listening do not grant statistics consent", UnknownChoice),
             ("one log timer, five-second cadence and explicit decline", ConsentAndCadence),
             ("uncertainty, stale observations, sleep and final exit", EvidenceGaps),
@@ -118,6 +119,48 @@ internal static class LocalGameplayTimeTests
         f.Stats.ApplyDeferredConsent(() => true);
         Check(f.Identities.Read().DeferredStatisticsAllowed is null && bytes.SequenceEqual(f.Bytes(f.Profile)),
             "Retry consumes only the extension after an already committed profile choice");
+    }
+
+    // Written before any identity was known, so it cannot say whose it was.
+    private static void UnownedChoice()
+    {
+        using (var f = new Fixture())
+        {
+            var first = f.Profile;
+            Defer(f, true);
+            f.WriteIdentity("Other-Pilot", "200");
+            Confirm(f);
+            Check(f.Profile != first, "Another person is confirmed after the choice.");
+            f.Stats.ApplyDeferredConsent(() => true);
+            Check(f.Saved.Consent == GameplayRecordingConsent.Unknown && f.Storage.Read(first).Consent == GameplayRecordingConsent.Unknown &&
+                f.Identities.Read().DeferredStatisticsAllowed is null,
+                "A choice that may be the former person's reaches nobody and is asked again.");
+        }
+        foreach (var own in new[] { true, false })
+        {
+            using var f = new Fixture();
+            f.Stats.ApplyConsent(f.Key, own);
+            Defer(f, !own); Confirm(f);
+            f.Stats.ApplyDeferredConsent(() => true);
+            Check(f.Saved.Consent == (own ? GameplayRecordingConsent.Allowed : GameplayRecordingConsent.Declined) &&
+                f.Identities.Read().DeferredStatisticsAllowed is null, "It never replaces a choice this identity made itself.");
+        }
+        using (var f = new Fixture())
+        {
+            var state = Defer(f, true);
+            state = f.Identities.ForgetProfile(state.Revision, Id(), state.Profiles.Single().Id, () => true);
+            Check(state.DeferredStatisticsAllowed is null, "Forgetting a profile forgets a choice that may be its own.");
+        }
+        static LocalFirstUseSnapshot Defer(Fixture f, bool allowed)
+        {
+            var state = f.Identities.DeferLog(f.Identities.Read().Revision, Id(), () => true);
+            return f.Identities.SetDeferredStatistics(state.Revision, Id(), allowed, () => true);
+        }
+        static void Confirm(Fixture f)
+        {
+            var candidate = f.Evidence.Select(f.Identities.Read().Revision, f.Log, "LIVE");
+            f.Evidence.Confirm(candidate.SourceKey!, candidate.EvidenceKey!);
+        }
     }
 
     private static void UnknownChoice()

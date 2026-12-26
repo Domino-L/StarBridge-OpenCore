@@ -6,6 +6,15 @@ internal static class ShipCatalogMetadataTests
 {
     internal static void RunAll()
     {
+        var interceptor = new ShipPresentationCatalog(null,
+            "规格\t英文飞船名\t中文飞船名\t定位\t官网状态\t价格USD\t隐藏标签\t图片路径\t制造商\n" +
+            "小型\tM60\t起源 M60 截击机\tCombat / Interceptor\t可飞\t110\t\tData/ShipImages/m60.jpg\tOrigin Jumpworks\n");
+        Require(interceptor.Find("起源 M60 截击机") is
+            { CatalogId: "catalog-m60", Category: "combat", SizeClass: "small", ImageKey: "m60",
+              DeliveryStatus: "flyable", PriceUsd: 110, Manufacturer: "Origin Jumpworks" },
+            "A display-only interceptor resolves without a runtime ID.");
+        Require(interceptor.Find("M60 Special").CatalogId is null, "An unverified variant stays separate.");
+
         var catalog = new ShipPresentationCatalog(null,
             "规格\t英文飞船名\t中文飞船名\t定位\t官网状态\t价格USD\t隐藏标签\n" +
             "小型\tRecovery Test\t回填测试\tCombat\t可飞\t50\t\n" +

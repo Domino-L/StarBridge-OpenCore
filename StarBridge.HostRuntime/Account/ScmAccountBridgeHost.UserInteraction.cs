@@ -231,7 +231,9 @@ internal sealed partial class ScmAccountBridgeHost
                 // Only after every session and target recheck above: the public header is still a read.
                 if (restrictedHeader is not null)
                     throw new PersonalProfileRestrictedException(restrictedHeader);
-                return new(decorated!, accountFacts, tradeWindow);
+                return new(decorated!, accountFacts, tradeWindow,
+                    decorated!.Salute is not null && profile.VisitorSubject is { } visited
+                        ? _saluteTargets.Issue(context, visited) : null);
             }
             catch (System.Net.Http.HttpRequestException e) when (e.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden)
             { throw new AccountBridgeHostException("profile.visitor_not_visible"); }

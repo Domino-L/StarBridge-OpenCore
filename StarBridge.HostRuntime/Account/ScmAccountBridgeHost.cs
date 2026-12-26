@@ -25,7 +25,6 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
     private readonly StarBridge.HostRuntime.Friends.FriendsReader? _friends;
     private readonly AccountSafetyClient? _accountSafety;
     private readonly DailySupportClient? _dailySupport;
-    private readonly AchievementIdeaClient? _achievementIdeas;
     private readonly StarBridge.HostRuntime.Communities.CommunityClient? _communities;
     private readonly StarBridge.HostRuntime.Hangar.HangarMediaClient? _hangarMedia;
     private readonly IProfileWriteAuthorizationClient _profileAuthorization;
@@ -80,7 +79,6 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
         bool requireFreshSignIn = false,
         bool deferBusinessStartup = false,
         bool requireRetainedFirstUseSession = false,
-        AchievementIdeaClient? achievementIdeas = null,
         Func<Uri, CancellationToken, Task<byte[]?>>? rsiAvatarDownload = null,
         PublicOrganizationLogoReader? publicOrganizationLogos = null,
         bool suppressAutomaticRestore = false)
@@ -92,6 +90,7 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
             throw new ArgumentException("Retained resume requires a separate deferred, empty authorization owner.",
                 nameof(requireRetainedFirstUseSession));
         _oauth = oauth ?? throw new ArgumentNullException(nameof(oauth));
+        if (_oauth.RouteState is { } routing) routing.RuntimeChanged += RuntimeRouteChanged;
         _mutationGate = new(RecoverInstalledFirstUseRefresh);
         _publicOrganizationLogos = publicOrganizationLogos ?? new PublicOrganizationLogoReader(_oauth);
         _compatibilityReader = compatibilityReader;
@@ -101,7 +100,6 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
         _friends = friends;
         _accountSafety = accountSafety;
         _dailySupport = dailySupport;
-        _achievementIdeas = achievementIdeas;
         _communities = communities;
         _communities?.UseIdentityClock(_oauth.OfficialFleetIdentityObservationClock);
         if (_friends is not null && _communities is not null) _friends.RepliesObserved = _communities.ChatRepliesObserved;
@@ -146,6 +144,7 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
     }
 
     internal Action? ManualSignInAccepted { get; set; }
+    internal Func<Task>? BeforeProfileSessionWrite { get; set; }
     private string? _manualSignInAuthorityRoot;
     internal void ConfigureManualSignInAuthority(string root) => _manualSignInAuthorityRoot = root;
 
@@ -279,14 +278,13 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
         cancellationToken = business?.Token ?? cancellationToken;
         using (var owner = AccountReadTiming.Measure(AccountReadPhase.LocalOwner))
         {
-            await EnsureLocalDataOwnerAsync(cancellationToken);
+            await EnsureRootOwnerAsync(cancellationToken);
             owner?.Returned();
         }
         cancellationToken.ThrowIfCancellationRequested();
         if (business is not null && !business.IsCurrent) return ProjectCurrent();
         // Runtime-owned discovery already has a cancellable session loop.
-        // Root readiness still verifies storage ownership above, but must not
-        // wait for this optional registration or steal it from that loop.
+        // Root readiness must not wait for this optional registration.
         if (!Volatile.Read(ref _participantLoopEnabled))
         {
             using var participation = AccountReadTiming.Measure(AccountReadPhase.Participation);
@@ -337,11 +335,14 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
         }
 
         var routeFailed = false;
+        ScmRouteState.Observation? loginRoute = null;
         var routeState = _oauth.RouteState;
         try
         {
             await _oauth.WaitForRouteAsync(loginCancellation.Token).ConfigureAwait(false);
             loginCancellation.Token.ThrowIfCancellationRequested();
+            loginRoute = routeState?.Capture();
+            _oauth.ThrowIfSignInBlocked();
             using var selection = BeginSignInAuthority();
             var session = await _oauth.SignInWithRouteClassificationAsync(loginCancellation.Token, () => routeFailed = true,
                 uri => LoginBrowserFallbackChanged?.Invoke(Generation, attemptId, uri?.AbsoluteUri),
@@ -356,17 +357,23 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
                 Support.IdentityGateJournal.Event("manual-sign-in-relay-forget-failed", "storage");
             }
             PublishSession(session, reauthorizationRequired: false);
-            if (!IsBusinessStartupDeferred) await EnsureLocalDataOwnerAsync(loginCancellation.Token);
+            if (!IsBusinessStartupDeferred) await EnsureRootOwnerAsync(loginCancellation.Token);
             return ProjectCurrent();
         }
         catch (OperationCanceledException) when (loginCancellation.IsCancellationRequested)
         {
             throw;
         }
+        // Before the route results: those would blame the player's own connection.
+        catch (Exception error) when (!loginCancellation.IsCancellationRequested &&
+            ScmUpstreamBlockedException.Find(error) is not null)
+        {
+            throw new AccountBridgeHostException(AccountBridgeStableErrors.ScmUnreachable, true);
+        }
         catch (Exception) when (routeFailed && !loginCancellation.IsCancellationRequested &&
             routeState?.AutomaticLoginRouting == true)
         {
-            throw new AccountBridgeHostException(routeState.LoginNetworkFailed()
+            throw new AccountBridgeHostException(loginRoute is not null && routeState.LoginNetworkFailed(loginRoute)
                 ? AccountBridgeStableErrors.LoginRouteSwitchedRestart
                 : AccountBridgeStableErrors.LoginNetworkInterrupted, true);
         }
@@ -563,13 +570,17 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
                 return ProjectProfile(cached.ToOfflineProfile(), "cache", cached.CachedAtUtc, []);
             }
         }
+        if (BeforeProfileSessionWrite is { } beforeWrite) await beforeWrite();
         cancellationToken.ThrowIfCancellationRequested();
         var observedAtUtc = DateTimeOffset.UtcNow;
         lock (_realtimeGate)
         {
             RequireAccountProfileReadOwner(context, generation);
             RequireSameSession(session, result.ActiveSession);
-            _session = result.ActiveSession;
+            // OAuth may have rotated since LoadProfileAsync returned, and identity
+            // confirmation can replace the Host session outside _realtimeGate.
+            if (result.ActiveSession.CredentialVersion == _oauth.CurrentCredentialVersion)
+                Interlocked.CompareExchange(ref _session, result.ActiveSession, session);
             _profileReadSnapshot = new(context, generation,
                 ScmCachedProfileContract.Create(route.Environment, route.Authority, result.Profile, observedAtUtc));
         }
@@ -603,7 +614,9 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
         var session = RequireSession(context);
         var generation = Generation;
         if (_credentialTemporarilyUnavailable || _reauthorizationRequired || _compatibilityReader is null)
-            throw new AccountBridgeHostException(AccountBridgeStableErrors.CompatibilityReadUnavailable, true);
+            throw new AccountBridgeHostException(_credentialTemporarilyUnavailable && RestoreBlockedByScm
+                ? AccountBridgeStableErrors.ScmUnreachable
+                : AccountBridgeStableErrors.CompatibilityReadUnavailable, true);
         return await ReadLocalDataOwnerSingleFlightAsync(context, generation, session, cancellationToken).ConfigureAwait(false);
     }
 
@@ -1416,6 +1429,7 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
             _oauth.ForgetUnifiedDirect();
             _friendIdentities.Clear();
             _friends?.ClearSearchAvatars();
+            _oauth.RetireTradeBubblePeers();
             _othersChatBubbles.Clear();
             _coreSpaceAvatars.Clear();
             _communities?.ClearOfficialChatAuthorDisplay();
@@ -1430,6 +1444,7 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
         _communities?.InvalidateOwnershipTransferEdits();
         _communities?.InvalidateInvitePreviews();
         if (retiredOwner is not null) AuthenticatedSessionRetired?.Invoke(retiredOwner);
+        RelayServicePolicy.Current.ForgetMigrated();
         AccountChanged?.Invoke(generation);
         EnsureAccountRealtime();
         EnsureRoomMembershipKeepalive();
@@ -1525,6 +1540,11 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
         var businessExit = RetireFirstUseBusinessAdmissionAsync();
         _ = businessExit.ContinueWith(task => _ = task.Exception, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        if (_oauth.RouteState is { } routeState)
+        {
+            routeState.RuntimeChanged -= RuntimeRouteChanged;
+            routeState.Takeover.Changed -= TakeoverChanged;
+        }
         _compatibilityReader?.Dispose();
         StopParticipantLoop();
         StopAccountRealtime();
@@ -1537,7 +1557,6 @@ internal sealed partial class ScmAccountBridgeHost : IAccountBridgeHost, IAccoun
         _accountSafety?.Dispose();
         LegacyMigration?.Dispose();
         _dailySupport?.Dispose();
-        _achievementIdeas?.Dispose();
         _communities?.Dispose();
         _hangarMedia?.Dispose();
         _privacyWriter?.Dispose();

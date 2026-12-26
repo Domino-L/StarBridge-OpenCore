@@ -94,6 +94,8 @@ internal static class AchievementCelebrationLiveProbe
         internal int Observations;
         public Task<AchievementSnapshot> ReadAchievementsAsync(BridgeAccountContext owner, long generation, CancellationToken token) =>
             Task.FromResult(new AchievementSnapshot(1, new(_saved)));
+        public Task<SquadLeaderboard> ReadSquadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token,
+            SwiftTrack track = SwiftTrack.Tsg) => throw new NotSupportedException();
         public Task<AchievementReceipt> ObserveFirstEntryAsync(BridgeAccountContext owner, long generation, FirstEntryObservation observation, CancellationToken token)
         {
             Require(observation.IsValid, "Only finite local fixture evidence reaches the receipt provider");

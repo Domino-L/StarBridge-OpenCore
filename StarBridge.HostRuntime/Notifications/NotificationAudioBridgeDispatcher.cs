@@ -137,7 +137,7 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
                 var cue = quality switch
                 {
                     AchievementQuality.Cyan => NotificationAudioCueIds.AchievementCyan,
-                    AchievementQuality.Gold => NotificationAudioCueIds.AchievementGold,
+                    AchievementQuality.Gold or AchievementQuality.Red => NotificationAudioCueIds.AchievementGold,
                     _ => NotificationAudioCueIds.AchievementSteel
                 };
                 var asset = _catalog?.Resolve(cue) ?? _catalog?.Resolve(NotificationAudioCueIds.Achievement);
@@ -200,15 +200,15 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
     }
     // The authenticated, continuously observed organization feed is the only
     // producer. Sound has its own channel setting; desktop delivery may be off.
+    // Announcements never sound, whatever the source (D1740): card and red dot only.
     internal bool TryPlayCommunity(CommunityNotificationNotice notice)
     {
         lock (_gate) {
             try {
                 if (_disposed || !notice.IsCurrent() ||
-                    notice.Kind is not (NotificationEventKind.OrganizationManagement or NotificationEventKind.OrganizationChat or NotificationEventKind.OrganizationAnnouncement) ||
+                    notice.Kind is not (NotificationEventKind.OrganizationManagement or NotificationEventKind.OrganizationChat) ||
                     string.IsNullOrWhiteSpace(notice.Source.PolicyKey) ||
-                    (notice.Kind == NotificationEventKind.OrganizationAnnouncement ? notice.Source.Announcements == null :
-                        notice.Kind == NotificationEventKind.OrganizationManagement ? !notice.Source.ManagementAvailable : !notice.Source.ChatAvailable)) return false;
+                    (notice.Kind == NotificationEventKind.OrganizationManagement ? !notice.Source.ManagementAvailable : !notice.Source.ChatAvailable)) return false;
                 var official = notice.Source.SourceKind == OrganizationNotificationSourceKind.OfficialFleet;
                 if (!Enum.IsDefined(notice.Source.SourceKind) || official != NotificationPolicyStore.IsOfficialFleetKey(notice.Source.PolicyKey) ||
                     official && (notice.Source.ManagementAvailable || notice.Source.Tasks.Length != 0 || notice.Source.JoinedAt != null)) return false;
@@ -219,14 +219,10 @@ public sealed partial class NotificationAudioBridgeDispatcher : IBridgeRequestDi
                 var settings = _store.Read();
                 if (!settings.Enabled || settings.Volume == 0 || !_canPlaySocial() ||
                     _menuVisible() && !MenuSoundEnabled()) return false;
-                if (Defer(() => TryPlayCommunity(notice), notice.Owner, notice.Source.PolicyKey, notice.Kind,
-                    notice.Kind == NotificationEventKind.OrganizationAnnouncement ? notice.Revalidate : null)) return false;
+                if (Defer(() => TryPlayCommunity(notice), notice.Owner, notice.Source.PolicyKey, notice.Kind)) return false;
                 if (AutomaticThrottled(1)) return false;
-                var asset = ResolveOrSoft(notice.Kind switch {
-                    NotificationEventKind.OrganizationChat => NotificationAudioCueIds.Message,
-                    NotificationEventKind.OrganizationManagement => NotificationAudioCueIds.Invite,
-                    _ => NotificationAudioCueIds.Soft
-                });
+                var asset = ResolveOrSoft(notice.Kind == NotificationEventKind.OrganizationChat
+                    ? NotificationAudioCueIds.Message : NotificationAudioCueIds.Invite);
                 if (asset == null) return false;
                 var wave = ReadVerifiedWave(asset, settings.Volume);
                 if (!SoundStillAllowed() || !notice.IsCurrent() || !NotificationOrganizationPolicy.Current(_policies, notice.Owner, notice.Source.PolicyKey,

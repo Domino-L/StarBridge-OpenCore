@@ -30,12 +30,11 @@ internal sealed class LegacyRelayAccountClient : ILegacyRelayAccountPort, IDispo
     }
 
     internal LegacyRelayAccountClient(
-        HttpClient httpClient,
+        Support.RelayClientVersion.RelayHttpClient httpClient,
         Uri baseUri,
         bool ownsHttpClient = false)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
-        Support.RelayClientVersion.Apply(_httpClient);
         _baseUri = NormalizeAndValidateBaseUri(baseUri);
         _ownsHttpClient = ownsHttpClient;
     }

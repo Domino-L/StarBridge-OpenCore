@@ -1,3 +1,4 @@
+import '../../features/common/chat_receipt_scope.dart';
 import 'package:flutter/widgets.dart';
 
 import 'menu_communities_page.dart';
@@ -18,17 +19,22 @@ final class MenuRelayPages {
   late final _rooms = MenuCoreRoomsOwner(relay);
   late final _groups = MenuGroupChatsOwner(relay);
 
+  Widget _chat(Widget page) => ChatReceiptScope(
+    allowed: () => relay.allowsOnlineTraffic && relay.countedOnline,
+    child: page,
+  );
+
   /// Panel id → page; empty while the relay is not offered.
   Map<String, Widget Function()> get pages => !relay.enabled
       ? const {}
       : {
           'marketplace': () => MenuMarketplacePage(owner: _hall),
           'officialFleet': () => MenuFleetPage(owner: _fleet),
-          'organizations': () => MenuCommunitiesPage(owner: _communities),
+          'organizations': () => _chat(MenuCommunitiesPage(owner: _communities)),
           // C6: shown only while SCM Core owns groups and rooms (rooms tool).
-          'rooms': () => MenuCoreRoomsPage(owner: _rooms),
+          'rooms': () => _chat(MenuCoreRoomsPage(owner: _rooms)),
           // C7: the comms tool's groups side (D433).
-          'groups': () => MenuGroupChatsPage(owner: _groups),
+          'groups': () => _chat(MenuGroupChatsPage(owner: _groups)),
         };
 
   void explicitOpen(String panel, bool Function() current) {

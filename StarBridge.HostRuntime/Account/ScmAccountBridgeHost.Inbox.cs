@@ -22,12 +22,14 @@ internal sealed partial class ScmAccountBridgeHost
 
     private const int InboxHistoryPageLimit = 98;
     private sealed record InboxSourceStatus(bool Ok, int Count, bool HasMore,
-        bool? HistoryLimit = null, int? Page = null, string? Snapshot = null);
+        bool? HistoryLimit = null, int? Page = null, string? Snapshot = null, string? Mode = null);
     private sealed record InboxHistory(BridgeAccountContext Owner, long Generation, string Id,
         (string Boundary, long? Total)[] Pages);
     private InboxHistory? _inboxHistory;
     private sealed record InboxSources(InboxSourceStatus Relay, InboxSourceStatus Scm);
     private sealed record MergedInbox((NotificationItemContract Item, bool FromScm)[] Rows, InboxSources Sources);
+
+    private static bool NotificationsBlocked => RelayServicePolicy.Current.Blocked(Updates.RelayFeature.Notifications);
 
     private async Task<MergedInbox> MergeInboxAsync(NotificationItemContract[] relayItems, ScmOAuthSession? scm,
         JsonElement request, int throughPage, BridgeAccountContext owner, long generation, Func<bool> current,
@@ -119,7 +121,9 @@ internal sealed partial class ScmAccountBridgeHost
         var scmStatus = new InboxSourceStatus(ok, rows.Count(row => row.FromScm),
             hasMore && page < InboxHistoryPageLimit, hasMore && page == InboxHistoryPageLimit ? true : null,
             page, snapshotId);
-        var relayStatus = new InboxSourceStatus(true, rows.Length - scmStatus.Count, false);
+        var relayStatus = NotificationsBlocked
+            ? new InboxSourceStatus(false, 0, false, Mode: RelayServicePolicy.Current.Modes["notifications"])
+            : new InboxSourceStatus(true, rows.Length - scmStatus.Count, false);
         if (current())
         {
             var categories = string.Join(",", rows.GroupBy(row => row.Item.Category switch
@@ -143,7 +147,9 @@ internal sealed partial class ScmAccountBridgeHost
         var session = RequireRelaySession(context);
         var generation = Generation;
         var client = _accountSafety ?? throw new AccountBridgeHostException("notificationInbox.unavailable");
-        var result = await SendRelayRequestAsync(session, (active, ct) => client.ReadInboxAsync(active.AccessToken, ct), token);
+        var result = NotificationsBlocked
+            ? (Result: AccountSafetyClient.EmptyInbox(), ActiveSession: session)
+            : await SendRelayRequestAsync(session, (active, ct) => client.ReadInboxAsync(active.AccessToken, ct), token);
         token.ThrowIfCancellationRequested();
         if (_disposed || generation != Generation) throw new BridgeStaleGenerationException(generation, Generation);
         RequireSameRelaySession(RequireRelaySession(context), result.ActiveSession);
@@ -198,12 +204,13 @@ internal sealed partial class ScmAccountBridgeHost
         var sources = refs.Select(reference => (Reference: reference, Id: lease!.Ids[reference])).ToArray();
         var anyConfirmed = false;
         var confirmed = new HashSet<string>(StringComparer.Ordinal);
+        var localOnly = new HashSet<string>(StringComparer.Ordinal);
         try
         {
-            await MarkOrdinaryInboxAsync(client, session, sources, Current, token, detailed, confirmed,
+            await MarkOrdinaryInboxAsync(client, session, sources, Current, token, detailed, confirmed, localOnly,
                 () => anyConfirmed = true);
             Current();
-            return InboxMarkResult(refs, confirmed, detailed);
+            return InboxMarkResult(refs, confirmed, localOnly, detailed);
         }
         finally
         {
@@ -232,19 +239,30 @@ internal sealed partial class ScmAccountBridgeHost
         return (references, details.ValueKind == JsonValueKind.True);
     }
 
-    private static object InboxMarkResult(string[] references, HashSet<string> confirmed, bool detailed) =>
-        new { schemaVersion = 1, confirmed = references.All(confirmed.Contains),
-            results = detailed ? references.Select(reference => new { reference, confirmed = confirmed.Contains(reference) }).ToArray() : null };
+    private static object InboxMarkResult(string[] references, HashSet<string> confirmed,
+        HashSet<string> localOnly, bool detailed) =>
+        new { schemaVersion = 1, confirmed = references.All(r => confirmed.Contains(r) || localOnly.Contains(r)),
+            results = detailed ? references.Select(reference => new {
+                reference, confirmed = confirmed.Contains(reference),
+                localOnly = localOnly.Contains(reference) ? true : (bool?)null
+            }).ToArray() : null };
 
     private static HashSet<string> InboxReadIds(NotificationInboxContract inbox) => inbox.Items
         .Where(item => item.ReadAt is not null).Select(item => item.NotificationId).ToHashSet(StringComparer.Ordinal);
 
     private async Task<bool> MarkOrdinaryInboxAsync(AccountSafetyClient client, RelayRequestSession session,
         (string Reference, string Id)[] sources, Action current, CancellationToken token, bool detailed,
-        HashSet<string> confirmed, Action anyConfirmed)
+        HashSet<string> confirmed, HashSet<string> localOnly, Action anyConfirmed)
     {
         var relay = sources.Where(row => !row.Id.StartsWith("scm:", StringComparison.Ordinal)).ToArray();
-        if (relay.Length > 0)
+        if (NotificationsBlocked)
+        {
+            // A lease can predate suspension. Keep these reads local to its
+            // owner, without emitting a remote change or replaying the write.
+            current();
+            foreach (var row in relay) localOnly.Add(row.Reference);
+        }
+        else if (relay.Length > 0)
         {
             try
             {

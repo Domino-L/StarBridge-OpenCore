@@ -120,14 +120,7 @@ void main() {
                 module: chat,
                 openCommunityInvite: (context, code) {
                   opened++;
-                  return openCommunityInvitation(
-                    context,
-                    communities,
-                    code,
-                    createPrivacy: () => throw StateError(
-                      'Example must not open production privacy',
-                    ),
-                  );
+                  return openCommunityInvitation(context, communities, code);
                 },
               ),
             ),
@@ -144,11 +137,6 @@ void main() {
         expect(find.byType(CommunityInviteDialog), findsOneWidget);
         expect(communities.joined.length, before.length);
         expect(port.sends, 0);
-        await tester.tap(
-          find.widgetWithText(FilledButton, dialog.text(tester, 'review')),
-        );
-        await tester.pumpAndSettle();
-        await dialog.acknowledge(tester);
         await tester.tap(
           find.widgetWithText(FilledButton, dialog.text(tester, 'join')),
         );

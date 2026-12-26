@@ -11,7 +11,12 @@ Duration? chatBubbleSenderOffset(PersonalProfileSnapshot profile) {
       profile.availability != PersonalProfileAvailability.available) {
     return null;
   }
-  return _fixedZone(profile.timeZoneLabel.trim());
+  // The Host knows every system zone and daylight saving; the names below only
+  // serve an older Host and fixed offsets it does not recognize.
+  final minutes = profile.availabilityUtcOffsetMinutes;
+  return minutes != null
+      ? Duration(minutes: minutes)
+      : _fixedZone(profile.timeZoneLabel.trim());
 }
 
 /// Existing sky colors can also use public facts, never the clock label.

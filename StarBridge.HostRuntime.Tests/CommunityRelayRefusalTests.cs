@@ -5,11 +5,12 @@ using System.Text.Json;
 using StarBridge.HostRuntime.Communities;
 
 /// <summary>
-/// Account plan item 13: two relay refusals of community writes are explained instead of
+/// Relay refusals of community writes are explained instead of
 /// being shown as an uncertain outcome or a taken code. Fixtures use example.invalid data only.
 /// </summary>
 internal static class CommunityRelayRefusalTests
 {
+    private const string OwnerBody = """{"code":"communities.ownerTransferRequired"}""";
     private const string AmbiguousBody =
         "{\"code\":\"IDENTITY_AMBIGUOUS\",\"error\":\"synthetic relay text that is never forwarded\"}";
 
@@ -27,8 +28,12 @@ internal static class CommunityRelayRefusalTests
         {
             using var response = new HttpResponseMessage(status);
             if (body is not null) response.Content = new StringContent(body, Encoding.UTF8, "application/json");
-            return await CommunityRelayRefusal.ReasonAsync(response, default);
+            return await CommunityRelayRefusal.ReasonAsync(response, default, isLeave: true);
         }
+        Check(await Read(HttpStatusCode.Conflict, OwnerBody) == "ownerTransferRequired", "owner must transfer before leaving");
+        Check(await Read(HttpStatusCode.Conflict, OwnerBody.ToLowerInvariant()) is null, "owner code is case sensitive");
+        Check(await Read(HttpStatusCode.Conflict, OwnerBody.PadRight(4096)) == "ownerTransferRequired", "4096 bytes fit");
+        Check(await Read(HttpStatusCode.Conflict, OwnerBody.PadRight(4097)) is null, "4097 bytes exceed the limit");
         Check(await Read(HttpStatusCode.PreconditionRequired) == "identityRequired", "bare 428 means game identity required");
         Check(await Read(HttpStatusCode.Conflict, AmbiguousBody) == "identityAmbiguous", "named 409 is the ambiguous identity refusal");
         Check(await Read(HttpStatusCode.Conflict) is null, "a bare 409 keeps its existing meaning");
@@ -49,6 +54,8 @@ internal static class CommunityRelayRefusalTests
             ("join", HttpStatusCode.PreconditionRequired, null, "rejected", "identityRequired"),
             ("join", HttpStatusCode.Conflict, AmbiguousBody, "rejected", "identityAmbiguous"),
             ("leave", HttpStatusCode.Conflict, AmbiguousBody, "rejected", "identityAmbiguous"),
+            ("leave", HttpStatusCode.Conflict, OwnerBody, "rejected", "ownerTransferRequired"),
+            ("join", HttpStatusCode.Conflict, OwnerBody, "unknown", "refreshRequired"),
             ("join", HttpStatusCode.Conflict, null, "unknown", "refreshRequired"),
         };
         foreach (var item in cases)
@@ -80,6 +87,33 @@ internal static class CommunityRelayRefusalTests
             var replay = await client.ExecuteAsync("scm-only", command, "SCM:1", () => { }, default);
             Check(replay.Status == "rejected" && writes == 1, "a refused target is not replayed: " + label);
         }
+    }
+
+    internal static async Task VerifyForbiddenCreation(bool legacy, string? body)
+    {
+        var posts = 0;
+        using var handler = new Handler(request =>
+        {
+            if (legacy && request.Method == HttpMethod.Get &&
+                request.RequestUri!.AbsolutePath == "/api/fleets/membership")
+                return Task.FromResult(Reply(HttpStatusCode.OK, """{"fleetCode":null}"""));
+            Check(request.Method == HttpMethod.Post &&
+                request.RequestUri!.AbsolutePath == (legacy ? "/api/fleets" : "/api/fleets/create"),
+                "creation stays on the selected session");
+            posts++;
+            return Task.FromResult(Reply(HttpStatusCode.Forbidden, body));
+        });
+        using var client = new CommunityClient(new Uri("https://communities.example.invalid"), handler);
+        var command = Creation(Guid.NewGuid().ToString("N"));
+        Task<CommunityCreationResult> Create() => legacy
+            ? client.CreateWpfS2Async(string.Empty, command, "scope", "self", "Pilot", () => { }, default)
+            : client.CreateAsync(string.Empty, command, "scope", () => { }, default);
+        var first = await Create();
+        var again = await Create();
+        Check(first.Status == "rejected" && first.Error == "notAllowed" &&
+            (body is null ? first.Sanction is null : first.Sanction is { RestrictionType: "chat_mute", ExpiresAt: null }),
+            "403 creation receipt");
+        Check(posts == 1 && first == again, "no retry on a known denial");
     }
 
     private static async Task VerifyCreation()

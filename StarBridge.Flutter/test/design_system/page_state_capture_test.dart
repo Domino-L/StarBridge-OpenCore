@@ -58,7 +58,7 @@ Future<void> _retry() async {}
 final _before = <_Cell>[
   ('主舰队 · 未登录', (c) => const OfficialFleetSignedOutView()),
   ('个人页 · 未登录', (c) => const PersonalProfileSignedOutView()),
-  ('房间 · 未登录', (c) => _plain(c, _s(c, 'rooms.signedOut'))),
+  ('房间 · 未登录', (c) => _plain(c, _s(c, 'rooms.signedOutBody'))),
   (
     '主舰队 · 读取失败',
     (c) => const OfficialFleetUnavailableView(

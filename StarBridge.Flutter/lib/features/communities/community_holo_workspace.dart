@@ -1,3 +1,5 @@
+import '../../shared/relay_services.dart';
+
 import 'package:flutter/material.dart';
 
 import '../common/user_avatar_menu.dart';
@@ -161,6 +163,8 @@ class CommunityHoloWorkspace extends StatelessWidget {
     // hidden members count as offline (build112 feedback, 调度 11-24).
     final presence = countCommunitySidebarPresence(workspace.members);
     final online = presence?.online ?? 0, inGame = presence?.inGame ?? 0;
+    // D1618: the presence line splits the online total, so in game + online = total.
+    final onlineNotInGame = online > inGame ? online - inGame : 0;
     final announcements =
         port is CommunityAnnouncementsPort &&
         (port as CommunityAnnouncementsPort).announcementsAvailable;
@@ -259,7 +263,7 @@ class CommunityHoloWorkspace extends StatelessWidget {
             .replaceAll('{online}', '$online'),
         note: fleet('officialFleet.tile.presence')
             .replaceAll('{inGame}', '$inGame')
-            .replaceAll('{online}', '$online'),
+            .replaceAll('{online}', '$onlineNotInGame'),
         preview: _OnlineAvatars(
           model: model,
           members: [
@@ -268,7 +272,7 @@ class CommunityHoloWorkspace extends StatelessWidget {
           ],
           tally: fleet('officialFleet.tile.presence')
               .replaceAll('{inGame}', '$inGame')
-              .replaceAll('{online}', '$online'),
+              .replaceAll('{online}', '$onlineNotInGame'),
         ),
       ),
       item(
@@ -370,7 +374,9 @@ class CommunityHoloWorkspace extends StatelessWidget {
           StarBridgeIconAction(
             controlKey: const Key('community-holo-refresh'),
             label: t('refresh'),
-            onActivate: model.busy ? null : (_) => onRefresh(),
+            onActivate: RelayService.organizations.blocked || model.busy
+                ? null
+                : (_) => onRefresh(),
             icon: const StandardIcon(StandardIconSemantic.refresh, size: 20),
           ),
         ],
@@ -435,6 +441,7 @@ class _OnlineAvatars extends StatelessWidget {
                           maxWidth: 48,
                           loading: model.imageLoading(member.memberRef),
                           loadFailed: model.imageFailed(member.memberRef),
+                          fadeOnChange: true,
                           icon: StandardIconSemantic.person,
                         ),
                       ),

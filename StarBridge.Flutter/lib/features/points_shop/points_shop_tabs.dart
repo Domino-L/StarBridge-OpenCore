@@ -97,6 +97,8 @@ class PointsShopTabs extends StatelessWidget {
               PointsItemKind.small,
               PointsItemKind.background,
               PointsItemKind.chatBubble,
+              // D1178: the free default celebration is never for sale.
+              PointsItemKind.celebration,
             ].contains(kind))
           entry(
             kind.name,

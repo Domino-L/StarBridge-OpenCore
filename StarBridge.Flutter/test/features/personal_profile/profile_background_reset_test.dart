@@ -18,6 +18,7 @@ import 'package:starbridge_flutter/features/personal_profile/in_memory_personal_
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_models.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_module.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_page.dart';
+import 'package:starbridge_flutter/features/personal_profile/profile_background_reset_notice.dart';
 import 'package:starbridge_flutter/features/points_shop/points_balance.dart';
 import 'package:starbridge_flutter/features/points_shop/points_scope.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
@@ -27,10 +28,10 @@ import 'local_personal_profile_test.dart' show SavedHangar;
 import 'personal_profile_auto_import_bridge_fixture.dart';
 
 const _reset = {'previousWallpaperId': 'w50', 'setId': 'wallpapers.orison'};
-const _zh = '你正在用的背景现在按套在点数商店出售，已换回默认背景。';
-const _tw = '你正在用的背景現在按套在點數商店出售，已換回預設背景。';
+const _zh = '这张背景现在要在兑换商店兑换，已换回默认背景。';
+const _tw = '這張背景現在要在兌換商店兌換，已換回預設背景。';
 const _en =
-    'Your background is now sold as a full set in the points shop, so it has been switched back to the default.';
+    'This background now needs to be redeemed in the points shop, so it has been switched back to the default.';
 const _boundary = Key('reset-profile-capture');
 
 PersonalProfileSnapshot _read({Object? reset = _reset, bool editable = true}) =>
@@ -85,6 +86,66 @@ void main() {
   setUpAll(loadFonts);
 
   test(
+    'owner reset allows absent or null set and preserves a bounded reason',
+    () {
+      for (final data in [
+        {'previousWallpaperId': 'w50'},
+        {'previousWallpaperId': 'w50', 'setId': null},
+        {'previousWallpaperId': 'w50', 'reason': 'D918'},
+        {'previousWallpaperId': 'w50', 'reason': 'x' * 40},
+      ]) {
+        final page = _read(reset: data);
+        expect(page.backgroundReset!.setId, isNull);
+        expect(page.backgroundReset!.reason, data['reason']);
+        final wire = MenuProfileView.encodeSelf(page);
+        final parsed = MenuProfileView.parse(wire).ownerReset!;
+        expect(parsed.setId, isNull);
+        expect(parsed.reason, data['reason']);
+      }
+    },
+  );
+
+  testWidgets('reset without set opens shop without a stale focus', (
+    tester,
+  ) async {
+    final balance = _Balance();
+    final focus = PointsShopFocus()..value = 'wallpapers.orison';
+    addTearDown(balance.state.dispose);
+    addTearDown(focus.dispose);
+    final routes = <String>[];
+    final snapshot = _read(
+      reset: {'previousWallpaperId': 'w50', 'reason': 'D918'},
+    );
+    await tester.pumpWidget(
+      app(
+        PointsScope(
+          balance: balance,
+          focus: focus,
+          child: Actions(
+            actions: {
+              OpenDestinationIntent: CallbackAction<OpenDestinationIntent>(
+                onInvoke: (intent) {
+                  routes.add(intent.route);
+                  return null;
+                },
+              ),
+            },
+            child: ProfileBackgroundResetNotice(
+              reset: snapshot.backgroundReset!,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('D918'), findsNothing);
+    await tester.tap(find.byKey(const Key('profile-reset-shop')));
+    await tester.pumpAndSettle();
+    expect(routes, [pointsShopRoute]);
+    expect(focus.value, isNull);
+  });
+
+  test(
     'D918 reads bounded owner resets and ignores invalid or visitor notices',
     () {
       final reset = _read().backgroundReset!;
@@ -99,6 +160,9 @@ void main() {
         {},
         {'setId': 'wallpapers.orison'},
         {..._reset, 'setId': 34},
+        {..._reset, 'setId': ''},
+        {..._reset, 'reason': 42},
+        {..._reset, 'reason': 'x' * 41},
         {..._reset, 'previousWallpaperId': ' '},
         {..._reset, 'previousWallpaperId': 'w' * 81},
         {..._reset, 'setId': 'wallpapers.${'a' * 90}'},

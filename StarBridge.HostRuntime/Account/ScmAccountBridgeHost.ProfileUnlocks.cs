@@ -8,8 +8,9 @@ namespace StarBridge.HostRuntime.Account;
 internal sealed partial class ScmAccountBridgeHost
 {
     private long _profileUnlockArchiveRevision;
+    private long _profileUnlockRedemptionRevision;
 
-    internal (BridgeAccountContext Context, long Generation, long Refresh, long Archive)? ProfileUnlocksOwner
+    internal (BridgeAccountContext Context, long Generation, long Refresh, long Archive, long Redemption)? ProfileUnlocksOwner
     {
         get
         {
@@ -19,7 +20,8 @@ internal sealed partial class ScmAccountBridgeHost
                 return null;
             var context = ToContext(session);
             return generation == Generation && CurrentContext == context
-                ? (context, generation, _oauth.ProfileUnlockRefreshRevision, Interlocked.Read(ref _profileUnlockArchiveRevision))
+                ? (context, generation, _oauth.ProfileUnlockRefreshRevision, Interlocked.Read(ref _profileUnlockArchiveRevision),
+                    Interlocked.Read(ref _profileUnlockRedemptionRevision))
                 : null;
         }
     }

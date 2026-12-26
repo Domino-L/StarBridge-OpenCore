@@ -90,17 +90,20 @@ internal static class CompositeBridgeDispatcherTests
             new { schemaVersion = 1 }, new BridgeAccountContext("test", "scm", "synthetic-achievement"));
         var response = await dispatcher.DispatchAsync(request);
         Require(response.Response.Status == BridgeResponseStatuses.Ok && ReferenceEquals(account.Requests.Single(), request), "Achievement collection reaches account dispatch with its original generation and owner.");
-        // Exercise the composed Native Host router, not only the leaf image bridge.
-        foreach (var name in new[] { "achievementIdeas.pickImage", "account.achievementIdeaSubmit" })
+        // Account commands keep the caller's cancellation through the production router.
+        using (var cancellation = new CancellationTokenSource())
         {
-            using var cancellation = new CancellationTokenSource();
-            var idea = BridgeEnvelope.Request(name, Guid.NewGuid().ToString("N"), 7,
+            var claim = BridgeEnvelope.Request("account.supportClaim", Guid.NewGuid().ToString("N"), 7,
                 new { schemaVersion = 1 }, request.AccountContext);
-            var result = await dispatcher.DispatchAsync(idea, cancellation.Token);
-            Require(result.Response.Status == BridgeResponseStatuses.Ok && ReferenceEquals(account.Requests.Last(), idea),
-                $"{name} must reach the account owner through the production router; got {result.Response.Error?.Code}.");
-            Require(account.LastToken == cancellation.Token, "Idea requests retain cancellation.");
+            var result = await dispatcher.DispatchAsync(claim, cancellation.Token);
+            Require(result.Response.Status == BridgeResponseStatuses.Ok && ReferenceEquals(account.Requests.Last(), claim) &&
+                account.LastToken == cancellation.Token, "Account commands retain cancellation.");
         }
+        // An older client may still ask for the removed picker: refused like any unknown request.
+        var picker = await dispatcher.DispatchAsync(BridgeEnvelope.Request("achievementIdeas.pickImage", Guid.NewGuid().ToString("N"), 7,
+            new { schemaVersion = 1 }, request.AccountContext));
+        Require(picker.Response.Error?.Code == BridgeErrorCodes.CapabilityUnavailable && account.Requests.Count == 2,
+            "The removed achievement idea picker stays closed.");
         Require(host.Requests.Count == 0 && preferences.Requests.Count == 0, "Achievements cannot become accountless host or settings operations.");
     }
     internal static async Task ObservesDirectMessages()
@@ -135,7 +138,7 @@ internal static class CompositeBridgeDispatcherTests
         using var preferences = new RecordingDispatcher();
         using var dispatcher = new CompositeBridgeDispatcher(host, account, preferences);
         var context = new BridgeAccountContext("test", "test", "owner");
-        foreach (var name in new[] { "communities.read", "communities.execute", "communities.creationOptions", "communities.create", "communities.pickLogo", "communities.cropLogo", "communities.clearLogo", "communities.pickWideImage", "communities.cropWideImage", "communities.clearWideImage", "communities.workspace", "communities.logs", "communities.deleteLog", "communities.disbandPreview", "communities.disband", "communities.chat", "communities.chatDetail", "communities.markChatRead", "communities.sendChat", "communities.media", "communities.profile", "communities.saveProfile", "communities.previewInvite", "communities.acceptInvite", "communities.admissions", "communities.manageAdmissions", "communities.roles", "communities.saveRoles", "communities.memberRole", "communities.saveMemberRole", "communities.memberRemoval", "communities.removeMember", "communities.ownershipTransfer", "communities.transferOwnership", "communities.ownershipExit", "communities.leaveWithSuccessor" })
+        foreach (var name in new[] { "communities.read", "communities.execute", "communities.creationOptions", "communities.create", "communities.pickLogo", "communities.cropLogo", "communities.clearLogo", "communities.pickWideImage", "communities.cropWideImage", "communities.clearWideImage", "communities.workspace", "communities.logs", "communities.deleteLog", "communities.disbandPreview", "communities.disband", "communities.chat", "communities.chatDetail", "communities.markChatRead", "communities.sendChat", "communities.media", "communities.memberAvatars", "communities.profile", "communities.saveProfile", "communities.previewInvite", "communities.acceptInvite", "communities.admissions", "communities.manageAdmissions", "communities.roles", "communities.saveRoles", "communities.memberRole", "communities.saveMemberRole", "communities.memberRemoval", "communities.removeMember", "communities.ownershipTransfer", "communities.transferOwnership", "communities.ownershipExit", "communities.leaveWithSuccessor" })
         {
             var request = BridgeEnvelope.Request(name, Guid.NewGuid().ToString("N"), 2, new { schemaVersion = 1 }, context);
             var response = await dispatcher.DispatchAsync(request);
@@ -209,6 +212,24 @@ internal static class CompositeBridgeDispatcherTests
         }
         Require(host.Requests.Count == 0 && preferences.Requests.Count == 0, "Marketplace requests stay account-owned.");
     }
+    internal static async Task RoutesHomeNews()
+    {
+        using var host = new RecordingDispatcher();
+        using var account = new RecordingDispatcher();
+        using var preferences = new RecordingDispatcher();
+        Uri? opened = null;
+        using var dispatcher = new CompositeBridgeDispatcher(host, account, preferences,
+            homeNews: new HomeNewsBridgeDispatcher(null, new(() => true), () => 1, openPublicPage: uri => opened = uri));
+        var read = await dispatcher.DispatchAsync(BridgeEnvelope.Request("home.news", "read", 1, new { lang = "zh" }));
+        Require(read.Response.Payload.GetProperty("state").GetString() == "unavailable", "Missing public base.");
+        var story = await dispatcher.DispatchAsync(BridgeEnvelope.Request("home.openNews", "open", 1, new { id = "unknown" }));
+        Require(!story.Response.Payload.GetProperty("opened").GetBoolean() && opened is null, "Unknown news ID.");
+        var source = await dispatcher.DispatchAsync(BridgeEnvelope.Request("home.openNewsSource", "source", 1, new { lang = "en" }));
+        Require(source.Response.Payload.GetProperty("opened").GetBoolean() &&
+            opened?.AbsoluteUri == "https://robertsspaceindustries.com/comm-link", "Fixed public source.");
+        Require(host.Requests.Count + account.Requests.Count + preferences.Requests.Count == 0, "News stays public.");
+    }
+
     internal static async Task PreservesOtherRoutes()
     {
         using var host = new RecordingDispatcher();

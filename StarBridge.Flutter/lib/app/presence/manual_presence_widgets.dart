@@ -21,7 +21,6 @@ String manualPresenceText(BuildContext context, String key) {
     'presence.selectOffline': ('离线', '離線', 'Offline'),
     'presence.inGame': ('游戏中', '遊戲中', 'In game'),
     'presence.away': ('暂离', '暫離', 'Away'),
-    'presence.unknown': ('状态待确认', '狀態待確認', 'Status unconfirmed'),
     'presence.working': ('正在切换…', '正在切換…', 'Updating…'),
     'presence.failed': (
       '状态未更新，请重试。',
@@ -46,14 +45,18 @@ Color manualPresenceColor(ColorTokens colors, String key) =>
     key == 'presence.invisible' ? colors.offline : presenceColor(colors, key);
 
 class ManualPresenceBadge extends StatelessWidget {
-  const ManualPresenceBadge({required this.controller, super.key});
+  const ManualPresenceBadge({required this.controller, super.key})
+    : _topBar = false;
+  const ManualPresenceBadge.topBar({required this.controller, super.key})
+    : _topBar = true;
+  final bool _topBar;
   final ManualPresenceController controller;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) {
-      final key = controller.selfKey;
+      final key = _topBar ? ownShownPresenceKey(controller) : controller.selfKey;
       final color = manualPresenceColor(context.tokens.colors, key);
       return Row(
         mainAxisSize: MainAxisSize.min,

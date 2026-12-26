@@ -210,7 +210,7 @@ final class KeyBindingsLegend extends StatelessWidget {
       key: const Key('key-bindings-legend'),
       TextSpan(
         children: [
-          strong('lit', colors.accent),
+          strong('lit', colors.stateAccent),
           TextSpan(text: t('litRest')),
           strong('changed', colors.warning),
           TextSpan(text: t('changedRest')),
@@ -224,19 +224,6 @@ final class KeyBindingsLegend extends StatelessWidget {
     );
   }
 }
-
-/// The key size: what it always was (the width's, up to the checked size), or larger
-/// when both the width and the room left in the window allow it.
-double keyBindingsUnit({
-  required double across,
-  required double rows,
-  required double room,
-}) => math
-    .max(
-      math.min(across, KeyBindingsScaledKeyboard.checkedUnit),
-      math.min(across, room / rows),
-    )
-    .clamp(36.0, 120.0);
 
 /// Reports its child's height after layout, when it changed by more than a pixel: the
 /// controls above the keyboard wrap with the width, and their height sets its room.
@@ -257,8 +244,9 @@ final class _KeyBindingsMeasuredState extends State<KeyBindingsMeasured> {
   double? _reported;
 
   void _measure(Duration _) {
+    if (!mounted) return;
     final box = context.findRenderObject();
-    if (!mounted || box is! RenderBox || !box.hasSize) return;
+    if (box is! RenderBox || !box.hasSize) return;
     final height = box.size.height;
     if (_reported != null && (height - _reported!).abs() <= 1) return;
     _reported = height;
@@ -272,21 +260,8 @@ final class _KeyBindingsMeasuredState extends State<KeyBindingsMeasured> {
   }
 }
 
-/// The list's height, the range the splitter moves it in, and the key size the rest of
-/// the window allows. [list] is null while the list is folded to its line.
-///
-/// With the keyboard shown, the range is where the keyboard really changes: the key
-/// size runs from its smallest (the checked size, or the width's if narrower) to its
-/// largest (the width's), so the list stops where the keyboard can grow no more and
-/// where it can shrink no more. Inside it the keyboard takes exactly the room the list
-/// leaves, so the list always reaches the page's bottom: no blank band under it when
-/// the keyboard is held by the width, and no page scrolling when it is held at its
-/// smallest (11-15 user on b99: "这个把手有一些问题", a blank band under the list).
-///
-/// [between] is what sits between the keyboard and the list (the missing keys, the
-/// legend, the splitter) and [chrome] the list's own bar above its rows, [folded] that
-/// bar alone: the page measures them, since they wrap with the width and come and go
-/// (review CX-KEYBIND-SPLIT-073-R1 P2). The list's height counts its bar.
+/// Reserve a fixed heading, a group and six actions before growing the keys.
+/// A saved splitter position only applies inside the currently usable range.
 ({double most, double least, double lower, double unit}) keyBindingsRoom({
   required double window,
   required double above,
@@ -298,24 +273,38 @@ final class _KeyBindingsMeasuredState extends State<KeyBindingsMeasured> {
   double chrome = 56,
   double folded = 56,
 }) {
-  final cap = math.max(160.0, window - 360);
   final free = window - above - between;
-  var most = cap, least = 160.0;
-  if (keyboard) {
-    final smallest = math
-        .min(across, KeyBindingsScaledKeyboard.checkedUnit)
-        .clamp(36.0, 120.0);
-    final largest = across.clamp(36.0, 120.0);
-    most = math.max(160.0, math.min(cap, free - rows * smallest));
-    least = (free - rows * largest).clamp(160.0, most);
+  if (!keyboard) {
+    final most = math.max(160.0, window - 360);
+    return (
+      most: most,
+      least: 160.0,
+      lower: (list ?? 476).clamp(160.0, most),
+      unit: 0.0,
+    );
   }
-  final lower = (list ?? 476).clamp(least, most);
-  final room = free - (list == null ? folded : lower);
+  final maxUnit = across.clamp(28.0, window <= 1100 ? 52.0 : 120.0);
+  if (list == null) {
+    return (
+      most: 160.0,
+      least: 160.0,
+      lower: 0.0,
+      unit: ((free - folded) / rows).clamp(28.0, maxUnit),
+    );
+  }
+  final reserve = chrome + 28 + 28 + 6 * 34;
+  final minUnit = math.min(
+    maxUnit,
+    ((free - reserve) / rows).clamp(24.0, window > 1100 ? 70.0 : 34.0),
+  );
+  final most = math.max(reserve, free - rows * minUnit);
+  final least = math.max(reserve, free - rows * maxUnit);
+  final lower = list.clamp(least, most);
   return (
     most: most,
     least: least,
     lower: lower,
-    unit: keyBindingsUnit(across: across, rows: rows, room: room),
+    unit: ((free - lower) / rows).clamp(minUnit, maxUnit),
   );
 }
 
@@ -356,7 +345,8 @@ Widget keyBindingsChoices(
     for (final (value, label, enabled) in items)
       StarBridgeNavigationChoice(
         id: value,
-        label: label,
+        // Screen readers say the word, not the sign.
+        label: label.replaceFirst('~', 'about '),
         enabled: enabled,
         controlKey: Key('key-bindings-$id-$value'),
         child: Text(label),

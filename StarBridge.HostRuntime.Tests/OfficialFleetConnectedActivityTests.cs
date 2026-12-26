@@ -372,7 +372,7 @@ internal static partial class OfficialFleetConnectedActivityTests
         internal OfficialFleetConnectedMember[] Members = [];
         internal Func<CancellationToken, Task<OfficialFleetConnectedResult>>? Wait;
         public Task<OfficialFleetConnectedResult> WaitActivityAsync(OfficialFleetConnectedTarget target, string sourceRef,
-            long after, int waitSeconds, CancellationToken token)
+            long after, int waitSeconds, CancellationToken token, Action<string> reopening)
         {
             WaitCalls++;
             return Wait?.Invoke(token) ?? Task.FromResult(Unsupported ? new(OfficialFleetConnectedStatus.Unsupported, 404) :

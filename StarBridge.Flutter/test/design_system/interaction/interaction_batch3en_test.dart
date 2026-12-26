@@ -164,7 +164,10 @@ void main() {
           port.requests.last.completion.completeError(
             TimeoutException('fixture'),
           );
-          await t.pumpAndSettle();
+          // A failed read schedules an automatic 1 s retry (f3d5daa43). Pump
+          // without advancing the clock so the person can still retry at once;
+          // that explicit retry cancels the scheduled one.
+          await t.pump();
           expect(session.collection.value.refreshFailed, isTrue);
           expect(session.collection.value.earnedAt, before);
           expect(t.widget<IconButton>(target).onPressed, isNotNull);

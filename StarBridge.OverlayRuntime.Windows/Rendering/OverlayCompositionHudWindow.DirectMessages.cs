@@ -23,6 +23,8 @@ internal sealed partial class OverlayCompositionHudWindow
     {
         if (_disposed) return false;
         if (_viewModel.ChatDisplayMode != OverlayChatDisplayMode.FullScreenBarrage || !_settings.ShowChat) return false;
+        // A chat source with nothing to show draws no barrage at all, this line included.
+        if (_viewModel.ModuleEmptyStates.Chat is not null) return false;
         if (!_viewModel.TryShowDirectMessageBarrage(id, title, detail)) return false;
         if (PublishStateToRenderer(forceEventPulse: false)) return true;
         // Not handed to the render thread: not shown (12-03 review P1).

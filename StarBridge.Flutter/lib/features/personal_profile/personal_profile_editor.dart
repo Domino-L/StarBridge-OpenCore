@@ -29,6 +29,7 @@ import 'personal_profile_schedule_editor.dart';
 import 'profile_auto_zone.dart';
 import 'personal_profile_wallpaper_catalog.dart';
 import 'profile_wallpaper_picker.dart';
+import 'profile_wallpaper_shop.dart' show wallpaperDialogBuilder;
 import 'profile_wallpaper_decoration.dart' show WallpaperPickerThumbnail;
 import 'profile_showcase_limit_notice.dart';
 import 'profile_showcase_extensions.dart';
@@ -698,13 +699,16 @@ class PersonalProfileEditorPanelState
           }),
         );
       },
-      builder: (context) => Semantics(
-        scopesRoute: true,
-        explicitChildNodes: true,
-        child: SafeArea(
-          child: ProfileWallpaperPickerDialog(
-            selectedId: _wallpaperId,
-            currentId: widget.projection.wallpaperId,
+      builder: wallpaperDialogBuilder(
+        context,
+        (context) => Semantics(
+          scopesRoute: true,
+          explicitChildNodes: true,
+          child: SafeArea(
+            child: ProfileWallpaperPickerDialog(
+              selectedId: _wallpaperId,
+              currentId: widget.projection.wallpaperId,
+            ),
           ),
         ),
       ),
@@ -738,7 +742,7 @@ class _CurrentBackgroundSelection extends StatelessWidget {
       runSpacing: tokens.space.xs,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        if (preset.hasImage || preset.id != wallpaperId)
+        if (preset.isPicture || preset.id != wallpaperId)
           SizedBox(
             width: 72,
             child: preset.id == wallpaperId
@@ -749,7 +753,7 @@ class _CurrentBackgroundSelection extends StatelessWidget {
                   ),
           ),
         Text(
-          preset.hasImage
+          preset.isPicture
               ? preset.displayNumber
               : preset.id == wallpaperId
               ? strings.text(preset.labelKey)

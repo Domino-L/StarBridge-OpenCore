@@ -19,7 +19,8 @@ internal static class PageEditBridgeContract
             Exact(payload.GetProperty("content"), ["showOnlineTime", "onlineTimeStart", "onlineTimeEnd", "activityRhythm",
                 "introduction", "skilledRoles", "supportCapabilities", "participationInterests", "shipWishlist",
                 "favoriteShipCodes", "modules", "availabilityTimeZoneId", "availabilityWindows"],
-                ["showcases", "achievementShowcase", "favoriteShowcaseExtra", "mainRole", "favoriteShowcaseExtras"]);
+                ["showcases", "achievementShowcase", "favoriteShowcaseExtra", "mainRole", "favoriteShowcaseExtras",
+                    "achievementShowcaseExtras"]);
             var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
             { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, PropertyNameCaseInsensitive = false };
             var edit = new PersonalProfilePageEditContract(payload.GetProperty("expectedRevision").GetInt64(),

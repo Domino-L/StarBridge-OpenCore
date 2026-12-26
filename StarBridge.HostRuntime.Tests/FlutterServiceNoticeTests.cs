@@ -130,8 +130,10 @@ internal static class FlutterServiceNoticeTests
                 var legacyBefore = legacyRequests;
                 current = "{}"u8.ToArray();
                 await disabled.CheckOnceAsync();
-                Check(legacyRequests == legacyBefore && downloadRequests == 0 && disabled.Snapshot.State == "disabled",
-                    "disabled invalid v3 never falls back to legacy update requests");
+                // D1812: with updates off a newer release is still named, so the older feed is asked once. Nothing is fetched.
+                Check(legacyRequests == legacyBefore + 1 && downloadRequests == 0 && disabled.Snapshot.State == "disabled",
+                    "disabled invalid v3 asks the older feed for the version only");
+                legacyBefore = legacyRequests;
                 var before = statusRequests;
                 allowed = false;
                 await disabled.CheckOnceAsync();

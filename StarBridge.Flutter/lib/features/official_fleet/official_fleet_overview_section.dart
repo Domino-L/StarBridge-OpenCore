@@ -1,3 +1,4 @@
+import '../../shared/relay_services.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 
 import 'dart:async';
@@ -190,7 +191,7 @@ class _OverviewUnavailable extends StatelessWidget {
                     StarBridgeActionButton(
                       kind: StarBridgeActionKind.secondary,
                       controlKey: const Key('official-fleet-overview-retry'),
-                      onActivate: (_) => unawaited(onRetry()),
+                      onActivate: RelayService.officialFleet.blocked ? null : (_) => unawaited(onRetry()),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

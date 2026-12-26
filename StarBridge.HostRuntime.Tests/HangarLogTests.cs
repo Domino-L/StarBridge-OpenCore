@@ -600,6 +600,9 @@ internal static class HangarLogTests
 
     private static void PrivateFieldsAbsent(string json)
     {
+        // 时间戳是当前时钟，"1:27" 这类整点分钟会撞上禁用词，先去掉再查。
+        json = System.Text.RegularExpressions.Regex.Replace(json,
+            @"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?", "");
         foreach (var forbidden in new[] { "ExampleHandle", "someone@example.invalid", "@", "EXAMPLEORDER1",
             "$", "order", "value", "900000001", "876543210", "receipt", "Example Flair", "Example Purchase Label", "Example Gift Item",
             "Example Unrelated Paint", "1:27", "2:28", "3:29", "4:30", "5:31", "6:32" })

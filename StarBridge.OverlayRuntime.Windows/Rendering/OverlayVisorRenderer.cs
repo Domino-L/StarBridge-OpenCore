@@ -94,6 +94,7 @@ internal sealed partial class OverlayVisorRenderer : IDisposable
     private string _builtStyle = "";
     private string _noticeKey = "";
     private double _noticeAt = double.NegativeInfinity;
+    private int _noticeRankTier = -1;
     private (Layer Layer, GroupTimes Times, OverlayVisorScene Scene)? _retiringBand;
     private OverlayVisorScene? _lastRallyBandScene;
 
@@ -125,6 +126,11 @@ internal sealed partial class OverlayVisorRenderer : IDisposable
     /// </summary>
     partial void ComposeAppearanceGroup(string id, Layer layer, OverlayVisorScene scene, float scale, double now, GroupTimes times,
         GroupFrame frame);
+    /// <summary>
+    /// D1478 round 4: an appearance's rank-notice high point, composed over the band each frame while it plays (the cached
+    /// shape layer cannot move). Busy only during the passes; the band is still and not redrawn afterwards.
+    /// </summary>
+    partial void ComposeAppearanceRankClimax(Layer layer, OverlayVisorScene scene, float scale, double age, GroupFrame frame);
     static partial void DescribeAppearanceVisibilityMotion(OverlayVisorAppearance appearance, ref bool supported);
     static partial void DescribeAppearanceBandDisappear(OverlayVisorAppearance appearance, ref double seconds);
 
@@ -729,7 +735,7 @@ internal sealed partial class OverlayVisorRenderer : IDisposable
     }
 
     /// <summary>True while the visor has its own motion running (notice pulse and sweep); the frame scheduler keeps ticking.</summary>
-    private bool NoticeAnimating(double now) => _topPulse && OverlayVisorDraw.TopAnimating(now - _noticeAt)
+    private bool NoticeAnimating(double now) => _topPulse && OverlayVisorDraw.TopAnimating(now - _noticeAt, _noticeRankTier)
         || _topFade && now - _noticeAt is >= 0 and < OverlayVisorDraw.NoticeFadeSpan;
 
     public bool Animating(double now) =>
@@ -1003,9 +1009,9 @@ internal sealed partial class OverlayVisorRenderer : IDisposable
 
     private static string Sig(OverlayVisorScene s, string id) => id switch
     {
-        "team" => $"{s.TeamHeading}|{s.Online}|{s.InGame}|{s.SameServer}|{s.OfficialFleetSameServerSummary}|{s.TeamStatusText}|{s.YouAt}|{s.PageLabel}|" +
+        "team" => $"{s.TeamHeading}|{s.Online}|{s.InGame}|{s.SameServer}|{s.OfficialFleetSameServerSummary}|{s.TeamStatusText}|{s.YouAt}|{s.PageLabel}|{s.QuantumText}|{s.Quantum?.LineProgress}|{s.TelemetryHint}|" +
             string.Join(";", s.Members.Select(m => $"{m.Name},{m.Ship},{m.Place},{m.Status},{m.State},{m.Pinned},{m.SameServer}")),
-        "events" => s.EventsTitle + "|" + string.Join(";", s.Events.Select(e => $"{e.Title},{e.Detail},{e.NameLength},{e.Time},{MathF.Round(e.Reveal, 3)},{MathF.Round(e.Opacity, 3)},{MathF.Round(e.Leave, 3)}")),
+        "events" => s.EventsTitle + "|" + string.Join(";", s.Events.Select(e => $"{e.Title},{e.Detail},{e.EmphasisKey},{e.NameLength},{e.Time},{MathF.Round(e.Reveal, 3)},{MathF.Round(e.Opacity, 3)},{MathF.Round(e.Leave, 3)}")),
         "chat" => s.ChatTitle + "|" + string.Join(";", s.Chat.Select(c =>
             $"{c.Who},{c.Text},{MathF.Round(c.Opacity, 3)}" + (c.SourceColor is { } color
                 ? FormattableString.Invariant($",{color.R:R},{color.G:R},{color.B:R}") : ""))),
@@ -1247,6 +1253,13 @@ internal sealed partial class OverlayVisorRenderer : IDisposable
         // Frame rate Off settles only a look that composes its own module motion (the clock is not needed to ask).
         var moduleFrameRateOff = s.ModuleFrameRateOff && OverlayVisorDraw.DescribeModule(s, "team", default) is { ComposeMotion: true };
         var exactEnd = AppearanceTransitionEnd(s.Style.Appearance);
+        // D1506: the top-100 notice has no plate in any look; its text carries its own outline instead
+        if (s.RankPlace > 0 && s.ModuleOpacity.GetValueOrDefault("top", OverlayVisorModuleOpacity.Full).Background > 0)
+        {
+            var opacity = new Dictionary<string, OverlayVisorModuleOpacity>(s.ModuleOpacity);
+            opacity["top"] = opacity.GetValueOrDefault("top", OverlayVisorModuleOpacity.Full) with { Background = 0 };
+            s = s with { ModuleOpacity = opacity };
+        }
         if (exactEnd > 0 && !s.ModuleMotion)
             s = s with { OpenAt = double.NegativeInfinity, CloseAt = double.PositiveInfinity };
         var scale = pixelHeight / 1080f;
@@ -1257,7 +1270,10 @@ internal sealed partial class OverlayVisorRenderer : IDisposable
         Build(kL, s.Style);
         RetainRallyBand(s, kL, now);
         var noticeKey = s.ShowNotice ? $"{s.NoticeTitle}|{s.NoticeBody}" : "";
+        NoteRankCutIn(s, noticeKey);
         if (noticeKey != _noticeKey) { _noticeKey = noticeKey; _noticeAt = noticeKey.Length > 0 ? now : double.NegativeInfinity; }
+        RestoreRankCutInNotice();
+        _noticeRankTier = OverlayVisorDraw.RankTier(s.RankPlace);
 
         var vis = Visible(s);
         var localTime = s.Style.Appearance == OverlayVisorAppearance.Default ? default : Clock.GetLocalNow();
@@ -1330,7 +1346,7 @@ internal sealed partial class OverlayVisorRenderer : IDisposable
                 if (id == "top")
                 {
                     sig += $"|{s.ModuleMotion}";
-                    if (s.ModuleMotion && chrome is null && OverlayVisorDraw.TopAnimating(now - _noticeAt)) sig += $"|{now:F3}";
+                    if (s.ModuleMotion && (chrome is null || s.RankPlace > 0) && OverlayVisorDraw.TopAnimating(now - _noticeAt, _noticeRankTier)) sig += $"|{now:F3}";
                 }
                 if (chrome is not null && id == "events")
                     sig += "|" + string.Join(";", keyed.Events.Select(e => $"{e.Tone},{e.LeaveFrom}"));
@@ -1400,6 +1416,7 @@ internal sealed partial class OverlayVisorRenderer : IDisposable
         }
 
         NoteGroupTimes(s, vis, now);
+        RestoreRankCutInTimes();
         _hasModuleFrame = teamChrome is not null;
         float Calm(string id) => id switch { "team" => s.TeamCalm, "events" => s.EventsCalm, "chat" => s.ChatCalm, "top" => s.NoticeCalm, _ => 1 };
         _intro = (s.Style.Appearance, s.OpenAt, s.CloseAt);
@@ -1555,6 +1572,14 @@ internal sealed partial class OverlayVisorRenderer : IDisposable
             }
             DrawOutput(_layers[id].Fade, interpolationMode: InterpolationMode.HighQualityCubic);
             DrawOutput(_layers[id].TextFade, interpolationMode: InterpolationMode.HighQualityCubic);
+            if (id == "top" && s.RankPlace > 0 && s.Style.Appearance != OverlayVisorAppearance.Default && s.ModuleMotion)
+            {
+                var climax = new GroupFrame();
+                var at = _dc.Transform;
+                ComposeAppearanceRankClimax(_layers[id], s, kL, now - _noticeAt, climax);
+                _dc.Transform = at;
+                if (climax.Busy) { _groupBusy = true; frameCap = frameCap == 0 ? 30 : Math.Min(frameCap, 30); }
+            }
             if (_layers[id].Scrolls.Length > 0 || _layers[id].Rings.Length > 0)
             {
                 DrawOutput(_layers[id].MarqueeFade, interpolationMode: InterpolationMode.HighQualityCubic);
@@ -1568,7 +1593,8 @@ internal sealed partial class OverlayVisorRenderer : IDisposable
         _dc.Target = null;
         // the visor's own band pulse belongs to the default look only (an appearance's band composes its own motion)
         _layers.TryGetValue("top", out var band);
-        _topPulse = s.ModuleMotion && band?.Chrome is null;
+        // a rank notice keeps its own motion in every look (D1478 round 4)
+        _topPulse = s.ModuleMotion && (band?.Chrome is null || s.RankPlace > 0);
         _topFade = !closed && s.ShowNotice && s.ModuleMotion && band?.Chrome?.UseDefaultNoticeFade == true;
         MotionFrameCap = 0;
         // only when an appearance's capped motion runs (never on the default look) is the rest of the motion looked at

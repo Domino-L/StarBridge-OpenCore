@@ -12,6 +12,8 @@ int main() {
   check(!IsMenuFriendAction("resumeOnline"), "manual connection action is rejected");
   check(!IsTrayPrimaryAction("resumeOnline"), "manual connection action is rejected");
   check(IsMenuFriendAction("presence") && IsTrayPrimaryAction("presence"), "original presence route retained");
+  check(IsMenuFriendAction("accountSafety") && !IsTrayPrimaryAction("accountSafety") &&
+        !IsMenuFriendAction("accountSafety.extra"), "only the exact friend appeal intent is forwarded");
   // 0.7.4 TODO 24: the tray B quick card adds exactly two primary actions.
   check(IsTrayPrimaryAction("openNow"), "tray forwards open-now intent");
   check(IsTrayPrimaryAction("restartUpdate"), "tray forwards restart-update intent");

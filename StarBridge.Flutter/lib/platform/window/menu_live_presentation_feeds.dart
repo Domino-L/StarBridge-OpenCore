@@ -46,11 +46,26 @@ final class MenuLivePresentationFeeds {
     return _context = payload;
   }
 
-  static String? contextPayload(List<String> values) =>
-      (values.length == 5 || values.length == 6) &&
-          values.every((value) => value.length <= 512)
-      ? jsonEncode(values)
-      : null;
+  // Five display values, optional presence, then the optional GameLogLocator channel.
+  static final _channel = RegExp(r'^[A-Z0-9_-]{2,32}$');
+
+  static List<String>? contextRow(List<dynamic> values) {
+    if (values.length < 5 || values.length > 7) return null;
+    final base = values.take(6);
+    if (!base.every((v) => v is String && v.length <= 512)) return null;
+    final row = List<String>.from(base);
+    if (values.length == 7) {
+      final channel = values[6];
+      if (channel is String && _channel.hasMatch(channel)) row.add(channel);
+    }
+    return row;
+  }
+
+  static String? contextPayload(List<String> values) {
+    final row = contextRow(values);
+    return row == null ? null : jsonEncode(row);
+  }
+
   void start({
     MenuAttentionSource Function()? attention,
     MenuNoticeSource Function()? notices,

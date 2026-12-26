@@ -1,3 +1,4 @@
+import '../common/sanction.dart';
 import 'party_rooms_module.dart';
 import 'room_invitations.dart';
 
@@ -32,12 +33,14 @@ final class RoomCommandResult {
     this.error,
     this.directory,
     this.preview,
+    this.sanction,
     this.targets = const [],
   });
   final String status;
   final String? error;
   final RoomDirectory? directory;
   final PartyRoom? preview;
+  final Sanction? sanction;
   final List<RoomInviteTarget> targets;
   bool get accepted => const [
     'joined',

@@ -364,7 +364,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(ProfileAchievementSlots.groups(layout), [
         ['journey-lorville'],
-        ['first-entry'],
+        <String>[],
       ]);
       expect(tester.takeException(), isNull);
     },

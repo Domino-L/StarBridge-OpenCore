@@ -23,7 +23,7 @@ internal static class LocalMissionRecordsTests
         $"<{At.AddSeconds(seconds):O}> <CLocalMissionPhaseMarker::CreateMarker> contract[{Code}][{Definition}] missionId [{mission}]";
     internal static string Ended(string mission = Mission, string state = "COMPLETED", int seconds = 60) =>
         $"<{At.AddSeconds(seconds):O}> <MissionEnded> mission_id [{mission}] mission_state MISSION_STATE_{state}";
-    private static string Identity(string name = "Pilot_A") => $"<{At:O}> [Notice] nickname=\"{name}\" playerGEID=12345";
+    internal static string Identity(string name = "Pilot_A") => $"<{At:O}> [Notice] nickname=\"{name}\" playerGEID=12345";
     private static LocalMissionRecord Row(string mission = Mission, string? definition = Definition, string? code = Code,
         DateTimeOffset? accepted = null, DateTimeOffset? completed = null) => new(mission, definition, code, accepted, completed ?? At.AddSeconds(60), "import", false, false, null, 0);
 
@@ -378,6 +378,8 @@ internal static class LocalMissionRecordsTests
         var original = (await f.Files.Read()).Records.Single();
         Check(first.GetProperty("added").GetInt32() == 1 && original.AcceptedAt is null && original.DefinitionId is null,
             "old import lacks acceptance and marker");
+        async Task<long> Version() => (await f.Call("summary")).Payload.GetProperty("recordsVersion").GetInt64();
+        var before = await Version();
         f.Files.Write("enrich.log", [Identity(), .. AcceptedMultiline(), Defined(), Ended(seconds: 90)]);
         id = (await f.Call("importStart")).Payload.GetProperty("scanId").GetString()!;
         var result = (await f.Finish(id)).Payload.GetProperty("result");
@@ -389,6 +391,10 @@ internal static class LocalMissionRecordsTests
         Check(row.AcceptedAt == At && row.CompletedAt == original.CompletedAt && row.DefinitionId == Definition,
             "reimport fills acceptance without changing first completion");
         Check(summary.Count == 1 && summary.FastestSeconds == 60, "enrichment restores fastest duration without incrementing count");
+        Check(await Version() == before + 1, "enrichment commits a new version even with Added 0");
+        id = (await f.Call("importStart")).Payload.GetProperty("scanId").GetString()!;
+        await f.Finish(id);
+        Check(await Version() == before + 1, "unchanged reimport keeps the version");
     }
 
     private static Task ImportMultilineBoundaries()
@@ -606,6 +612,7 @@ internal static class LocalMissionRecordsTests
             ("storage merge, GUID and owner isolation", Storage), ("capacity and eviction diagnostic", Capacity),
             ("backup recovery and exclusive lease", Backup), ("summary grouping and timing", Summary),
             ("real live reader and independent consumers", ContractAchievementTests.MissionRecordsLive),
+            ("live completion advances summary version", ContractAchievementTests.MissionRecordsLiveRefresh),
             ("live shared and owner-team roles", ContractAchievementTests.MissionRecordsLiveRoles),
             ("cross-file pairing and unlimited repeat import", ImportReplay), ("archive scope identity unreadable and cancellation", ImportIdentity),
             ("multiline acceptance, English acceptance and repeat dedup", ImportMultiline),

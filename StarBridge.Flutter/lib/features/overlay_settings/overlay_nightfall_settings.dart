@@ -40,7 +40,7 @@ const _choices = <(String, String, _Copy, Map<String, _Copy>)>[
     'FullRange',
     ('节拍来源', '節拍來源', 'Beat source'),
     {
-      'FullRange': ('全频', '全頻', 'Full range'),
+      'FullRange': ('主拍', '主拍', 'Main beat'),
       'Kick': ('底鼓', '大鼓', 'Kick'),
       'Snare': ('军鼓', '小鼓', 'Snare'),
       'Cymbal': ('镲片', '鈸', 'Cymbal'),
@@ -77,6 +77,14 @@ const _choices = <(String, String, _Copy, Map<String, _Copy>)>[
     },
   ),
 ];
+
+/// Windows 10 cannot listen to one app: the overlay uses all audio (D243).
+const _allAudioOnly = (
+  '当前系统不支持只听单个软件，现在听的是全部声音，游戏和语音的声音也会带动律动',
+  '目前系統不支援只聽單一軟體，現在聽的是全部聲音，遊戲和語音的聲音也會帶動律動',
+  "This version of Windows can't listen to a single app, so all audio is used. "
+      'Game and voice sound also drives the rhythm.',
+);
 
 String _text(BuildContext context, _Copy copy) {
   final locale = Localizations.localeOf(context);
@@ -162,7 +170,16 @@ class OverlayNightfallSettings extends StatelessWidget {
                 ? values[field] as String
                 : fallback,
             isExpanded: true,
-            decoration: InputDecoration(labelText: _text(context, label)),
+            decoration: InputDecoration(
+              labelText: _text(context, label),
+              helperText:
+                  field == 'audioSource' &&
+                      !snapshot.appAudioSupported &&
+                      values[field] != 'AllAudio'
+                  ? _text(context, _allAudioOnly)
+                  : null,
+              helperMaxLines: 5,
+            ),
             items: [
               for (final choice in choices.entries)
                 DropdownMenuItem(

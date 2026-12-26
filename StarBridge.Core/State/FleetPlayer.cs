@@ -29,6 +29,8 @@ public sealed class FleetPlayer
     public string? ArrivalTargetCode { get; set; }
     public bool IsLocationStale { get; set; }
     public string NavigationTarget { get; set; } = "None";
+    internal CancelledQuantumJourneys CancelledJourneys { get; } = new();
+    internal string? NavigationShipInstanceId { get; set; }
     public DateTimeOffset? NavigationTargetSelectedAt { get; set; }
     public string? NavigationOriginLocation { get; set; }
     public DateTimeOffset? LastQuantumArrivalAt { get; set; }

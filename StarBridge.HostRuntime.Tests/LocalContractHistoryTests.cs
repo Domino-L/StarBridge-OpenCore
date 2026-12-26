@@ -95,6 +95,10 @@ internal static partial class LocalContractHistoryTests
         noIssuer.Observe([Hud("已接受合约：无发布方<EM4>[蓝图]</EM4>", 0)]);
         Check(noIssuer.Reader.Read().Entries.Single() is { Title: "接受合约：无发布方", Detail: "" },
             "blueprint markup cannot become an issuer when none was provided");
+        using var issuer = new Fixture();
+        issuer.Observe([Hud("已接受合约：[发布方]示例合约<EM4>[蓝图]</EM4>", 0)]);
+        Check(issuer.Reader.Read().Entries.Single() is { Title: "接受合约：示例合约", Detail: "发布方" },
+            "a real issuer stays when the title also carries the blueprint marker");
         return Task.CompletedTask;
     }
 

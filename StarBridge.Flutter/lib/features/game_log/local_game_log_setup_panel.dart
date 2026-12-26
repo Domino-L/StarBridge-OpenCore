@@ -237,6 +237,14 @@ class _LocalGameLogSetupPanelState extends State<LocalGameLogSetupPanel> {
           manualKey: const Key('local-settings-select-log'),
           searchKey: const Key('local-settings-refresh-log'),
         ),
+        if (f?.hasCandidate == true && f?.localIdentityConfirmed != true)
+          Padding(
+            padding: EdgeInsets.only(
+              top: context.tokens.space.md,
+              bottom: context.tokens.space.xs,
+            ),
+            child: Text(copy.text('confirmStartsListening')),
+          ),
         Wrap(
           spacing: context.tokens.space.md,
           children: [

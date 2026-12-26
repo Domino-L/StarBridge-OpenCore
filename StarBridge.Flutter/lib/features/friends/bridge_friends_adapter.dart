@@ -219,6 +219,11 @@ final class BridgeFriendsAdapter
         FriendsReadState.unavailable,
         transientFailure:
             error is BridgeDisconnectedException ||
+            const {
+              'service.paused',
+              'service.retired',
+              'service.unavailable',
+            }.contains(error.code) ||
             error.code == 'bridge.timeout' ||
             error.code == 'friends.read_transient' && error.retryable ||
             isCredentialTemporarilyUnavailable(error),

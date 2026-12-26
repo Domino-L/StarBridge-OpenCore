@@ -169,7 +169,7 @@ internal sealed partial class CommunityClient
             {
                 HttpStatusCode.OK => new("accepted"),
                 HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.Conflict => new("rejected", "refreshRequired"),
-                HttpStatusCode.Forbidden => new("rejected", "notAllowed"),
+                HttpStatusCode.Forbidden => await CommunityRelayRefusal.AdmissionForbiddenAsync(response, deadline.Token),
                 HttpStatusCode.Unauthorized => new("rejected", "identityUnavailable"),
                 _ => new("unknown", "outcomeUnknown")
             });

@@ -4,28 +4,25 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../app/localization/app_strings.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
-import '../../design_system/interaction/starbridge_checkbox_tile.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
-import '../../design_system/interaction/starbridge_switch.dart';
 
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import '../settings/local_privacy_port.dart';
 import 'community_admission_controller.dart';
 import 'community_invite_port.dart';
 import 'community_invite_copy.dart';
+import '../common/relay_migrated_page.dart';
 import '../common/social_read_activity.dart';
+import '../../shared/relay_services.dart';
 
 class CommunityInviteDialog extends StatefulWidget {
   const CommunityInviteDialog({
     required this.port,
-    this.privacy,
     this.example = false,
     this.initialCode,
     super.key,
@@ -33,20 +30,16 @@ class CommunityInviteDialog extends StatefulWidget {
   final CommunityInvitePort port;
   final bool example;
   final String? initialCode;
-
-  /// Owned by this dialog, never shared with the settings page's editing lease.
-  final LocalPrivacyPort? privacy;
   @override
   State<CommunityInviteDialog> createState() => _CommunityInviteDialogState();
 }
 
 class _CommunityInviteDialogState extends State<CommunityInviteDialog> {
-  late final model = CommunityAdmissionController(widget.port, widget.privacy);
+  late final model = CommunityAdmissionController(widget.port);
   late final SocialReadActivityBinding _activity;
   final code = TextEditingController();
   Timer? timer;
   String t(String key) => inviteText(context, key);
-  String p(String key) => AppStrings.of(context).text('privacy.local.$key');
   @override
   void initState() {
     super.initState();
@@ -56,6 +49,7 @@ class _CommunityInviteDialogState extends State<CommunityInviteDialog> {
       initialRead: widget.initialCode != null,
     );
     model.addListener(changed);
+    relayServices.addListener(changed);
     final initial = widget.initialCode;
     if (initial != null) {
       code.text = initial;
@@ -108,23 +102,10 @@ class _CommunityInviteDialogState extends State<CommunityInviteDialog> {
     ),
     child: Padding(padding: const EdgeInsets.all(16), child: child),
   );
-  Widget toggle(
-    String label,
-    bool value,
-    ValueChanged<bool>? change, {
-    Key? key,
-  }) => StarBridgeSwitch.tile(
-    controlKey: key ?? ValueKey('community-admission-toggle-$label'),
-    label: label,
-    titleWidget: Text(label, style: Theme.of(context).textTheme.bodyMedium),
-    value: value,
-    onChanged: model.busy || model.outcome != null ? null : change,
-  );
 
   @override
   Widget build(BuildContext context) {
     final preview = model.preview;
-    final draft = model.draft;
     final unknown = model.outcome?.status == 'unknown';
     final error = unknown
         ? 'outcomeUnknown'
@@ -139,12 +120,15 @@ class _CommunityInviteDialogState extends State<CommunityInviteDialog> {
       },
       child: Dialog(
         insetPadding: const EdgeInsets.all(20),
-        child: SizedBox(
+        child: Container(
           width: 760,
-          height: (MediaQuery.sizeOf(context).height - 72).clamp(300, 880),
+          constraints: BoxConstraints(
+            maxHeight: (MediaQuery.sizeOf(context).height - 72).clamp(300, 880),
+          ),
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
@@ -175,7 +159,7 @@ class _CommunityInviteDialogState extends State<CommunityInviteDialog> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                Expanded(
+                Flexible(
                   child: SingleChildScrollView(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -234,29 +218,14 @@ class _CommunityInviteDialogState extends State<CommunityInviteDialog> {
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             child: Text(
-                              t(error),
+                              relayMigratedText(
+                                    context,
+                                    RelayService.organizations,
+                                  ) ??
+                                  t(error),
                               style: TextStyle(
                                 color: context.tokens.colors.warning,
                               ),
-                            ),
-                          ),
-                        if (model.savedChoices)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Text(t('savedChoices')),
-                          ),
-                        if (model.error == 'privacySaveFailed')
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: StarBridgeActionButton(
-                              kind: StarBridgeActionKind.secondary,
-                              controlKey: const Key(
-                                'community-admission-reload-privacy',
-                              ),
-                              onActivate: model.busy
-                                  ? null
-                                  : (_) => model.reviewSharing(),
-                              child: Text(t('reloadPrivacy')),
                             ),
                           ),
                         if (preview != null) ...[
@@ -300,125 +269,11 @@ class _CommunityInviteDialogState extends State<CommunityInviteDialog> {
                                         : 'direct',
                                   ),
                                 ),
+                                if (!preview.alreadyMember &&
+                                    !preview.membershipConflict)
+                                  Text(t('sharingLater')),
                               ],
                             ),
-                          ),
-                        ],
-                        if (model.sharing && draft != null) ...[
-                          const SizedBox(height: 16),
-                          Text(
-                            t('sharing'),
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(t('scopeWarning')),
-                          const SizedBox(height: 8),
-                          Text(
-                            t('publicationWarning'),
-                            style: TextStyle(
-                              color: context.tokens.colors.warning,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          card(
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                toggle(
-                                  p('publication'),
-                                  draft.publicationEnabled,
-                                  (v) => model.edit(
-                                    draft.copyWith(publicationEnabled: v),
-                                  ),
-                                ),
-                                const Divider(),
-                                Text(
-                                  p('audience'),
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium,
-                                ),
-                                toggle(
-                                  p('allMembers'),
-                                  draft.fleetAllMembersCanView,
-                                  draft.publicationEnabled
-                                      ? (v) => model.edit(
-                                          draft.copyWith(
-                                            fleetAllMembersCanView: v,
-                                          ),
-                                        )
-                                      : null,
-                                ),
-                                toggle(
-                                  t('administrators'),
-                                  draft.fleetAdministratorsCanView,
-                                  draft.publicationEnabled &&
-                                          !draft.fleetAllMembersCanView
-                                      ? (v) => model.edit(
-                                          draft.copyWith(
-                                            fleetAdministratorsCanView: v,
-                                          ),
-                                        )
-                                      : null,
-                                ),
-                                Text(
-                                  t('groups').replaceAll(
-                                    '{count}',
-                                    '${draft.fleetVisibilityGroupIds.length}',
-                                  ),
-                                ),
-                                const Divider(),
-                                Text(
-                                  p('fields'),
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium,
-                                ),
-                                for (final field in const {
-                                  1: 'presence',
-                                  2: 'ship',
-                                  4: 'location',
-                                  8: 'server',
-                                  16: 'events',
-                                  32: 'hangar',
-                                }.entries)
-                                  toggle(
-                                    p(field.value),
-                                    (draft.fleetFields & field.key) != 0,
-                                    draft.publicationEnabled
-                                        ? (v) => model.edit(
-                                            draft.copyWith(
-                                              fleetFields: v
-                                                  ? draft.fleetFields |
-                                                        field.key
-                                                  : draft.fleetFields &
-                                                        ~field.key,
-                                            ),
-                                          )
-                                        : null,
-                                    key: ValueKey(
-                                      'admission-field-${field.key}',
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          StarBridgeCheckboxTile(
-                            controlKey: const Key(
-                              'community-admission-acknowledge',
-                            ),
-                            label: t('acknowledge'),
-                            dense: false,
-                            trailingControl: true,
-                            contentPadding: EdgeInsets.zero,
-                            value: model.acknowledged,
-                            titleWidget: Text(
-                              t('acknowledge'),
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                            onChanged: model.busy || model.outcome != null
-                                ? null
-                                : (v) => model.acknowledge(v == true),
                           ),
                         ],
                       ],
@@ -449,12 +304,8 @@ class _CommunityInviteDialogState extends State<CommunityInviteDialog> {
                         controlKey: const Key(
                           'community-admission-join-review',
                         ),
-                        onActivate: model.sharing
-                            ? (model.canJoin ? (_) => join() : null)
-                            : model.busy || model.expired
-                            ? null
-                            : (_) => model.reviewSharing(),
-                        child: Text(t(model.sharing ? 'join' : 'review')),
+                        onActivate: model.canJoin ? (_) => join() : null,
+                        child: Text(t('join')),
                       ),
                   ],
                 ),
@@ -472,6 +323,7 @@ class _CommunityInviteDialogState extends State<CommunityInviteDialog> {
     code.dispose();
     _activity.dispose();
     model.removeListener(changed);
+    relayServices.removeListener(changed);
     model.dispose();
     super.dispose();
   }

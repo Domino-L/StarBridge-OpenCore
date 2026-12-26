@@ -37,6 +37,15 @@ abstract final class HolidayDecorationLimits {
     final s = math.max(sigma, minBlur) * scale;
     return ui.ImageFilter.blur(sigmaX: s, sigmaY: s);
   }
+
+  /// 给只能用 MaskFilter 的画笔（形状自身羽化），同一个下限。
+  static ui.MaskFilter mask(
+    double sigma,
+    double scale, [
+    ui.BlurStyle style = ui.BlurStyle.normal,
+  ]) {
+    return ui.MaskFilter.blur(style, math.max(sigma, minBlur) * scale);
+  }
 }
 
 /// 一个大元素的落点：测试用来核对尺寸和间距。

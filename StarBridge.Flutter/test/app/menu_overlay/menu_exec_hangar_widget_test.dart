@@ -133,15 +133,13 @@ void main() {
         expect(rect.top, greaterThan(presence.bottom));
         expect(rail.contains(rect.topLeft), true);
         expect(rail.contains(rect.bottomRight), true);
-        final decoration =
-            tester
-                    .widget<Container>(
-                      find.byKey(const Key('menu-information-rail')),
-                    )
-                    .decoration!
-                as BoxDecoration;
-        expect(decoration.color, isNull);
-        expect(decoration.border!.isUniform, false);
+        // D1040 甲: the clock rail stands on its own, no fill and no rule.
+        expect(
+          tester
+              .widget<Container>(find.byKey(const Key('menu-information-rail')))
+              .decoration,
+          isNull,
+        );
         fixed ??= rect;
         expect(rect, fixed);
         expect(tester.takeException(), isNull);

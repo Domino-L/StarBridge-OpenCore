@@ -37,10 +37,15 @@ internal sealed partial class RelayRealtimeClient : IDisposable
     private long _lastSeq = -1;
     private bool _disposed;
 
-    internal RelayRealtimeClient(Uri origin, HttpMessageHandler? handler = null, Func<ClientWebSocket>? socketFactory = null)
+    private readonly TimeProvider _clock;
+    private bool _reticketing;
+
+    internal RelayRealtimeClient(Uri origin, HttpMessageHandler? handler = null, Func<ClientWebSocket>? socketFactory = null,
+        TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _origin = origin;
-        _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false }, handler is null)
+        _http = new HttpClient(new RelayServicePolicy.Guard(handler ?? new HttpClientHandler { AllowAutoRedirect = false }, unavailableAsNetworkError: true), handler is null)
             { Timeout = TimeSpan.FromSeconds(12) };
         Support.RelayClientVersion.Apply(_http);
         _socketFactory = socketFactory ?? (() => new ClientWebSocket());
@@ -95,6 +100,11 @@ internal sealed partial class RelayRealtimeClient : IDisposable
         }
     }
 
+    internal void StopReticket()
+    {
+        lock (_gate) if (_reticketing) Stop();
+    }
+
     internal void Stop()
     {
         lock (_gate)
@@ -103,6 +113,7 @@ internal sealed partial class RelayRealtimeClient : IDisposable
             _loop = null;
             _bearer = null;
             _state = State.Idle;
+            _reticketing = false;
             ResetCursorLocked();
         }
     }
@@ -147,6 +158,7 @@ internal sealed partial class RelayRealtimeClient : IDisposable
         if (_bearer is null) return;
         _loop = new CancellationTokenSource();
         _state = State.Connecting;
+        _reticketing = false;
         var token = _loop.Token;
         var bearer = _bearer;
         _ = Task.Run(() => RunAsync(bearer, token), CancellationToken.None);
@@ -159,8 +171,16 @@ internal sealed partial class RelayRealtimeClient : IDisposable
         {
             while (!token.IsCancellationRequested)
             {
+                var policy = RelayServicePolicy.Current;
+                using var attemptStop = CancellationTokenSource.CreateLinkedTokenSource(token, policy.Changed);
                 Outcome outcome;
-                try { outcome = await ConnectOnceAsync(bearer, token); }
+                try
+                {
+                    if (policy.GatewayBlocked)
+                        await Task.Delay(Timeout.InfiniteTimeSpan, attemptStop.Token);
+                    outcome = await ConnectOnceAsync(bearer, attemptStop.Token);
+                }
+                catch (OperationCanceledException) when (attemptStop.IsCancellationRequested) { continue; }
                 catch (Exception error) when (!token.IsCancellationRequested)
                 {
                     // 2026-10-21: any other failure inside one attempt (a malformed
@@ -175,7 +195,15 @@ internal sealed partial class RelayRealtimeClient : IDisposable
                 lock (_gate)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (outcome == Outcome.Unsupported)
+                    _reticketing = outcome == Outcome.Reauthenticate ||
+                        (_reticketing && outcome == Outcome.TransientTicket);
+                    if (_reticketing)
+                    {
+                        _state = State.Backoff;
+                        if (outcome == Outcome.Reauthenticate) attempt = 0;
+                        delay = outcome == Outcome.Reauthenticate ? TimeSpan.Zero : Reticket.Delay(++attempt);
+                    }
+                    else if (outcome == Outcome.Unsupported)
                     {
                         _state = State.Unsupported;
                         delay = UnsupportedRetry;
@@ -184,13 +212,12 @@ internal sealed partial class RelayRealtimeClient : IDisposable
                     else
                     {
                         _state = State.Backoff;
-                        if (outcome == Outcome.Reauthenticate) attempt = 0;
-                        var baseDelay = outcome == Outcome.Reauthenticate ? TimeSpan.Zero : Backoff[Math.Min(attempt++, Backoff.Length - 1)];
+                        var baseDelay = Backoff[Math.Min(attempt++, Backoff.Length - 1)];
                         delay = baseDelay + TimeSpan.FromMilliseconds(baseDelay.TotalMilliseconds * 0.2 * _jitter.NextDouble());
                     }
                 }
                 Diag("state", outcome == Outcome.Unsupported ? "unsupported" : outcome == Outcome.Reauthenticate ? "reauthenticate" : "backoff");
-                try { await Task.Delay(delay, token); }
+                try { await Task.Delay(delay, _clock, token); }
                 catch (OperationCanceledException) { return; }
                 lock (_gate) if (!token.IsCancellationRequested && _state != State.Connected) _state = State.Connecting;
             }
@@ -203,7 +230,7 @@ internal sealed partial class RelayRealtimeClient : IDisposable
         }
     }
 
-    private enum Outcome { Unsupported, Failed, Reauthenticate }
+    private enum Outcome { Unsupported, Failed, Reauthenticate, TransientTicket }
 
     /// <summary>
     /// The socket address for a ticket's gateway path, or null when it would leave the
@@ -235,6 +262,7 @@ internal sealed partial class RelayRealtimeClient : IDisposable
             Diag("ticket", ((int)response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture));
             // Older relays (or the switch off) do not register the route.
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) return Outcome.Unsupported;
+            if ((int)response.StatusCode is >= 500 and <= 599) return Outcome.TransientTicket;
             if (!response.IsSuccessStatusCode) return Outcome.Failed;
             using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
             var root = json.RootElement;
@@ -243,6 +271,11 @@ internal sealed partial class RelayRealtimeClient : IDisposable
             gateway = root.GetProperty("gateway").GetString() ?? "";
             if (ticket.Length == 0 || GatewayUri(_origin, gateway, ticket) is null) return Outcome.Failed;
         }
+        catch (Exception error) when (Reticket.Transient(error))
+        {
+            Diag("ticket", error.GetType().Name);
+            return Outcome.TransientTicket;
+        }
         catch (Exception error) when (error is HttpRequestException or JsonException or InvalidOperationException
                                           or KeyNotFoundException or TaskCanceledException)
         {
@@ -250,6 +283,7 @@ internal sealed partial class RelayRealtimeClient : IDisposable
             return Outcome.Failed;
         }
 
+        lock (_gate) { token.ThrowIfCancellationRequested(); _reticketing = false; }
         using var socket = Support.RelayClientVersion.Apply(_socketFactory());
         try
         {

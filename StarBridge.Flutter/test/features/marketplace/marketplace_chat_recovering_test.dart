@@ -150,6 +150,9 @@ void main() {
 
     expect(find.text('账号恢复后会自动同步。'), findsOneWidget);
     expect(find.byType(StarBridgePageState), findsOneWidget);
+    // The conversation side keeps a plain line while the list has the card.
+    expect(find.text('选择一个会话'), findsOneWidget);
+    expect(find.text('交易里和对方的对话会列在左边。'), findsNothing);
     expect(find.byKey(const Key('trade-chat-retry')), findsNothing);
     expect(chat.failed, isFalse);
 
@@ -162,6 +165,7 @@ void main() {
     expect(port.calls.where((op) => op == 'conversations').length, before + 1);
     expect(find.text('Fixture Trader'), findsOneWidget);
     expect(find.text('账号恢复后会自动同步。'), findsNothing);
+    expect(find.text('交易里和对方的对话会列在左边。'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

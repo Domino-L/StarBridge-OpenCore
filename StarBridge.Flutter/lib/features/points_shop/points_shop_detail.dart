@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../design_system/appearance/appearance_scope.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -49,6 +52,28 @@ class _PointsShopDetailState extends State<PointsShopDetail> {
   PointsShopController get shop => widget.controller;
   int? previous;
   PointsCardState? pending;
+  Timer? _readingTimer;
+  bool _readingStuck = false;
+
+  void _trackReading(bool reading) {
+    if (!reading) {
+      _readingTimer?.cancel();
+      _readingTimer = null;
+      _readingStuck = false;
+    } else {
+      // Keep the elapsed timer until pending clears, even across retries.
+      _readingTimer ??= Timer(const Duration(seconds: 10), () {
+        if (mounted) setState(() => _readingStuck = true);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _readingTimer?.cancel();
+    super.dispose();
+  }
+
   bool get current =>
       widget.accountRevision == shop.accountRevision &&
       shop.phase != PointsShopPhase.signedOut;
@@ -146,6 +171,7 @@ class _PointsShopDetailState extends State<PointsShopDetail> {
     listenable: Listenable.merge([shop, widget.equipment, widget.visors]),
     builder: (context, _) {
       if (!current) {
+        _trackReading(false);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && ModalRoute.isCurrentOf(context) == true) {
             dismissStarBridgeDialog(context);
@@ -161,8 +187,15 @@ class _PointsShopDetailState extends State<PointsShopDetail> {
               ? const PointsCardState(PointsCardStatus.unavailable)
               : shop.stateFor(item));
       final size = MediaQuery.sizeOf(context);
-      final width = (size.width - 48).clamp(600.0, 1120.0);
-      final height = (size.height - 120).clamp(480.0, 720.0);
+      final background = item.kind == PointsItemKind.background;
+      final width = (size.width - 48).clamp(
+        600.0,
+        background ? 1480.0 : 1120.0,
+      );
+      final height = (size.height - 120).clamp(
+        480.0,
+        background ? 920.0 : 720.0,
+      );
       final tokens = context.tokens;
       final gallery = PointsShopGallery(item: item, state: state);
       final info = _info(context, item, state);
@@ -232,6 +265,7 @@ class _PointsShopDetailState extends State<PointsShopDetail> {
     final balance = shop.summary?.balance;
     final short = state.status == PointsCardStatus.short;
     final blocked = use ? _blocked(item) : null;
+    _trackReading(blocked == 'mineVisorReading');
     final awaitingPrice =
         previous != null && !use && (price == null || previous == price);
     final enabled =
@@ -245,10 +279,18 @@ class _PointsShopDetailState extends State<PointsShopDetail> {
       color: tokens.colors.warning,
       fontWeight: FontWeight.w700,
     );
+    // 使用中 / 已装备 / 正在读取… is a state and labels the button; any other block
+    // keeps the action label greyed and gives its reason once below.
+    final stateLabel = switch (blocked) {
+      'mineWorn' || 'bubbleEquipped' => blocked,
+      'mineVisorReading' when !_readingStuck => blocked,
+      _ => null,
+    };
+    final reason = stateLabel == null && !_readingStuck ? blocked : null;
     final action = switch (state.status) {
       _ when busy => shopText(context, 'busy'),
       _ when awaitingPrice => shopText(context, 'retryLater'),
-      _ when blocked != null => shopText(context, blocked),
+      _ when stateLabel != null => shopText(context, stateLabel),
       _ when use =>
         item.kind == PointsItemKind.chatBubble ||
                 item.kind == PointsItemKind.visor && widget.canWear
@@ -339,8 +381,6 @@ class _PointsShopDetailState extends State<PointsShopDetail> {
             style: muted,
           ),
         if (hint != null) Text(hint, style: muted),
-        if (!use && item.id == 'visor.verdict-v2')
-          Text(shopText(context, 'legacyVerdict'), style: muted),
       ],
     );
     final purchase = Column(
@@ -400,15 +440,50 @@ class _PointsShopDetailState extends State<PointsShopDetail> {
             style: muted.copyWith(fontSize: 13),
           ),
         ],
-        if (!awaitingPrice &&
-                !enabled &&
-                !short &&
-                !busy &&
-                price != null &&
-                !state.notLive ||
-            blocked != null)
+        // A blocked action keeps its own label on the grey button and gives
+        // its reason once, here.
+        // Still reading after 10 s: same reason slot, with a retry beside it.
+        if (_readingStuck)
+          Row(
+            spacing: tokens.space.md,
+            children: [
+              Expanded(
+                child: Text(
+                  shopText(context, 'mineVisorReadFailed'),
+                  style: muted,
+                ),
+              ),
+              StarBridgeActionButton(
+                controlKey: const ValueKey('points-visor-retry'),
+                kind: StarBridgeActionKind.secondary,
+                onActivate: (_) => shop.refreshOwned(),
+                child: Text(shopText(context, 'mineBubbleRetry')),
+              ),
+            ],
+          )
+        else if (reason != null)
+          Text(shopText(context, reason), style: muted)
+        else if (!awaitingPrice &&
+            !_readingStuck &&
+            !enabled &&
+            !short &&
+            !busy &&
+            price != null &&
+            !state.notLive &&
+            stateLabel == null)
           Text(action, style: muted),
       ],
+    );
+    final confirm = StarBridgeActionButton(
+      controlKey: const ValueKey('points-redeem-confirm-action'),
+      kind: StarBridgeActionKind.primary,
+      onActivate: enabled ? (source) => _activate(item, state, source) : null,
+      child: Text(
+        action,
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -442,19 +517,8 @@ class _PointsShopDetailState extends State<PointsShopDetail> {
               child: Text(shopText(context, 'close')),
             ),
             Expanded(
-              child: StarBridgeActionButton(
-                controlKey: const ValueKey('points-redeem-confirm-action'),
-                kind: StarBridgeActionKind.primary,
-                onActivate: enabled
-                    ? (source) => _activate(item, state, source)
-                    : null,
-                child: Text(
-                  action,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
+              // 兑换与变价再确认用固定色，已拥有的使用操作仍跟节日。
+              child: !use ? HolidayColorExempt(child: confirm) : confirm,
             ),
           ],
         ),

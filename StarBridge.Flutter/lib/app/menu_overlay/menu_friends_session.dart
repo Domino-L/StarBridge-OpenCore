@@ -1,5 +1,6 @@
+import '../../shared/relay_services.dart';
+import '../../features/common/sanction.dart';
 import '../../features/common/last_online_days.dart';
-
 import 'dart:async';
 import 'dart:convert';
 
@@ -7,10 +8,10 @@ import 'package:flutter/foundation.dart';
 
 import '../presence/manual_presence.dart';
 import 'menu_account_avatar.dart';
-
 import '../../features/friends/friend_action_outcome.dart';
 import '../../features/friends/friends_module.dart';
 import 'menu_friend_avatar_cache.dart';
+import 'menu_friends_availability.dart';
 import 'menu_friends_session_rows.dart';
 import '../../platform/window/menu_preview_window_port.dart';
 import '../../platform/window/menu_read_feedback.dart';
@@ -32,6 +33,7 @@ final class MenuFriendsSession
     this._port,
     this._send, {
     DateTime Function()? now,
+    this.openSafety,
     this.presence,
     this.identity,
     this.identityChanges,
@@ -43,6 +45,15 @@ final class MenuFriendsSession
         _drainActivity();
       });
     }
+    _availability = MenuFriendsAvailability(
+      _port,
+      () => _active && !_disposed,
+      () => _view['state'] == 'ready',
+      () => _emit(_view),
+      () => unawaited(_read(silent: true)),
+      searching: () => _query != null,
+      project: (snapshot) => _project(snapshot, mediaOnly: true),
+    );
     presence?.addListener(_presenceChanged);
     identityChanges?.addListener(_presenceChanged);
     _subscription = _port.invalidations.listen((_) {
@@ -51,6 +62,7 @@ final class MenuFriendsSession
       _ownAvatar.clear();
       _busy = _requiresRefresh = false;
       _feedback = null;
+      _sanction = null;
       _outcome = null;
       _section = 'friends';
       _query = null;
@@ -58,16 +70,16 @@ final class MenuFriendsSession
       if (_active) unawaited(_read());
     });
   }
-
   final FriendsPort _port;
 
   /// Primary-engine guide hook; fired only for a confirmed request in the
   /// same account scope, including when the returned directory needs a read.
   VoidCallback? onRequestSent;
+  final VoidCallback? openSafety;
+  Sanction? _sanction;
   final ManualPresenceController? presence;
   final ({String name, String handle, String? avatar})? Function()? identity;
-  // Account reads can settle after the friend directory. Re-project only the
-  // current identity; do not retire friend commands or start another read.
+  // Late identity updates re-project without retiring commands or re-reading.
   final Listenable? identityChanges;
   late final _ownAvatar = MenuAccountAvatar(() => _emit(_view));
   late final _peerAvatars = MenuFriendAvatarCache(_peerAvatarChanged);
@@ -136,7 +148,7 @@ final class MenuFriendsSession
     }
   }
 
-  Timer? _timer;
+  late final MenuFriendsAvailability _availability;
   int _epoch = 0;
   int _identityEpoch = 0;
   int _serial = 0;
@@ -177,7 +189,6 @@ final class MenuFriendsSession
       row.targetRef != null &&
       row.actions.contains(action) &&
       friendActionsFor(row.relationship).contains(action);
-
   @override
   MenuChatTarget? chatTarget(String key) {
     final row = _targets[key];
@@ -207,7 +218,6 @@ final class MenuFriendsSession
       _readAt != null &&
       !_now().isBefore(_readAt!) &&
       _now().difference(_readAt!) < const Duration(seconds: 30);
-
   void _emit(Map<String, Object?> view) {
     _view = view;
     if (!_active || _disposed) return;
@@ -215,6 +225,7 @@ final class MenuFriendsSession
     final ownPhoto = _ownAvatar.read(own?.avatar);
     final next = <String, Object?>{
       ...view,
+      ...relayServices.packet,
       'readFeedback': _reading && !_silentRead ? _readFeedback?.wire : null,
       'interactive': true,
       'scope': 'friends$_identityEpoch',
@@ -223,6 +234,7 @@ final class MenuFriendsSession
       'busy': _busy,
       'refreshing': _reading && !_silentRead,
       'feedback': _feedback ?? '',
+      if (_sanction != null) 'sanction': _sanction!.toWire(),
       'requiresRefresh': _requiresRefresh,
       if (own != null)
         'identity': {
@@ -268,7 +280,16 @@ final class MenuFriendsSession
   @override
   void act(String action, String key, String value) {
     if (_disposed || !_active) return;
-    if (_busy) return;
+    if (action == 'serviceUpdate') {
+      _emit(_view);
+      relayServices.requested?.call();
+      return;
+    }
+    if (_busy || (RelayService.friends.blocked && action != 'presence' && action != 'accountSafety')) return;
+    if (action == 'accountSafety') {
+      if (_sanction != null && key.isEmpty && value.isEmpty) openSafety?.call();
+      return;
+    }
     if (action == 'presence') {
       if (key == _presenceKey &&
           presence?.canChange == true &&
@@ -284,6 +305,7 @@ final class MenuFriendsSession
       return;
     }
     if (action == 'refresh') {
+      _sanction = null;
       _outcome = null;
       _retire(keepDisplay: true);
       unawaited(_read(reconcile: true));
@@ -388,6 +410,7 @@ final class MenuFriendsSession
     _port.cancelPending();
     _busy = true;
     _feedback = null;
+    _sanction = null;
     _emit(_view);
     FriendCommandResult result;
     try {
@@ -444,6 +467,7 @@ final class MenuFriendsSession
       return;
     }
     _requiresRefresh = true;
+    _sanction = result.sanction;
     _feedback = result.status == 'rejected' ? 'rejected' : 'unknown';
     _targets = {};
     _emit({'state': 'unavailable'});
@@ -491,22 +515,18 @@ final class MenuFriendsSession
     }
     _active = visible;
     _retire(display: resume);
-    _timer?.cancel();
-    _timer = null;
+    _availability.stopPolling();
     if (visible) {
       if (_requiresRefresh) {
         _emit({'state': 'unavailable'});
       } else {
         unawaited(_read());
       }
-      _timer = Timer.periodic(const Duration(seconds: 10), (_) {
-        unawaited(_read(silent: true));
-      });
+      _availability.startPolling();
     }
   }
 
   (int, String, String?, Map<String, Object?>)? _resume;
-
   Map<String, Object?>? _takeResume() {
     final resume = _resume;
     _resume = null;
@@ -523,6 +543,7 @@ final class MenuFriendsSession
           'state': 'ready',
           'incoming': _view['incoming'] ?? 0,
           'matched': _view['matched'] ?? 0,
+          'syncedAt': _view['syncedAt'],
           for (final group in const ['rows', 'requests'])
             group: [
               for (final row in (_view[group] as List? ?? const []))
@@ -535,7 +556,6 @@ final class MenuFriendsSession
             ],
         }
       : null;
-
   void _retire({bool keepDisplay = false, Map<String, Object?>? display}) {
     // A manual renewal may keep basic display in this exact account/query.
     final previous = display ?? (keepDisplay ? _basicDisplay() : null);
@@ -567,7 +587,8 @@ final class MenuFriendsSession
   }
 
   Future<void> _readCore({bool reconcile = false, bool silent = false}) async {
-    if (_disposed ||
+    if ((silent && RelayService.friends.blocked) ||
+        _disposed ||
         !_active ||
         _reading ||
         _busy ||
@@ -601,6 +622,7 @@ final class MenuFriendsSession
     // The rest of this read is synchronous; only its own emit may be skipped.
     _quietEmit = silent;
     final snapshot = result.snapshot;
+    if (_availability.keepReadyWhileBlocked(result)) return;
     if (result.state != FriendsReadState.ready ||
         snapshot == null ||
         snapshot.query != _query) {
@@ -639,6 +661,7 @@ final class MenuFriendsSession
     }
     if (reconcile) {
       // Only a command with an unknown outcome leaves relationships to check.
+      _sanction = null;
       _feedback = _requiresRefresh ? 'reviewed' : null;
       _requiresRefresh = false;
     }
@@ -750,6 +773,10 @@ final class MenuFriendsSession
       'state': 'ready',
       'incoming': snapshot.groups[FriendsSection.incoming]?.length ?? 0,
       'matched': matched.length,
+      if (RelayService.friends.blocked || snapshot.refreshedAt != null)
+        'syncedAt': (snapshot.refreshedAt ?? _readAt)
+            ?.toUtc()
+            .toIso8601String(),
       'rows': display,
       'requests': requestDisplay,
     });
@@ -763,10 +790,10 @@ final class MenuFriendsSession
     if (_disposed) return;
     show(false);
     _disposed = true;
+    _availability.dispose();
     _ownAvatar.dispose();
     unawaited(_activity?.cancel());
     _epoch++;
-    _timer?.cancel();
     unawaited(_subscription.cancel());
     unawaited(_port.close());
   }

@@ -14,7 +14,13 @@ import 'menu_browser_resume_controller.dart';
 import 'overlay_settings_command_feedback.dart';
 
 class MenuBrowserResumeCard extends StatefulWidget {
-  const MenuBrowserResumeCard({super.key, required this.port, this.controller});
+  const MenuBrowserResumeCard({
+    super.key,
+    required this.port,
+    this.embedded = false,
+    this.controller,
+  });
+  final bool embedded;
   final MenuBrowserResumePort port;
   final MenuBrowserResumeController? controller;
   @override
@@ -58,66 +64,67 @@ class _MenuBrowserResumeCardState extends State<MenuBrowserResumeCard> {
         String t(String key) =>
             AppStrings.of(context).text('menu.browser.resume.$key');
         final value = controller.saved;
-        return StarBridgeSurface(
-          role: SurfaceRole.panel,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+        final content = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!widget.embedded)
               Text(t('title'), style: Theme.of(context).textTheme.titleMedium),
-              OverlaySettingsHelp(t('privacy')),
-              if (value != null)
-                Material(
-                  type: MaterialType.transparency,
-                  child: StarBridgeSwitch.tile(
-                    controlKey: const Key('menu-browser-resume-toggle'),
-                    label: t('enabled'),
-                    subtitle: t('hint'),
-                    subtitleWidget: OverlaySettingsHelp(t('hint')),
-                    value: value.enabled,
-                    onChanged: controller.busy
-                        ? null
-                        : (value) => run(
-                            currentStarBridgeActivationSource,
-                            () => controller.setEnabled(value),
-                          ),
-                  ),
+            OverlaySettingsHelp(t('privacy')),
+            if (value != null)
+              Material(
+                type: MaterialType.transparency,
+                child: StarBridgeSwitch.tile(
+                  controlKey: const Key('menu-browser-resume-toggle'),
+                  label: t('enabled'),
+                  subtitle: t('hint'),
+                  subtitleWidget: OverlaySettingsHelp(t('hint')),
+                  value: value.enabled,
+                  onChanged: controller.busy
+                      ? null
+                      : (value) => run(
+                          currentStarBridgeActivationSource,
+                          () => controller.setEnabled(value),
+                        ),
                 ),
-              if (controller.busy)
-                OverlaySettingsCommandWait(
-                  key: const Key('menu-browser-resume-state'),
-                  label: t('busy'),
-                  source: source(),
-                )
-              else
-                Text(
-                  t(
-                    controller.busy
-                        ? 'busy'
-                        : controller.failed
-                        ? 'failed'
-                        : value == null
-                        ? 'unavailable'
-                        : value.enabled
-                        ? 'on'
-                        : 'off',
-                  ),
-                  key: const Key('menu-browser-resume-state'),
+              ),
+            if (controller.busy)
+              OverlaySettingsCommandWait(
+                key: const Key('menu-browser-resume-state'),
+                label: t('busy'),
+                source: source(),
+              )
+            else
+              Text(
+                t(
+                  controller.busy
+                      ? 'busy'
+                      : controller.failed
+                      ? 'failed'
+                      : value == null
+                      ? 'unavailable'
+                      : value.enabled
+                      ? 'on'
+                      : 'off',
                 ),
-              if (controller.failed || value == null && !controller.busy)
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
-                    controlKey: const Key('menu-browser-resume-reload'),
-                    onActivate: controller.busy
-                        ? null
-                        : (origin) => run(origin, controller.load),
-                    child: Text(t('reload')),
-                  ),
+                key: const Key('menu-browser-resume-state'),
+              ),
+            if (controller.failed || value == null && !controller.busy)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: StarBridgeActionButton(
+                  kind: StarBridgeActionKind.quiet,
+                  controlKey: const Key('menu-browser-resume-reload'),
+                  onActivate: controller.busy
+                      ? null
+                      : (origin) => run(origin, controller.load),
+                  child: Text(t('reload')),
                 ),
-            ],
-          ),
+              ),
+          ],
         );
+        return widget.embedded
+            ? content
+            : StarBridgeSurface(role: SurfaceRole.panel, child: content);
       },
     ),
   );

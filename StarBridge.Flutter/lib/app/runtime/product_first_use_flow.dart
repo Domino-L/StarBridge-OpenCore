@@ -118,6 +118,7 @@ final class ProductFirstUseFlow {
       await openFirstUseSetup(
         context,
         _port!,
+        telemetry: composition.gameTelemetry.port,
         isCurrent: () => supported,
         registerWindowClose: queue.firstUseClose.register,
         windowBar: (header) => FirstUseWindowBar(

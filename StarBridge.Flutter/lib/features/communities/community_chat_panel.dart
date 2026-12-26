@@ -1,4 +1,5 @@
-import '../../design_system/icons/standard_icon.dart';
+import '../common/user_focus_read_trigger.dart';
+import '../common/chat_receipt_scope.dart';
 
 import 'dart:async';
 
@@ -9,17 +10,12 @@ import 'community_chat_read_schedule.dart';
 
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import '../../design_system/interaction/starbridge_action_button.dart';
-import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 
-import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/window/native_viewport_visibility.dart';
 import '../../shared/visible_surface.dart';
-import '../common/organization_holo.dart';
 import '../common/social_read_activity.dart';
-import 'community_chat_composer.dart';
 import 'community_chat_reply_support.dart';
 import 'community_workspace_port.dart';
 import 'community_chat_controller.dart';
@@ -28,7 +24,6 @@ import 'community_chat_media_cache.dart';
 import 'community_avatar_cache.dart';
 import 'community_chat_copy.dart';
 import 'community_chat_holo_effects.dart';
-import 'community_chat_holo_parts.dart';
 import 'community_chat_panel_parts.dart';
 import 'community_chat_list_item.dart';
 import 'community_chat_message_tile.dart';
@@ -36,6 +31,7 @@ import 'community_chat_port.dart';
 import 'community_chat_author_viewport.dart';
 import 'community_preset_port.dart';
 import 'community_preset_dialog.dart';
+import 'community_chat_panel_view.dart';
 
 class CommunityChatPanel extends StatefulWidget {
   const CommunityChatPanel({
@@ -233,6 +229,11 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
     final changed = last != _lastSequence, previous = _lastSequence;
     _lastSequence = last;
     holoObserve(model, previousLast: previous, following: _followLatest);
+    if (!model.markingRead && _focusMarker == holoUnreadRef &&
+        model.unreadCount == 0) {
+      holoUnreadRef = null;
+      _focusMarker = null;
+    }
     if (_followLatest) _observedLatest = last ?? 0;
     final retained = model.messages.map((m) => m.messageRef).toSet();
     _keys.removeWhere((key, _) => !retained.contains(key));
@@ -384,6 +385,27 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
           if (attempt < 3) _jumpAfterLayout(attempt: attempt + 1);
         }
       });
+  bool _allowReceipt() => mounted && ChatReceiptScope.allows(context);
+
+  String? _focusMarker;
+
+  void _focusRead() {
+    if (!_syncContext()) return;
+    _focusMarker = holoUnreadRef;
+    if (_focusMarker != null && model.unreadCount == 0 && !model.markingRead) {
+      setState(() => holoUnreadRef = null);
+    }
+    if (model.unreadCount <= 0) return;
+    final latest = model.messages.lastOrNull;
+    if (latest == null || latest.sequence <= model.displayedReadThrough) return;
+    unawaited(model.acknowledgeVisible(
+      latest.messageRef,
+      retry: true,
+      mayPublish: _allowReceipt,
+      userFocus: true,
+    ));
+  }
+
   void _scheduleRead({bool retry = false}) {
     if (!mounted || _readScheduled) return;
     _readScheduled = true;
@@ -397,7 +419,11 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
       final through = visible.lastOrNull, current = model;
       final read = through == null
           ? Future<void>.value()
-          : current.acknowledgeVisible(through.messageRef, retry: retry);
+          : current.acknowledgeVisible(
+              through.messageRef,
+              retry: retry,
+              mayPublish: _allowReceipt,
+            );
       // A lapsed reference: reread once and retry before showing a notice.
       unawaited(
         read.then((_) async {
@@ -531,263 +557,132 @@ class CommunityChatPanelState extends State<CommunityChatPanel>
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final holo = OrganizationHolo.of(context);
-    final fresh = holoNewCount(model, _observedLatest);
-    return CommunityChatHoloAmbient(
-      child: Container(
-        padding: holo ? EdgeInsets.zero : const EdgeInsets.all(16),
-        decoration: holo
-            ? null
-            : BoxDecoration(
-                color: context.tokens.surfaces.panel.fill,
-                border: Border.all(color: context.tokens.surfaces.panel.border),
-                borderRadius: BorderRadius.circular(6),
-              ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                StarBridgeIconAction(
-                  controlKey: const Key('community-chat-back'),
-                  onActivate: model.sending ? null : _back,
-                  label: t('back'),
-                  icon: const StandardIcon(StandardIconSemantic.arrowBack),
-                ),
-                Expanded(
-                  child: CommunityChatTitle('${widget.name} · ${t('title')}'),
-                ),
-                StarBridgeIconAction(
-                  controlKey: const Key('community-chat-refresh'),
-                  onActivate: model.loading || model.invalidated
-                      ? null
-                      : (_) => model.refresh(),
-                  label: t('refresh'),
-                  icon: const StandardIcon(StandardIconSemantic.refresh),
-                ),
-              ],
-            ),
-            if (holo) holoSignal(),
-            if (model.showProgress)
-              SocialReadActivity(
-                key: ValueKey((model, _readActivity.revision)),
-                source: _readActivity.source,
-                opening: _readActivity.opening,
-                label: t('refresh'),
-              )
-            else
-              const SizedBox(height: 2),
-            if (model.error != null) CommunityChatNotice(model.error!),
-            if (model.receiptNoticeDue)
-              CommunityChatNotice(
-                communityChatReceiptCopyKey(model.receiptError),
-                quiet: true,
-                retry: () {
-                  model.forgetReceiptLapse();
-                  _scheduleRead(retry: true);
-                  WidgetsBinding.instance.scheduleFrame();
-                },
-              ),
-            if (model.hasOlder && holoLoadingOlder)
-              const CommunityChatOlderProgress()
-            else if (model.hasOlder)
-              Align(
-                alignment: Alignment.center,
-                child: StarBridgeActionButton(
-                  controlKey: const Key('community-chat-older'),
-                  kind: StarBridgeActionKind.quiet,
-                  onActivate: model.loading
-                      ? null
-                      : (_) {
-                          _olderFailed = false;
-                          unawaited(_older());
-                        },
-                  child: Text(t('older')),
-                ),
-              ),
-            Expanded(
-              child: model.messages.isEmpty && model.localMessages.isEmpty
-                  ? holo && model.loading && !model.hasLoaded
-                        ? const CommunityChatHoloSkeleton()
-                        : Center(
-                            child: Text(
-                              model.loading ? '' : t(model.error ?? 'empty'),
-                              textAlign: TextAlign.center,
-                            ),
-                          )
-                  : NotificationListener<ScrollNotification>(
-                      onNotification: (event) {
-                        if (!_restoring &&
-                            !_autoScrolling &&
-                            event.depth == 0 &&
-                            (event is ScrollUpdateNotification ||
-                                event is ScrollEndNotification)) {
-                          final follow = event.metrics.extentAfter < 36;
-                          if (follow != _followLatest) {
-                            setState(() => _followLatest = follow);
-                          }
-                          if (follow) _observedLatest = _lastSequence ?? 0;
-                          _rememberPosition();
-                        }
-                        // Only the reader's own scroll counts, never a jump.
-                        if (event is UserScrollNotification &&
-                            event.depth == 0) {
-                          _userScrollingUp =
-                              event.direction == ScrollDirection.forward;
-                        }
-                        // As in WeChat: nearing the top loads older history.
-                        if (_userScrollingUp &&
-                            event is ScrollUpdateNotification &&
-                            event.depth == 0 &&
-                            (event.scrollDelta ?? 0) < 0 &&
-                            event.metrics.extentBefore < 240 &&
-                            !_restoring &&
-                            !_autoScrolling) {
-                          _autoOlder();
-                        }
-                        _scheduleRead();
-                        return false;
-                      },
-                      child: ListView.builder(
-                        controller: _scroll,
-                        // Desktop scrollbar paints inside the viewport; keep
-                        // message avatars and bubbles outside its hit area.
-                        padding: const EdgeInsetsDirectional.only(end: 20),
-                        itemCount:
-                            model.messages.length + model.localMessages.length,
-                        itemBuilder: (context, index) {
-                          if (index >= model.messages.length) {
-                            final local = model
-                                .localMessages[index - model.messages.length];
-                            return holoTile(
-                              local,
-                              communityChatLocalItem(
-                                model: model,
-                                newest: holoNewestGoing(model),
-                                local: local,
-                                port: widget.port,
-                                source: _sendActivity.source,
-                              ),
-                            );
-                          }
-                          final message = model.messages[index];
-                          final presented = model.presentAuthor(message);
-                          return communityChatListItem(
-                            holo: holo,
-                            before: index == 0
-                                ? null
-                                : model.messages[index - 1],
-                            message: message,
-                            unread: message.messageRef == holoUnreadRef,
-                            tile: (continued) => holoTile(
-                              message.messageRef,
-                              CommunityChatMessageTile(
-                                key: _keys.putIfAbsent(
-                                  message.messageRef,
-                                  GlobalKey.new,
-                                ),
-                                port: widget.port,
-                                mediaCache: media,
-                                targetRef: widget.targetRef,
-                                message: presented,
-                                continued: continued,
-                                authorIsCurrent: model.authorIsCurrent,
-                                seenAuthors: model.seenAuthors,
-                                actions: _replies.actionsFor(
-                                  context,
-                                  presented,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-            ),
-            if (!_followLatest || model.hasNewer)
-              OrganizationHoloFace(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: StarBridgeActionButton(
-                    controlKey: const Key('community-chat-latest'),
-                    nativeStyle: holo
-                        ? organizationHoloButton(context)
-                        : OutlinedButton.styleFrom(
-                            minimumSize: const Size(0, 44),
-                            backgroundColor: context.tokens.surfaces.panel.fill,
-                          ),
-                    onActivate: (_) {
-                      _positionGeneration++;
-                      _restoring = false;
-                      setState(() {
-                        _followLatest = true;
-                        _observedLatest = _lastSequence ?? 0;
-                      });
-                      _jumpAfterLayout();
-                      unawaited(model.refresh());
-                    },
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const StandardIcon(
-                          StandardIconSemantic.arrowDownward,
-                          size: 16,
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            holo && fresh > 0
-                                ? t('newCount').replaceAll('{count}', '$fresh')
-                                : t(
-                                    (_lastSequence ?? 0) > _observedLatest
-                                        ? 'newMessages'
-                                        : 'latest',
-                                  ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            if (model.sendError != null &&
-                (!model.localEcho || model.localMessages.isEmpty))
-              CommunityChatNotice(
-                model.sendError!,
-                retry: model.sendUncertain ? () => model.refresh() : null,
-              ),
-            if (model.localEcho && model.localMessages.length >= 20)
-              CommunityChatNotice(
-                'localLimit',
-                retry: () => model.refresh(silent: true),
-              ),
-            CommunityChatDraftAttachmentBar(
-              model: model,
-              port: widget.port,
-              onShare: _sharePreset,
-            ),
-            CommunityChatComposeExtras(model: model, support: _replies),
-            CommunityChatComposer(
-              inputKey: const ValueKey('community-chat-input'),
-              controller: _text,
-              enabled: !model.invalidated,
-              onChanged: model.updateDraft,
-              onSend: model.canSubmit
-                  ? () {
-                      _followLatest = true;
-                      unawaited(model.submit());
-                      _jumpAfterLayout();
-                    }
-                  : null,
-              canSend:
-                  model.draft.trim().isNotEmpty ||
-                  model.draftAttachment != null,
-            ),
-          ],
+  void _setFollowLatest(bool follow) => setState(() => _followLatest = follow);
+
+  void _showLatest() {
+    _positionGeneration++;
+    _restoring = false;
+    setState(() {
+      _followLatest = true;
+      _observedLatest = _lastSequence ?? 0;
+    });
+    _jumpAfterLayout();
+    unawaited(model.refresh());
+  }
+
+  bool _onHistoryScroll(ScrollNotification event) {
+    if (!_restoring &&
+        !_autoScrolling &&
+        event.depth == 0 &&
+        (event is ScrollUpdateNotification ||
+            event is ScrollEndNotification)) {
+      final follow = event.metrics.extentAfter < 36;
+      if (follow != _followLatest) {
+        _setFollowLatest(follow);
+      }
+      if (follow) _observedLatest = _lastSequence ?? 0;
+      _rememberPosition();
+    }
+    // Only the reader's own scroll counts, never a jump.
+    if (event is UserScrollNotification &&
+        event.depth == 0) {
+      _userScrollingUp =
+          event.direction == ScrollDirection.forward;
+    }
+    // As in WeChat: nearing the top loads older history.
+    if (_userScrollingUp &&
+        event is ScrollUpdateNotification &&
+        event.depth == 0 &&
+        (event.scrollDelta ?? 0) < 0 &&
+        event.metrics.extentBefore < 240 &&
+        !_restoring &&
+        !_autoScrolling) {
+      _autoOlder();
+    }
+    _scheduleRead();
+    return false;
+  }
+
+  Widget _historyItem(BuildContext context, int index, bool holo) {
+    if (index >= model.messages.length) {
+      final local = model
+          .localMessages[index - model.messages.length];
+      return holoTile(
+        local,
+        communityChatLocalItem(
+          model: model,
+          newest: holoNewestGoing(model),
+          local: local,
+          port: widget.port,
+          source: _sendActivity.source,
+        ),
+      );
+    }
+    final message = model.messages[index];
+    final presented = model.presentAuthor(message);
+    return communityChatListItem(
+      holo: holo,
+      before: index == 0
+          ? null
+          : model.messages[index - 1],
+      message: message,
+      unread: message.messageRef == holoUnreadRef,
+      tile: (continued) => holoTile(
+        message.messageRef,
+        CommunityChatMessageTile(
+          key: _keys.putIfAbsent(
+            message.messageRef,
+            GlobalKey.new,
+          ),
+          port: widget.port,
+          mediaCache: media,
+          targetRef: widget.targetRef,
+          message: presented,
+          continued: continued,
+          authorIsCurrent: model.authorIsCurrent,
+          seenAuthors: model.seenAuthors,
+          actions: _replies.actionsFor(
+            context,
+            presented,
+          ),
         ),
       ),
     );
   }
+
+  @override
+  Widget build(BuildContext context) => UserFocusReadScope(
+    onUserFocus: _focusRead,
+    child: buildCommunityChatPanel(
+      context,
+      model: model,
+      port: widget.port,
+      name: widget.name,
+      fresh: holoNewCount(model, _observedLatest),
+      loadingOlder: holoLoadingOlder,
+      signal: holoSignal,
+      observedLatest: _observedLatest,
+      lastSequence: _lastSequence,
+      followLatest: _followLatest,
+      readActivity: _readActivity,
+      replies: _replies,
+      text: _text,
+      scroll: _scroll,
+      onBack: _back,
+      onRetry: () => _scheduleRead(retry: true),
+      onOlder: () {
+        _olderFailed = false;
+        unawaited(_older());
+      },
+      onScroll: _onHistoryScroll,
+      buildItem: _historyItem,
+      onLatest: _showLatest,
+      onShare: _sharePreset,
+      onSend: () {
+        _followLatest = true;
+        unawaited(model.submit());
+        _jumpAfterLayout();
+      },
+    ),
+  );
 }

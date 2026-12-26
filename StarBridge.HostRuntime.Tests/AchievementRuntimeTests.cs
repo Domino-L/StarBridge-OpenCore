@@ -25,6 +25,8 @@ internal static class AchievementRuntimeTests
             if (Offline) throw new IOException("synthetic outage");
             return new(1, Saved.TryGetValue(owner, out var records) ? new(records) : [], Progress is null ? null : new(Progress));
         }
+        public Task<SquadLeaderboard> ReadSquadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token,
+            SwiftTrack track = SwiftTrack.Tsg) => throw new NotSupportedException();
         public Task<AchievementReceipt> ObserveFirstEntryAsync(BridgeAccountContext owner, long generation, FirstEntryObservation observation, CancellationToken token)
         {
             if (Offline) throw new IOException("synthetic outage");

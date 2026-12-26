@@ -2,7 +2,13 @@ using System.Collections.Frozen;
 
 namespace StarBridge.Core.Achievements;
 
-public enum AchievementQuality { Steel, Cyan, Gold }
+[System.Text.Json.Serialization.JsonConverter(typeof(AchievementQualityConverter))]
+public enum AchievementQuality { Steel, Cyan, Gold, Red }
+
+public sealed class AchievementQualityConverter : System.Text.Json.Serialization.JsonStringEnumConverter<AchievementQuality>
+{
+    public AchievementQualityConverter() : base(System.Text.Json.JsonNamingPolicy.CamelCase) { }
+}
 
 public static class AchievementQualityPolicy
 {
@@ -11,6 +17,24 @@ public static class AchievementQualityPolicy
         new Dictionary<string, AchievementQuality>(StringComparer.Ordinal)
         {
             ["first-entry"] = AchievementQuality.Steel,
+            ["journey-fatal-collision"] = AchievementQuality.Steel,
+            [CollectionAchievementPolicy.PearlId] = AchievementQuality.Cyan,
+            [CollectionAchievementPolicy.GunsId] = AchievementQuality.Red,
+            ["collection-dog-handler"] = AchievementQuality.Steel,
+            ["collection-worm-slayer"] = AchievementQuality.Steel,
+            ["collection-hunter"] = AchievementQuality.Steel,
+            [CollectionItemPolicy.ZoologistId] = AchievementQuality.Cyan,
+            ["collection-wild-gifts"] = AchievementQuality.Steel,
+            ["collection-home-grown"] = AchievementQuality.Steel,
+            ["collection-mind-mushrooms"] = AchievementQuality.Steel,
+            [CollectionItemPolicy.BotanistId] = AchievementQuality.Cyan,
+            ["collection-rock-breaker"] = AchievementQuality.Cyan,
+            ["collection-more-power"] = AchievementQuality.Cyan,
+            ["collection-orbital-laser"] = AchievementQuality.Cyan,
+            [CollectionItemPolicy.GeologistId] = AchievementQuality.Gold,
+            ["journey-first-death"] = AchievementQuality.Steel,
+            ["journey-last-drink"] = AchievementQuality.Steel,
+            ["journey-narrow-escape"] = AchievementQuality.Red,
             ["journey-lorville"] = AchievementQuality.Steel,
             ["journey-area18"] = AchievementQuality.Steel,
             ["journey-orison"] = AchievementQuality.Steel,
@@ -133,10 +157,13 @@ public static class AchievementQualityPolicy
     }
 
     private static (AchievementQuality?, int?) WithPoints(AchievementQuality quality) =>
-        (quality, quality switch
-        {
-            AchievementQuality.Gold => 1500,
-            AchievementQuality.Cyan => 600,
-            _ => 250
-        });
+        (quality, PointsFor(quality));
+
+    public static int PointsFor(AchievementQuality quality) => quality switch
+    {
+        AchievementQuality.Red => 3000,
+        AchievementQuality.Gold => 1500,
+        AchievementQuality.Cyan => 600,
+        _ => 250
+    };
 }

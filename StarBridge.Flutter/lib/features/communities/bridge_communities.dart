@@ -1,3 +1,4 @@
+import '../common/sanction.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -25,16 +26,19 @@ import 'community_bridge_transport.dart';
 import 'community_bridge_communication.dart';
 import 'community_bridge_management.dart';
 import 'community_bridge_hangar.dart';
+import 'community_bridge_member_avatars.dart';
 import 'menu_directory_failure_policy.dart';
 
 final class BridgeCommunities extends CommunityBridgeTransport
     with
         CommunityBridgeCommunication,
         CommunityBridgeManagement,
-        CommunityBridgeHangar
+        CommunityBridgeHangar,
+        CommunityBridgeMemberAvatars
     implements
         DownloadableImageCache,
         CommunityVisitorProfilePort,
+        CommunityCommandDetails,
         CommunityCreationPort,
         CommunityLogoPort,
         CommunityWideImagePort,
@@ -392,6 +396,9 @@ final class BridgeCommunities extends CommunityBridgeTransport
         'account.reauthorization_required' => 'identityUnavailable',
         'communities.dataInvalid' => 'dataInvalid',
         'communities.notAllowed' => 'notAllowed',
+        'service.paused' ||
+        'service.retired' ||
+        'service.unavailable' ||
         'communities.readTransient' => 'readTransient',
         _ => 'unavailable',
       });
@@ -412,7 +419,11 @@ final class BridgeCommunities extends CommunityBridgeTransport
   }
 
   @override
-  Future<String> execute(String action, String targetRef) async {
+  Future<String> execute(String action, String targetRef) async =>
+      (await executeDetailed(action, targetRef)).$1;
+
+  @override
+  Future<(String, Sanction?)> executeDetailed(String action, String targetRef) async {
     try {
       final value = await sendRequest('communities.execute', {
         'action': action,
@@ -420,17 +431,16 @@ final class BridgeCommunities extends CommunityBridgeTransport
       });
       final status = value['status'];
       if (status == 'rejected' &&
-          const {
-            'identityRequired',
-            'identityAmbiguous',
-          }.contains(value['error'])) {
-        return value['error'] as String;
+          (value['error'] == 'identityRequired' ||
+              value['error'] == 'identityAmbiguous' ||
+              (action == 'leave' && value['error'] == 'ownerTransferRequired'))) {
+        return (value['error'] as String, null);
       }
       return const {'accepted', 'rejected', 'unknown'}.contains(status)
-          ? status as String
-          : 'unknown';
+          ? (status as String, Sanction.fromResult(value))
+          : ('unknown', null);
     } catch (_) {
-      return 'unknown';
+      return ('unknown', null);
     }
   }
 
@@ -524,6 +534,7 @@ final class BridgeCommunities extends CommunityBridgeTransport
         status as String,
         error: result['error'] is String ? result['error'] as String : null,
         organization: organization,
+        sanction: Sanction.fromResult(result),
       );
     } catch (error) {
       if (error is BridgeClientException &&

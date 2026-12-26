@@ -31,7 +31,18 @@ final class AchievementCollectionController
       _invalidations = source.invalidations.listen((_) => _invalidate());
     }
     if (port case AchievementCollectionChanges source) {
-      _changes = source.changes.listen((_) => _contentChanged());
+      _changes = source.changes.listen(
+        (_) => _contentChanged(
+          local: permanentMilestones && port is AchievementRecoveryPort,
+        ),
+      );
+    }
+    if (permanentMilestones && port is AchievementRecoveryPort) {
+      _recoveries = (port as AchievementRecoveryPort).recoveries.listen((
+        generation,
+      ) {
+        if (generation == account.value.generation) recover();
+      });
     }
     _onScopeChanged();
   }
@@ -67,6 +78,116 @@ final class AchievementCollectionController
   int _readEpoch = 0;
   bool _disposed = false, _stale = true, _refreshQueued = false;
 
+  StreamSubscription<int>? _recoveries;
+  Timer? _retry, _probe, _expiry;
+  int _retrySeconds = 1, _pages = 0;
+  bool _queuedLocal = false;
+  bool _invalidResult = false;
+  bool _wasOnline = false;
+  bool _probeOnAttach = false;
+
+  bool get _online =>
+      !_disposed &&
+      account.value.isSignedIn &&
+      !account.value.hasRetainedDisplayRead &&
+      (mode == null || !mode!.failed && mode!.allowsOnlineTraffic);
+
+  void _cancelRecovery() {
+    _retry?.cancel();
+    _probe?.cancel();
+    _retrySeconds = 1;
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) {
+      if (_probe?.isActive == true) _probeOnAttach = true;
+      _cancelRecovery();
+    }
+  }
+
+  // Page lifetime is narrower than listener lifetime (e.g. the leaderboard).
+  void attachPage() {
+    if (++_pages != 1 || !permanentMilestones) return;
+    if (_online && _probeOnAttach) _scheduleProbe();
+    if (_online &&
+        !needsRefresh &&
+        _pendingRead == null &&
+        port is AchievementRecoveryPort) {
+      unawaited(refresh(check: true));
+    }
+    _expiry = Timer.periodic(const Duration(minutes: 2), (_) {
+      if (!_online ||
+          !hasListeners ||
+          _pendingRead != null ||
+          _invalidResult ||
+          _retry?.isActive == true) {
+        return;
+      }
+      if (port is AchievementRecoveryPort) {
+        unawaited(refresh(check: true));
+      } else if (needsRefresh) {
+        unawaited(ensureLoaded());
+      }
+    });
+  }
+
+  void detachPage() {
+    if (--_pages == 0) _expiry?.cancel();
+  }
+
+  void recover() {
+    if (!_online || !permanentMilestones) return;
+    if (!hasListeners) {
+      _probeOnAttach = true;
+      _stale = true;
+      return;
+    }
+    if (_probe?.isActive == true && !_invalidResult) return;
+    _scheduleProbe();
+    _contentChanged(local: true);
+  }
+
+  void _scheduleProbe() {
+    _probeOnAttach = false;
+    _probe?.cancel();
+    _probe = Timer(const Duration(seconds: 3), () {
+      if (!_online ||
+          !hasListeners ||
+          _invalidResult ||
+          _retry?.isActive == true) {
+        return;
+      }
+      if (_pendingRead != null) {
+        _queue(local: true);
+      } else if (port is AchievementRecoveryPort) {
+        unawaited(refresh(check: true));
+      }
+    });
+  }
+
+  void _queue({required bool local}) {
+    _queuedLocal = local && (!_refreshQueued || _queuedLocal);
+    _refreshQueued = true;
+  }
+
+  void _scheduleRetry() {
+    if (!_online ||
+        !hasListeners ||
+        _refreshQueued ||
+        _retry?.isActive == true) {
+      return;
+    }
+    final scope = _scope;
+    _retry = Timer(Duration(seconds: _retrySeconds), () {
+      if (_online && hasListeners && _scope == scope && _pendingRead == null) {
+        unawaited(refresh());
+      }
+    });
+    _retrySeconds = (_retrySeconds * 2).clamp(1, 30);
+  }
+
   bool get canRefresh {
     final current = account.value;
     final control = mode;
@@ -100,12 +221,16 @@ final class AchievementCollectionController
       : _pendingRead ?? (needsRefresh ? refresh() : Future.value());
 
   void _onScopeChanged() {
+    final resumed = _scope != null && !_wasOnline && _online;
+    _wasOnline = _online;
     final next = achievementReadScope(account.value, mode);
     final base = achievementReadBaseScope(account.value, mode);
     final sameBase = base == _baseScope || _followsProvenModeGeneration;
     _baseScope = base;
     if (next == _scope) return;
+    _cancelRecovery();
     _scope = next;
+    _probeOnAttach = false;
     if (sameBase &&
         account.value.isSignedIn &&
         value.isReady &&
@@ -116,7 +241,7 @@ final class AchievementCollectionController
       _pendingRead = null;
       _pendingScope = null;
       _dataScope = next;
-      if (reading) {
+      if (reading || _stale) {
         _stale = true;
         value = _retain(value, refreshing: true);
         if (!lazy || hasListeners) unawaited(refresh());
@@ -155,6 +280,13 @@ final class AchievementCollectionController
       return;
     }
     _invalidate();
+    if (resumed && permanentMilestones && port is AchievementRecoveryPort) {
+      if (hasListeners) {
+        _scheduleProbe();
+      } else {
+        _probeOnAttach = true;
+      }
+    }
   }
 
   bool get _followsProvenModeGeneration {
@@ -234,6 +366,9 @@ final class AchievementCollectionController
 
   void _invalidate() {
     if (_disposed) return;
+    _cancelRecovery();
+    _probeOnAttach = false;
+    _invalidResult = false;
     ++_readEpoch;
     _pendingRead = null;
     _pendingScope = null;
@@ -247,13 +382,13 @@ final class AchievementCollectionController
     if (!lazy || hasListeners) unawaited(refresh());
   }
 
-  void _contentChanged() {
+  void _contentChanged({bool local = false}) {
     if (_disposed) return;
     _stale = true;
     if (_pendingRead != null) {
-      _refreshQueued = true;
+      _queue(local: local);
     } else if (!lazy || hasListeners) {
-      unawaited(refresh());
+      unawaited(refresh(local: local));
     }
   }
 
@@ -282,10 +417,15 @@ final class AchievementCollectionController
 
   /// [user]: the person asked (refresh or retry); background refreshes leave
   /// a timed-out handoff wait as it is.
-  Future<void> refresh({bool user = false}) {
+  Future<void> refresh({
+    bool user = false,
+    bool local = false,
+    bool check = false,
+  }) {
     if (_disposed) return Future.value();
     final scope = achievementReadScope(account.value, mode);
     if (_pendingRead != null && _pendingScope == scope) return _pendingRead!;
+    _retry?.cancel();
     final epoch = ++_readEpoch;
     if (!canRefresh) {
       if (_canHandoff) {
@@ -306,17 +446,27 @@ final class AchievementCollectionController
     }
     _stopHandoffWait();
     final previous = value.isReady && _dataScope == scope ? value : null;
-    value = previous == null
-        ? AchievementCollection(
-            generation: account.value.generation,
-            status: AchievementCollectionStatus.loading,
-          )
-        : _retain(
-            previous,
-            generation: account.value.generation,
-            refreshing: true,
-          );
-    final task = _read(scope, epoch, account.value.generation, previous);
+    if (!check) {
+      value = previous == null
+          ? AchievementCollection(
+              generation: account.value.generation,
+              status: AchievementCollectionStatus.loading,
+            )
+          : _retain(
+              previous,
+              generation: account.value.generation,
+              refreshing: true,
+              failed: previous.refreshFailed,
+            );
+    }
+    final task = _read(
+      scope,
+      epoch,
+      account.value.generation,
+      previous,
+      local: (local || check) && _online && permanentMilestones,
+      revision: check ? previous?.revision ?? 0 : 0,
+    );
     _pendingScope = scope;
     _pendingRead = task;
     unawaited(
@@ -327,7 +477,7 @@ final class AchievementCollectionController
         if (_refreshQueued) {
           _refreshQueued = false;
           _stale = true;
-          if (!lazy || hasListeners) unawaited(refresh());
+          if (!lazy || hasListeners) unawaited(refresh(local: _queuedLocal));
         }
       }),
     );
@@ -338,11 +488,19 @@ final class AchievementCollectionController
     Object scope,
     int epoch,
     int generation,
-    AchievementCollection? previous,
-  ) async {
-    AchievementCollection result;
+    AchievementCollection? previous, {
+    required bool local,
+    required int revision,
+  }) async {
+    AchievementCollection? result;
     try {
-      result = await port.read(generation: generation);
+      final source = port;
+      result = local && source is AchievementRecoveryPort
+          ? await (source as AchievementRecoveryPort).readLocal(
+              generation: generation,
+              revision: revision,
+            )
+          : await port.read(generation: generation);
     } on TimeoutException {
       result = AchievementCollection(
         generation: generation,
@@ -360,6 +518,13 @@ final class AchievementCollectionController
         achievementReadScope(account.value, mode) != scope) {
       return;
     }
+    if (result == null) return;
+    final retry =
+        result.generation == generation &&
+        (result.isReady ? result.refreshFailed : result.transientFailure);
+    _invalidResult =
+        !retry && (!result.isReady || result.generation != generation);
+    if (!retry) _retrySeconds = 1;
     if (result.generation == generation && result.isReady) {
       final id = account.value.hasRetainedDisplayRead
           ? account.value.retainedReadId
@@ -372,7 +537,7 @@ final class AchievementCollectionController
           : null;
       _dataScope = scope;
       _readAt = _clock().toUtc();
-      _stale = _refreshQueued;
+      _stale = _refreshQueued || retry;
       value = AchievementCollection(
         generation: generation,
         status: AchievementCollectionStatus.ready,
@@ -394,6 +559,7 @@ final class AchievementCollectionController
         cachedAtUtc: result.cachedAtUtc,
         synchronizedAtUtc:
             result.synchronizedAtUtc ?? result.cachedAtUtc ?? _readAt,
+        revision: result.revision,
         refreshFailed: result.refreshFailed,
       );
     } else if (result.generation == generation &&
@@ -412,6 +578,7 @@ final class AchievementCollectionController
         status: AchievementCollectionStatus.unavailable,
       );
     }
+    if (retry && epoch == _readEpoch) _scheduleRetry();
   }
 
   static Map<String, num>? _mergeProgress(
@@ -449,6 +616,7 @@ final class AchievementCollectionController
     cachedAtUtc: previous.cachedAtUtc,
     synchronizedAtUtc: previous.synchronizedAtUtc,
     isRefreshing: refreshing,
+    revision: previous.revision,
     refreshFailed: failed,
   );
 
@@ -456,6 +624,9 @@ final class AchievementCollectionController
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _cancelRecovery();
+    _expiry?.cancel();
+    unawaited(_recoveries?.cancel());
     _handoffWait?.cancel();
     ++_readEpoch;
     account.removeListener(_onScopeChanged);

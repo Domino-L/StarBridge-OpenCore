@@ -70,7 +70,7 @@ const simplifiedOfficialFleetRallyStrings = <String, String>{
   'officialFleet.online.hide': '收起在线成员',
   'officialFleet.chat.pinned': '置顶',
   'officialFleet.online.more': '另有 {count} 人在线，可在成员页查看',
-  'officialFleet.tile.presence': '游戏中 {inGame} · 在线 {online} · 暂离 {away}',
+  'officialFleet.tile.presence': '游戏中 {inGame} · 在线 {online}',
   'officialFleet.tile.ownerProof': '负责人（RSI 等级 1）· SCM 已核验',
   'officialFleet.members.enterAll': '进入查看全部',
   'officialFleet.tile.membersNote': '暂时无法显示成员在线状态',
@@ -153,7 +153,7 @@ const traditionalOfficialFleetRallyStrings = <String, String>{
   'officialFleet.online.hide': '收起線上成員',
   'officialFleet.chat.pinned': '置頂',
   'officialFleet.online.more': '另有 {count} 人在線，可在成員頁查看',
-  'officialFleet.tile.presence': '遊戲中 {inGame} · 在線 {online} · 暫離 {away}',
+  'officialFleet.tile.presence': '遊戲中 {inGame} · 在線 {online}',
   'officialFleet.tile.ownerProof': '負責人（RSI 等級 1）· SCM 已核驗',
   'officialFleet.members.enterAll': '進入查看全部',
   'officialFleet.tile.membersNote': '暫時無法顯示成員在線狀態',
@@ -245,8 +245,7 @@ const englishOfficialFleetRallyStrings = <String, String>{
   'officialFleet.online.hide': 'Hide online members',
   'officialFleet.chat.pinned': 'Pinned',
   'officialFleet.online.more': '{count} more online — see Members',
-  'officialFleet.tile.presence':
-      'In game {inGame} · online {online} · away {away}',
+  'officialFleet.tile.presence': 'In game {inGame} · online {online}',
   'officialFleet.tile.ownerProof': 'Leader (RSI rank 1) · verified by SCM',
   'officialFleet.members.enterAll': 'View all members',
   'officialFleet.tile.membersNote':

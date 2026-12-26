@@ -1,3 +1,4 @@
+import '../../shared/relay_services.dart';
 import 'community_tag_localization.dart';
 
 import 'dart:async';
@@ -147,20 +148,24 @@ class _CommunityFilterPanelState extends State<CommunityFilterPanel> {
                     ? StarBridgeActionKind.secondary
                     : StarBridgeActionKind.quiet,
                 controlKey: const Key('community-filter-reset'),
-                onActivate: (_) {
-                  if (invalidated) return;
-                  setState(() {
-                    draft = {};
-                    language.clear();
-                  });
-                  widget.onApply('{}');
-                },
+                onActivate: RelayService.organizations.blocked
+                    ? null
+                    : (_) {
+                        if (invalidated) return;
+                        setState(() {
+                          draft = {};
+                          language.clear();
+                        });
+                        widget.onApply('{}');
+                      },
                 child: Text(t('reset')),
               ),
               StarBridgeActionButton(
                 kind: StarBridgeActionKind.primary,
                 controlKey: const Key('community-filter-apply'),
-                onActivate: (_) => apply(),
+                onActivate: RelayService.organizations.blocked
+                    ? null
+                    : (_) => apply(),
                 child: Text(t('applyFilters')),
               ),
             ],

@@ -1,6 +1,24 @@
 import '../communities/community_hangar_sharing_port.dart';
 import 'community_sharing.dart';
 
+/// Whether his ships are shared with [target] now; null when nobody can tell.
+Future<bool?> sharesHangarWith(
+  CommunityHangarSharingPort? port,
+  CommunitySharingTarget target,
+) async {
+  if (port?.hangarSharingAvailable != true) return false;
+  try {
+    final editor = await port!.readHangarSharing();
+    return editor.options.any(
+      (row) =>
+          row.selected &&
+          row.communityCode?.toLowerCase() == target.code.toLowerCase(),
+    );
+  } on Object {
+    return null;
+  }
+}
+
 /// Reuses the existing account-bound editor, changing only this audience.
 /// Each explicit retry obtains fresh authority; an uncertain PUT is not replayed.
 Future<bool> saveJoinedCommunityHangarChoice({
@@ -9,6 +27,7 @@ Future<bool> saveJoinedCommunityHangarChoice({
   required bool share,
   required Future<bool> Function() membershipCurrent,
   bool Function(String?)? acceptVersion,
+  void Function(bool shared)? observed,
 }) async {
   try {
     if (!port.hangarSharingAvailable || !await membershipCurrent()) {
@@ -28,6 +47,9 @@ Future<bool> saveJoinedCommunityHangarChoice({
         .map((row) => row.targetRef)
         .toSet();
     final reference = matches.single.targetRef;
+    if (editor.usesExplicitTargets) {
+      observed?.call(selected.contains(reference));
+    }
     final versionAccepted = acceptVersion?.call(editor.version) ?? true;
     if (editor.usesExplicitTargets && selected.contains(reference) == share) {
       return true;
@@ -47,7 +69,6 @@ Future<bool> saveJoinedCommunityHangarChoice({
             joinedAt: target.joinedAt,
           )
         : await port.saveHangarSharing(editor.editRef, selected.toList());
-    if (result.error == 'membershipChanged') return true;
     return result.status == 'accepted' && await membershipCurrent();
   } on Object {
     return false;

@@ -6,6 +6,7 @@ import '../achievements/achievement_catalog.dart';
 import '../achievements/achievement_collection_port.dart';
 import '../achievements/achievement_presentation.dart';
 import 'personal_profile_showcases.dart';
+import 'profile_achievement_uniqueness.dart';
 import 'profile_achievement_showcase_grid.dart';
 
 export 'profile_achievement_picker.dart' show showProfileAchievementPicker;
@@ -60,10 +61,20 @@ List<ProfileShownAchievement> profileOwnerAchievements(
   AchievementCollection collection,
   List<String>? picks,
 ) {
-  if (!collection.isReady) return const [];
+  return profileOwnerAchievementGroups(collection, picks, const []).first;
+}
+
+/// Resolve automatic recents and legacy series before comparing actual ids.
+/// Never feed these display defaults back into the stored layout.
+List<List<ProfileShownAchievement>> profileOwnerAchievementGroups(
+  AchievementCollection collection,
+  List<String>? main,
+  List<List<String>> extras,
+) {
+  if (!collection.isReady) return [[], for (final _ in extras) []];
   final earned = profileEarnedAchievements(collection);
   final limit = PersonalProfileShowcases.maximumAchievements;
-  if (picks == null || picks.isEmpty) return earned.take(limit).toList();
+
   final byId = {for (final item in earned) item.definition.id: item};
   final bySeries = <String, ProfileShownAchievement>{};
   for (final item in earned) {
@@ -73,13 +84,16 @@ List<ProfileShownAchievement> profileOwnerAchievements(
       bySeries[series] = item;
     }
   }
-  final seen = <String>{};
-  return [
-    for (final id in picks)
-      if ((byId[id] ?? bySeries[id]) case final item?
-          when seen.add(item.definition.id))
-        item,
-  ].take(limit).toList();
+  Iterable<ProfileShownAchievement> resolve(List<String> ids) => [
+    for (final id in ids) ?(byId[id] ?? bySeries[id]),
+  ];
+  return uniqueAchievementGroups<ProfileShownAchievement>(
+    [
+      main == null || main.isEmpty ? earned.take(limit) : resolve(main),
+      for (final group in extras) resolve(group),
+    ],
+    (item) => item.definition.id,
+  ).map((group) => group.take(limit).toList()).toList();
 }
 
 List<ProfileShownAchievement> profileVisitorAchievements(

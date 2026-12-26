@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
@@ -54,14 +55,15 @@ void main() {
   });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  test('10 minute hide creates one nonperiodic timer and reclaims once', () {
+  test('1 minute hide creates one nonperiodic timer and reclaims once', () {
     fakeAsync((clock) {
+      expect(WindowIdleReclaim.hiddenLifetime, const Duration(minutes: 1));
       final idle = WindowIdleReclaim(channel);
       expect(clock.pendingTimers, isEmpty);
       idle.hidden();
       expect(clock.periodicTimerCount, 0);
       expect(clock.nonPeriodicTimerCount, 1);
-      clock.elapse(const Duration(minutes: 9, seconds: 59));
+      clock.elapse(const Duration(seconds: 59));
       expect(reclaims, 0);
       clock.elapse(const Duration(seconds: 1));
       clock.flushMicrotasks();
@@ -78,7 +80,7 @@ void main() {
     () {
       fakeAsync((clock) {
         final idle = WindowIdleReclaim(channel)..hidden();
-        clock.elapse(const Duration(minutes: 5));
+        clock.elapse(const Duration(seconds: 30));
         idle.cancel();
         clock.elapse(const Duration(minutes: 10));
         expect(reclaims, 0);
@@ -114,6 +116,99 @@ void main() {
     });
   });
 
+  test(
+    '200 seeded reclaim cycles keep one timer and dispose stays dormant',
+    () {
+      fakeAsync((clock) {
+        final random = Random(725);
+        var accepted = false;
+        var successes = 0;
+        var refusals = 0;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'reclaim');
+          reclaims++;
+          if (accepted) {
+            successes++;
+          } else {
+            refusals++;
+          }
+          return accepted;
+        });
+        final idle = WindowIdleReclaim(channel);
+        void checkTimers() {
+          expect(clock.periodicTimerCount, 0);
+          expect(clock.nonPeriodicTimerCount, lessThanOrEqualTo(1));
+        }
+
+        void act(void Function() action) {
+          action();
+          checkTimers();
+          clock.flushMicrotasks();
+          checkTimers();
+        }
+
+        void elapse(Duration duration) {
+          checkTimers();
+          clock.elapse(duration);
+          checkTimers();
+          clock.flushMicrotasks();
+          checkTimers();
+        }
+
+        for (var round = 0; round < 200; round++) {
+          final before = reclaims;
+          // Short, reproducible interleavings cannot reach a hidden deadline.
+          act(idle.cancel);
+          for (var step = 0; step < 12; step++) {
+            act(switch (random.nextInt(4)) {
+              0 => idle.hidden,
+              1 => idle.pause,
+              2 => idle.resume,
+              _ => idle.cancel,
+            });
+            elapse(Duration(milliseconds: random.nextInt(1000)));
+          }
+          expect(reclaims, before, reason: 'round $round before full hide');
+
+          act(idle.cancel);
+          accepted = round.isEven;
+          act(idle.hidden);
+          final beforePause = 1 + random.nextInt(58);
+          final paused = random.nextInt(60 - beforePause);
+          elapse(Duration(seconds: beforePause));
+          act(idle.pause);
+          elapse(Duration(seconds: paused));
+          act(idle.resume);
+          elapse(Duration(seconds: 59 - beforePause - paused));
+          expect(reclaims, before, reason: 'round $round at 59 seconds');
+          elapse(const Duration(seconds: 1));
+          expect(reclaims, before + 1, reason: 'round $round at 60 seconds');
+          expect(clock.pendingTimers, isEmpty);
+          if (!accepted) {
+            // Refusal must remain dormant even after more prepare attempts.
+            act(idle.pause);
+            act(idle.resume);
+          }
+          elapse(const Duration(minutes: 2));
+          expect(reclaims, before + 1, reason: 'round $round never retries');
+        }
+        expect(successes, 100);
+        expect(refusals, 100);
+        act(idle.hidden);
+        elapse(const Duration(seconds: 59));
+        act(idle.dispose);
+        // Late lifecycle signals cannot resurrect a disposed timer.
+        act(idle.hidden);
+        act(idle.pause);
+        act(idle.resume);
+        act(idle.cancel);
+        elapse(const Duration(hours: 1));
+        expect(reclaims, 200);
+        expect(clock.pendingTimers, isEmpty);
+      });
+    },
+  );
+
   for (final kind in ['messages', 'notifications']) {
     testWidgets('$kind hover preserves hidden deadline; show cancels it', (
       tester,
@@ -133,9 +228,9 @@ void main() {
       );
       await binding.open();
       await social.native(native.name, 'hidden', {'opening': 1});
-      await tester.pump(const Duration(minutes: 4));
+      await tester.pump(const Duration(seconds: 20));
       expect(await binding.prepare(), isTrue);
-      await tester.pump(const Duration(minutes: 5, seconds: 59));
+      await tester.pump(const Duration(seconds: 39));
       expect(calls.where((c) => c == 'reclaim'), isEmpty);
       await tester.pump(const Duration(seconds: 1));
       expect(calls.where((c) => c == 'reclaim'), hasLength(1));
@@ -147,7 +242,7 @@ void main() {
       await tester.pump(const Duration(minutes: 11));
       expect(calls.where((c) => c == 'reclaim'), isEmpty);
       await social.native(native.name, 'hidden', {'opening': 2});
-      await tester.pump(const Duration(minutes: 10));
+      await tester.pump(const Duration(minutes: 1));
       expect(calls.where((c) => c == 'reclaim'), hasLength(1));
       binding.dispose();
       inbox.dispose();
@@ -189,9 +284,9 @@ void main() {
     );
     await binding.open();
     await friends.fromNative('hidden', {'opening': 1});
-    await tester.pump(const Duration(minutes: 4));
+    await tester.pump(const Duration(seconds: 20));
     expect(await binding.prepare(), isTrue);
-    await tester.pump(const Duration(minutes: 5, seconds: 59));
+    await tester.pump(const Duration(seconds: 39));
     expect(calls.where((c) => c == 'reclaim'), isEmpty);
     await tester.pump(const Duration(seconds: 1));
     expect(calls.where((c) => c == 'reclaim'), hasLength(1));

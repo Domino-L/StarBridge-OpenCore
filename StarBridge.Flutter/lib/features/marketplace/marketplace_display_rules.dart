@@ -64,8 +64,11 @@ num? marketItemOrderCount(MarketRow? item, {required bool buy}) {
   return singles == null || bundles == null ? null : singles + bundles;
 }
 
-/// LS11 (SCM bug, tested 11-15): SCM adds checklist line prices without
+/// LS11 (SCM bug, tested 11-15): SCM added checklist line prices without
 /// multiplying by quantity in lists, details and trades, while its publish
 /// form and editor multiply. Only a line above 1 makes the two differ.
-bool marketChecklistHasMultiples(Object? items) => marketRows(items)
-    .any((item) => (marketNumber(item['quantity']) ?? 1) > 1);
+/// SCM fixed it on 2026-12-25; the Host says which SCM the [row] came from.
+bool marketChecklistPriceOmitsQuantity(MarketRow? row) =>
+    row?['bundlePriceMultiplied'] != true &&
+    marketRows(row?['items'])
+        .any((item) => (marketNumber(item['quantity']) ?? 1) > 1);

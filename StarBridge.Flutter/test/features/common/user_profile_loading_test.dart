@@ -141,7 +141,7 @@ void main() {
           ...visitorPayload,
           'profile': {
             ...visitorPayload['profile']! as Map<String, Object?>,
-            'wallpaperId': 'formation-flight',
+            'wallpaperId': 'sc-4k-exterior-3',
           },
         }),
       );
@@ -174,7 +174,7 @@ void main() {
   );
 }
 
-const _wallpaperPath = 'assets/profile-wallpapers/formation-flight.jpg';
+const _wallpaperPath = 'assets/profile-wallpapers/sc-4k-exterior-3.jpg';
 
 class _HeldWallpaperBundle extends CachingAssetBundle {
   final pending = Completer<ByteData>();
@@ -200,7 +200,7 @@ class _WallpaperVisitorPort extends VisitorPort {
       ...visitorPayload,
       'profile': {
         ...visitorPayload['profile']! as Map<String, Object?>,
-        'wallpaperId': 'formation-flight',
+        'wallpaperId': 'sc-4k-exterior-3',
       },
     });
   }

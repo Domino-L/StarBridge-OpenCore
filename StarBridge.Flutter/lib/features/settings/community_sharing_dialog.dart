@@ -6,6 +6,7 @@ import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_checkbox_tile.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
+import 'community_join_answer.dart';
 import 'community_sharing.dart';
 import 'event_scope_editor.dart';
 import 'help_support_action.dart';
@@ -14,34 +15,42 @@ import 'help_support_waiting.dart';
 class CommunitySharingDialog extends StatefulWidget {
   const CommunitySharingDialog({
     required this.target,
-    required this.onSave,
-    this.onSaveHangar,
-    this.onSaveEvents,
-    this.eventConflictReadback,
-    this.onChoicesConfirmed,
+    required this.shown,
+    required this.onConfirm,
+    this.offersHangar = false,
+    this.offersEvents = false,
+    this.suggested = true,
+    this.limited = false,
     this.initialFields = 15,
     this.initialHangar = true,
-    this.scopeAlreadySaved = false,
     this.initialEvents = const EventSharingChoice(
       enabled: true,
       selectedTypes: EventSharingChoice.allTypes,
     ),
-    this.legacyTransition = false,
     this.sharingEnabled = true,
     this.onDefer,
-    this.automaticRetry = false,
+    this.retries,
     super.key,
   });
   final CommunitySharingTarget target;
-  final Future<bool> Function(CommunitySharingScope) onSave;
-  final Future<bool> Function(bool)? onSaveHangar;
-  final Future<bool> Function(EventSharingChoice)? onSaveEvents;
-  final EventSharingChoice? Function()? eventConflictReadback;
-  final void Function(EventSharingChoice?, bool?)? onChoicesConfirmed;
+
+  /// What there is now, asked each time the dialog is drawn.
+  final JoinShown Function() shown;
+
+  /// Saves what is ticked, for exactly what was drawn. Null when that ended.
+  final Future<JoinResult?> Function(JoinAnswer, JoinShown) onConfirm;
+  final bool offersHangar, offersEvents;
   final EventSharingChoice initialEvents;
   final int initialFields;
-  final bool initialHangar, scopeAlreadySaved;
-  final bool legacyTransition, sharingEnabled, automaticRetry;
+
+  /// Whether the usual items are ticked for him, and whether he had limited who
+  /// can see him in an earlier membership.
+  final bool suggested, limited;
+  final bool initialHangar;
+  final bool sharingEnabled;
+
+  /// Whether a choice that could not be saved is being tried again.
+  final bool Function(String lane)? retries;
   final VoidCallback? onDefer;
   @override
   State<CommunitySharingDialog> createState() => _CommunitySharingDialogState();
@@ -54,11 +63,11 @@ class _CommunitySharingDialogState extends State<CommunitySharingDialog> {
   bool _busy = false;
   late bool _shareHangar = widget.initialHangar;
   late EventSharingChoice _events = widget.initialEvents;
-  final _savedChoices = <String, Object>{};
-  Map<String, bool>? _results;
-  bool _eventConflict = false;
+  late JoinShown _shown;
+  JoinResult? _result;
   InteractionSource _waitSource = InteractionSource.programmatic;
   int _waitPhase = 0;
+  bool _refused = false, _replaced = false;
 
   @override
   void dispose() {
@@ -66,107 +75,92 @@ class _CommunitySharingDialogState extends State<CommunitySharingDialog> {
     super.dispose();
   }
 
-  Future<void> _save(
-    int fields, {
-    bool? shareHangar,
-    bool noEvents = false,
+  Future<void> _save({
+    required bool nothing,
     required InteractionSource source,
   }) async {
     if (_busy) return;
     if (_contentScroll.hasClients) _contentScroll.jumpTo(0);
+    final shown = _shown;
     setState(() {
       _busy = true;
       _waitSource = source;
       _waitPhase++;
-      _results = null;
-      _eventConflict = false;
-      _fields = fields;
-      _shareHangar = shareHangar ?? _shareHangar;
-      if (noEvents) _events = _events.copyWith(enabled: false);
+      _result = null;
+      _refused = nothing;
+      if (nothing) {
+        _fields = 0;
+        _shareHangar = false;
+        _events = _events.copyWith(enabled: false);
+      }
     });
-    final results = <String, bool>{};
-    Future<void> save(
-      String label,
-      Object choice,
-      Future<bool> Function() action,
-    ) async {
-      if (_savedChoices[label] == choice) {
-        results[label] = true;
-        return;
-      }
-      _savedChoices.remove(label);
-      try {
-        results[label] = await action();
-      } on Object {
-        results[label] = false;
-      }
-      if (results[label] == true) _savedChoices[label] = choice;
-    }
-
-    widget.onChoicesConfirmed?.call(
-      widget.onSaveEvents == null ||
-              _savedChoices['settings.privacy.events.title'] == _events
-          ? null
-          : _events,
-      widget.onSaveHangar == null ||
-              _savedChoices['privacy.local.hangar'] == _shareHangar
-          ? null
-          : _shareHangar,
-    );
-    if (!widget.scopeAlreadySaved) {
-      await save(
-        'privacy.community.scopeLabel',
-        fields,
-        () => widget.onSave(widget.target.choice(fields: fields)),
+    JoinResult? result;
+    try {
+      result = await widget.onConfirm(
+        JoinAnswer(fields: _fields, hangar: _shareHangar, events: _events),
+        shown,
       );
+    } on Object {
+      // Nobody knows what became of it, so nothing is called saved.
+      final rest = widget.offersHangar || widget.offersEvents;
+      result = JoinResult()
+        ..scope = shown.locked && rest ? null : false
+        ..hangar = widget.offersHangar ? false : null
+        ..events = widget.offersEvents ? false : null;
     }
     if (!mounted) return;
-    final scopeSaved = results['privacy.community.scopeLabel'] != false;
-    if (scopeSaved && widget.onSaveEvents != null) {
-      await save(
-        'settings.privacy.events.title',
-        _events,
-        () => widget.onSaveEvents!(_events),
-      );
-      if (!mounted) return;
-      if (results['settings.privacy.events.title'] == false) {
-        final actual = widget.eventConflictReadback?.call();
-        if (actual != null) {
-          _events = actual;
-          _eventConflict = true;
-        }
-      }
-    }
-    if (scopeSaved && widget.onSaveHangar != null) {
-      await save(
-        'privacy.local.hangar',
-        _shareHangar,
-        () => widget.onSaveHangar!(_shareHangar),
-      );
-      if (!mounted) return;
-    }
-    if (results.values.every((saved) => saved)) {
+    if (result != null && result.saved) {
       dismissStarBridgeDialog<void>(context, source: _waitSource);
       return;
     }
     setState(() {
       _busy = false;
-      _results = results;
+      _result = result;
+      _replaced |=
+          (result?.fields ?? result?.eventsNow ?? result?.hangarNow) != null;
+      _fields = result?.fields ?? _fields;
+      _shareHangar = result?.hangarNow ?? _shareHangar;
+      _events = result?.eventsNow ?? _events;
     });
   }
 
-  bool _retriesAutomatically(String label) =>
-      widget.automaticRetry &&
-      switch (label) {
-        'privacy.community.scopeLabel' => _fields == 0,
-        'settings.privacy.events.title' => _events.effectiveTypes == 0,
-        'privacy.local.hangar' => !_shareHangar,
-        _ => false,
-      };
+  bool _retriesAutomatically(String label) => switch (label) {
+    'privacy.community.scopeLabel' =>
+      _fields == 0 && widget.retries?.call('scope') == true,
+    'settings.privacy.events.title' =>
+      _events.effectiveTypes == 0 && widget.retries?.call('events') == true,
+    'privacy.local.hangar' =>
+      !_shareHangar && widget.retries?.call('hangar') == true,
+    _ => false,
+  };
+
+  /// He pressed 不共享 and what is left is tried again by itself, so there is
+  /// nothing more for him to do here.
+  bool get _onlyRetries {
+    final result = _result;
+    return _refused &&
+        result != null &&
+        !result.saved &&
+        _fields == 0 &&
+        !_shareHangar &&
+        _events.effectiveTypes == 0 &&
+        [
+          ('privacy.community.scopeLabel', result.scope),
+          ('settings.privacy.events.title', result.events),
+          ('privacy.local.hangar', result.hangar),
+        ].every((lane) => lane.$2 != false || _retriesAutomatically(lane.$1));
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final shown = _shown = widget.shown();
+    final locked = shown.locked;
+    final fields = locked ? shown.row.fields : _fields;
+    final limited = widget.limited && shown.limited;
+    final onlyRetries = _onlyRetries;
+    // What was ticked for him is not what is ticked any more.
+    final suggested = widget.suggested && !onlyRetries && !_replaced;
     final dialog = StarBridgeAlertDialog(
       key: const Key('community-sharing-dialog'),
       title: s.text('privacy.community.title'),
@@ -182,7 +176,11 @@ class _CommunitySharingDialogState extends State<CommunitySharingDialog> {
                       widget.onDefer!();
                       dismissStarBridgeDialog<void>(context, source: source);
                     },
-              child: Text(s.text('privacy.community.later')),
+              child: Text(
+                s.text(
+                  onlyRetries ? 'window.close' : 'privacy.community.later',
+                ),
+              ),
             ),
       maxWidth: 460,
       content: SizedBox(
@@ -200,31 +198,39 @@ class _CommunitySharingDialogState extends State<CommunitySharingDialog> {
                   source: _waitSource,
                 ),
               ),
-            if (_results case final results?)
+            if (_result case final result?)
               Semantics(
                 liveRegion: true,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final entry in results.entries)
-                      Text(
-                        '${s.text(entry.key)} · ${s.text(entry.value
-                            ? 'privacy.community.itemSaved'
-                            : _retriesAutomatically(entry.key)
-                            ? 'privacy.community.itemRetry'
-                            : 'privacy.community.failed')}',
+                    for (final (label, saved, now) in [
+                      (
+                        'privacy.community.scopeLabel',
+                        result.scope,
+                        result.fields,
                       ),
+                      (
+                        'settings.privacy.events.title',
+                        result.events,
+                        result.eventsNow,
+                      ),
+                      ('privacy.local.hangar', result.hangar, result.hangarNow),
+                    ])
+                      if (saved != null || now != null)
+                        Text(
+                          // What shows how it is now was not kept as he chose.
+                          '${s.text(label)} · ${s.text(now != null
+                              ? 'privacy.community.itemNow'
+                              : saved!
+                              ? 'privacy.community.itemSaved'
+                              : _retriesAutomatically(label)
+                              ? 'privacy.community.itemRetry'
+                              : 'privacy.community.failed')}',
+                        ),
                   ],
                 ),
               ),
-            if (_eventConflict)
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  s.text('settings.privacy.events.settlementConflict'),
-                ),
-              ),
-
             Text(
               widget.target.name,
               maxLines: 2,
@@ -232,12 +238,22 @@ class _CommunitySharingDialogState extends State<CommunitySharingDialog> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 12),
-            Text(s.text('privacy.community.body')),
-            const SizedBox(height: 8),
-            Text(s.text('privacy.community.suggested')),
-            if (widget.legacyTransition) ...[
+            Text(
+              s.text(
+                suggested
+                    ? 'privacy.community.body'
+                    : 'privacy.community.choose',
+              ),
+            ),
+            if (suggested || limited) ...[
               const SizedBox(height: 8),
-              Text(s.text('privacy.community.legacy')),
+              Text(
+                s.text(
+                  suggested
+                      ? 'privacy.community.suggested'
+                      : 'privacy.community.limits',
+                ),
+              ),
             ],
             if (!widget.sharingEnabled) ...[
               const SizedBox(height: 8),
@@ -255,14 +271,20 @@ class _CommunitySharingDialogState extends State<CommunitySharingDialog> {
                 contentPadding: EdgeInsets.zero,
                 dense: false,
                 label: s.text('privacy.local.${entry.value}'),
-                value: _fields & entry.key != 0,
-                onChanged: _busy || widget.scopeAlreadySaved
+                value: fields & entry.key != 0,
+                onChanged: _busy || locked
                     ? null
-                    : (checked) => setState(
-                        () => _fields = checked == true
+                    : (checked) => setState(() {
+                        _result?.clearScope();
+                        _fields = checked == true
                             ? _fields | entry.key
-                            : _fields & ~entry.key,
-                      ),
+                            : _fields & ~entry.key;
+                      }),
+              ),
+            if (shown.opensTo case final whom? when fields != 0)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(s.text('privacy.community.opensTo.$whom')),
               ),
             _checkbox(
               key: const Key('community-sharing-hangar'),
@@ -270,14 +292,17 @@ class _CommunitySharingDialogState extends State<CommunitySharingDialog> {
               dense: false,
               label: s.text('privacy.local.hangar'),
               subtitle: s.text(
-                widget.onSaveHangar == null
+                !widget.offersHangar
                     ? 'privacy.community.hangarUnavailable'
                     : 'privacy.community.hangarHint',
               ),
-              value: widget.onSaveHangar != null && _shareHangar,
-              onChanged: _busy || widget.onSaveHangar == null
+              value: widget.offersHangar && _shareHangar,
+              onChanged: _busy || !widget.offersHangar
                   ? null
-                  : (checked) => setState(() => _shareHangar = checked == true),
+                  : (checked) => setState(() {
+                      _result?.clearHangar();
+                      _shareHangar = checked == true;
+                    }),
             ),
             const Divider(),
             _checkbox(
@@ -286,17 +311,17 @@ class _CommunitySharingDialogState extends State<CommunitySharingDialog> {
               dense: false,
               label: s.text('settings.privacy.events.title'),
               subtitle: s.text(
-                widget.onSaveEvents == null
+                !widget.offersEvents
                     ? 'privacy.community.eventsUnavailable'
                     : 'privacy.community.eventsHint',
               ),
-              value: widget.onSaveEvents != null && _events.enabled,
-              onChanged: _busy || widget.onSaveEvents == null
+              value: widget.offersEvents && _events.enabled,
+              onChanged: _busy || !widget.offersEvents
                   ? null
-                  : (checked) => setState(
-                      () =>
-                          _events = _events.copyWith(enabled: checked == true),
-                    ),
+                  : (checked) => setState(() {
+                      _result?.clearEvents();
+                      _events = _events.copyWith(enabled: checked == true);
+                    }),
             ),
             for (final entry in const {
               'presence': 1,
@@ -311,19 +336,19 @@ class _CommunitySharingDialogState extends State<CommunitySharingDialog> {
                 dense: false,
                 label: s.text('settings.privacy.events.${entry.key}'),
                 value:
-                    widget.onSaveEvents != null &&
+                    widget.offersEvents &&
                     _events.enabled &&
                     _events.selectedTypes & entry.value != 0,
-                onChanged:
-                    _busy || widget.onSaveEvents == null || !_events.enabled
+                onChanged: _busy || !widget.offersEvents || !_events.enabled
                     ? null
-                    : (checked) => setState(
-                        () => _events = _events.copyWith(
+                    : (checked) => setState(() {
+                        _result?.clearEvents();
+                        _events = _events.copyWith(
                           selectedTypes: checked == true
                               ? _events.selectedTypes | entry.value
                               : _events.selectedTypes & ~entry.value,
-                        ),
-                      ),
+                        );
+                      }),
               ),
           ],
         ),
@@ -331,14 +356,9 @@ class _CommunitySharingDialogState extends State<CommunitySharingDialog> {
       actions: [
         StarBridgeDialogAction(
           controlKey: const Key('community-sharing-none'),
-          onActivate: _busy || widget.scopeAlreadySaved
+          onActivate: _busy || locked
               ? null
-              : (source) => _save(
-                  0,
-                  shareHangar: false,
-                  noEvents: true,
-                  source: source,
-                ),
+              : (source) => _save(nothing: true, source: source),
           label: s.text('privacy.community.none'),
         ),
         StarBridgeDialogAction(
@@ -346,15 +366,14 @@ class _CommunitySharingDialogState extends State<CommunitySharingDialog> {
           kind: StarBridgeActionKind.primary,
           onActivate:
               _busy ||
-                  !widget.scopeAlreadySaved &&
+                  !locked &&
                       _fields == 0 &&
-                      (widget.onSaveHangar == null || !_shareHangar) &&
-                      (widget.onSaveEvents == null ||
-                          _events.effectiveTypes == 0)
+                      (!widget.offersHangar || !_shareHangar) &&
+                      (!widget.offersEvents || _events.effectiveTypes == 0)
               ? null
-              : (source) => _save(_fields, source: source),
+              : (source) => _save(nothing: false, source: source),
           label: s.text(
-            widget.sharingEnabled || widget.onSaveHangar != null && _shareHangar
+            widget.sharingEnabled || widget.offersHangar && _shareHangar
                 ? 'privacy.community.confirm'
                 : 'privacy.community.save',
           ),

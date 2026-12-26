@@ -1,4 +1,5 @@
 import 'personal_profile_edit_groups.dart';
+import 'personal_profile_inherited_groups.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_owner_lock.dart';
 import 'personal_profile_port.dart';
@@ -24,9 +25,17 @@ const confirmProfileEditConflict = PersonalProfileActionResult(
 /// for which we showed a conflict can use the newly observed comparison point
 /// on the next explicit Save.
 final class VersionedProfileEditBaseline {
-  VersionedProfileEditBaseline(this._opened) : _lastRevision = _opened.revision;
+  VersionedProfileEditBaseline(this._opened, [this._displayed])
+    : _lastRevision = _opened.revision;
+
+  static VersionedProfileEditBaseline? of(PersonalProfileSnapshot displayed) =>
+      switch (displayed.presentation) {
+        final page? => VersionedProfileEditBaseline(page, displayed),
+        null => null,
+      };
 
   final PersonalProfilePresentation _opened;
+  final PersonalProfileSnapshot? _displayed;
   final _reviewed = <String, PersonalProfilePresentation>{};
   final _confirmed =
       <
@@ -35,16 +44,59 @@ final class VersionedProfileEditBaseline {
       >{};
   int _lastRevision;
 
+  bool _renamed = false;
+
   bool get hasConfirmedGroups => _confirmed.isNotEmpty;
 
+  /// Saving without changing anything confirms every group an automatic save
+  /// left on this device. A name changed in this editor, even back again, is
+  /// a change of its own: [rename].
   Map<String, Map<String, Object?>> pendingGroups(
     PersonalProfileEdit edit,
-    Map<String, Map<String, Object?>> openedGroups,
-  ) {
-    final pending = {...openedGroups};
+    Map<String, Map<String, Object?>> openedGroups, [
+    bool rename = false,
+  ]) {
+    _renamed |= rename;
+    final displayed = _displayed;
+    final confirms =
+        displayed != null &&
+        !_renamed &&
+        _confirmed.isEmpty &&
+        openedGroups.isEmpty &&
+        edit.callSign.trim() == displayed.callSign.trim() &&
+        edit.visibility == displayed.visibility;
+    final shown = displayed == null
+        ? const <String, Map<String, Object?>>{}
+        : shownInheritedGroups(displayed, edit, {
+            ...openedGroups.keys,
+            ..._confirmed.keys,
+            if (confirms) ...?displayed.local?.heldGroups,
+          });
+    final pending = {...openedGroups, ...shown};
     for (final entry in _confirmed.entries) {
       final group = entry.key;
       final (:snapshot, :fields) = entry.value;
+      if (shown[group] case final whole?) {
+        // Already saved as shown: only a different draft is sent, again as a
+        // whole. A field it no longer names was emptied since.
+        final next = {
+          for (final field in fields.entries)
+            field.key: switch (field.value) {
+              String() => '',
+              Map() => const <String, Object?>{},
+              _ => const <Object?>[],
+            },
+          ...whole,
+        };
+        if (next.entries.every(
+          (field) => _sameField(group, field.value, fields[field.key]),
+        )) {
+          pending.remove(group);
+        } else {
+          pending[group] = next;
+        }
+        continue;
+      }
       final changes = {...?openedGroups[group]};
       final sinceConfirmation = personalProfileEditGroups(
         snapshot,
@@ -57,15 +109,7 @@ final class VersionedProfileEditBaseline {
           if (sinceConfirmation?.containsKey(field.key) == true) {
             changes[field.key] = sinceConfirmation![field.key];
           }
-        } else if (group == 'playStyle'
-            ? PersonalProfilePresentation.samePlayStyleField(
-                changes[field.key],
-                field.value,
-              )
-            : PersonalProfilePresentation.sameValue(
-                changes[field.key],
-                field.value,
-              )) {
+        } else if (_sameField(group, changes[field.key], field.value)) {
           changes.remove(field.key);
         }
       }
@@ -77,6 +121,11 @@ final class VersionedProfileEditBaseline {
     }
     return pending;
   }
+
+  static bool _sameField(String group, Object? left, Object? right) =>
+      group == 'playStyle'
+      ? PersonalProfilePresentation.samePlayStyleField(left, right)
+      : PersonalProfilePresentation.sameValue(left, right);
 
   Future<PersonalProfileActionResult> save({
     required PersonalProfileOwnerLock owner,
@@ -106,6 +155,13 @@ final class VersionedProfileEditBaseline {
         return _retryProfileEdit;
       }
       _lastRevision = fresh.revision;
+      // The draft was made for another kind of page. Nothing is guessed: the
+      // owner looks at the page as it is now.
+      if (groups.keys.any(
+        (group) => inheritedGroupOutdated(group, _opened, fresh),
+      )) {
+        return staleProfileEdit;
+      }
       final conflicts = groups.keys
           .where(
             (group) => !(_reviewed[group] ?? _opened).sameGroup(group, fresh),
@@ -122,12 +178,13 @@ final class VersionedProfileEditBaseline {
               page.sourceVersion == fresh.sourceVersion) {
         return _retryProfileEdit;
       }
-      final result = await writer.savePresentation(fresh, groups);
+      final written = completeInheritedGroups(groups, _opened, fresh);
+      final result = await writer.savePresentation(fresh, written);
       if (!current()) return staleProfileEdit;
       if (result.outcome == PersonalProfileActionOutcome.completed) {
         if (result.confirmedProfile case final saved?) {
           owner.confirm(saved);
-          for (final entry in groups.entries) {
+          for (final entry in written.entries) {
             _confirmed[entry.key] = (
               snapshot: saved,
               fields: {...?_confirmed[entry.key]?.fields, ...entry.value},
@@ -138,7 +195,8 @@ final class VersionedProfileEditBaseline {
         return result;
       }
       final refreshRequested = result.failureKey == staleProfileEdit.failureKey;
-      if (refreshRequested || result.failureKey == 'profile.error.writeConflict') {
+      if (refreshRequested ||
+          result.failureKey == 'profile.error.writeConflict') {
         if (refreshRequested && !sameOwner()) return staleProfileEdit;
         if (previousWrite != null) {
           if (!refreshRequested) return _retryProfileEdit;

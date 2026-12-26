@@ -40,13 +40,14 @@ internal static partial class SharingReviewRegressionTests
         private readonly M04fHandler _identity = new();
         private readonly PartyRoomReader _rooms;
         internal BridgeAccountContext Owner => Host.GameplayTimeContext!;
-        internal M04jRoom(string root, bool? enabled = null)
+        internal M04jRoom(string root, bool? enabled = null, TimeProvider? clock = null)
         {
             var session = new ScmOAuthSession("fixture-scm", "fixture-subject", "Fixture", "synthetic-only",
                 DateTimeOffset.UtcNow.AddMinutes(5), [], GameIdentityHandle: "Fixture",
                 GameIdentityStatus: ScmGameIdentityStatus.Verified);
             Host = new(new OAuthPkceClient(new ScmHttpClient(_identity), new NoM04gVault(), RelayTestOptions.Create()),
-                new ScmProfileCacheStore(), "fixture", () => null, initialSession: session);
+                new ScmProfileCacheStore(), "fixture", () => null, initialSession: session)
+                { RealtimeClock = clock ?? TimeProvider.System };
             Store = new(root);
             if (enabled is { } value)
                 Store.Save(Owner, 0, Guid.NewGuid().ToString("N"), new(value,

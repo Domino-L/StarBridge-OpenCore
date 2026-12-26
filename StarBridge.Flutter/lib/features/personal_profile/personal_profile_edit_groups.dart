@@ -77,42 +77,7 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
   if (next != null) {
     groups['layout'] = {'modules': next.modules, 'showcases': ?next.showcases};
   }
-  var layout = edit.moduleLayout;
-  final changedIds = toggled == null
-      ? changedLocalProfileFavoriteIds(displayed, edit)
-      : null;
-  if (changedIds case final ids?) {
-    layout = ProfileFavoriteModules.materialize([
-      for (final module in layout)
-        PersonalProfileModuleLayoutItem(
-          moduleId: module.moduleId,
-          achievementIds: module.achievementIds,
-          size: module.size,
-          isVisible: module.isVisible,
-          position: module.position,
-        ),
-    ], ids);
-  }
-  List<Map<String, Object?>> wire(
-    List<PersonalProfileModuleLayoutItem> value, {
-    bool compare = false,
-  }) => [
-    for (var index = 0; index < value.length; index++)
-      {
-        'id': value[index].moduleId,
-        'span': value[index].size.span,
-        'isVisible': value[index].isVisible,
-        'order': index,
-        'position': value[index].position,
-        if (compare)
-          'favoriteShipIds': [
-            for (final id in value[index].favoriteShipIds ?? const <String>[])
-              id.toLowerCase(),
-          ]
-        else if (value[index].favoriteShipIds != null)
-          'favoriteShipIds': value[index].favoriteShipIds,
-      },
-  ];
+  final layout = editedProfileLayout(displayed, edit);
   // `modules` keeps only what released clients know; the single-column order
   // and the showcase-only entries go in `showcases` (2026-11-03).
   final baseline = fromEditor
@@ -121,16 +86,21 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
   final comparedLayout = fromEditor
       ? PersonalProfileLayout.normalize(layout)
       : layout;
-  final modules = wire(PersonalProfileShowcases.modulesOf(layout));
+  final modules = profileModulesWire(
+    PersonalProfileShowcases.modulesOf(layout),
+  );
   final layoutGroup = <String, Object?>{
     if (jsonEncode(
-          wire(
+          profileModulesWire(
             PersonalProfileShowcases.modulesOf(comparedLayout),
             compare: true,
           ),
         ) !=
         jsonEncode(
-          wire(PersonalProfileShowcases.modulesOf(baseline), compare: true),
+          profileModulesWire(
+            PersonalProfileShowcases.modulesOf(baseline),
+            compare: true,
+          ),
         ))
       'modules': fromEditor
           ? PersonalProfileShowcases.preserveSideRailEntry(
@@ -161,7 +131,9 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
       layoutGroup['showcases'] = next;
     }
   }
-  final picks = edit.achievementShowcase;
+  final picks = PersonalProfileShowcases.parseAchievements(
+    edit.achievementShowcase,
+  );
   if (picks != null &&
       !listEquals(
         strings(picks),
@@ -169,7 +141,12 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
       )) {
     layoutGroup['achievementShowcase'] = picks;
   }
-  final extraGroups = ProfileAchievementSlots.groups(comparedLayout);
+  final extraGroups = ProfileAchievementSlots.groups(
+    ProfileAchievementSlots.uniqueLayout(
+      comparedLayout,
+      picks ?? displayed.showcaseData.achievementShowcase,
+    ),
+  );
   final beforeGroups = ProfileAchievementSlots.groups(baseline);
   if (jsonEncode(extraGroups) != jsonEncode(beforeGroups) ||
       extraGroups.isNotEmpty && layoutGroup.isNotEmpty && toggled == null) {
@@ -277,9 +254,9 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
   }
   final schedule = edit.schedule;
   if (schedule != null &&
-      jsonEncode(_scheduleFields(schedule)) !=
+      jsonEncode(profileScheduleFields(schedule)) !=
           jsonEncode(
-            _scheduleFields(
+            profileScheduleFields(
               PersonalProfileSchedule(
                 timeZoneId: displayed.timeZoneLabel,
                 rhythm: displayed.activityRhythm,
@@ -287,11 +264,52 @@ Map<String, Map<String, Object?>> personalProfileEditGroups(
               ),
             ),
           )) {
-    groups['schedule'] = _scheduleFields(schedule);
+    groups['schedule'] = profileScheduleFields(schedule);
   }
   // Callsign and visibility are separate explicit authorities, never page groups.
   return groups;
 }
+
+/// The layout of [edit] with a changed flat favourite list laid out in it.
+List<PersonalProfileModuleLayoutItem> editedProfileLayout(
+  PersonalProfileSnapshot displayed,
+  PersonalProfileEdit edit,
+) {
+  final ids = changedLocalProfileFavoriteIds(displayed, edit);
+  return ids == null
+      ? edit.moduleLayout
+      : ProfileFavoriteModules.materialize([
+          for (final module in edit.moduleLayout)
+            PersonalProfileModuleLayoutItem(
+              moduleId: module.moduleId,
+              achievementIds: module.achievementIds,
+              size: module.size,
+              isVisible: module.isVisible,
+              position: module.position,
+            ),
+        ], ids);
+}
+
+List<Map<String, Object?>> profileModulesWire(
+  List<PersonalProfileModuleLayoutItem> value, {
+  bool compare = false,
+}) => [
+  for (var index = 0; index < value.length; index++)
+    {
+      'id': value[index].moduleId,
+      'span': value[index].size.span,
+      'isVisible': value[index].isVisible,
+      'order': index,
+      'position': value[index].position,
+      if (compare)
+        'favoriteShipIds': [
+          for (final id in value[index].favoriteShipIds ?? const <String>[])
+            id.toLowerCase(),
+        ]
+      else if (value[index].favoriteShipIds != null)
+        'favoriteShipIds': value[index].favoriteShipIds,
+    },
+];
 
 List<String>? changedLocalProfileFavoriteIds(
   PersonalProfileSnapshot displayed,
@@ -369,7 +387,7 @@ Map<String, Map<String, Object?>> personalProfileZoneGroup(
   String zone,
 ) {
   final content = current.presentation!.content;
-  final fields = _scheduleFields(
+  final fields = profileScheduleFields(
     PersonalProfileSchedule(
       windows: current.availabilityWindows,
       rhythm: current.activityRhythm,
@@ -385,7 +403,7 @@ Map<String, Map<String, Object?>> personalProfileZoneGroup(
   };
 }
 
-Map<String, Object?> _scheduleFields(PersonalProfileSchedule schedule) {
+Map<String, Object?> profileScheduleFields(PersonalProfileSchedule schedule) {
   final windows = schedule.windows;
   final zone = schedule.timeZoneId.trim();
   return {

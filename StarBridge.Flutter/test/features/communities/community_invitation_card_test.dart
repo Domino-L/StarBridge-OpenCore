@@ -59,11 +59,11 @@ void main() {
       );
     });
   }
-  testWidgets('card entry only verifies, never accepts or changes privacy', (
+  testWidgets('card entry only verifies, never accepts', (
     tester,
   ) async {
     final invites = AdmissionInvites();
-    final privacy = await dialog.open(tester, invites, initialCode: 'ABCDEF12');
+    await dialog.open(tester, invites, initialCode: 'ABCDEF12');
     expect(invites.previews, 1);
     expect(invites.calls, isEmpty);
     expect(find.text('组织 B · B'), findsOneWidget);
@@ -71,7 +71,6 @@ void main() {
     invites.events.add(null);
     await tester.pumpAndSettle();
     expect(find.byType(CommunityInviteDialog), findsNothing);
-    expect(privacy.closed, isTrue);
   });
   testWidgets('revoked card code remains in verification flow, no acceptance', (
     tester,
@@ -193,11 +192,6 @@ void main() {
       expect(find.text('未发送草稿'), findsOneWidget);
       await tester.tap(find.widgetWithText(OutlinedButton, '查看邀请'));
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.widgetWithText(FilledButton, dialog.text(tester, 'review')),
-      );
-      await tester.pumpAndSettle();
-      await dialog.acknowledge(tester);
       await tester.tap(
         find.widgetWithText(FilledButton, dialog.text(tester, 'join')),
       );

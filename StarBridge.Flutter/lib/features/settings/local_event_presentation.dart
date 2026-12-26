@@ -74,6 +74,76 @@ String eventDisplayText(String value, Locale locale) {
       .trim();
 }
 
+String? _reason(LocalHistoryEntry entry, AppStrings strings) {
+  final code = entry.reasonCode;
+  if (code == null) return null;
+  final key = switch ((code, entry.reasonKind)) {
+    (30028, 'inactive') => 'gameLog.disconnectInactive',
+    (30016, 'menu') => 'gameLog.disconnectMenu',
+    (30016, 'requested') => 'gameLog.disconnectRequested',
+    _ => 'gameLog.disconnectUnknown',
+  };
+  return strings.text(key).replaceAll('{code}', '$code');
+}
+
+String eventTitleText(LocalHistoryEntry entry, AppStrings strings) {
+  final reason = entry.eventType == 'ServerLeft' ? _reason(entry, strings) : null;
+  return reason ?? eventDisplayText(entry.title, strings.locale);
+}
+
+String eventDetailText(
+  LocalHistoryEntry entry,
+  AppStrings strings, {
+  String extra = '',
+}) {
+  if (entry.category != 'server' || entry.eventType != 'ServerJoined') {
+    if (entry.eventType == 'ServerLeft' && entry.reasonCode != null) return '';
+    final detail = eventDisplayText(
+      [entry.detail, extra].where((s) => s.isNotEmpty).join(' · '),
+      strings.locale,
+    );
+    if (entry.eventType == 'GameStopped') {
+      final reason = _reason(entry, strings);
+      if (reason != null) return detail.isEmpty ? reason : '$detail\n$reason';
+    }
+    return detail;
+  }
+  // collapseEventRows keeps each stored detail on its own line.
+  return entry.detail
+      .split('\n')
+      .map((line) {
+        final parts = line.split('/');
+        final code = parts.length == 2 ? parts.first.trim().toUpperCase() : '';
+        final shard = _publicShard.firstMatch(parts.last.trim().toLowerCase());
+        final region = switch (code) {
+          'US' || 'EU' || 'AU' || 'ASIA' => code,
+          _ => _shardRegion(shard?[1]),
+        };
+        if (region == null) return strings.text('gameLog.regionUnknown');
+        final label = strings.text('gameLog.region$region');
+        final number = shard?[2];
+        return number != null ? '$label #$number' : label;
+      })
+      .join('\n');
+}
+
+// PublicShardId: pub_<region>_<instance>_<tail>. Keep the region even
+// without a numeric tail. Capture the tail as text to preserve leading zeros.
+final _publicShard = RegExp(r'^pub_([a-z0-9-]+)(?:_[a-z0-9-]+)+?(?:_(\d+))?$');
+
+// GameServerRegionPresentation checks Australian AP regions before Asia.
+String? _shardRegion(String? token) {
+  if (token == null) return null;
+  if (token.startsWith('us')) return 'US';
+  if (token.startsWith('eu')) return 'EU';
+  if (token == 'aps' ||
+      RegExp(r'^(au|oce|apse[246]|ap-southeast-[246])').hasMatch(token)) {
+    return 'AU';
+  }
+  if (token.startsWith('ap') || token.startsWith('asia')) return 'ASIA';
+  return null;
+}
+
 Color localEventCategoryColor(StarBridgeTokens tokens, String category) =>
     switch (category) {
       'session' => tokens.colors.success,
@@ -88,12 +158,14 @@ Color localEventCategoryColor(StarBridgeTokens tokens, String category) =>
 /// Collapse only equal stored titles in the same second and category. Do not
 /// infer that target selection and route calculation are the same event.
 List<(LocalHistoryEntry, int)> collapseEventRows(List<LocalHistoryEntry> rows) {
-  final groups = <(int, String, String), (LocalHistoryEntry, int)>{};
+  final groups = <(int, String, String, int?, String?), (LocalHistoryEntry, int)>{};
   for (final row in rows) {
     final key = (
       row.at.millisecondsSinceEpoch ~/ 1000,
       row.category,
       row.title,
+      row.reasonCode,
+      row.reasonKind,
     );
     final old = groups[key];
     final first = old?.$1 ?? row;
@@ -109,6 +181,8 @@ List<(LocalHistoryEntry, int)> collapseEventRows(List<LocalHistoryEntry> rows) {
         eventType: first.eventType,
         title: first.title,
         detail: detail,
+        reasonCode: first.reasonCode,
+        reasonKind: first.reasonKind,
       ),
       (old?.$2 ?? 0) + 1,
     );

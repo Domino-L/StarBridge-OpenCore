@@ -1,3 +1,4 @@
+import '../common/sanction.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -211,6 +212,7 @@ final class PartyRoomsModule extends ChangeNotifier {
       writing = false;
       _commandFeedbackTimer?.cancel();
       commandMessage = null;
+      commandSanction = null;
       _pendingApplicationRoomId = null;
       commandNeedsRefresh = false;
       state = RoomReadState.loading;
@@ -296,6 +298,7 @@ final class PartyRoomsModule extends ChangeNotifier {
     if (_disposed) return;
     _commandFeedbackTimer?.cancel();
     commandMessage = null;
+    commandSanction = null;
     _pendingApplicationRoomId = null;
     _sessionStarted = false;
     _active = false;
@@ -349,6 +352,7 @@ final class PartyRoomsModule extends ChangeNotifier {
   RoomDirectory? directory;
   String? selectedRoomId;
   String failure = 'unavailable';
+  Sanction? commandSanction;
   String? commandMessage;
   Timer? _commandFeedbackTimer;
   String? _pendingApplicationRoomId;
@@ -504,6 +508,7 @@ final class PartyRoomsModule extends ChangeNotifier {
     if (_disposed || epoch != _epoch) return const RoomCommandResult('stale');
     busy = false;
     writing = false;
+    commandSanction = result.sanction;
     commandMessage = result.error ?? result.status;
     _pendingApplicationRoomId = commandMessage == 'pending'
         ? command.data['roomId'] as String?

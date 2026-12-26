@@ -110,6 +110,28 @@ void main() {
     expect(moved.cardsFor(all), [hangar, rally, status]);
   });
 
+  test('old Updates order inserts news beside status until explicitly moved', () {
+    HomeShelfCard card(String id) =>
+        HomeShelfCard(id: id, builder: (_) => const SizedBox());
+    final shelf = HomeShelfData.today(
+      hangar: card('executive-hangar'),
+      status: card('official-status'),
+      news: card('game-news'),
+    );
+    final old = HomeShelfLayout.decode(
+      '{"cardOrder":{"today":["official-status","rally","executive-hangar"]}}',
+    );
+    expect(old.cardsFor(shelf).map((c) => c.id), [
+      'official-status', 'game-news', 'executive-hangar',
+    ]);
+    final moved = old.swapCards(shelf, 'game-news', 'executive-hangar');
+    final saved = HomeShelfLayout.decode(moved.encode());
+    expect(saved.cardOrder['today'], [
+      'official-status', 'executive-hangar', 'rally', 'game-news',
+    ]);
+    expect(saved.cardsFor(shelf).last.id, 'game-news');
+  });
+
   test('a full unknown list still leaves space to move visible cards', () {
     final layout = HomeShelfLayout(
       cardOrder: {

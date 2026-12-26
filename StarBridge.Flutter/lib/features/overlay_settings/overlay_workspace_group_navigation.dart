@@ -50,6 +50,7 @@ class OverlayWorkspaceGroupNavigation extends StatefulWidget {
     this.label,
     this.icon,
     this.title,
+    this.settingsRail = false,
     this.keyPrefix = 'overlay-group',
     this.mark,
     super.key,
@@ -62,6 +63,7 @@ class OverlayWorkspaceGroupNavigation extends StatefulWidget {
   final String Function(String)? label;
   final StarBridgeIconSemantic Function(String)? icon;
   final String? title;
+  final bool settingsRail;
   final String keyPrefix;
 
   @override
@@ -108,6 +110,51 @@ class _OverlayWorkspaceGroupNavigationState
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final navigation = StarBridgeInteractionRegion(
+      child: Builder(
+        builder: (context) => SuiteSideNav.tracked(
+          homeId: '__workspace_no_home__',
+          primaryIds: widget.groups,
+          personalIds: const [],
+          selectedId: widget.selected,
+          changeSource: _changeSource,
+          layoutBuilder: (context, layout) => ListView(
+            key: layout.viewportKey,
+            controller: layout.scrollController,
+            padding: widget.settingsRail
+                ? EdgeInsets.zero
+                : EdgeInsets.symmetric(vertical: tokens.space.xs),
+            children: [
+              for (final group in widget.groups) ...[
+                layout.anchor(
+                  group,
+                  _GroupNavigationItem(
+                    settingsRail: widget.settingsRail,
+                    group: group,
+                    label: widget.label?.call(group),
+                    icon: widget.icon?.call(group),
+                    keyPrefix: widget.keyPrefix,
+                    mark: widget.mark?.call(group),
+                    selected: widget.selected == group,
+                    focusNode: layout.focusNode(group),
+                    onActivate: (source) => _activate(group, source, layout),
+                    onPrevious: () => _step(group, -1, layout),
+                    onNext: () => _step(group, 1, layout),
+                  ),
+                ),
+                if (widget.settingsRail) SizedBox(height: tokens.space.xxs),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+    if (widget.settingsRail) {
+      return KeyedSubtree(
+        key: Key('${widget.keyPrefix}-navigation'),
+        child: navigation,
+      );
+    }
     return StarBridgeSurface(
       key: Key('${widget.keyPrefix}-navigation'),
       role: SurfaceRole.panel,
@@ -128,43 +175,7 @@ class _OverlayWorkspaceGroupNavigationState
               ),
             ),
             Divider(color: tokens.surfaces.panel.border, height: 1),
-            Expanded(
-              child: StarBridgeInteractionRegion(
-                child: Builder(
-                  builder: (context) => SuiteSideNav.tracked(
-                    homeId: '__workspace_no_home__',
-                    primaryIds: widget.groups,
-                    personalIds: const [],
-                    selectedId: widget.selected,
-                    changeSource: _changeSource,
-                    layoutBuilder: (context, layout) => ListView(
-                      key: layout.viewportKey,
-                      controller: layout.scrollController,
-                      padding: EdgeInsets.symmetric(vertical: tokens.space.xs),
-                      children: [
-                        for (final group in widget.groups)
-                          layout.anchor(
-                            group,
-                            _GroupNavigationItem(
-                              group: group,
-                              label: widget.label?.call(group),
-                              icon: widget.icon?.call(group),
-                              keyPrefix: widget.keyPrefix,
-                              mark: widget.mark?.call(group),
-                              selected: widget.selected == group,
-                              focusNode: layout.focusNode(group),
-                              onActivate: (source) =>
-                                  _activate(group, source, layout),
-                              onPrevious: () => _step(group, -1, layout),
-                              onNext: () => _step(group, 1, layout),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            Expanded(child: navigation),
           ],
         ),
       ),
@@ -175,6 +186,7 @@ class _OverlayWorkspaceGroupNavigationState
 class _GroupNavigationItem extends StatelessWidget {
   const _GroupNavigationItem({
     required this.group,
+    required this.settingsRail,
     required this.selected,
     required this.onActivate,
     required this.focusNode,
@@ -188,6 +200,7 @@ class _GroupNavigationItem extends StatelessWidget {
 
   final OverlayGroupMark? mark;
   final String group;
+  final bool settingsRail;
   final bool selected;
   final ValueChanged<InteractionSource> onActivate;
   final FocusNode focusNode;
@@ -205,71 +218,88 @@ class _GroupNavigationItem extends StatelessWidget {
     final data = InteractionScope.of(context);
     final native = data.suite == InteractionSuite.standard;
     final copy = label ?? overlayWorkspaceGroupName(context, group);
-    final body = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 46),
-      child: Ink(
-        decoration: BoxDecoration(
-          color: native && selected
-              ? tokens.colors.accentSoft
-              : Colors.transparent,
-          border: BorderDirectional(
-            start: BorderSide(
-              color: native && selected
-                  ? tokens.colors.accent
-                  : Colors.transparent,
-              width: 3,
-            ),
+    final row = Row(
+      children: [
+        StarBridgeIcon(icon ?? _groupIcon(group), size: 18, color: accent),
+        SizedBox(width: tokens.space.sm),
+        Expanded(
+          child: Text(
+            copy,
+            maxLines: settingsRail ? 1 : 2,
+            overflow: TextOverflow.ellipsis,
+            style:
+                (settingsRail
+                        ? Theme.of(context).textTheme.bodyMedium
+                        : Theme.of(context).textTheme.bodySmall)
+                    ?.copyWith(
+                      color: selected ? tokens.colors.textPrimary : accent,
+                      fontWeight: selected
+                          ? FontWeight.w600
+                          : settingsRail
+                          ? null
+                          : FontWeight.w400,
+                    ),
           ),
         ),
-        padding: EdgeInsetsDirectional.only(
-          start: tokens.space.sm,
-          end: tokens.space.sm,
-        ),
-        child: Row(
-          children: [
-            StarBridgeIcon(icon ?? _groupIcon(group), size: 18, color: accent),
-            SizedBox(width: tokens.space.sm),
-            Expanded(
-              child: Text(
-                copy,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: selected ? tokens.colors.textPrimary : accent,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
+        if (mark?.ownSource == true)
+          Container(
+            key: Key('$keyPrefix-own-source-$group'),
+            width: 7,
+            height: 7,
+            margin: EdgeInsetsDirectional.only(start: tokens.space.xs),
+            decoration: BoxDecoration(
+              color: tokens.colors.warning,
+              shape: BoxShape.circle,
             ),
-            if (mark?.ownSource == true)
-              Container(
-                key: Key('$keyPrefix-own-source-$group'),
-                width: 7,
-                height: 7,
-                margin: EdgeInsetsDirectional.only(start: tokens.space.xs),
-                decoration: BoxDecoration(
-                  color: tokens.colors.warning,
-                  shape: BoxShape.circle,
-                ),
-              ),
-            if (mark?.off == true)
-              Padding(
-                padding: EdgeInsetsDirectional.only(start: tokens.space.xs),
-                child: Text(
-                  _copy(context, 'overlay.workspace.groupOff'),
-                  key: Key('$keyPrefix-off-$group'),
-                  style: Theme.of(context).textTheme.labelSmall
-                      ?.copyWith(color: tokens.colors.textDisabled),
-                ),
-              ),
-          ],
-        ),
-      ),
+          ),
+        if (mark?.off == true)
+          Padding(
+            padding: EdgeInsetsDirectional.only(start: tokens.space.xs),
+            child: Text(
+              _copy(context, 'overlay.workspace.groupOff'),
+              key: Key('$keyPrefix-off-$group'),
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: tokens.colors.textDisabled),
+            ),
+          ),
+      ],
     );
+    final body = settingsRail
+        ? SizedBox(
+            height: 38,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: tokens.space.sm),
+              child: row,
+            ),
+          )
+        : ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 46),
+            child: Ink(
+              decoration: BoxDecoration(
+                color: native && selected
+                    ? tokens.colors.accentSoft
+                    : Colors.transparent,
+                border: BorderDirectional(
+                  start: BorderSide(
+                    color: native && selected
+                        ? tokens.colors.accent
+                        : Colors.transparent,
+                    width: 3,
+                  ),
+                ),
+              ),
+              padding: EdgeInsetsDirectional.only(
+                start: tokens.space.sm,
+                end: tokens.space.sm,
+              ),
+              child: row,
+            ),
+          );
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowUp): onPrevious,
         const SingleActivator(LogicalKeyboardKey.arrowDown): onNext,
-        if (native)
+        if (native && !settingsRail)
           for (final key in [
             LogicalKeyboardKey.enter,
             LogicalKeyboardKey.numpadEnter,
@@ -277,49 +307,75 @@ class _GroupNavigationItem extends StatelessWidget {
           ])
             SingleActivator(key): () => onActivate(InteractionSource.keyboard),
       },
-      child: AnimatedBuilder(
-        animation: focusNode,
-        builder: (context, _) => Material(
-          type: MaterialType.transparency,
-          child: native
-              ? Semantics(
-                  button: true,
-                  selected: selected,
-                  focused: focusNode.hasFocus,
-                  label: copy,
-                  excludeSemantics: true,
-                  onTap: () => onActivate(InteractionSource.keyboard),
-                  child: InkWell(
-                    key: Key('$keyPrefix-nav-$group'),
-                    excludeFromSemantics: true,
-                    focusNode: focusNode,
-                    onTap: () => onActivate(InteractionSource.pointer),
-                    hoverColor: tokens.colors.accent.withValues(alpha: 0.08),
-                    focusColor: tokens.colors.accent.withValues(alpha: 0.10),
-                    highlightColor: tokens.colors.accent.withValues(
-                      alpha: 0.12,
-                    ),
-                    splashColor: tokens.colors.accent.withValues(alpha: 0.22),
-                    splashFactory: data.reduceMotion
-                        ? NoSplash.splashFactory
-                        : null,
-                    child: body,
-                  ),
-                )
-              : SuitePressable(
-                  key: Key('$keyPrefix-nav-$group'),
-                  kind: PressableKind.navItem,
-                  baseRadius: 0,
-                  semanticSelected: selected,
-                  semanticFocused: focusNode.hasFocus,
-                  semanticLabel: copy,
-                  excludeChildSemantics: true,
-                  focusNode: focusNode,
-                  onActivate: onActivate,
-                  child: body,
-                ),
-        ),
-      ),
+      child: settingsRail
+          ? Material(
+              color: selected && native
+                  ? tokens.surfaces.selected.fill
+                  : native
+                  ? tokens.surfaces.navigation.fill
+                  : Colors.transparent,
+              borderRadius: tokens.shape.small,
+              child: SuitePressable(
+                key: Key('$keyPrefix-nav-$group'),
+                kind: PressableKind.navItem,
+                baseRadius: tokens.shape.radiusSmall,
+                focusNode: focusNode,
+                semanticLabel: copy,
+                excludeChildSemantics: true,
+                semanticSelected: selected,
+                onActivate: onActivate,
+                child: body,
+              ),
+            )
+          : AnimatedBuilder(
+              animation: focusNode,
+              builder: (context, _) => Material(
+                type: MaterialType.transparency,
+                child: native
+                    ? Semantics(
+                        button: true,
+                        selected: selected,
+                        focused: focusNode.hasFocus,
+                        label: copy,
+                        excludeSemantics: true,
+                        onTap: () => onActivate(InteractionSource.keyboard),
+                        child: InkWell(
+                          key: Key('$keyPrefix-nav-$group'),
+                          excludeFromSemantics: true,
+                          focusNode: focusNode,
+                          onTap: () => onActivate(InteractionSource.pointer),
+                          hoverColor: tokens.colors.accent.withValues(
+                            alpha: 0.08,
+                          ),
+                          focusColor: tokens.colors.accent.withValues(
+                            alpha: 0.10,
+                          ),
+                          highlightColor: tokens.colors.accent.withValues(
+                            alpha: 0.12,
+                          ),
+                          splashColor: tokens.colors.accent.withValues(
+                            alpha: 0.22,
+                          ),
+                          splashFactory: data.reduceMotion
+                              ? NoSplash.splashFactory
+                              : null,
+                          child: body,
+                        ),
+                      )
+                    : SuitePressable(
+                        key: Key('$keyPrefix-nav-$group'),
+                        kind: PressableKind.navItem,
+                        baseRadius: 0,
+                        semanticSelected: selected,
+                        semanticFocused: focusNode.hasFocus,
+                        semanticLabel: copy,
+                        excludeChildSemantics: true,
+                        focusNode: focusNode,
+                        onActivate: onActivate,
+                        child: body,
+                      ),
+              ),
+            ),
     );
   }
 

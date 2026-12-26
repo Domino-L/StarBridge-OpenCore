@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
@@ -22,13 +24,14 @@ class PointsShopGrid extends StatelessWidget {
   final IndexedWidgetBuilder itemBuilder;
   final VoidCallback? onViewAll;
   final bool showTitle;
+
   static int columnsFor(PointsItemKind kind, double width, double gap) {
-    final (minimum, limit) = switch (kind) {
-      PointsItemKind.visor => (300, 2),
-      PointsItemKind.chatBubble => (170, 4),
-      _ => (230, 3),
+    final minimum = switch (kind) {
+      PointsItemKind.visor => 320,
+      PointsItemKind.chatBubble => 220,
+      _ => 280,
     };
-    return ((width + gap) / (minimum + gap)).floor().clamp(1, limit);
+    return math.max(1, ((width + gap) / (minimum + gap)).floor());
   }
 
   @override
@@ -36,7 +39,9 @@ class PointsShopGrid extends StatelessWidget {
     final tokens = context.tokens;
     final gap = tokens.space.md;
     final columns = columnsFor(kind, width, gap);
-    final rows = onViewAll != null ? 1 : (count + columns - 1) ~/ columns;
+    final cardWidth = (width - gap * (columns - 1)) / columns;
+    final available = (count + columns - 1) ~/ columns;
+    final rows = onViewAll == null ? available : math.min(available, 2);
     return SliverMainAxisGroup(
       slivers: [
         if (showTitle)
@@ -82,11 +87,16 @@ class PointsShopGrid extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: gap,
               children: [
-                for (var i = row * columns; i < (row + 1) * columns; i++)
-                  Expanded(
-                    child: i < count
-                        ? itemBuilder(context, i)
-                        : const SizedBox.shrink(),
+                for (
+                  var i = row * columns;
+                  i < math.min(count, (row + 1) * columns);
+                  i++
+                )
+                  SizedBox(
+                    width: kind == PointsItemKind.visor
+                        ? math.min(cardWidth, 360.0)
+                        : cardWidth,
+                    child: itemBuilder(context, i),
                   ),
               ],
             ),

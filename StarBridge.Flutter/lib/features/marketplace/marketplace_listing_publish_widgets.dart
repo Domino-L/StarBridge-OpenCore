@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import '../../design_system/icons/marketplace_icon.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
@@ -117,6 +119,10 @@ class ListingWizardSteps extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.tokens;
     final accent = color ?? t.colors.accent;
+    // Four names do not fit side by side in large text; the current one does.
+    final scaler = MediaQuery.textScalerOf(context);
+    final named = scaler.scale(12) <= 16;
+    final dot = math.max(20.0, scaler.scale(11) * 1.45 + 3);
     return Semantics(
       label: listingText(context, '第 {n} 步，共 4 步，{name}', {
         'n': '${step + 1}',
@@ -135,8 +141,8 @@ class ListingWizardSteps extends StatelessWidget {
                 ),
               ),
             Container(
-              width: 20,
-              height: 20,
+              width: dot,
+              height: dot,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
@@ -160,8 +166,8 @@ class ListingWizardSteps extends StatelessWidget {
                       ),
                     ),
             ),
-            const SizedBox(width: 6),
-            Text(
+            if (named || i == step) const SizedBox(width: 6),
+            if (named || i == step) Text(
               listingText(context, listingStepNames[i]),
               style: TextStyle(
                 fontSize: 12,
@@ -436,8 +442,8 @@ List<Widget> listingPublishReview(BuildContext context, MarketplaceListingsContr
       ),
     ),
     if (d.side != 'barter' && d.manifestId != null &&
-        marketChecklistHasMultiples(c.manifests
-            .where((r) => r['id'] == d.manifestId).firstOrNull?['items']))
+        marketChecklistPriceOmitsQuantity(c.manifests
+            .where((r) => r['id'] == d.manifestId).firstOrNull))
       Padding(
         key: const Key('listing-bundle-sum-hint'),
         padding: const EdgeInsets.only(top: 8),

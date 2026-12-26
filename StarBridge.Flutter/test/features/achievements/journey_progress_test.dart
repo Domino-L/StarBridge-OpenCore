@@ -25,41 +25,44 @@ void main() {
     strings,
   );
 
-  test('only the exact 11 operating stations and three major stations count', () {
-    expect(pyroStationMarkers, hasLength(11));
-    expect(pyroMajorStationMarkers, {
-      'journey-station-rr-p2-l4',
-      'journey-station-rr-p3-leo',
-      'journey-station-rr-p6-leo',
-    });
-    final awards = [
-      'journey-station-rr-p2-l4',
-      'journey-station-rr-p6-leo',
-      'journey-station-rr-p3-l1',
-      // Closed or absent in the game: recorded by the server, never counted.
-      'journey-station-rr-p1-l2',
-      'journey-station-rr-p1-l4',
-      'journey-station-rr-p1-l1',
-      'journey-station-rr-p3-l4',
-      'journey-station-rr-p4-leo',
-      'journey-levski',
-      'journey-grimhex',
-      'journey-stanton',
-    ];
-    final majors = present('journey-pyro-majors', awards);
-    expect(majors.progressText, '2 / 3');
-    expect(majors.fraction, closeTo(2 / 3, 0.00001));
-    expect(majors.earned, isFalse);
-    expect(majors.status, '尚未收藏');
-    expect(present('journey-pyro-all', awards).progressText, '3 / 11');
-    // Catalog order, Chinese names; non-Pyro and unknown rows never appear.
-    expect(present('journey-pyro-all', awards).reachedStations, [
-      '死局空间站',
-      '废墟空间站',
-      '星光服务站',
-    ]);
-    expect(majors.reachedStations, ['死局空间站', '废墟空间站']);
-  });
+  test(
+    'only the exact 11 operating stations and three major stations count',
+    () {
+      expect(pyroStationMarkers, hasLength(11));
+      expect(pyroMajorStationMarkers, {
+        'journey-station-rr-p2-l4',
+        'journey-station-rr-p3-leo',
+        'journey-station-rr-p6-leo',
+      });
+      final awards = [
+        'journey-station-rr-p2-l4',
+        'journey-station-rr-p6-leo',
+        'journey-station-rr-p3-l1',
+        // Closed or absent in the game: recorded by the server, never counted.
+        'journey-station-rr-p1-l2',
+        'journey-station-rr-p1-l4',
+        'journey-station-rr-p1-l1',
+        'journey-station-rr-p3-l4',
+        'journey-station-rr-p4-leo',
+        'journey-levski',
+        'journey-grimhex',
+        'journey-stanton',
+      ];
+      final majors = present('journey-pyro-majors', awards);
+      expect(majors.progressText, '2 / 3');
+      expect(majors.fraction, closeTo(2 / 3, 0.00001));
+      expect(majors.earned, isFalse);
+      expect(majors.status, '尚未收藏');
+      expect(present('journey-pyro-all', awards).progressText, '3 / 11');
+      // Catalog order, Chinese names; non-Pyro and unknown rows never appear.
+      expect(present('journey-pyro-all', awards).reachedStations, [
+        '死局空间站',
+        '废墟空间站',
+        '星光服务站',
+      ]);
+      expect(majors.reachedStations, ['死局空间站', '废墟空间站']);
+    },
+  );
 
   test('all markers fill progress without granting either collection', () {
     for (final (id, target) in [
@@ -119,23 +122,25 @@ void main() {
     }
   });
 
-  test('station names: Chinese first, English when Chinese is missing', () {
+  test('zh-CN falls back to English for missing names', () {
     expect(journeyStationNames.keys.toSet(), pyroStationMarkers);
     for (final (zh, en) in journeyStationNames.values) {
       expect(en.trim(), isNotEmpty);
       expect(zh?.trim(), isNotEmpty);
     }
     expect(
-      journeyReachedStationNames({
-        'journey-station-rr-p2-l4',
-        'journey-station-unknown',
-      }, (_) => true),
+      journeyReachedStationNames(
+        {'journey-station-rr-p2-l4', 'journey-station-unknown'},
+        (_) => true,
+        locale: strings.locale,
+      ),
       ['死局空间站', 'journey-station-unknown'],
     );
     expect(
       journeyReachedStationNames(
         {'a', 'b', 'c'},
         (_) => true,
+        locale: strings.locale,
         names: const {
           'a': (null, 'Alpha'),
           'b': ('  ', 'Beta'),

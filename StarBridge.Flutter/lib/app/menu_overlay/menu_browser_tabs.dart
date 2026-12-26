@@ -49,17 +49,11 @@ class MenuBrowserTabs extends StatelessWidget {
                     constraints: const BoxConstraints(maxWidth: 216),
                     margin: const EdgeInsets.only(right: 4),
                     decoration: BoxDecoration(
+                      // D1040 甲: the open tab is the lit one; no underline.
                       color: tab.id == current?.activeId
                           ? ink.selected
-                          : ink.panel,
-                      border: Border(
-                        bottom: BorderSide(
-                          color: tab.id == current?.activeId
-                              ? ink.blue
-                              : ink.line,
-                          width: 2,
-                        ),
-                      ),
+                          : ink.raised,
+                      borderRadius: BorderRadius.circular(BridgeRadius.control),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,

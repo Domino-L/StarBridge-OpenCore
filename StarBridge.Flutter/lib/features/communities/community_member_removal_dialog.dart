@@ -19,10 +19,12 @@ class CommunityMemberRemovalDialog extends StatefulWidget {
     required this.targetRef,
     required this.memberRef,
     required this.organizationName,
+    this.uncertain = false,
     this.contextInvalidations,
   });
   final CommunityMemberRemovalPort port;
   final String targetRef, memberRef, organizationName;
+  final bool uncertain;
   final Stream<void>? contextInvalidations;
   @override
   State<CommunityMemberRemovalDialog> createState() =>
@@ -56,6 +58,7 @@ class _CommunityMemberRemovalDialogState
     _contextSubscription = widget.contextInvalidations?.listen(
       (_) => model.invalidate(),
     );
+    model.requiresRetryConfirmation = widget.uncertain;
     unawaited(model.load());
   }
 

@@ -3,8 +3,10 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../appearance/dark_surface.dart';
 import 'panel_dialog_scope.dart';
 import 'starbridge_activation_origin.dart';
+import 'starbridge_dialog_scope.dart';
 import 'starbridge_dialog_surface.dart';
 import 'starbridge_interaction_theme.dart';
 
@@ -111,8 +113,15 @@ Future<T?> showStarBridgeDialog<T>(
 }) {
   final effectiveSource =
       source ?? StarBridgeActivationOrigin.sourceOf(context);
+  final owned = StarBridgeDialogScope.of(context);
+  final themed = DarkSurface.carry(context, builder);
   final route = StarBridgeDialogRoute<T>(
-    builder: builder,
+    builder: owned == null
+        ? themed
+        : (context) => StarBridgeDialogScope(
+            routes: owned,
+            child: Builder(builder: themed),
+          ),
     data:
         InteractionScope.maybeOf(context) ??
         resolveStarBridgeInteraction(context),
@@ -126,6 +135,7 @@ Future<T?> showStarBridgeDialog<T>(
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
   );
   onRouteCreated?.call(route);
+  owned?.add(route);
   return Navigator.of(
     context,
     rootNavigator: useRootNavigator && PanelDialogScope.allowsRoot(context),

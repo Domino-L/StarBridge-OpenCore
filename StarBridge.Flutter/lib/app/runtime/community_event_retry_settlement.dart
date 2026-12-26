@@ -10,19 +10,6 @@ import 'community_sharing_explicit_save.dart';
 
 final _terminatedPending = Expando<Map<(String, String), PendingJoinChoice?>>();
 
-/// The journal has no consent basis. Restoring it must capture unknown, not now.
-void restorePendingEventChoices(
-  PendingJoinChoices pending,
-  Map<(String, String), EventSaveBasis?> bases,
-  PendingJoinChoices stored,
-) {
-  for (final entry in stored.entries) {
-    if (pending.containsKey(entry.key)) continue;
-    pending[entry.key] = entry.value;
-    if (entry.value.events != null) bases[entry.key] = null;
-  }
-}
-
 bool Function() eventConflictCurrent(
   CommunitySharingRecovery recovery,
   String owner,
@@ -36,7 +23,7 @@ bool Function() eventConflictCurrent(
       recovery.privacy.scopeEpoch == epoch &&
       recovery.sessionGeneration?.call() == generation &&
       recovery.hasMembership(target) &&
-      recovery.pendingChoice(communityJoinMembership(target))?.events == null;
+      !recovery.pendingShares(communityJoinMembership(target), 'events');
 }
 
 bool mayInvalidateEventPending(
@@ -64,6 +51,10 @@ void Function() captureEventTermination(
     final versions = _terminatedPending[recovery] ??= {};
     for (final entry in pending.entries) {
       final key = communityJoinMembership(entry.key);
+      // A refusal stays in its file until it is known to be off.
+      if (entry.value?.events != null && !entry.value!.isPositive('events')) {
+        continue;
+      }
       versions[key] = entry.value;
       if (entry.value != null &&
           identical(
@@ -150,6 +141,8 @@ EventSaveBasis? capturePendingEventBasis(
 }
 
 /// Preserve only the intersected intent when transport fails after settlement.
+/// Everything else stays as he has chosen it by now, and so does this if he has
+/// chosen again since.
 void retainNarrowedEventRetry(
   CommunitySharingRecovery recovery,
   String owner,
@@ -159,18 +152,22 @@ void retainNarrowedEventRetry(
   int? revision,
 ) {
   if (previous == null || narrowed == null) return;
+  final now =
+      recovery.pendingChoice(communityJoinMembership(target)) ??
+      const PendingJoinChoice();
+  if (now.events != null && now.events != previous.events) return;
   recovery.rememberPending(
     owner,
     target,
     PendingJoinChoice(
-      scopeFields: previous.scopeFields,
+      scopeFields: now.scopeFields,
       events: narrowed,
-      hangar: previous.hangar,
+      hangar: now.hangar,
       eventRevision: revision,
-      hangarVersion: previous.hangarVersion,
-      automatic: previous.automatic,
+      hangarVersion: now.hangarVersion,
+      automatic: now.automatic,
       explicitEvents: true,
-      explicitHangar: previous.explicitHangar,
+      explicitHangar: now.explicitHangar,
     ),
   );
   unawaited(recovery.saveEvents(owner, target, narrowed, defer: true));

@@ -56,7 +56,7 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
-            await hit(t, 'pointer', 'account-password-recovery');
+            await hit(t, 'pointer', 'account-linked-password-recovery');
             await t.pumpAndSettle();
             for (final phase in ['form', 'invalid', 'waiting']) {
               if (phase == 'invalid') {

@@ -7,6 +7,7 @@ using StarBridge.HostRuntime.Overlay;
 using StarBridge.HostRuntime.Notifications;
 using StarBridge.HostRuntime.Reminders;
 using StarBridge.HostRuntime.Tools;
+using StarBridge.HostRuntime.Telemetry;
 using StarBridge.NativeHost;
 using StarBridge.OverlayRuntime.Windows;
 using System.Diagnostics;
@@ -67,6 +68,7 @@ using (var lifetime = new CancellationTokenSource())
     if (hangarSandboxRefusal is not null)
         StarBridge.HostRuntime.Hangar.HangarSandboxLocation.ReportRefusal(HostDataRoot.BootstrapDirectory, hangarSandboxRefusal);
     var isolatedHangar = hangarSandbox is not null;
+    await using var telemetry = isolatedHangar ? null : StarBridge.HostRuntime.Telemetry.GameTelemetryRuntime.Start();
     if (hangarSandbox is not null)
         HostDataRoot.UsePreparedRoot(hangarSandbox.DataRoot);
     if (!isolatedHangar)
@@ -113,12 +115,18 @@ using (var lifetime = new CancellationTokenSource())
         Path.Combine(HostDataRoot.CurrentRoot, "local-event-log.json"));
     eventJournal?.Load();
     await using var contractHistory = isolatedHangar ? null : new LocalContractHistory(HostDataRoot.CurrentRoot);
+    if (installedUpdates is not null) AutoUpdateScheduler.RestoreServiceStatus(HostDataRoot.CurrentRoot, updateVersion!);
     var account = isolatedHangar
         ? AccountBridgeRuntime.CreateIsolatedSandboxShell()
         : await AccountBridgeRuntime.CreateDefaultAsync(cancellationToken: lifetime.Token,
             eventJournal: eventJournal?.IsWritable == true ? eventJournal : null, enableFirstUseModes: firstUseEnabled,
             contractHistory: contractHistory);
     await using var accountBinding = new NativeAccountRuntimeBinding(account);
+    StarBridge.HostRuntime.Telemetry.TelemetryBridgeDispatcher? telemetrySettings = null;
+    using var lastDrinkFeed = new TelemetryLastDrinkFeed(telemetry, account.LastDrinkDetector,
+        () => telemetrySettings?.AchievementsEnabled == true);
+    lastDrinkFeed.Qualified += (_, _) => account.NoteLastDrinkQualified();
+    account.TelemetryAchievementsEnabled = () => telemetrySettings?.AchievementsEnabled == true;
     updateBinding = accountBinding;
     using var globalQuiet = new GlobalQuietRuntime(new GlobalQuietStore(HostDataRoot.CurrentRoot),
         time: null, timeZone: null, generation: () => accountBinding.Generation);
@@ -153,6 +161,8 @@ using (var lifetime = new CancellationTokenSource())
                 installDirectory: flutterExecutablePath is null ? null : Path.GetDirectoryName(flutterExecutablePath)),
             () => accountBinding.Generation,
             new StarBridge.HostRuntime.Storage.StorageMigrationResultStore(HostDataRoot.BootstrapDirectory));
+    var clientRestart = isolatedHangar || !firstUseEnabled || !File.Exists(storageHelperPath) ? null :
+        new ClientRestartBridgeDispatcher(account, new ClientRestartInstallation(storageHelperPath, parent));
     var applicationPreferences = new ApplicationPreferencesBridgeDispatcher(
         HostDataRoot.CurrentRoot,
         () => accountBinding.Generation,
@@ -216,11 +226,11 @@ using (var lifetime = new CancellationTokenSource())
             "communities.logo",
             "communities.wideImage",
             "account.avatarImages",
-            "achievementIdeas.images",
             .. AccountBridgeRuntime.AdvertisedCapabilities,
             StarBridge.HostRuntime.Images.PublicImageBridgeDispatcher.Open,
             StarBridge.HostRuntime.Images.PublicImageBridgeDispatcher.Read,
             OfficialStatusBridgeDispatcher.Read,
+            .. HomeNewsBridgeDispatcher.Capabilities,
             .. publicEndpoints is null ? Array.Empty<string>() : new[] { StarBridge.HostRuntime.Ships.ShipSpecificationsBridgeDispatcher.Capability },
             .. publicEndpoints is null ? Array.Empty<string>() : StarBridge.HostRuntime.Catalog.CatalogBridgeDispatcher.Capabilities,
             .. ApplicationPreferencesBridgeDispatcher.AdvertisedCapabilities,
@@ -236,7 +246,9 @@ using (var lifetime = new CancellationTokenSource())
                 StarBridge.HostRuntime.Storage.StorageMigrationBridgeDispatcher.ConfirmRequest,
                 StarBridge.HostRuntime.Storage.StorageMigrationBridgeDispatcher.ResultRequest,
                 StarBridge.HostRuntime.Storage.StorageMigrationBridgeDispatcher.AcknowledgeRequest },
+            .. clientRestart is null ? Array.Empty<string>() : new[] { ClientRestartBridgeDispatcher.Capability },
             .. RuntimeFactsBridgeDispatcher.AdvertisedCapabilities,
+            .. StarBridge.HostRuntime.Telemetry.TelemetryBridgeDispatcher.Requests,
             .. ClientLicenseBridgeDispatcher.AdvertisedCapabilities,
             "legal.testBuildNotice",
             .. FlutterUpdateBridgeDispatcher.AdvertisedCapabilities,
@@ -290,6 +302,7 @@ using (var lifetime = new CancellationTokenSource())
         installedUpdates.Installation.RevokeSilentHandoff = installedUpdates.RevokeSilentHandoff;
         installedUpdates.Installation.SilentHandoffAsync = token => installedUpdates.TrySilentHandoffAsync(
             ct => SilentUpdateEnvironment.AllowsAsync(overlayRuntime as IRuntimeOverlayStatusReader, ct), token);
+        if (autoUpdates is not null) installedUpdates.StageAfterDownload(autoUpdates);
     }
     var audio = NotificationAudioBridgeDispatcher.CreateDefault(HostDataRoot.CurrentRoot,
         Path.Combine(AppContext.BaseDirectory, "Assets", "Audio"), () => accountBinding.Generation,
@@ -337,7 +350,9 @@ using (var lifetime = new CancellationTokenSource())
             () => activityEnvironment.ReadPlayerActivity(overlayRuntime as IRuntimeOverlayStatusReader), quiet: globalQuiet),
         overlayRuntime as IInformationOverlayLiveUpdateSink,
         overlayRuntime as StarBridge.HostRuntime.Privacy.ISharedActivitySink,
-        achievementCelebration, notifications, audio, contractNotices, overlayRuntime as ILocalGameOverlayEventSink, quiet: globalQuiet);
+        achievementCelebration, notifications, audio, contractNotices, overlayRuntime as ILocalGameOverlayEventSink, quiet: globalQuiet,
+        leaderboardPlaces: overlayRuntime as ILeaderboardPlaceSink)
+        { TelemetryAchievementsEnabled = () => telemetrySettings?.AchievementsEnabled == true };
     if (accountComposition is not null) account.TryConfigureAccountBusiness(accountComposition.Configure);
     var firstUse = firstUseEnabled && firstUseModeDispatcher is not null && firstUseStartupReader is not null &&
         accountComposition is not null && account.FirstUseCompletion is not null
@@ -375,7 +390,10 @@ using (var lifetime = new CancellationTokenSource())
             () => accountBinding.Read(owner => owner.HasSignedInAccount, false)),
         publicImages: new StarBridge.HostRuntime.Images.PublicImageBridgeDispatcher(
             account.PublicNetwork, () => accountBinding.Generation, account.CanReadPublicImagesOffline),
-        officialStatus: new OfficialStatusBridgeDispatcher(account.PublicNetwork, () => accountBinding.Generation,
+        officialStatus: new OfficialStatusBridgeDispatcher(publicEndpoints?.ApiBaseUri, account.PublicNetwork, () => accountBinding.Generation,
+            connected: () => account.FirstUseMode?.Current.State != "offline" &&
+                System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()),
+        homeNews: new HomeNewsBridgeDispatcher(publicEndpoints?.ApiBaseUri, account.PublicNetwork, () => accountBinding.Generation,
             connected: () => account.FirstUseMode?.Current.State != "offline" &&
                 System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()),
         notificationDnd: new NotificationDndBridgeDispatcher(globalQuiet, () => accountBinding.Generation),
@@ -398,7 +416,10 @@ using (var lifetime = new CancellationTokenSource())
             new ClientLicenseReader(AppContext.BaseDirectory), () => accountBinding.Generation,
             new TestBuildNoticeStore(HostDataRoot.CurrentRoot)),
         helpSupport: new HelpSupportBridgeDispatcher(relayUri, () => accountBinding.Generation,
-            network: account.PublicNetwork, appStatsCapability: appStatsCapability),
+            network: account.PublicNetwork, appStatsCapability: appStatsCapability,
+            readFeedback: () => accountBinding.Read(owner =>
+                (owner.SupportResourceBaseUri ?? publicEndpoints?.ResourceBaseUri, owner.SupportFeedbackBearer),
+                (publicEndpoints?.ResourceBaseUri, (string?)null))),
         // Installed updates require explicit compiled release opt-in AND exact
         // per-user installer ownership; development/portable previews remain read-only.
         updates: new FlutterUpdateBridgeDispatcher(updateSource,
@@ -410,6 +431,9 @@ using (var lifetime = new CancellationTokenSource())
                 SilentNotices = new(HostDataRoot.CurrentRoot,
                     () => new ApplicationRuntimeFactsReader(HostDataRoot.CurrentRoot, flutterExecutablePath).Read().ApplicationVersion)
             },
+        telemetry: telemetrySettings = new StarBridge.HostRuntime.Telemetry.TelemetryBridgeDispatcher(
+            telemetry, applicationPreferences, () => accountBinding.Generation, accountBinding.DeviceTelemetryChanged,
+            facts => (overlayRuntime as StarBridge.Desktop.NativeInformationOverlayRuntime)?.ReportTelemetry(facts)),
         runtimeFacts: new RuntimeFactsBridgeDispatcher(
             new ApplicationRuntimeFactsReader(HostDataRoot.CurrentRoot, flutterExecutablePath, () => relayUri?.AbsoluteUri),
             () => accountBinding.Generation),
@@ -418,6 +442,7 @@ using (var lifetime = new CancellationTokenSource())
             clearImageReadCaches: () => { accountBinding.Read(owner => { owner.ClearDownloadableImageReadCaches(); return true; }, false); }),
         playReminder: playReminder is null ? null : new ContinuousPlayBridgeDispatcher(playReminder, () => accountBinding.Generation),
         storageMigration: storageMigration,
+        clientRestart: clientRestart,
         appearanceLivePreview: appearanceLivePreview,
         execHangar: new ExecHangarBridgeDispatcher(execHangar, () => accountBinding.Generation, execHangarGameOverlay),
         wallpapers: wallpaperHost?.Bridge,
@@ -433,6 +458,11 @@ using (var lifetime = new CancellationTokenSource())
         firstUseOnlineInstallation: !firstUseEnabled || accountComposition is null ? null : accountBinding.CreateOnlineInstallationDispatcher(accountComposition),
         firstUseOverlayObservation: firstUseEnabled && !isolatedHangar && overlayRuntime is StarBridge.HostRuntime.Onboarding.INativeOverlayObservationReader overlayObservation
             ? new StarBridge.HostRuntime.Onboarding.NativeOverlayObservationBridgeDispatcher(overlayObservation, () => accountBinding.Generation) : null);
+    telemetrySettings.AchievementsSwitched += lastDrinkFeed.SwitchChanged;
+    void ResumeLastDrinkUpload() => accountBinding.Read(owner => { owner.TelemetryAchievementsSwitched(); return true; }, false);
+    telemetrySettings.AchievementsSwitched += ResumeLastDrinkUpload;
+    // The saved switch is known only now: release a drink that has been waiting on this PC.
+    ResumeLastDrinkUpload();
     if (contractNotices is not null)
         dispatcher.ConfigureContractRecords(new ContractRecordsReader(contractNotices,
             () => accountBinding.Read(owner => owner.NativeNotificationOwner, (null, -1L))));
@@ -463,7 +493,9 @@ using (var lifetime = new CancellationTokenSource())
     using var execHangarGameOverlayDriver = new ExecHangarGameOverlayDriver(execHangarGameOverlay);
     using var gameStartupHint = new GameStartupHintRuntime(WindowsInformationOverlayRuntimeFactory.ReadGameStartupSession,
         () => menuHotkeys?.ReadGameStartupHint(), desktopNotifications,
-        () => (applicationPreferences.CurrentLocaleOverride ?? "zh-CN", applicationPreferences.CurrentAppearanceMode, applicationPreferences.CurrentReduceMotion), quiet: globalQuiet);
+        () => (applicationPreferences.CurrentLocaleOverride ?? "zh-CN", applicationPreferences.CurrentAppearanceMode, applicationPreferences.CurrentReduceMotion),
+        quiet: globalQuiet, log: WindowsInformationOverlayRuntimeFactory.WriteStartupHintDiagnostic,
+        isGameForeground: WindowsInformationOverlayRuntimeFactory.IsGameForeground);
     using var gameStartupHintDriver = new GameStartupHintDriver(gameStartupHint);
     // "读取自己的血量" (default off): captures the bottom-left HUD only while the switch is on,
     // the game runs and its window is in front (or, with "游戏在后台时也读取" on, shown and not

@@ -148,7 +148,8 @@ void main() {
                   child: const Text('失败'),
                 ),
                 for (final pane in panes)
-                  if (pane.id == 'ranks') pane.builder((_) async {}),
+                  if (pane.id == 'memberManagement')
+                    SizedBox(height: 970, child: pane.builder((_) async {})),
               ],
             ),
           ),
@@ -156,6 +157,13 @@ void main() {
       );
       await tester.tap(find.text('读取'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('member-mgmt-tab-audit')));
+      await tester.pumpAndSettle();
+      expect(find.text('操作记录'), findsOneWidget);
+      expect(find.text('查看舰队的管理操作。'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('member-mgmt-tab-ranks')));
+      await tester.pumpAndSettle();
+      expect(find.text('星级权限'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('rank-2-announcements')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('rank-save')));
@@ -282,7 +290,6 @@ void main() {
         OfficialFleetRoleSettings(
           port: port,
           source: source,
-          viewerIsLeader: true,
           onAuthorityRead: () async => ++asked,
         ),
       );
@@ -298,6 +305,10 @@ void main() {
       (moved['roles'] as List).first['permissionVersion'] = 2;
       port.pages['readRoleTemplates'] = moved;
       final read = <(Object?, GovernanceRow?)>[];
+      port.pages['readMemberRoles'] = {
+        ...port.pages['readMemberRoles']!,
+        'grants': [],
+      };
       await pumpDialog(
         tester,
         OfficialFleetMemberRoleDialog(
@@ -310,9 +321,7 @@ void main() {
           onRoleRead: (key, role) => read.add((key, role)),
         ),
       );
-      await tester.tap(find.byKey(const Key('member-role-choice')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('召集员').last);
+      await tester.tap(find.byKey(const ValueKey('assign-option-rally-lead')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('member-role-assign')));
       await tester.pumpAndSettle();
@@ -326,6 +335,10 @@ void main() {
     testWidgets('an unknown write does not lock the dialog', (tester) async {
       final port = ManagementFake()..outcomes.add('operationOutcomeUnknown');
       addTearDown(port.changes.close);
+      port.pages['readMemberRoles'] = {
+        ...port.pages['readMemberRoles']!,
+        'grants': [],
+      };
       await pumpDialog(
         tester,
         OfficialFleetMemberRoleDialog(
@@ -337,9 +350,7 @@ void main() {
           onChanged: (_) async {},
         ),
       );
-      await tester.tap(find.byKey(const Key('member-role-choice')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('召集员').last);
+      await tester.tap(find.byKey(const ValueKey('assign-option-rally-lead')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('member-role-assign')));
       await tester.pumpAndSettle();
@@ -359,7 +370,6 @@ void main() {
         OfficialFleetRoleSettings(
           port: port,
           source: source,
-          viewerIsLeader: true,
           onAuthorityRead: () async {},
         ),
       );
@@ -406,12 +416,15 @@ void main() {
                 child: const Text('失败'),
               ),
               for (final pane in panes)
-                if (pane.id == 'roles') pane.builder((_) async {}),
+                if (pane.id == 'memberManagement')
+                  SizedBox(height: 970, child: pane.builder((_) async {})),
             ],
           ),
         ),
       );
       await tester.tap(find.text('读取'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('member-mgmt-tab-roles')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('新建角色'));
       await tester.pumpAndSettle();
@@ -458,12 +471,15 @@ void main() {
                 child: const Text('失败'),
               ),
               for (final pane in panes)
-                if (pane.id == 'ranks') pane.builder((_) async {}),
+                if (pane.id == 'memberManagement')
+                  SizedBox(height: 970, child: pane.builder((_) async {})),
             ],
           ),
         ),
       );
       await tester.tap(find.text('读取'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('member-mgmt-tab-ranks')));
       await tester.pumpAndSettle();
       const box = ValueKey('rank-2-announcements');
       final before = tester.widget<Checkbox>(find.byKey(box)).value;
@@ -502,12 +518,15 @@ void main() {
                 child: const Text('失败'),
               ),
               for (final pane in panes)
-                if (pane.id == 'ranks') pane.builder((_) async {}),
+                if (pane.id == 'memberManagement')
+                  SizedBox(height: 970, child: pane.builder((_) async {})),
             ],
           ),
         ),
       );
       await tester.tap(find.text('读取'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('member-mgmt-tab-ranks')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('rank-2-announcements')));
       await tester.pump();
@@ -552,12 +571,15 @@ void main() {
                 child: const Text('拒绝'),
               ),
               for (final pane in panes)
-                if (pane.id == 'roles') pane.builder((_) async {}),
+                if (pane.id == 'memberManagement')
+                  SizedBox(height: 970, child: pane.builder((_) async {})),
             ],
           ),
         ),
       );
       await tester.tap(find.text('读取'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('member-mgmt-tab-roles')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('新建角色'));
       await tester.pumpAndSettle();
@@ -584,7 +606,6 @@ void main() {
         OfficialFleetRoleSettings(
           port: port,
           source: source,
-          viewerIsLeader: true,
           onAuthorityRead: () async {},
         ),
       );
@@ -608,21 +629,23 @@ void main() {
       addTearDown(port.changes.close);
       await pump(
         tester,
-        OfficialFleetRoleSettings(
-          port: port,
-          source: source,
-          viewerIsLeader: true,
-          onAuthorityRead: () async {},
+        SizedBox(
+          height: 700,
+          child: OfficialFleetRoleSettings(
+            summary: port,
+            showMembers: true,
+            port: port,
+            source: source,
+            onAuthorityRead: () async {},
+          ),
         ),
       );
-      await tester.tap(find.text('查看角色').first);
-      await tester.pumpAndSettle();
-      expect(find.text('无额外角色'), findsNothing);
-      expect(find.text('撤销'), findsWidgets);
+      expect(find.textContaining('召集员'), findsWidgets);
       port.readError = const CommunityFailure('notAllowed');
-      await tester.tap(find.text('查看角色').first);
+      await tester.tap(find.byKey(const Key('fleet-management-search-submit')));
       await tester.pumpAndSettle();
-      expect(find.text('撤销'), findsNothing);
+      expect(find.textContaining('召集员'), findsNothing);
+      expect(find.text('读取失败'), findsWidgets);
     });
   });
 }

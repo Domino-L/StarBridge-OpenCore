@@ -4,8 +4,8 @@ using StarBridge.NativeBridge;
 
 namespace StarBridge.HostRuntime.Support;
 
-/// <summary>Public support endpoints only. Never attaches credentials, player IDs,
-/// logs, installation telemetry, or user-supplied URLs. Feedback is never retried.</summary>
+/// <summary>Stats stay anonymous on the relay. Only Java feedback may carry the current SCM bearer.
+/// Feedback is never retried.</summary>
 public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
 {
     public static IReadOnlyList<string> Capabilities { get; } =
@@ -24,8 +24,11 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
     private readonly Action<Uri> _openPublicPage;
     private readonly Action<Uri> _openRsiCitizen;
     private readonly Func<Uri?> _readOrigin;
+    private readonly Func<(Uri? Origin, string? Bearer)>? _readFeedback;
     private readonly Func<long> _generation;
     private readonly HttpClient _client;
+    internal Func<long> TickCount { get; init; } = () => Environment.TickCount64;
+    private long _feedbackRetryAt;
     private readonly SemaphoreSlim _sending = new(1, 1);
     private bool _disposed;
     private readonly AppStatsHeartbeatRuntime.RelayCapability? _appStatsCapability;
@@ -34,8 +37,10 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
     public HelpSupportBridgeDispatcher(Uri? origin, Func<long> generation, HttpMessageHandler? handler = null,
         Action? openScm = null, Lifecycle.DeviceNetworkAdmission? network = null, Action<Uri>? openRsiOrganization = null,
         AppStatsHeartbeatRuntime.RelayCapability? appStatsCapability = null, Action<Uri>? openPublicPage = null,
-        Action<Uri>? openRsiCitizen = null, Func<Uri?>? readOrigin = null)
+        Action<Uri>? openRsiCitizen = null, Func<Uri?>? readOrigin = null,
+        Func<(Uri? Origin, string? Bearer)>? readFeedback = null)
     {
+        _readFeedback = readFeedback;
         _readOrigin = readOrigin ?? (() => origin);
         _appStatsCapability = appStatsCapability;
         _network = network;
@@ -150,10 +155,10 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
             using var networkDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, networkWork?.Token ?? CancellationToken.None);
             cancellationToken = networkDeadline.Token;
             networkWork?.RequireCurrent();
-            var origin = _readOrigin();
+            var (origin, bearer) = feedback ? _readFeedback?.Invoke() ?? (null, null) : (_readOrigin(), null);
             if (origin is null || request.SessionGeneration != _generation()) return Error(request, "unavailable");
             using var message = new HttpRequestMessage(feedback ? HttpMethod.Post : HttpMethod.Get,
-                new Uri(origin, feedback ? "api/feedback" : "api/app-stats"));
+                new Uri(origin, feedback ? "app-api/starbridge/v1/feedback" : "api/app-stats"));
             if (feedback)
             {
                 if (!p.TryGetProperty("contact", out var contact) || contact.ValueKind != JsonValueKind.String ||
@@ -162,15 +167,24 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
                     return Error(request, "invalid");
                 sending = await _sending.WaitAsync(0, cancellationToken);
                 if (!sending) return Error(request, "busy");
+                // A burst never reaches the server; the server keeps its own limit.
+                var now = TickCount();
+                if (now < _feedbackRetryAt) return Error(request, "rateLimited");
+                _feedbackRetryAt = now + 15000;
+                if (!string.IsNullOrWhiteSpace(bearer))
+                    message.Headers.Authorization = new("Bearer", bearer);
+                networkDeadline.CancelAfter(_client.Timeout);
                 message.Content = JsonContent.Create(new { contact = contact.GetString()!.Trim(), message = body.GetString()!.Trim() });
             }
+            if (!feedback && RelayServicePolicy.Current.AllBlocked) return Error(request, "unavailable");
             using var response = await _client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             networkWork?.RequireCurrent();
             if (!response.IsSuccessStatusCode)
                 return Error(request, response.StatusCode == System.Net.HttpStatusCode.TooManyRequests ? "rateLimited" : "rejected");
             cancellationToken.ThrowIfCancellationRequested();
             if (_disposed || request.SessionGeneration != _generation()) return Error(request, "unconfirmed");
-            if (feedback) return Reply(request, new { schemaVersion = 1, sent = true });
+            if (feedback && response.StatusCode == System.Net.HttpStatusCode.NoContent)
+                return Error(request, "unconfirmed");
             // Do not abandon an uncancellable content read via WaitAsync. The
             // device lease must own its actual read through physical exit.
             using var content = await response.Content.ReadAsStreamAsync(cancellationToken);
@@ -179,13 +193,21 @@ public sealed class HelpSupportBridgeDispatcher : IBridgeRequestDispatcher
             int length;
             while ((length = await content.ReadAsync(buffer, cancellationToken)) != 0)
             {
-                if (bytes.Length + length > 16384) return Error(request, "unavailable");
+                if (bytes.Length + length > 16384) return Error(request, feedback ? "unconfirmed" : "unavailable");
                 bytes.Write(buffer, 0, length);
             }
             networkWork?.RequireCurrent();
             cancellationToken.ThrowIfCancellationRequested();
             using var json = JsonDocument.Parse(bytes.ToArray());
             var data = json.RootElement;
+            if (feedback)
+            {
+                if (_disposed || request.SessionGeneration != _generation() ||
+                    data.ValueKind != JsonValueKind.Object || data.TryGetProperty("code", out _) ||
+                    !data.TryGetProperty("sent", out var sent) || sent.ValueKind != JsonValueKind.True)
+                    return Error(request, "unconfirmed");
+                return Reply(request, new { schemaVersion = 1, sent = true });
+            }
             long Count(string key) => data.GetProperty(key).GetInt64() is var n && n >= 0 ? n : throw new JsonException();
             var updatedAt = data.GetProperty("updatedAt").GetDateTimeOffset();
             // Optional during Relay rollout. Missing or invalid is unknown, never zero.

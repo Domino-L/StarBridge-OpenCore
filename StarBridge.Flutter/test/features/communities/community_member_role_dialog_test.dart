@@ -1,3 +1,5 @@
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_row.dart';
+
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -90,15 +92,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester
-            .widget<ListTile>(
-              find.descendant(
-                of: find.byKey(
+            .widgetList<StarBridgeActionRow>(find.byType(StarBridgeActionRow))
+            .singleWhere(
+              (row) =>
+                  row.controlKey ==
                   const ValueKey('assign-option-custom_navigation'),
-                ),
-                matching: find.byType(ListTile),
-              ),
             )
-            .selected,
+            .semanticSelected,
         isTrue,
       );
       expect(port.writes, 0);
@@ -121,7 +121,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           await tester.tap(
-            find.widgetWithText(FilledButton, copy(tester, 'assignRole')),
+            find.widgetWithText(OutlinedButton, copy(tester, 'assignRole')),
           );
           await tester.pumpAndSettle();
           expect(find.byType(AlertDialog), findsOneWidget);
@@ -133,11 +133,11 @@ void main() {
           await tester.pumpAndSettle();
           expect(port.writes, 0);
           await tester.tap(
-            find.widgetWithText(FilledButton, copy(tester, 'assignRole')),
+            find.widgetWithText(OutlinedButton, copy(tester, 'assignRole')),
           );
           await tester.pumpAndSettle();
           await tester.tap(
-            find.widgetWithText(FilledButton, copy(tester, 'assignRole')).last,
+            find.widgetWithText(OutlinedButton, copy(tester, 'assignRole')).last,
           );
           await tester.pumpAndSettle();
           expect(port.writes, 1);
@@ -158,7 +158,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(
-      find.widgetWithText(FilledButton, copy(tester, 'assignRole')),
+      find.widgetWithText(OutlinedButton, copy(tester, 'assignRole')),
     );
     await tester.pumpAndSettle();
     port.changes.add(null);
@@ -223,11 +223,11 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tester.tap(
-          find.widgetWithText(FilledButton, copy(tester, 'assignRole')),
+          find.widgetWithText(OutlinedButton, copy(tester, 'assignRole')),
         );
         await tester.pumpAndSettle();
         await tester.tap(
-          find.widgetWithText(FilledButton, copy(tester, 'assignRole')).last,
+          find.widgetWithText(OutlinedButton, copy(tester, 'assignRole')).last,
         );
         await tester.pumpAndSettle();
         expect(workspaceReads, 2);
@@ -267,7 +267,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(
-      find.widgetWithText(FilledButton, copy(tester, 'assignRole')),
+      find.widgetWithText(OutlinedButton, copy(tester, 'assignRole')),
     );
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);

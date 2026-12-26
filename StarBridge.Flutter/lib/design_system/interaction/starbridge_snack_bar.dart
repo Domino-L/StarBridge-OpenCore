@@ -290,7 +290,7 @@ class _SnackBarBodyState extends State<_SnackBarBody> {
     final accent = timed != null
         ? starBridgeSnackBarColor(theme, widget.tone)
         : switch (widget.tone) {
-            ActionTone.info => data.palette.accent,
+            ActionTone.info => starBridgeSnackBarColor(theme, ActionTone.info),
             ActionTone.warning => data.palette.warning,
             ActionTone.success => data.palette.success,
             ActionTone.danger => data.palette.danger,

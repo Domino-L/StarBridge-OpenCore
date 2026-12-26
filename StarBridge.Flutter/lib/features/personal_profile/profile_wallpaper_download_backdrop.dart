@@ -43,7 +43,34 @@ class DownloadableProfileBackdrop extends StatefulWidget {
 }
 
 class _DownloadableProfileBackdropState
-    extends State<DownloadableProfileBackdrop> {
+    extends State<DownloadableProfileBackdrop> with WidgetsBindingObserver {
+  bool _visible = true;
+
+  static bool _isVisible(AppLifecycleState? state) =>
+      state == null ||
+      state == AppLifecycleState.resumed ||
+      state == AppLifecycleState.inactive;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_visible == _isVisible(state)) return;
+    _visible = _isVisible(state);
+    _timer?.cancel();
+    _read++;
+    if (_visible &&
+        widget.id != PersonalProfileWallpaperCatalog.noneId &&
+        (widget.lookup != null || _available)) {
+      unawaited(_readStatus(_read, first: _status == null));
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _visible = _isVisible(WidgetsBinding.instance.lifecycleState);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
   ProfileWallpaperPacks? _port;
   WallpaperImageStatus? _status;
   final _failedPaths = <String>{};
@@ -51,6 +78,7 @@ class _DownloadableProfileBackdropState
   StreamSubscription<void>? _changes;
   int _read = 0;
   int? _generation;
+  bool _readFailed = false;
   bool _fade = false, _available = false;
   bool? _reportedFallback;
   bool? _reportedCredit;
@@ -99,6 +127,7 @@ class _DownloadableProfileBackdropState
     _status = null;
     _reportedCredit = null;
     _failedPaths.clear();
+    _readFailed = false;
     _fade = false;
     _generation = _port?.generation;
     _available = _port?.available == true;
@@ -109,6 +138,7 @@ class _DownloadableProfileBackdropState
   }
 
   Future<void> _readStatus(int read, {bool first = false}) async {
+    if (!_visible || !mounted || read != _read) return;
     final id = widget.id;
     final visitor = widget.visitor;
     final lookup = widget.lookup;
@@ -141,11 +171,16 @@ class _DownloadableProfileBackdropState
         _scheduleRead(read, status.state == 'downloading' ? 1 : 10);
       }
     } on Object {
-      if (current()) _scheduleRead(read, 10);
+      if (current()) {
+        setState(() => _readFailed = true);
+        _scheduleRead(read, 10);
+      }
     }
   }
 
   void _scheduleRead(int read, int seconds) {
+    if (!_visible || read != _read) return;
+    _timer?.cancel();
     _timer = Timer(
       Duration(seconds: seconds),
       () => unawaited(_readStatus(read)),
@@ -163,6 +198,7 @@ class _DownloadableProfileBackdropState
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     unawaited(_changes?.cancel());
     super.dispose();
@@ -193,13 +229,18 @@ class _DownloadableProfileBackdropState
         widget.onCredit?.call(credit);
       });
     }
+
     void creditFrame() {
       if (credit) return;
       credit = true;
       reportCredit();
     }
+
     reportCredit();
-    final legacy = !withdrawn && catalog.id == id;
+    final legacy =
+        !withdrawn &&
+        catalog.id == id &&
+        (catalog.hasImage || id == PersonalProfileWallpaperCatalog.noneId);
     if (legacy && local == null) {
       return PersonalProfileWallpaperBackdrop(
         wallpaperId: id,
@@ -208,7 +249,7 @@ class _DownloadableProfileBackdropState
     }
 
     final showDefault = id == PersonalProfileWallpaperCatalog.pageDefaultId;
-    final readFinished = status != null && status.state != 'downloading';
+    final readFinished = status != null || _readFailed;
     final noReader = widget.lookup == null && !_available;
     final fallback =
         !showDefault &&
@@ -217,7 +258,11 @@ class _DownloadableProfileBackdropState
         (readFinished || noReader);
     if (_reportedFallback != fallback) {
       _reportedFallback = fallback;
-      WidgetsBinding.instance.addPostFrameCallback((_) => widget.onFallback?.call(fallback));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && id == widget.id && _reportedFallback == fallback) {
+          widget.onFallback?.call(fallback);
+        }
+      });
     }
 
     Widget photo(

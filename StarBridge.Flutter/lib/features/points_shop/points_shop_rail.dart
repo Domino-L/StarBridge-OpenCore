@@ -124,7 +124,9 @@ class PointsBalanceBlock extends StatelessWidget {
             children: [
               PointsCoinMark(
                 size: 20,
-                color: dim ? tokens.colors.textSecondary : tokens.colors.accent,
+                color: dim
+                    ? tokens.colors.textSecondary
+                    : tokens.colors.stateAccent,
               ),
               SizedBox(width: tokens.space.sm),
               Text(

@@ -158,12 +158,7 @@ class _JournalPageState extends State<JournalPage> with VisibleSurface {
               if (indexed)
                 Positioned(
                   right: math.max(8, side - 12),
-                  top:
-                      journalBannerHeight(
-                        MediaQuery.sizeOf(context).width,
-                        MediaQuery.sizeOf(context).height,
-                      ) +
-                      60,
+                  top: journalBannerHeight(box.maxWidth) + 60,
                   bottom: 16,
                   width: _indexWidth,
                   child: JournalIndex(
@@ -264,20 +259,8 @@ class _JournalPageState extends State<JournalPage> with VisibleSurface {
     }
     final first = month.firstRecordedDate;
     final empty = month.days.isEmpty;
-    // Older logs are only read while the game is closed: say so, or the
-    // missing days look lost.
-    final waiting = month.backfillWaitingForGame
-        ? KeyedSubtree(
-            key: const Key('journal-backfill-waiting'),
-            child: Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: _message(copy.t('backfill.waiting')),
-            ),
-          )
-        : null;
     if (empty && first == null && (history?.months.isEmpty ?? true)) {
       return [
-        ?waiting,
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: JournalEmpty(copy, key: const Key('journal-empty')),
@@ -310,7 +293,6 @@ class _JournalPageState extends State<JournalPage> with VisibleSurface {
           onCurrent: shown == current ? null : _controller.currentMonth,
         ),
       ),
-      ?waiting,
       const SizedBox(height: 14),
       if (empty)
         _message(copy.t('emptyMonth'))

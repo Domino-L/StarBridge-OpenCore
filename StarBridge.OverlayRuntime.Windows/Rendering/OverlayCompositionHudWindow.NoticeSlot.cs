@@ -7,6 +7,9 @@ namespace StarBridge.Desktop;
 internal sealed record OverlayRallySlot(Guid Id, string Title, string Body, string Hint,
     string ActiveLabel, DateTimeOffset ExpiresAt, bool Chinese, bool Traditional);
 
+/// <summary>A new top-100 place that cuts into the top notice slot for a few seconds, already in the overlay's language.</summary>
+internal sealed record OverlayRankSlot(Guid Id, int Place, string Title, string Body, string Hint);
+
 internal sealed partial class OverlayCompositionHudWindow
 {
     private static readonly HudColor NoticeRallyAccent = HudColor.FromRgb(242, 179, 91);
@@ -39,6 +42,37 @@ internal sealed partial class OverlayCompositionHudWindow
         _rallyClock?.Stop();
         if (!_disposed) PublishStateToRenderer(forceEventPulse: false);
     }
+
+    private OverlayRankSlot? _rank;
+
+    /// <summary>The runtime owns how long it stays; the rally underneath comes back when it is cleared (D1506 排法一).</summary>
+    internal bool ShowRank(OverlayRankSlot rank)
+    {
+        lock (_disposeLock)
+        {
+            if (_disposed) return false;
+            _rank = rank;
+        }
+        if (PublishStateToRenderer(forceEventPulse: false)) return true;
+        ClearRank(rank.Id);
+        return false;
+    }
+
+    internal void ClearRank(Guid id)
+    {
+        if (_rank?.Id != id) return;
+        _rank = null;
+        if (!_disposed) PublishStateToRenderer(forceEventPulse: false);
+    }
+
+    // It shows with the notice module off, as the rally does, and hides a notice that was up until it ends.
+    private static OverlayCompositionFrameState WithRank(OverlayCompositionFrameState state, OverlayRankSlot rank) => state with
+    {
+        ShowNotice = true, NoticeRankPlace = rank.Place, FleetNoticeTitle = rank.Title, FleetNotice = rank.Body,
+        NoticeTimerLabel = "", NoticeAccent = true, NoticeMeta = rank.Hint, NoticeExpiresAt = null,
+        EmptyStates = state.EmptyStates with { Notice = null },
+        SourceLabels = state.SourceLabels with { Notice = null }
+    };
 
     /// <summary>
     /// Stops and forgets the rally's minute clock and the rally (on the clock's own dispatcher): the window was disposed while it
@@ -79,7 +113,9 @@ internal sealed partial class OverlayCompositionHudWindow
     // for its few seconds and shows the rally as a side mark. Otherwise queued notices
     // show "+N". When the countdown ends the slot closes; nothing stays behind.
     private OverlayCompositionFrameState ApplyNoticeSlot(OverlayCompositionFrameState state) =>
-        ApplyNoticeSlot(state, _rally, _viewModel.NoticeItemActive, _viewModel.NoticeQueueCount, DateTimeOffset.UtcNow);
+        _rank is { } rank
+            ? ApplyNoticeSlot(WithRank(state, rank), _rally, itemActive: true, queued: 0, DateTimeOffset.UtcNow)
+            : ApplyNoticeSlot(state, _rally, _viewModel.NoticeItemActive, _viewModel.NoticeQueueCount, DateTimeOffset.UtcNow);
 
     private static OverlayCompositionFrameState ApplyNoticeSlot(OverlayCompositionFrameState state,
         OverlayRallySlot? rally, bool itemActive, int queued, DateTimeOffset now)
@@ -90,11 +126,13 @@ internal sealed partial class OverlayCompositionHudWindow
         {
             var left = RallyRemaining(rally, now);
             var more = queued > 0 ? $"+{queued} · " : "";
+            // D1506 排法一: a top-100 notice cuts in with its own lines (no rally side mark); the rally comes back after it
+            if (item && state.NoticeRankPlace > 0) return state;
             if (item) return state with { NoticeMeta = $"{more}■ {rally.ActiveLabel} · {left}", NoticeMetaAccent = true };
             // The rally has its own switch: it shows even with the notice module off.
             return state with
             {
-                ShowNotice = true, FleetNoticeTitle = rally.Title, FleetNotice = rally.Body,
+                ShowNotice = true, NoticeRankPlace = 0, FleetNoticeTitle = rally.Title, FleetNotice = rally.Body,
                 NoticeTimerLabel = left, NoticeAccent = true, NoticeMeta = more + rally.Hint, NoticeExpiresAt = rally.ExpiresAt,
                 EmptyStates = state.EmptyStates with { Notice = null },
                 SourceLabels = state.SourceLabels with { Notice = null }

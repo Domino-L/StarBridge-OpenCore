@@ -9,39 +9,19 @@ import 'package:starbridge_flutter/features/achievements/achievement_collection_
 
 import '../../features/achievements/achievement_hall_test_helpers.dart';
 
-import 'package:starbridge_flutter/features/achievements/achievement_idea_form.dart';
-import 'package:starbridge_flutter/features/achievements/achievement_ideas_port.dart';
 import 'package:starbridge_flutter/features/achievements/achievements_page.dart';
+import 'package:starbridge_flutter/features/communities/community_creation_dialog.dart';
+import 'package:starbridge_flutter/features/communities/community_creation_port.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../features/achievements/achievement_collection_controller_test.dart'
     show achievementTestAccount;
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
+import 'draft_dialog_test_support.dart';
+import 'interaction_batch3ae_test.dart' show action;
+import 'interaction_batch3ai_test.dart' show fill;
 import 'interaction_batch3i_test.dart' show scopedApp;
-
-class IdeasProbe implements AchievementIdeasPort {
-  @override
-  bool get available => true;
-  @override
-  bool get canPickImage => true;
-  final receipts = <String>[];
-  final drafts = <(int, String, String)>[];
-  Completer<void> pending = Completer();
-  @override
-  Future<String?> pickImage({required int generation}) async => null;
-  @override
-  Future<void> submit({
-    required int generation,
-    required String submissionId,
-    required String name,
-    required String condition,
-    String? imageData,
-  }) {
-    receipts.add(submissionId);
-    drafts.add((generation, name, condition));
-    return pending.future;
-  }
-}
 
 class CatalogProbe implements AchievementCollectionPort {
   var reads = 0;
@@ -108,35 +88,28 @@ void main() {
   setUpAll(loadFonts);
   for (final suite in InteractionSuite.values) {
     testWidgets(
-      '$suite account invalidation retires only its idea and late receipt',
+      '$suite account invalidation retires only its draft and late result',
       (t) async {
         size(t, const Size(1100, 950));
-        final account = ValueNotifier(achievementTestAccount(7));
-        final port = IdeasProbe();
+        final port = draftPort()
+          ..pending = Completer<CommunityCreationOutcome>();
         try {
-          await t.pumpWidget(
-            scopedApp(AchievementsPage(account: account, ideas: port), suite),
-          );
+          await t.pumpWidget(scopedApp(draftPage(port), suite));
           await t.pumpAndSettle();
-          await settleAchievementHall(t);
-          await activate(t, key('achievement-contribute'), 'pointer');
+          await action(t, draftOpen, 'pointer');
+          await fill(t);
+          await sendDraft(t, 'pointer');
+          expect(port.writes.single['name'], 'Motion Fleet');
+          port.changes.add(null);
           await t.pumpAndSettle();
-          await t.enterText(key('achievement-idea-name'), 'Old generation');
-          await t.enterText(key('achievement-idea-condition'), 'Old draft');
-          await activate(t, key('achievement-idea-submit'), 'pointer');
-          expect(port.drafts, [(7, 'Old generation', 'Old draft')]);
-          final old = port.pending;
-          account.value = achievementTestAccount(8);
+          expect(find.byType(CommunityCreationDialog), findsNothing);
+          port.pending!.complete(port.result);
           await t.pumpAndSettle();
-          expect(find.byType(AchievementIdeaForm), findsNothing);
-          old.complete();
-          await t.pumpAndSettle();
-          expect(find.byType(AchievementIdeaForm), findsNothing);
-          expect(port.receipts, hasLength(1));
+          expect(find.byType(CommunityCreationDialog), findsNothing);
+          expect(port.writes, hasLength(1));
           expect(t.takeException(), isNull);
         } finally {
           await t.pumpWidget(const SizedBox());
-          account.dispose();
         }
       },
     );
@@ -145,8 +118,8 @@ void main() {
       '$suite reduce changes preserve the native draft editor and selection',
       (t) async {
         size(t, const Size(1100, 950));
-        final account = ValueNotifier(achievementTestAccount(7));
-        final port = IdeasProbe();
+        final port = draftPort();
+        final page = draftPage(port);
         var reduce = false;
         late StateSetter update;
         try {
@@ -154,41 +127,27 @@ void main() {
             StatefulBuilder(
               builder: (_, setState) {
                 update = setState;
-                return scopedApp(
-                  AchievementsPage(account: account, ideas: port),
-                  suite,
-                  reduce: reduce,
-                );
+                return scopedApp(page, suite, reduce: reduce);
               },
             ),
           );
           await t.pumpAndSettle();
-          await settleAchievementHall(t);
-          await activate(t, key('achievement-contribute'), 'pointer');
-          await t.pumpAndSettle();
-          await t.enterText(key('achievement-idea-condition'), 'Unsent voyage');
-          final controller = t
-              .widget<TextFormField>(key('achievement-idea-condition'))
-              .controller!;
+          await action(t, draftOpen, 'pointer');
+          await typeDraft(t, 'description', 'Unsent voyage');
+          final controller = draftController(t, 'description');
           final value = controller.value;
           update(() => reduce = true);
           await t.pump();
           await t.pump();
-          expect(
-            t
-                .widget<TextFormField>(key('achievement-idea-condition'))
-                .controller,
-            same(controller),
-          );
+          expect(draftController(t, 'description'), same(controller));
           expect(controller.value, value);
           update(() => reduce = false);
           await t.pumpAndSettle();
           expect(controller.value, value);
-          expect(port.receipts, isEmpty);
+          expect(port.writes, isEmpty);
           expect(t.takeException(), isNull);
         } finally {
           await t.pumpWidget(const SizedBox());
-          account.dispose();
         }
       },
     );
@@ -251,88 +210,58 @@ void main() {
 
     for (final source in ['pointer', 'keyboard', 'reader']) {
       testWidgets(
-        '$suite $source idea draft retry and discard remain authoritative',
+        '$suite $source draft retry and discard remain authoritative',
         (t) async {
           size(t, const Size(1100, 950));
           final semantics = t.ensureSemantics();
-          final account = ValueNotifier(achievementTestAccount(7));
-          final port = IdeasProbe();
+          final port = draftPort()
+            ..pending = Completer<CommunityCreationOutcome>();
+          const rejected = CommunityCreationOutcome(
+            'rejected',
+            error: 'codeUnavailable',
+          );
+          StarBridgeActionButton submit() => t.widget(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is StarBridgeActionButton && w.controlKey == draftSubmit,
+            ),
+          );
           try {
-            await t.pumpWidget(
-              scopedApp(AchievementsPage(account: account, ideas: port), suite),
-            );
+            await t.pumpWidget(scopedApp(draftPage(port), suite));
             await t.pumpAndSettle();
-            await settleAchievementHall(t);
-            final opener = key('achievement-contribute');
-            if (suite != InteractionSuite.standard && source == 'pointer') {
-              expect(t.widget(opener), isA<SuitePressable>());
-            }
-            await activate(t, opener, source);
-            await t.pumpAndSettle();
-            expect(find.byType(AchievementIdeaForm), findsOneWidget);
-            await t.enterText(key('achievement-idea-name'), '  Test voyage  ');
-            await t.enterText(
-              key('achievement-idea-condition'),
-              '  Reach a port  ',
-            );
-            await activate(t, key('achievement-idea-submit'), source);
-            expect(port.drafts, [(7, 'Test voyage', 'Reach a port')]);
+            await action(t, draftOpen, source);
+            expect(find.byType(CommunityCreationDialog), findsOneWidget);
+            await fill(t);
+            await sendDraft(t, source);
+            expect(port.writes.single['name'], 'Motion Fleet');
+            expect(port.writes.single['code'], 'MOTION');
             await t.sendKeyEvent(LogicalKeyboardKey.escape);
             await t.pump();
-            expect(find.byType(AchievementIdeaForm), findsOneWidget);
-            expect(
-              t
-                  .getSemantics(key('achievement-idea-submit'))
-                  .getSemanticsData()
-                  .hasAction(SemanticsAction.tap),
-              isFalse,
-            );
-            port.pending.completeError(
-              const AchievementIdeaFailure('unconfirmed'),
-            );
+            expect(find.byType(CommunityCreationDialog), findsOneWidget);
+            expect(submit().onActivate, isNull);
+            port.pending!.complete(rejected);
             await t.pumpAndSettle();
-            expect(
-              t
-                  .widget<TextFormField>(key('achievement-idea-name'))
-                  .controller!
-                  .text,
-              '  Test voyage  ',
-            );
-            await activate(t, key('achievement-idea-close'), source);
-            await t.pumpAndSettle();
-            expect(find.text('放弃这次填写？'), findsOneWidget);
-            await activate(t, key('achievement-idea-keep'), source);
-            await t.pumpAndSettle();
-            expect(
-              t
-                  .widget<TextFormField>(key('achievement-idea-condition'))
-                  .controller!
-                  .text,
-              '  Reach a port  ',
-            );
+            expect(draftController(t, 'name').text, '  Motion Fleet  ');
+            await action(t, draftLeave, source);
+            await action(t, draftKeep, source);
+            expect(draftController(t, 'code').text, ' motion ');
             port.pending = Completer();
-            await activate(t, key('achievement-idea-submit'), source);
-            expect(port.receipts, hasLength(2));
-            expect(port.receipts.first, port.receipts.last);
-            port.pending.complete();
+            await sendDraft(t, source);
+            expect(port.writes, hasLength(2));
+            expect(port.writes.last, port.writes.first);
+            port.pending!.complete(rejected);
             await t.pumpAndSettle();
-            expect(key('achievement-idea-submit'), findsNothing);
-            await activate(t, key('achievement-idea-close'), source);
-            await t.pumpAndSettle();
-            expect(find.byType(AchievementIdeaForm), findsNothing);
-            await activate(t, opener, source);
-            await t.pumpAndSettle();
-            await t.enterText(key('achievement-idea-name'), 'Discarded draft');
-            await activate(t, key('achievement-idea-close'), source);
-            await t.pumpAndSettle();
-            await activate(t, key('achievement-idea-discard'), source);
-            await t.pumpAndSettle();
-            expect(find.byType(AchievementIdeaForm), findsNothing);
-            expect(port.receipts, hasLength(2));
+            await action(t, draftLeave, source);
+            await action(t, draftDiscard, source);
+            expect(find.byType(CommunityCreationDialog), findsNothing);
+            await action(t, draftOpen, source);
+            expect(draftController(t, 'name').text, isEmpty);
+            await action(t, draftLeave, source);
+            expect(find.byType(CommunityCreationDialog), findsNothing);
+            expect(port.writes, hasLength(2));
             expect(t.takeException(), isNull);
           } finally {
             await t.pumpWidget(const SizedBox());
-            account.dispose();
             semantics.dispose();
           }
         },
@@ -358,9 +287,7 @@ void main() {
           await settleAchievementHall(t);
           await activate(t, key('achievement-sign-in'), source);
           expect(signs, 1);
-          await activate(t, key('achievement-contribute'), source);
-          expect(signs, 2);
-          expect(find.byType(AchievementIdeaForm), findsNothing);
+          expect(key('achievement-contribute'), findsNothing);
           expect(t.takeException(), isNull);
         } finally {
           await t.pumpWidget(const SizedBox());

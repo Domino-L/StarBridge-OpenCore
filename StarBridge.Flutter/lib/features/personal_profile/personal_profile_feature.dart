@@ -15,6 +15,7 @@ import 'personal_profile_trade_strip.dart';
 import 'personal_profile_achievement_showcase.dart';
 import 'personal_profile_achievement_sources.dart';
 import '../achievements/achievement_collection_session.dart';
+import '../game_log/game_telemetry_port.dart';
 import '../onboarding/connection_mode_port.dart';
 import 'personal_profile_port.dart';
 import 'offline_personal_profile_page.dart';
@@ -33,17 +34,23 @@ FeatureDescriptor createPersonalProfileFeature(
   ProfileTradeStripBuilder? tradeStrip,
   AchievementCollectionSession? achievements,
   AchievementCollectionSession? scmAchievements,
+  GameTelemetryPort? telemetry,
 }) {
   // Listed: this app's catalog. Counted: plus the SCM ones, as on the
   // achievements page. Neither listens (so neither reads) until shown.
   final achievementSources = achievements == null
       ? null
-      : ProfileAchievementSources(achievements.collection, null);
+      : ProfileAchievementSources(
+          achievements.collection,
+          null,
+          telemetry: telemetry,
+        );
   final countedAchievements = achievements == null || scmAchievements == null
       ? null
       : ProfileAchievementSources(
           achievements.collection,
           scmAchievements.collection,
+          telemetry: telemetry,
         );
   final display = connectionMode == null || offlineFactory == null
       ? null

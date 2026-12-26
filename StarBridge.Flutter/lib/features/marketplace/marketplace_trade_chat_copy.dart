@@ -76,6 +76,7 @@ const chatCopy = <String, List<String>>{
     '還沒有交易訊息。可以在交易單或訂單詳情裡私訊對方。',
     'No trade messages yet. Message someone from a trade or an order.',
   ],
+  '交易里和对方的对话会列在左边。': ['交易里和对方的对话会列在左边。', '交易裡和對方的對話會列在左邊。', 'Your trade conversations appear on the left.'],
   '选择一个会话': ['选择一个会话', '選擇一個對話', 'Choose a conversation'],
   '在线': ['在线', '線上', 'Online'],
   '离开': ['离开', '離開', 'Away'],

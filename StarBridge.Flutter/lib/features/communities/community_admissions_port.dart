@@ -1,3 +1,4 @@
+import '../common/sanction.dart';
 abstract interface class CommunityAdmissionsPort {
   Stream<void> get invalidations;
   Future<CommunityAdmissionsPage> readAdmissions(
@@ -62,7 +63,8 @@ final class CommunityAdmissionIntent {
 }
 
 final class CommunityAdmissionOutcome {
-  const CommunityAdmissionOutcome(this.status, {this.error});
+  const CommunityAdmissionOutcome(this.status, {this.error, this.sanction});
+  final Sanction? sanction;
   final String status;
   final String? error;
   factory CommunityAdmissionOutcome.parse(Map<String, Object?> value) {
@@ -76,6 +78,7 @@ final class CommunityAdmissionOutcome {
               'busy',
               'refreshRequired',
               'requestChanged',
+              'inviteInvalid',
               'identityUnavailable',
               'identityRequired',
               'identityAmbiguous',
@@ -86,7 +89,11 @@ final class CommunityAdmissionOutcome {
             }.contains(error)) {
       throw const FormatException('Invalid organization management outcome');
     }
-    return CommunityAdmissionOutcome(status as String, error: error as String?);
+    return CommunityAdmissionOutcome(
+      status as String,
+      error: error as String?,
+      sanction: Sanction.fromResult(value),
+    );
   }
 }
 

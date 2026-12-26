@@ -14,9 +14,11 @@ class MenuBrowserEditor extends StatelessWidget {
     required this.onChanged,
     this.enabled = true,
     this.showTitle = true,
+    this.rowDivider,
   });
   final MenuBrowserPreferences value;
   final bool showTitle;
+  final Widget? rowDivider;
   final bool enabled;
   final ValueChanged<MenuBrowserPreferences> onChanged;
   @override
@@ -73,6 +75,7 @@ class MenuBrowserEditor extends StatelessWidget {
                 ? null
                 : (v) => onChanged(value.change('openLinksInNewTab', v)),
           ),
+          ?rowDivider,
           StarBridgeSwitch.tile(
             key: const Key('menu-browser-pause'),
             label: text('pause'),

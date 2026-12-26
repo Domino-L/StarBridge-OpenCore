@@ -1,3 +1,4 @@
+import '../../platform/bridge/bridge_account_access.dart';
 import 'marketplace_chat_read_state.dart';
 import 'marketplace_port.dart';
 import 'marketplace_read_round.dart';
@@ -49,7 +50,7 @@ class TradeChatRecoveryReads {
               allowRetry() &&
               phase == TradeChatAccountPhase.ready &&
               (e.code == 'marketplace.sign_in_required' ||
-                  e.code == 'account.credential_temporarily_unavailable')) {
+                  isTemporaryAccountCode(e.code))) {
             return request();
           }
           if (sameAccountRecovering &&

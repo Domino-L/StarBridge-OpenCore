@@ -27,7 +27,8 @@ internal sealed partial class ScmAccountBridgeHost
 
         private async Task<AccountBridgeHostException?> MarkActivityInboxBatchAsync(AccountSafetyClient client,
             BridgeAccountContext context, RelayRequestSession session, ActivityInboxLease lease, string[] references, Action current,
-            Action currentSession, CancellationToken token, bool detailed, Action anyConfirmed, Action<string> confirmed)
+            Action currentSession, CancellationToken token, bool detailed, HashSet<string> localOnly,
+            Action anyConfirmed, Action<string> confirmed)
         {
             if (!references.Any(reference => IsActivityInboxId(lease.Ids[reference]))) return null;
             var eligible = new List<(string Reference, string Id, ActivityOrganization Organization)>();
@@ -72,6 +73,12 @@ internal sealed partial class ScmAccountBridgeHost
                     if (!ReferenceEquals(lease, _activityInboxLease)) throw StaleActivitiesScope();
                     ConfirmActivityOwner();
                 }
+            }
+            if (!client.UsesNativeActivities && NotificationsBlocked)
+            {
+                CurrentActivity();
+                foreach (var row in eligible) localOnly.Add(row.Reference);
+                return denied;
             }
             var fence = new ActivityRequestFence(_activitiesScopeGate, _ => CurrentActivity());
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _attachmentToken);

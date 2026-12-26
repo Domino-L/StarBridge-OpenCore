@@ -13,11 +13,13 @@ class SettingsSearchField extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     this.onSubmitted,
+    this.handleEscape = true,
     super.key,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
+  final bool handleEscape;
   final ValueChanged<String>? onSubmitted;
 
   @override
@@ -27,7 +29,8 @@ class SettingsSearchField extends StatelessWidget {
     final strings = AppStrings.of(context);
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): controller.clear,
+        if (handleEscape)
+          const SingleActivator(LogicalKeyboardKey.escape): controller.clear,
       },
       child: ListenableBuilder(
         listenable: Listenable.merge([controller, focusNode]),

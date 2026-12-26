@@ -174,7 +174,10 @@ final class AccountMigrationController
       reading = _withoutPending(reading);
     }
     if (reading != null) _last = reading;
+    final before = value;
     value = _project(_last);
+    // The same status again still ends the wait its buttons show.
+    if (value == before) notifyListeners();
     if (value.state == AccountMigrationState.migrating) {
       _startPolling(epoch);
     } else {

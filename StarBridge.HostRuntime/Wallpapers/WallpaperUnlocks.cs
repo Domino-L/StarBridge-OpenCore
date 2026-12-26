@@ -8,7 +8,6 @@ internal sealed class WallpaperUnlocks(WallpaperDownloads downloads)
 {
     private (BridgeAccountContext Context, long Generation)? _owner;
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _pending = new(StringComparer.Ordinal);
     private bool _hasBaseline;
 
     internal void SelectOwner((BridgeAccountContext Context, long Generation)? owner)
@@ -16,32 +15,23 @@ internal sealed class WallpaperUnlocks(WallpaperDownloads downloads)
         if (_owner == owner) return;
         _owner = owner;
         _seen.Clear();
-        _pending.Clear();
+        downloads.SelectGeneration(owner?.Generation);
         _hasBaseline = false;
     }
 
     internal string[] Observe(ProfileUnlockedItem[]? items)
     {
-        if (_owner is null) return [];
-        if (items is null)
-        {
-            _pending.Clear();
-            return [];
-        }
-        var added = items.Select(item => item.ItemId).Where(_seen.Add).ToArray();
-        if (!_hasBaseline)
-        {
-            _hasBaseline = true;
-            return [];
-        }
-        if (downloads.Settings.AutoDownloadUnlocked) _pending.UnionWith(added);
-        return added;
+        // A failed read keeps the last trusted list; it is not "owns nothing".
+        if (_owner is null || items is null) return [];
+        var ids = items.Select(item => item.ItemId).ToHashSet(StringComparer.Ordinal);
+        downloads.ObserveOwned(_owner.Value.Generation, ids);
+        var added = ids.Where(_seen.Add).ToArray();
+        if (_hasBaseline) return added;
+        _hasBaseline = true;
+        return [];
     }
 
-    internal void QueuePending()
-    {
-        if (_pending.Count > 0) downloads.QueueUnlockedPacks(_pending);
-    }
+    internal void QueuePending() => downloads.QueueUnlockedPacks();
 }
 
 internal sealed class WallpaperUnlockReadSchedule(TimeProvider clock)

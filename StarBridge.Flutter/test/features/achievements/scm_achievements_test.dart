@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:starbridge_flutter/design_system/styles/achievement_hall_palette.dart';
+import 'package:starbridge_flutter/features/achievements/achievement_hall_object.dart';
 import 'package:starbridge_flutter/app/localization/achievement_scm_names.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_presentation.dart';
@@ -60,6 +62,56 @@ Future<AchievementCollection> read({
 );
 
 void main() {
+  testWidgets('red snapshot, future quality fallback and hall frames', (
+    tester,
+  ) async {
+    final snapshot = page(0, total: 3);
+    snapshot['items'] = [
+      {...row(9001, owned: true), 'quality': 'red'},
+      {...row(9002), 'quality': 'future'},
+      row(9003),
+    ];
+    final catalog = (await read(first: snapshot)).catalog;
+    final red = catalog.first;
+    expect(achievementQuality(red), AchievementQuality.red);
+    expect(achievementTotalPoints(red), 3000);
+    expect(achievementEarnedPoints(red, earned: true), 3000);
+    expect(achievementEarnedPoints(red, earned: false), 0);
+    expect(achievementQuality(catalog[1]), AchievementQuality.gold);
+    expect(achievementQuality(catalog[2]), AchievementQuality.steel);
+
+    const finish = AchievementHallPalette.red;
+    for (final light in [false, true]) {
+      final palette = AchievementHallPalette(light: light);
+      final color = light ? finish.ink : finish.frame;
+      for (final background in [palette.sky, palette.horizon]) {
+        final a = color.computeLuminance() + .05;
+        final b = background.computeLuminance() + .05;
+        expect(a > b ? a / b : b / a, greaterThanOrEqualTo(4.5));
+      }
+      for (final locked in [false, true]) {
+        final card = AchievementHallObject(
+          highlighted: false,
+          quality: achievementQuality(red),
+          lightBackground: light,
+          locked: locked,
+          art: const SizedBox.square(dimension: 80),
+        );
+        await tester.pumpWidget(Center(child: card));
+        expect(tester.takeException(), isNull);
+        expect(
+          card.borderColor,
+          locked
+              ? (light
+                    ? AchievementHallPalette.quantumLockedFrameOnLight
+                    : AchievementHallPalette.quantumLockedFrame)[1]
+              : color,
+        );
+      }
+    }
+  });
+
+
   test(
     'SCM name and condition lookup use the grouped key and source hashes',
     () {

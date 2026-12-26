@@ -46,6 +46,87 @@ public sealed partial class OAuthPkceClient
             return receipt;
         }, token, sessionReady);
     }
+    internal async Task<(AchievementReceipt Result, ScmOAuthSession ActiveSession)> ObserveCrashAsync(
+        ScmOAuthSession session, CrashObservation observation, CancellationToken token, Action<ScmOAuthSession>? sessionReady = null)
+    {
+        if (!observation.IsValid) throw new ArgumentException("Invalid collision evidence.");
+        return await SendResourceRequestAsync(session, async (active, ct) => {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(options.AchievementsEndpoint.AbsoluteUri.TrimEnd('/') + "/observations/fatal-collision"))
+            { Content = JsonContent.Create(new { observation.SchemaVersion, observation.HandleHash, observation.Evidence }) };
+            using var response = await scmHttpClient.SendAsync(request, active.AccessToken, ct);
+            var receipt = await scmHttpClient.ReadJsonAsync<AchievementReceipt>(response, "Fatal collision observation", ct);
+            CrashObservation.ValidateReceipt(receipt);
+            return receipt;
+        }, token, sessionReady);
+    }
+    internal async Task<(AchievementReceipt Result, ScmOAuthSession ActiveSession)> ObserveEscapeAsync(
+        ScmOAuthSession session, EscapeObservation observation, CancellationToken token, Action<ScmOAuthSession>? sessionReady = null)
+    {
+        if (!observation.IsValid) throw new ArgumentException("Invalid escape evidence.");
+        return await SendResourceRequestAsync(session, async (active, ct) => {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(options.AchievementsEndpoint.AbsoluteUri.TrimEnd('/') + "/observations/narrow-escape"))
+            { Content = JsonContent.Create(new { observation.SchemaVersion, observation.HandleHash, observation.Evidence }) };
+            using var response = await scmHttpClient.SendAsync(request, active.AccessToken, ct);
+            var receipt = await scmHttpClient.ReadJsonAsync<AchievementReceipt>(response, "Narrow escape observation", ct);
+            EscapeObservation.ValidateReceipt(receipt);
+            return receipt;
+        }, token, sessionReady);
+    }
+    internal async Task<(AchievementReceipt Result, ScmOAuthSession ActiveSession)> ObserveCollectionAsync(
+        ScmOAuthSession session, CollectionObservation observation, CancellationToken token, Action<ScmOAuthSession>? sessionReady = null)
+    {
+        if (!observation.IsValid) throw new ArgumentException("Invalid collection evidence.");
+        return await SendResourceRequestAsync(session, async (active, ct) => {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(options.AchievementsEndpoint.AbsoluteUri.TrimEnd('/') + "/observations/" + observation.Endpoint))
+            { Content = JsonContent.Create(observation) };
+            using var response = await scmHttpClient.SendAsync(request, active.AccessToken, ct);
+            var receipt = await scmHttpClient.ReadJsonAsync<AchievementReceipt>(response, "Collection observation", ct);
+            observation.ValidateReceipt(receipt);
+            return receipt;
+        }, token, sessionReady);
+    }
+    internal async Task<(AchievementReceipt Result, ScmOAuthSession ActiveSession)> ObserveFirstDeathAsync(
+        ScmOAuthSession session, FirstDeathObservation observation, CancellationToken token, Action<ScmOAuthSession>? sessionReady = null)
+    {
+        if (!observation.IsValid) throw new ArgumentException("Invalid first death evidence.");
+        return await SendResourceRequestAsync(session, async (active, ct) => {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(options.AchievementsEndpoint.AbsoluteUri.TrimEnd('/') + "/observations/first-death"))
+            { Content = JsonContent.Create(new { observation.SchemaVersion, observation.HandleHash, observation.Evidence }) };
+            using var response = await scmHttpClient.SendAsync(request, active.AccessToken, ct);
+            var receipt = await scmHttpClient.ReadJsonAsync<AchievementReceipt>(response, "First death observation", ct);
+            FirstDeathObservation.ValidateReceipt(receipt);
+            return receipt;
+        }, token, sessionReady);
+    }
+    internal async Task<(AchievementReceipt Result, ScmOAuthSession ActiveSession)> ObserveLastDrinkAsync(
+        ScmOAuthSession session, LastDrinkObservation observation, CancellationToken token, Action<ScmOAuthSession>? sessionReady = null,
+        Func<bool>? allowed = null)
+    {
+        if (!observation.IsValid) throw new ArgumentException("Invalid last drink evidence.");
+        return await SendResourceRequestAsync(session, async (active, ct) => {
+            // Last look before the wire: waiting for the session or a token refresh can take a while.
+            if (allowed?.Invoke() == false) throw new OperationCanceledException("Switched off.");
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(options.AchievementsEndpoint.AbsoluteUri.TrimEnd('/') + "/observations/last-drink"))
+            { Content = JsonContent.Create(new { observation.SchemaVersion, observation.HandleHash, observation.Evidence }) };
+            using var response = await scmHttpClient.SendAsync(request, active.AccessToken, ct);
+            var receipt = await scmHttpClient.ReadJsonAsync<AchievementReceipt>(response, "Last drink observation", ct);
+            LastDrinkObservation.ValidateReceipt(receipt);
+            return receipt;
+        }, token, sessionReady);
+    }
+    internal async Task<(CollectionItemsReceipt Result, ScmOAuthSession ActiveSession)> ObserveCollectionItemsAsync(
+        ScmOAuthSession session, CollectionItemsObservation observation, CancellationToken token, Action<ScmOAuthSession>? sessionReady = null)
+    {
+        if (!observation.IsValid) throw new ArgumentException("Invalid collection item evidence.");
+        return await SendResourceRequestAsync(session, async (active, ct) => {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(options.AchievementsEndpoint.AbsoluteUri.TrimEnd('/') + "/observations/collection-items"))
+            { Content = JsonContent.Create(new { observation.SchemaVersion, observation.HandleHash, observation.Evidence, observation.Classes }) };
+            using var response = await scmHttpClient.SendAsync(request, active.AccessToken, ct);
+            var receipt = await scmHttpClient.ReadJsonAsync<CollectionItemsReceipt>(response, "Collection item observation", ct);
+            receipt.Validate(observation);
+            return receipt;
+        }, token, sessionReady);
+    }
     internal async Task<(CityAchievementReceipt Result, ScmOAuthSession ActiveSession)> ObserveCityAsync(
         ScmOAuthSession session, CityObservation observation, CancellationToken token, Action<ScmOAuthSession>? sessionReady = null)
     {

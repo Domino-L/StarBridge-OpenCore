@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../platform/bridge/bridge_account_access.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 import 'account_models.dart';
@@ -64,6 +65,7 @@ Future<AccountCompatibilityProjection> readLegacyAccountCompatibility(
     );
   } on BridgeRemoteException catch (error) {
     if (error.code != 'account.compatibility_read_unavailable' &&
+        error.code != scmUnreachableCode &&
         error.code != 'bridge.capability_unavailable') {
       rethrow;
     }

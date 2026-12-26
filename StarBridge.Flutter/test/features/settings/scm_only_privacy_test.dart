@@ -4,7 +4,6 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/app/localization/account_card_title.dart';
 import 'package:starbridge_flutter/features/settings/event_sharing_controller.dart';
 import 'package:starbridge_flutter/features/settings/recently_played_privacy_module.dart';
 import 'package:starbridge_flutter/features/settings/recently_played_privacy_setting.dart';
@@ -15,10 +14,9 @@ import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.d
 
 import '../gameplay_time/gameplay_time_test.dart' as support;
 
-String _recentScmOnly(bool migrationOffered) =>
+const _recentScmOnly =
     '这个 SCM 账号还没有关联旧账号，暂时设置不了“最近一起玩”。其他设置不受影响。'
-    '有旧账号的，可以到 设置 › 账号与识别 › '
-    '${migrationOffered ? '迁移旧账号' : '旧数据兼容'}。';
+    '有旧账号的，可以到 设置 › 账号与识别。';
 const _recentIdentity = '账号状态已变化，请重新登录后再试。';
 
 void main() {
@@ -70,28 +68,16 @@ void main() {
     });
   });
 
-  for (final (scmOnly, offered) in [
-    (true, false),
-    (true, true),
-    (false, false),
-  ]) {
+  for (final scmOnly in [true, false]) {
     testWidgets(
-      'recent players refusal reads as ${scmOnly ? 'SCM-only' : 'a changed account'}'
-      '${offered ? ', migration offered' : ''}',
+      'recent players refusal reads as ${scmOnly ? 'SCM-only' : 'a changed account'}',
       (tester) async {
         final module = RecentlyPlayedPrivacyModule(_RecentPort());
         await module.initialize();
         final flag = ValueNotifier(false);
-        final migration = ValueNotifier(offered);
         await tester.pumpWidget(
           support.app(
-            AccountCardTitle(
-              migrationOffered: migration,
-              child: RecentlyPlayedPrivacySetting(
-                module: module,
-                scmOnly: flag,
-              ),
-            ),
+            RecentlyPlayedPrivacySetting(module: module, scmOnly: flag),
           ),
         );
         await tester.pump();
@@ -99,10 +85,9 @@ void main() {
         flag.value = scmOnly;
         await tester.pump();
         expect(
-          find.text(_recentScmOnly(offered)),
+          find.text(_recentScmOnly),
           scmOnly ? findsOneWidget : findsNothing,
         );
-        expect(find.text(_recentScmOnly(!offered)), findsNothing);
         expect(
           find.text(_recentIdentity),
           scmOnly ? findsNothing : findsOneWidget,
@@ -110,7 +95,6 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         module.dispose();
         flag.dispose();
-        migration.dispose();
       },
     );
   }

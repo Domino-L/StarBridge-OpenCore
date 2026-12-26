@@ -13,6 +13,7 @@ internal sealed partial class CommunityClient
     internal async Task<CommunityNotificationFeed> ReadWpfS2NotificationsAsync(
         string bearer, string scope, string viewerId, Action current, CancellationToken token)
     {
+        RelayServicePolicy.Current.Require(Updates.RelayFeature.Notifications);
         if (string.IsNullOrWhiteSpace(scope) || string.IsNullOrWhiteSpace(viewerId)) throw Invalid();
         try {
             current(); token.ThrowIfCancellationRequested();

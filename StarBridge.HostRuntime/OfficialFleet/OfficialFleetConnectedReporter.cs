@@ -137,7 +137,9 @@ internal sealed class OfficialFleetConnectedReporter : IDisposable
     // sharing off and shutdown. The admission close, the DELETE seqs and the
     // start of every DELETE happen before this returns its task. hold: an exit
     // path keeps this account session withdrawn until its owner or generation changes.
-    internal Task WithdrawNowAsync(bool hold = false)
+    // observed: a look at his visibility ended up here. This reporter looks itself, so with nothing to
+    // withdraw it is not woken by that, or it would go round without an end while he is hidden.
+    internal Task WithdrawNowAsync(bool hold = false, bool observed = false)
     {
         var heldTarget = hold ? SafeScope() ?? Target(RawDesired()) ?? _session : null;
         List<Withdrawal> withdrawals; PutAttempt? put; PutAttempt? followUp = null;
@@ -155,7 +157,7 @@ internal sealed class OfficialFleetConnectedReporter : IDisposable
         try { put?.Cancel.Cancel(); } catch (ObjectDisposedException) { }
         // Nothing counts as reported any more: the next positive state PUTs at once.
         Volatile.Write(ref _sentReport, null);
-        if (withdrawals.Count == 0) { Wake(); return Task.CompletedTask; }
+        if (withdrawals.Count == 0) { if (!observed) Wake(); return Task.CompletedTask; }
         return SendWithdrawalsAsync(withdrawals, followUp);
     }
 

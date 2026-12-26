@@ -95,6 +95,7 @@ final class ColorTokens {
     required this.accent,
     required this.accentSoft,
     required this.onAccent,
+    this.semanticForeground,
     required this.focusRing,
     required this.success,
     required this.successSoft,
@@ -122,6 +123,11 @@ final class ColorTokens {
   final Color stateAccent;
   final Color stateAccentSoft;
   final Color onAccent;
+
+  /// 固定语义底（成功、危险、信息）上的文字色。节日主题会换掉 [onAccent]，
+  /// 这里保持基础风格的配对前景，没设置时等于 [onAccent]。
+  final Color? semanticForeground;
+  Color get onSemantic => semanticForeground ?? onAccent;
   final Color focusRing;
   final Color success;
   final Color successSoft;
@@ -144,6 +150,10 @@ final class ColorTokens {
       stateAccent: Color.lerp(stateAccent, other.stateAccent, t)!,
       stateAccentSoft: Color.lerp(stateAccentSoft, other.stateAccentSoft, t)!,
       onAccent: Color.lerp(onAccent, other.onAccent, t)!,
+      semanticForeground:
+          semanticForeground == null && other.semanticForeground == null
+          ? null
+          : Color.lerp(onSemantic, other.onSemantic, t),
       focusRing: Color.lerp(focusRing, other.focusRing, t)!,
       success: Color.lerp(success, other.success, t)!,
       successSoft: Color.lerp(successSoft, other.successSoft, t)!,

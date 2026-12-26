@@ -61,12 +61,9 @@ internal static class OfficialFleetRoomDefaultTests
     internal static async Task FreshDefaults()
     {
         var store = CreateStore();
-        await SaveFirstOfficialDefault(store);
-
-        var saved = store.Read(Owner);
-        Check(saved.Settings?.Room is { Fields: PlayerSharedStateFields.None, AllMembersCanView: false },
-            "an unasked first main fleet save must leave room sharing off");
-        Check(!store.HasPublicationConsent(Owner), "saving the defaults alone must leave consent unasked");
+        await SaveFirstOfficialDefault(store, "privacy_publication.consent_required");
+        Check(store.Read(Owner).Settings is null && store.NeedsFirstChoice(Owner) && !store.HasPublicationConsent(Owner),
+            "before the first answer nothing is saved, and he is still asked");
     }
 
     internal static async Task PreservesManualSettings()
@@ -102,7 +99,7 @@ internal static class OfficialFleetRoomDefaultTests
     private static LocalPrivacyStore CreateStore() =>
         new(Path.Combine(Path.GetTempPath(), "official-room-default-" + Guid.NewGuid().ToString("N")));
 
-    private static async Task SaveFirstOfficialDefault(LocalPrivacyStore store)
+    private static async Task SaveFirstOfficialDefault(LocalPrivacyStore store, string? refused = null)
     {
         var target = new OfficialFleetRealtimeTarget("synthetic", 7, "TEST", "scm-observed-membership-row-v1:1");
         var bridge = new OfficialFleetRealtimePrivacyBridge(store, () => (Owner, 1L),
@@ -121,7 +118,7 @@ internal static class OfficialFleetRoomDefaultTests
                 operationId = Guid.NewGuid().ToString("N"),
                 fields = read.Payload.GetProperty("fields").GetInt32()
             }, Owner), default)).Response;
-        Check(save.Status == "ok", "the main fleet page must be able to save the first choice");
+        Check(save.Error?.Code == refused, "the first main fleet choice: " + (save.Error?.Code ?? save.Status));
     }
 
     private static void Check(bool condition, string message)

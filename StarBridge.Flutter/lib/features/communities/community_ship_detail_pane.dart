@@ -1,3 +1,4 @@
+import '../../shared/relay_service_banner.dart';
 import '../../shared/visible_surface.dart';
 import '../../design_system/icons/standard_icon.dart';
 
@@ -123,7 +124,9 @@ class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
     // The right column stays open on every ship page: no polling there, unless
     // the list cannot cover it, and then slowly.
     if (widget.inline && !widget.reconcile) return;
-    if (model.error == null) await model.load(background: true);
+    if (!RelayService.shipImages.blocked && model.error == null) {
+      await model.load(background: true);
+    }
   }
 
   @override
@@ -303,7 +306,9 @@ class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
   Widget _reportAction() => StarBridgeActionButton(
     controlKey: const Key('community-ship-report-image'),
     kind: StarBridgeActionKind.secondary,
-    onActivate: _reportOpen ? null : (_) => _openReport(),
+    onActivate: RelayService.shipImages.blocked || _reportOpen
+        ? null
+        : (_) => _openReport(),
     child: Text(t('reportTitle')),
   );
 
@@ -316,11 +321,18 @@ class _CommunityShipDetailPaneState extends State<CommunityShipDetailPane>
         child: Text(t('refreshLibrary')),
       )
     else if (!model.invalidated)
-      StarBridgeActionButton(
-        controlKey: const Key('community-ship-detail-retry'),
-        kind: StarBridgeActionKind.secondary,
-        onActivate: model.busy ? null : (_) => unawaited(model.load()),
-        child: Text(t('imageRetry')),
+      ListenableBuilder(
+        listenable: relayServices,
+        builder: (context, _) => StarBridgeActionButton(
+          controlKey: const Key('community-ship-detail-retry'),
+          kind: StarBridgeActionKind.secondary,
+          onActivate: model.busy || RelayService.shipImages.blocked
+              ? null
+              : (_) => unawaited(model.load()),
+          child: Text(RelayService.shipImages.blocked
+              ? "${t('imageRetry')} · ${serviceTitle(context, RelayService.shipImages)}"
+              : t('imageRetry')),
+        ),
       ),
     if (!widget.inline)
       StarBridgeActionButton(

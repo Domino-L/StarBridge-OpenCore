@@ -1,3 +1,6 @@
+import '../../design_system/icons/standard_icon.dart';
+import '../../design_system/interaction/starbridge_icon_action.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -50,6 +53,8 @@ class OrganizationMemberToolbar extends StatelessWidget {
     this.onFilter,
     this.pagination = const OrganizationMemberPagination(),
     this.maxSearchLength = 128,
+    this.outlined = false,
+    this.management = false,
     this.searchHint,
     this.searchLabel,
     this.searchButtonLabel,
@@ -67,14 +72,26 @@ class OrganizationMemberToolbar extends StatelessWidget {
   final OrganizationMemberPagination pagination;
   final int maxSearchLength;
   final String? searchHint, searchError, searchLabel, searchButtonLabel;
-  final bool showSearch, enabled;
+  final bool showSearch, enabled, outlined, management;
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final holo = OrganizationHolo.of(context);
     final toolbar = LayoutBuilder(
       builder: (context, constraints) {
+        final compactSubmit = StarBridgeIconAction(
+          controlKey: Key('$namespace-search-submit'),
+          label: searchButtonLabel ?? memberBoardText(context, 'submit'),
+          constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+          padding: EdgeInsets.zero,
+          icon: const StandardIcon(StandardIconSemantic.search, size: 18),
+          onActivate: enabled ? (_) => onSearch(searchController.text) : null,
+        );
         final decoration = InputDecoration(
+          suffixIcon: management ? compactSubmit : null,
+          suffixIconConstraints: management
+              ? const BoxConstraints.tightFor(width: 32, height: 32)
+              : null,
           counterText: '',
           labelText: searchLabel,
           hintText: searchLabel == null
@@ -85,7 +102,7 @@ class OrganizationMemberToolbar extends StatelessWidget {
         final submit = StarBridgeActionButton(
           controlKey: Key('$namespace-search-submit'),
           nativeStyle: holo
-              ? organizationHoloButton(context, parallelogram: true)
+              ? organizationHoloButton(context, parallelogram: !outlined)
               : null,
           onActivate: enabled ? (_) => onSearch(searchController.text) : null,
           child: Text(searchButtonLabel ?? memberBoardText(context, 'submit')),
@@ -114,7 +131,7 @@ class OrganizationMemberToolbar extends StatelessWidget {
                       ? organizationHoloField(
                           context,
                           decoration,
-                          slantEnd: true,
+                          slantEnd: !outlined,
                         )
                       : decoration,
                   contextMenuBuilder: starBridgeTextContextMenu,
@@ -123,7 +140,7 @@ class OrganizationMemberToolbar extends StatelessWidget {
             ),
             // The holo button's slanted start sits against the field's
             // slanted end, a few pixels apart along the whole edge.
-            if (holo)
+            if (!management && holo && !outlined)
               Transform.translate(
                 offset: Offset(
                   4 - organizationHoloRun(organizationHoloFieldHeight(context)),
@@ -134,7 +151,7 @@ class OrganizationMemberToolbar extends StatelessWidget {
                   child: submit,
                 ),
               )
-            else ...[
+            else if (!management) ...[
               const SizedBox(width: 8),
               submit,
             ],
@@ -204,18 +221,20 @@ class OrganizationMemberToolbar extends StatelessWidget {
 class OrganizationMemberPaginationBar extends StatefulWidget {
   const OrganizationMemberPaginationBar({
     required this.pagination,
+    this.management = false,
     required this.namespace,
     this.enabled = true,
     super.key,
   });
   final OrganizationMemberPagination pagination;
   final String namespace;
-  final bool enabled;
+  final bool enabled, management;
   @override
   State<OrganizationMemberPaginationBar> createState() => _PaginationBarState();
 }
 
 class _PaginationBarState extends State<OrganizationMemberPaginationBar> {
+  bool editing = false;
   final jump = TextEditingController();
   @override
   void dispose() {
@@ -232,6 +251,7 @@ class _PaginationBarState extends State<OrganizationMemberPaginationBar> {
         page > 0 &&
         (widget.pagination.totalPages == null ||
             page <= widget.pagination.totalPages!)) {
+      if (editing) setState(() => editing = false);
       widget.pagination.onJump?.call(page);
     }
   }
@@ -253,7 +273,7 @@ class _PaginationBarState extends State<OrganizationMemberPaginationBar> {
       return const SizedBox.shrink();
     }
     return Wrap(
-      spacing: 12,
+      spacing: widget.management ? 4 : 12,
       runSpacing: 12,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
@@ -265,30 +285,119 @@ class _PaginationBarState extends State<OrganizationMemberPaginationBar> {
             child: Text(memberBoardText(context, 'first')),
           ),
         if (p.showPrevious)
-          StarBridgeActionButton(
-            controlKey: Key('${widget.namespace}-previous-page'),
-            nativeStyle: holo,
-            onActivate: p.onPrevious == null || !enabled
-                ? null
-                : (_) => p.onPrevious!(),
-            child: Text(memberBoardText(context, 'previous')),
-          ),
+          if (widget.management)
+            StarBridgeIconAction(
+              controlKey: Key('${widget.namespace}-previous-page'),
+
+              onActivate: p.onPrevious == null || !enabled
+                  ? null
+                  : (_) => p.onPrevious!(),
+              label: memberBoardText(context, 'previous'),
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              padding: EdgeInsets.zero,
+              icon: const StandardIcon(
+                StandardIconSemantic.chevronLeft,
+                size: 18,
+              ),
+            )
+          else
+            StarBridgeActionButton(
+              controlKey: Key('${widget.namespace}-previous-page'),
+              nativeStyle: holo,
+              onActivate: p.onPrevious == null || !enabled
+                  ? null
+                  : (_) => p.onPrevious!(),
+              child: Text(memberBoardText(context, 'previous')),
+            ),
         if (p.page != null)
-          Text(
-            memberBoardText(context, p.totalPages == null ? 'page' : 'pages')
-                .replaceAll('{n}', '${p.page}')
-                .replaceAll('{total}', '${p.totalPages}'),
-          ),
+          if (widget.management && p.onJump != null)
+            if (editing)
+              Focus(
+                onFocusChange: (focused) {
+                  if (!focused && mounted && editing) {
+                    setState(() => editing = false);
+                  }
+                },
+                child: SizedBox(
+                  width: 94,
+                  child: StarBridgeFieldFrame(
+                    enabled: enabled,
+                    builder: (_, focus) => TextField(
+                      key: Key('${widget.namespace}-jump-input'),
+                      controller: jump,
+                      enabled: enabled,
+                      focusNode: focus,
+                      autofocus: true,
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: memberBoardText(context, 'pageNumber'),
+                      ),
+                      onSubmitted: (_) => unawaited(
+                        runStarBridgeActivation<void>(
+                          InteractionSource.keyboard,
+                          go,
+                        ),
+                      ),
+                      contextMenuBuilder: starBridgeTextContextMenu,
+                    ),
+                  ),
+                ),
+              )
+            else
+              StarBridgeActionButton(
+                controlKey: Key('${widget.namespace}-jump'),
+                nativeStyle: holo,
+                minHeight: 32,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                onActivate: enabled
+                    ? (_) {
+                        jump.clear();
+                        setState(() => editing = true);
+                      }
+                    : null,
+                child: Text(
+                  memberBoardText(
+                        context,
+                        p.totalPages == null ? 'page' : 'pages',
+                      )
+                      .replaceAll('{n}', '${p.page}')
+                      .replaceAll('{total}', '${p.totalPages}'),
+                ),
+              )
+          else
+            Text(
+              memberBoardText(context, p.totalPages == null ? 'page' : 'pages')
+                  .replaceAll('{n}', '${p.page}')
+                  .replaceAll('{total}', '${p.totalPages}'),
+            ),
         if (p.showNext)
-          StarBridgeActionButton(
-            controlKey: Key('${widget.namespace}-next-page'),
-            nativeStyle: holo,
-            onActivate: p.onNext == null || !enabled
-                ? null
-                : (_) => p.onNext!(),
-            child: Text(memberBoardText(context, 'next')),
-          ),
-        if (p.onJump != null) ...[
+          if (widget.management)
+            StarBridgeIconAction(
+              controlKey: Key('${widget.namespace}-next-page'),
+
+              onActivate: p.onNext == null || !enabled
+                  ? null
+                  : (_) => p.onNext!(),
+              label: memberBoardText(context, 'next'),
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              padding: EdgeInsets.zero,
+              icon: const StandardIcon(
+                StandardIconSemantic.chevronRight,
+                size: 18,
+              ),
+            )
+          else
+            StarBridgeActionButton(
+              controlKey: Key('${widget.namespace}-next-page'),
+              nativeStyle: holo,
+              onActivate: p.onNext == null || !enabled
+                  ? null
+                  : (_) => p.onNext!(),
+              child: Text(memberBoardText(context, 'next')),
+            ),
+        if (p.onJump != null && (!widget.management || p.page == null)) ...[
           SizedBox(
             width: 72,
             child: StarBridgeFieldFrame(

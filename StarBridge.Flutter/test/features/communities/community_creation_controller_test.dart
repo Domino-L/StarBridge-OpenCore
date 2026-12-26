@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/communities/communities_module.dart';
 import 'package:starbridge_flutter/features/communities/community_creation_controller.dart';
 import 'package:starbridge_flutter/features/communities/community_creation_port.dart';
+import 'package:starbridge_flutter/features/communities/community_profile_rules.dart';
 
 import 'community_creation_bridge_test.dart' show optionsPayload;
 
@@ -91,10 +92,70 @@ void main() {
     },
   );
 
+  test('D1086 counts folded digits, ASCII and unified Han by rune', () {
+    for (final (raw, units, normalized) in [
+      ('星', 2, null),
+      ('星海', 4, '星海'),
+      ('星a', 3, '星A'),
+      ('abc', 3, 'ABC'),
+      ('星海ABC', 7, '星海ABC'),
+      ('　星海ａｂ３ ', 7, '星海AB3'),
+      ('𠀀1', 3, '𠀀1'),
+      ('\u{33479}A', 3, '\u{33479}A'),
+      ('星海探索队', 10, '星海探索队'),
+      ('星海ABC123', 10, '星海ABC123'),
+      ('星海ABC1234', 11, null),
+      ('星海探索队1', 11, null),
+      ('12345678901', 11, null),
+    ]) {
+      final code = CommunityCode(raw);
+      expect(code.units, units, reason: raw);
+      expect(code.normalized, normalized, reason: raw);
+    }
+    expect(CommunityCode('　 ').error, 'required');
+    expect(CommunityCode('星').error, 'codeTooShort');
+    expect(CommunityCode('星海探索队1').error, 'codeTooLong');
+  });
+
+  test('D1086 rejects forbidden input before folding letter case', () {
+    for (final raw in [
+      'A B', 'A　B', 'A_B', 'Ａ－Ｂ', '①AB', 'éAB', 'ßAB', 'ſAB', 'あAB',
+      '🚀AB', '\tABC', 'ABC\n', '\u0085ABC', '\ufeffABC', '\uf900AB',
+      '\u{2b81e}A', '\u{3347a}A',
+    ]) {
+      expect(CommunityCode(raw).error, 'codeCharacters', reason: raw);
+    }
+  });
+
+  test('D1086 rejects invalid drafts locally and submits folded code', () async {
+    await model.load();
+    model.update('name', '星');
+    for (final code in ['', '星', '星海探索队1', 'Ａ　Ｂ', 'ABC\t']) {
+      model.update('code', code);
+      await model.submit();
+      expect(model.error, 'invalidDraft');
+      expect(port.writes, isEmpty);
+    }
+    model.update('code', '　星ａ３　');
+    for (final name in [' ', '名\n', '𠀀' * 33]) {
+      model.update('name', name);
+      await model.submit();
+      expect(port.writes, isEmpty);
+    }
+    final longName = '𠀀' * 32;
+    model.update('name', '  $longName');
+    await model.submit();
+    expect(port.writes.single.$2['name'], longName);
+    expect(port.writes.single.$2['code'], '星A3');
+    expect(model.draft!['code'], '　星ａ３　');
+  });
+
   test(
     'Double submit and uncertain acknowledgment cannot duplicate a create',
     () async {
       await model.load();
+      model.update('name', '星');
+      model.update('code', '星A');
       port.pending = Completer();
       final submission = model.submit();
       await model.submit();
@@ -113,6 +174,7 @@ void main() {
     () async {
       await model.load();
       model.update('name', 'Private Draft');
+      model.update('code', '星海');
       model.update('logoImageData', 'private-image');
       port.pending = Completer();
       final submission = model.submit();
@@ -156,6 +218,7 @@ void main() {
     () async {
       await model.load();
       model.update('name', 'Test Organization');
+      model.update('code', 'TEST');
       port.result = const CommunityCreationOutcome(
         'accepted',
         organization: CommunityCard(

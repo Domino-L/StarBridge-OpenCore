@@ -121,7 +121,10 @@ class _UserBackdropLayerState extends State<UserBackdropLayer> {
   ) async {
     final source = info.image;
     final frame = _blurred(source, image.frameBlur);
-    final core = _blurred(source, image.coreBlur);
+    // 两档一样（默认都是 0）时共用一张，不多占一份内存。
+    final core = image.coreBlur == image.frameBlur
+        ? frame.clone()
+        : _blurred(source, image.coreBlur);
     info.dispose();
     // 从模糊得少的那张取明暗，偏保守。
     final sample = _scaled(

@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/components/starbridge_page_state.dart';
+import 'package:starbridge_flutter/features/marketplace/marketplace_widgets.dart' show MarketToggle;
 import 'package:starbridge_flutter/design_system/interaction/starbridge_interaction_theme.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_contract_publish.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_contracts_controller.dart';
@@ -59,6 +61,7 @@ MarketRow _contract(
 class ContractsPort extends FixturePort implements MarketplaceContractsPort {
   final calls = <(String, MarketRow)>[];
   bool applied = false;
+  bool emptyPublic = false;
   @override
   bool get contractsSupported => true;
   @override
@@ -69,6 +72,7 @@ class ContractsPort extends FixturePort implements MarketplaceContractsPort {
     calls.add((operation, input));
     switch (operation) {
       case 'list':
+        if (emptyPublic) return {'rows': <MarketRow>[], 'total': 0};
         return {
           'rows': [
             _contract(
@@ -194,6 +198,57 @@ void main() {
         family,
       )..addFont(Future.value(ByteData.sublistView(bytes)))).load();
     }
+  });
+
+  testWidgets('420 × 560 keeps sorting and publishing reachable', (
+    tester,
+  ) async {
+    size(tester, const Size(420, 560));
+    final market = MarketplaceController(ContractsPort()..emptyPublic = true);
+    addTearDown(market.dispose);
+    await tester.pumpWidget(_app(MarketplaceContractsPage(market)));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    for (final key in ['reward', 'deadline', 'new']) {
+      final button = find.byKey(ValueKey(('market-contracts-sort', key)));
+      expect(button.hitTestable(), findsOneWidget);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(tester.widget<MarketToggle>(button).selected, isTrue);
+      expect(tester.takeException(), isNull);
+    }
+    final publish = find.byKey(const Key('market-contracts-publish'));
+    expect(publish.hitTestable(), findsOneWidget);
+    await tester.tap(publish);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('market-contract-publish-submit')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('empty public contracts offer the publish dialog', (
+    tester,
+  ) async {
+    size(tester, const Size(1200, 900));
+    final market = MarketplaceController(ContractsPort()..emptyPublic = true);
+    addTearDown(market.dispose);
+    await tester.pumpWidget(_app(MarketplaceContractsPage(market)));
+    await tester.pumpAndSettle();
+    final state = tester.widget<StarBridgePageState>(
+      find.byType(StarBridgePageState),
+    );
+    expect(state.kind, StarBridgePageStateKind.empty);
+    expect(state.size, StarBridgePageStateSize.page);
+    expect(state.title, '还没有合约');
+    expect(find.text('别人发布的公开合约会列在这里。'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('page-state-empty-action')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('market-contract-publish-submit')),
+      findsOneWidget,
+    );
   });
 
   for (final width in [1100.0, 1440.0, 2500.0]) {

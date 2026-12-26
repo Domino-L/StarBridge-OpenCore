@@ -418,35 +418,34 @@ void main() {
     },
   );
 
-  testWidgets(
-    'unified messages window reclaims once after ten hidden minutes',
-    (t) async {
-      var reclaims = 0;
-      messenger.setMockMethodCallHandler(primary, (call) async {
-        if (call.method == 'reclaim') reclaims++;
-        return true;
-      });
-      final inbox = NotificationInboxController(null);
-      final binding = SocialWindowBinding(
-        kind: 'messages',
-        messages: ReceiptPort(DirectMessageReadScope(Object(), 1, 0), [0]),
-        inbox: inbox,
-        navigate: (_) async {},
-      );
-      await binding.open();
-      await social.native(primary.name, 'hidden', {'opening': 1});
-      await t.pump(const Duration(minutes: 9, seconds: 59));
-      expect(reclaims, 0);
-      await t.pump(const Duration(seconds: 1));
-      expect(reclaims, 1);
-      await t.pump(const Duration(minutes: 20));
-      expect(reclaims, 1);
-      binding.dispose();
-      inbox.dispose();
-      messenger.setMockMethodCallHandler(primary, null);
-      await t.pump();
-    },
-  );
+  testWidgets('unified messages window reclaims once after one hidden minute', (
+    t,
+  ) async {
+    var reclaims = 0;
+    messenger.setMockMethodCallHandler(primary, (call) async {
+      if (call.method == 'reclaim') reclaims++;
+      return true;
+    });
+    final inbox = NotificationInboxController(null);
+    final binding = SocialWindowBinding(
+      kind: 'messages',
+      messages: ReceiptPort(DirectMessageReadScope(Object(), 1, 0), [0]),
+      inbox: inbox,
+      navigate: (_) async {},
+    );
+    await binding.open();
+    await social.native(primary.name, 'hidden', {'opening': 1});
+    await t.pump(const Duration(seconds: 59));
+    expect(reclaims, 0);
+    await t.pump(const Duration(seconds: 1));
+    expect(reclaims, 1);
+    await t.pump(const Duration(minutes: 20));
+    expect(reclaims, 1);
+    binding.dispose();
+    inbox.dispose();
+    messenger.setMockMethodCallHandler(primary, null);
+    await t.pump();
+  });
 
   testWidgets(
     'unified idle memory blocks text and order draft and restores order conversation and directory',

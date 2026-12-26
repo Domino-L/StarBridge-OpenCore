@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../../app/routing/open_destination_intent.dart';
+import '../../design_system/components/starbridge_page_state.dart';
 import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_snack_bar.dart';
@@ -155,7 +157,8 @@ class _PointsShopPageState extends State<PointsShopPage>
   void _settleTabs() {
     if ((_tab == PointsItemKind.small ||
             _tab == PointsItemKind.chatBubble ||
-            _tab == PointsItemKind.background) &&
+            _tab == PointsItemKind.background ||
+            _tab == PointsItemKind.celebration) &&
         _controller.catalog != null &&
         _controller.shelves[_tab]!.isEmpty) {
       _tab = null;
@@ -326,8 +329,12 @@ class _PointsShopPageState extends State<PointsShopPage>
         _controller.catalog == null
             ? PointsShopNotice(shopText(context, 'notLive'))
             : _content(context),
-      PointsShopPhase.signedOut => PointsShopNotice(
-        shopText(context, 'signedOut'),
+      PointsShopPhase.signedOut => StarBridgePageState.signedOut(
+        body: shopText(context, 'signedOutBody'),
+        onAction: (_) => Actions.invoke(
+          context,
+          const OpenDestinationIntent('/settings/account'),
+        ),
       ),
       PointsShopPhase.unreachable || PointsShopPhase.ready => _content(context),
     },
@@ -429,7 +436,9 @@ class _PointsShopPageState extends State<PointsShopPage>
           }
         case PointsRedeemed(:final balance):
           if (product.kind == PointsItemKind.background) {
-            ProfileWallpaperRefresh.notify(packs);
+            unawaited(
+              ProfileWallpaperRefresh.redeemed(packs, product.wallpapers),
+            );
           }
           await _showSuccess(product, look, result.source, balance);
         case final PointsRedeemOutcome failure:

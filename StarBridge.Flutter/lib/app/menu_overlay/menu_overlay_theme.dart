@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../design_system/styles/future_restraint_style.dart';
+import '../../design_system/styles/menu_bridge_theme.dart';
 import '../../design_system/theme/theme_builder.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
@@ -50,6 +51,10 @@ class MenuPresentation extends StatelessWidget {
       reduceMotion: reduced,
       interactionSuite: interaction.suite,
     );
+    // D1056 甲: the new ThemeData must keep the menu theme installed above,
+    // or everything below falls back to opaque grounds and a later theme
+    // swap never arrives.
+    final menuTheme = Theme.of(context).extension<MenuBridgeTheme>();
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(
         highContrast: highContrast || MediaQuery.highContrastOf(context),
@@ -64,6 +69,7 @@ class MenuPresentation extends StatelessWidget {
           tooltipTheme: theme.tooltipTheme.copyWith(
             waitDuration: Duration(milliseconds: tooltipDelayMilliseconds),
           ),
+          extensions: [...theme.extensions.values, ?menuTheme],
         ),
         child: StarBridgeInteractionRegion(child: child),
       ),

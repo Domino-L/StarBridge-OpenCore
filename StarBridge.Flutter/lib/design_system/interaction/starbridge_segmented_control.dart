@@ -37,6 +37,7 @@ class StarBridgeSegmentedControl<T> extends StatefulWidget {
     this.controlKey,
     this.nativeStyle,
     this.showSelectedIcon = false,
+    this.adaptiveDirection,
     super.key,
   });
 
@@ -57,6 +58,10 @@ class StarBridgeSegmentedControl<T> extends StatefulWidget {
   /// whose original [SegmentedButton] showed it (its width is part of the
   /// equal segment widths). Suites keep their approved segment face.
   final bool showSelectedIcon;
+
+  /// Opt in to directional, numbered single-choice text segments.
+  /// Null preserves the original layout and keyboard bindings.
+  final Axis? adaptiveDirection;
 
   @override
   State<StarBridgeSegmentedControl<T>> createState() =>
@@ -153,6 +158,21 @@ class _StarBridgeSegmentedControlState<T>
     );
   }
 
+  void _stepNative(int delta) {
+    if (!_enabled) return;
+    final segments = widget.segments;
+    var index = segments.indexWhere((s) => _isFocused(s.value));
+    if (index < 0) return;
+    for (var i = 0; i < segments.length; i++) {
+      index = (index + delta) % segments.length;
+      final next = segments[index];
+      if (!next.enabled) continue;
+      Focus.of(_labels[next.value]!.currentContext!).requestFocus();
+      _activate(next.value, InteractionSource.keyboard, native: true);
+      return;
+    }
+  }
+
   void _activateFocused() {
     if (!_enabled) return;
     _nativeSource = InteractionSource.keyboard;
@@ -184,8 +204,26 @@ class _StarBridgeSegmentedControlState<T>
     );
     final data = InteractionScope.of(context);
     if (data.suite == InteractionSuite.standard) {
-      return CallbackShortcuts(
+      final stacked = widget.adaptiveDirection == Axis.vertical;
+      final forward = stacked || Directionality.of(context) == TextDirection.ltr
+          ? 1
+          : -1;
+      final control = CallbackShortcuts(
         bindings: {
+          if (widget.adaptiveDirection != null) ...{
+            SingleActivator(
+              stacked
+                  ? LogicalKeyboardKey.arrowDown
+                  : LogicalKeyboardKey.arrowRight,
+            ): () =>
+                _stepNative(forward),
+            SingleActivator(
+              stacked
+                  ? LogicalKeyboardKey.arrowUp
+                  : LogicalKeyboardKey.arrowLeft,
+            ): () =>
+                _stepNative(-forward),
+          },
           for (final key in [
             LogicalKeyboardKey.enter,
             LogicalKeyboardKey.numpadEnter,
@@ -194,6 +232,7 @@ class _StarBridgeSegmentedControlState<T>
             SingleActivator(key): _activateFocused,
         },
         child: Stack(
+          fit: stacked ? StackFit.passthrough : StackFit.loose,
           children: [
             Listener(
               onPointerDown: (_) => _nativeSource = InteractionSource.pointer,
@@ -206,6 +245,7 @@ class _StarBridgeSegmentedControlState<T>
                 child: ExcludeSemantics(
                   key: _nativeInkKey,
                   child: SegmentedButton<T>(
+                    direction: widget.adaptiveDirection ?? Axis.horizontal,
                     key: widget.controlKey,
                     showSelectedIcon: widget.showSelectedIcon,
                     segments: widget.segments.map(_nativeSegment).toList(),
@@ -225,21 +265,29 @@ class _StarBridgeSegmentedControlState<T>
                 ),
               ),
             ),
-            // Flutter lays out these native horizontal segments at equal widths.
+            // Flutter lays out native segments at equal sizes along the axis.
             // Mirror their full hit rectangles for one accessible action each,
             // bypassing InkWell's semantic tap (which starts a splash).
             Positioned.fill(
-              child: Row(
+              child: Flex(
+                direction: widget.adaptiveDirection ?? Axis.horizontal,
+                crossAxisAlignment: stacked
+                    ? CrossAxisAlignment.stretch
+                    : CrossAxisAlignment.center,
                 children: [
-                  for (final segment in widget.segments)
+                  for (final (index, segment) in widget.segments.indexed)
                     Expanded(
                       child: Semantics(
+                        container: widget.adaptiveDirection != null,
                         button: true,
                         enabled: _enabled && segment.enabled,
                         selected: segment.value == widget.value,
                         focusable: _enabled && segment.enabled,
                         focused: _isFocused(segment.value),
                         inMutuallyExclusiveGroup: true,
+                        value: widget.adaptiveDirection == null
+                            ? null
+                            : '${index + 1} / ${widget.segments.length}',
                         label: segment.label,
                         onTap: !_enabled || !segment.enabled
                             ? null
@@ -259,10 +307,15 @@ class _StarBridgeSegmentedControlState<T>
           ],
         ),
       );
+      // Native vertical segments fill the cross axis only with a tight width.
+      return stacked
+          ? SizedBox(width: double.infinity, child: control)
+          : control;
     }
     final control = SuiteSelectionTrack(
       key: widget.controlKey,
       style: TrackStyle.segmented,
+      adaptiveDirection: widget.adaptiveDirection,
       items: [
         for (var i = 0; i < widget.segments.length; i++)
           TrackItem(

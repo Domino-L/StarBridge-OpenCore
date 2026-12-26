@@ -13,7 +13,10 @@ internal sealed partial class LocalGameplayTimeRuntime
     private (string Key, LocalFirstUseSnapshot Snapshot, long Generation, Func<bool> ScopeCurrent)? _deferredConsent;
 
     // Called only after the existing explicit Handle confirmation. Reuse the
-    // per-profile consent writer, its lease and current-owner guards.
+    // per-profile consent writer, its lease and current-owner guards. The choice
+    // was made before any identity was known and names none, so it is applied only
+    // when this is the one identity the device has ever confirmed and it has made no
+    // different choice of its own. Otherwise it is dropped and the user chooses again.
     internal void ApplyDeferredConsent(Func<bool> scopeCurrent, CancellationToken token = default)
     {
         using var work = _work.Enter(token);
@@ -28,12 +31,14 @@ internal sealed partial class LocalGameplayTimeRuntime
             if (owner is null || !CurrentChoice()) throw new LocalFirstUseException("firstUse.evidence_required");
             var desired = allowed ? GameplayRecordingConsent.Allowed : GameplayRecordingConsent.Declined;
             var saved = statistics.Read(owner.Profile.Id);
-            if (saved.Consent != desired)
+            var owned = snapshot.Profiles.Count == 1 &&
+                (saved.Consent == GameplayRecordingConsent.Unknown || saved.Consent == desired);
+            if (owned && saved.Consent != desired)
             {
                 var result = ChangeChoice(owner.Source.SourceKey, allowed, CurrentChoice);
                 if (result.Error is not null) throw new LocalFirstUseException(result.Error);
             }
-            else
+            else if (owned)
             {
                 // The profile write may have succeeded before consuming the
                 // extension failed. Do not write consent or reset a live interval again.

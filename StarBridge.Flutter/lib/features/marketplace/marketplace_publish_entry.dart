@@ -113,9 +113,8 @@ Future<void> openMarketPublish(BuildContext context, MarketplaceController marke
   await tradeMotionDialog<void>(context, (_) => ListingPublishDialog(listings,
       opened,
       manageListings: market.openMyListings,
-      initialStep: item == null && draft == null ? 0 : 2,
-      initialError: draft != null && draft.side == 'barter' && draft.wanted.isEmpty
-          ? '没有读到想要的物品，请重新选择' : null,
+      initialStep: item == null && draft == null ? 0 : opened.startStep,
+      initialError: opened.startNotice ?? (opened.item['tradable'] == false ? opened.itemProblem : null),
       editProfile: market.profileEditedInClient ? null : () async {
         final profile = await editTradeProfile(context, market);
         if (!context.mounted || market.contextRevision != revision || profile == null) return;

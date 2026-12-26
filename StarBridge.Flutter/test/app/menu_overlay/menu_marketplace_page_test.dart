@@ -15,6 +15,21 @@ import 'package:starbridge_flutter/features/marketplace/marketplace_page.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_trade_feedback.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 
+import 'package:starbridge_flutter/features/direct_messages/chat_message_bubble.dart';
+import 'package:starbridge_flutter/features/marketplace/marketplace_trade_chat_parts.dart';
+import 'package:starbridge_flutter/features/onboarding/connection_mode_port.dart';
+import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
+import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
+import 'package:starbridge_flutter/platform/window/menu_bridge_relay.dart';
+
+class _Online extends ChangeNotifier implements ConnectionModeControl {
+  @override
+  bool get allowsOnlineTraffic => true;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 const _channel = MethodChannel('test/hall-surface');
 const _owner = BridgeAccountContext(
   environment: 'test',
@@ -290,6 +305,103 @@ void main() {
       await pumpFor(tester, const Duration(seconds: 1));
     },
   );
+
+  testWidgets('trade dialog resolves only the relayed item and falls back for unknown skins', (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const primary = MethodChannel('test/hall-primary');
+    final pair = InMemoryBridgeConnection.createPair();
+    final session = BridgeClientSession(connection: pair.client, sessionGeneration: 1)
+      ..acceptHostCapabilities({...capabilities, 'marketplace.chat', 'appearance.readChatBubbles'});
+    final mode = _Online();
+    final relay = MenuBridgeRelay(session, mode: () => mode, channel: primary);
+    final replies = <String>[], reads = <String>[];
+    pair.host.incoming.listen((request) {
+      final account = request.name == 'account.getCurrent';
+      final looks = request.name == 'appearance.readChatBubbles';
+      final ref = looks ? (request.payload['refs'] as List).single as String : null;
+      if (ref != null) reads.add(ref);
+      pair.host.send(BridgeEnvelope(
+        protocolVersion: 1,
+        messageType: 'response',
+        name: request.name,
+        correlationId: request.correlationId,
+        sessionGeneration: 1,
+        accountContext: account ? _owner : request.accountContext,
+        payload: {
+          'schemaVersion': 1,
+          if (account)
+            'state': 'signedIn'
+          else if (looks)
+            'items': [
+              {'ref': ref, 'itemId': ref == 'p1' ? 'bubble.verdict' : 'bubble.unknown', 'version': 17},
+            ]
+          else ...{
+            'readAt': '2026-10-30T00:00:00Z',
+            'data': {
+              'rows': switch (request.payload['operation']) {
+                'conversations' => [
+                  {'ref': 'p1', 'name': '甲', 'unread': 0},
+                  {'ref': 'p2', 'name': '乙', 'unread': 0},
+                ],
+                'history' => [
+                  {'id': request.payload['ref'] == 'p1' ? 1 : 2, 'mine': false, 'content': '收到'},
+                ],
+                _ => [],
+              },
+            },
+          },
+        },
+        status: 'ok',
+      ));
+    });
+    messenger.setMockMethodCallHandler(primary, (_) async => null);
+    messenger.setMockMethodCallHandler(_channel, (call) async {
+      final args = call.arguments as Map;
+      final reply = await relay.handle(args, opening: 4, isCurrent: () => true);
+      final wire = reply is String ? reply : jsonEncode(reply);
+      if (args['payload'].toString().contains('"history"')) {
+        replies.add(wire);
+      }
+      return wire;
+    });
+    final page = MenuPageRelay(_channel)
+      ..update(opening: 4, wanted: true, enabled: true);
+    final owner = MenuMarketplaceOwner(page);
+    addTearDown(() {
+      relay.dispose();
+      unawaited(session.close());
+      mode.dispose();
+      messenger.setMockMethodCallHandler(primary, null);
+    });
+    await tester.pumpWidget(_app(owner));
+    await pumpFor(tester, const Duration(seconds: 1));
+    final chat = tester.widget<MarketplacePage>(find.byType(MarketplacePage)).controller.tradeChat!;
+    chat.requestOpen('p1');
+    await pumpFor(tester, const Duration(seconds: 1));
+    final incoming = find.descendant(
+      of: find.byKey(const Key('menu-trade-chat')),
+      matching: find.byType(TradeChatBubble),
+    );
+    expect(incoming, findsOneWidget);
+    final styled = find.descendant(of: incoming, matching: find.byType(ChatMessageBubble));
+    expect(styled, findsOneWidget);
+    expect(tester.widget<ChatMessageBubble>(styled).skin?.cornerCut, 10);
+    expect(MediaQuery.disableAnimationsOf(tester.element(styled)), isTrue);
+    expect(reads, contains('p1'));
+    expect(replies.first, contains('"partnerBubbleItem":"bubble.verdict"'));
+    expect(replies.first, isNot(contains('"p1"')));
+    expect(replies.first, isNot(contains('"version"')));
+    chat.requestOpen('p2');
+    await pumpFor(tester, const Duration(seconds: 1));
+    expect(reads, contains('p2'));
+    expect(incoming, findsOneWidget);
+    expect(styled, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    owner.dispose();
+    await pumpFor(tester, const Duration(seconds: 1));
+  });
 
   testWidgets('trade chat opens inside the panel and catches up on reopening', (
     tester,

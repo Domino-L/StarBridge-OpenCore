@@ -39,7 +39,7 @@ List<StartupFirstContentItem> startupFirstContent(AppComposition c) => [
       () =>
           presence.isOffline ||
           presence.failed ||
-          presence.selfKey != 'presence.unknown',
+          presence.observedKey != 'presence.unknown',
     ),
   if (c.shellIndicators.sharingStatus case final sharing?)
     StartupFirstContentItem(

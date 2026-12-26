@@ -1,3 +1,5 @@
+import '../../shared/relay_services.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -156,7 +158,9 @@ class MenuFriendRow extends StatelessWidget {
           ? StarBridgeMenuTone.danger
           : StarBridgeMenuTone.normal,
       group: _danger.contains(action) ? 'danger' : 'primary',
-      onActivate: (source) => _run(context, action, source),
+      onActivate: RelayService.friends.blocked
+          ? null
+          : (source) => _run(context, action, source),
       child: Text(_actionLabel(context, action)),
     );
     StarBridgeMenuEntry copy(String id, String label, String value) =>
@@ -213,7 +217,12 @@ class MenuFriendRow extends StatelessWidget {
     ];
   }
 
+  bool get _stale =>
+      RelayService.presence.blocked || RelayService.friends.blocked;
   String _status(BuildContext context) {
+    if (_stale && !request && (_relation == null || _relation == 'friend')) {
+      return menuText(context, 'presence.unknown');
+    }
     if (request) return menuText(context, 'menu.overlay.friends.requested');
     return switch (_relation) {
       'incoming' => menuText(context, 'menu.overlay.friends.requested'),
@@ -245,7 +254,11 @@ class MenuFriendRow extends StatelessWidget {
         ? ink.amber
         : friend
         ? menuPresenceColor(
-            row.presence == 'unknown' ? 'offline' : row.presence,
+            _stale
+                ? 'unknown'
+                : row.presence == 'unknown'
+                ? 'offline'
+                : row.presence,
             context: context,
           )
         : ink.muted;
@@ -271,8 +284,10 @@ class MenuFriendRow extends StatelessWidget {
           BridgeMenuAction(
             key: ValueKey('friend-inline-$action-$key'),
             label: menuFriendActionLabel(context, action),
-            onPressed: () =>
-                _run(context, action, currentStarBridgeActivationSource),
+            onPressed: RelayService.friends.blocked
+                ? null
+                : () =>
+                      _run(context, action, currentStarBridgeActivationSource),
             padding: EdgeInsets.symmetric(
               horizontal: _compact ? 6 : 10,
               vertical: _compact ? 3 : 6,
@@ -310,9 +325,7 @@ class MenuFriendRow extends StatelessWidget {
       // D573: the friends popup uses one-line 34 px rows; the game menu
       // keeps its two-line rows.
       margin: EdgeInsets.symmetric(vertical: _compact ? 1 : 3),
-      decoration: BoxDecoration(
-        border: Border(left: BorderSide(color: color, width: 2)),
-      ),
+      // D1040 甲: presence is a dot on the avatar, not a bar down the side.
       padding: EdgeInsets.only(
         left: _compact ? 6 : 8,
         top: _compact ? 0 : 4,
@@ -357,6 +370,22 @@ class MenuFriendRow extends StatelessWidget {
                             ),
                           )
                         : MenuInlineAvatar(source: row.avatar, name: row.name),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: _compact ? 17 : 30,
+                bottom: _compact ? 1 : 2,
+                child: IgnorePointer(
+                  child: Container(
+                    key: ValueKey('friend-presence-${key ?? row.name}'),
+                    width: _compact ? 8 : 10,
+                    height: _compact ? 8 : 10,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: color,
+                      border: Border.all(color: ink.window, width: 2),
+                    ),
                   ),
                 ),
               ),
@@ -429,6 +458,7 @@ class MenuFriendRow extends StatelessWidget {
                                               ),
                                             if (!request &&
                                                 friend &&
+                                                !_stale &&
                                                 row.presence == 'inGame')
                                               for (final detail
                                                   in view.details[key]
@@ -520,7 +550,7 @@ class MenuFriendRow extends StatelessWidget {
   ) {
     final ink = MenuBridgeColors.of(context);
     final key = row.key;
-    final details = !request && friend && row.presence == 'inGame'
+    final details = !request && friend && !_stale && row.presence == 'inGame'
         ? view.details[key]?.localized(AppStrings.of(context)) ?? <String>[]
         : <String>[];
     final status = result != null

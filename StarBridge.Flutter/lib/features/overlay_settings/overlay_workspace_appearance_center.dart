@@ -576,7 +576,7 @@ class _AvailabilityBadge extends StatelessWidget {
       context,
     );
     final color = current
-        ? tokens.colors.accent
+        ? tokens.colors.stateAccent
         : !released
         ? tokens.colors.textSecondary
         : available

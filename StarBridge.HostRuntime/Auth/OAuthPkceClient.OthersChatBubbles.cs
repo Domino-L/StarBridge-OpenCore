@@ -19,6 +19,22 @@ public sealed partial class OAuthPkceClient
             return _directOwner == scope && _directPeers.TryGetValue(reference, out var value) ? value.Id : null;
     }
 
+    // Trade references are stable per owner. Retire only their appearance
+    // eligibility on a generation change, preserving trade conversation state.
+    private object _tradeBubbleEpoch = new();
+
+    internal void RetireTradeBubblePeers()
+    {
+        lock (_chatGate) _tradeBubbleEpoch = new();
+    }
+
+    internal long? TryTradeBubblePeerId(string owner, string reference)
+    {
+        lock (_chatGate)
+            return _chatPeers.TryGetValue(owner + "\n" + reference, out var target) &&
+                target.BubbleEpoch == _tradeBubbleEpoch && target.Peer > 0 ? target.Peer : null;
+    }
+
     /// Tests register a peer the way a conversation read does.
     internal string RememberDirectPeerForTests(long id, string scope) =>
         RegisterDirectPeer(id, "", scope, () => { }).Reference;

@@ -76,7 +76,7 @@ void main() {
   }
   test('background image labels are numeric while saved IDs stay stable', () {
     final images = PersonalProfileWallpaperCatalog.presets
-        .where((preset) => preset.hasImage)
+        .where((preset) => preset.isPicture)
         .toList();
     expect(
       images.map((preset) => preset.displayNumber).toSet().length,
@@ -193,10 +193,24 @@ void main() {
   test('curated profile wallpaper catalog excludes retired ids', () async {
     expect(
       PersonalProfileWallpaperCatalog.presets.where(
-        (preset) => preset.hasImage,
+        (preset) => preset.isPicture,
       ),
       hasLength(43),
     );
+    expect(
+      PersonalProfileWallpaperCatalog.presets
+          .where((p) => p.hasImage)
+          .map((p) => p.id),
+      unorderedEquals([
+        'sc-4k-exterior-3',
+        'sc-11',
+        'sc-22',
+        'sc-qhd-interior-grd-brt',
+        'formation-flight',
+      ]),
+    );
+    expect(PersonalProfileWallpaperCatalog.resolve('sc-21').assetPath, isNull);
+    expect(PersonalProfileWallpaperCatalog.contains('sc-21'), isTrue);
     for (final retiredId in const [
       'levski-yard',
       'asteroid-belt',
@@ -211,7 +225,7 @@ void main() {
   });
 
   test(
-    'optional wallpaper delivery contains every catalog image',
+    'offline bundle includes the default and four permanent originals',
     () async {
       for (final preset in PersonalProfileWallpaperCatalog.presets.where(
         (preset) => preset.hasImage,

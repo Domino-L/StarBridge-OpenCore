@@ -16,7 +16,7 @@ internal static class OfficialFleetAudienceTests
     internal static async Task Run()
     {
         var root = Path.Combine(Path.GetTempPath(),"sb-audience-"+Guid.NewGuid().ToString("N"));
-        var store = new LocalPrivacyStore(root);
+        var store = Answered(root);
         bool support = false;
         long generation = 1;
         var bridge = new OfficialFleetRealtimePrivacyBridge(store,()=> (Owner,generation),
@@ -31,7 +31,7 @@ internal static class OfficialFleetAudienceTests
         Check(old.Status=="ok","initial synthetic audience read: "+old.Error?.Code);
         Check(!bridge.AudienceSupported && old.Payload.GetProperty("maximumRankValue").ValueKind==JsonValueKind.Null,
             "old relay defaults to all members and no audience capability");
-        Check((await Save(old,2)).Error?.Code=="official_fleet.audience_unsupported" && store.Read(Owner).Revision==0,
+        Check((await Save(old,2)).Error?.Code=="official_fleet.audience_unsupported" && store.Read(Owner).Revision==1,
             "old relay rejects non-null before saving any local choice");
         Check((await Save(old,null)).Status=="ok", "old relay accepts null choice");
         var oldFile = Directory.GetFiles(Path.Combine(root,"privacy-local-v1"),"*.json").Single();
@@ -85,10 +85,17 @@ internal static class OfficialFleetAudienceTests
         await WriterCompatibility();
         Console.WriteLine("PASS Host audience bridge/store/Ready/old relay/downgrade/writer regression");
     }
+    // The main fleet is chosen after the first question about sharing was answered.
+    private static LocalPrivacyStore Answered(string root)
+    {
+        var store=new LocalPrivacyStore(root);
+        store.Save(Owner,0,Guid.NewGuid().ToString("N"),new(true,new(0,false,false,[]),new(0,false),[]),()=>true);
+        return store;
+    }
     private static async Task SavedRetry()
     {
         var root=Path.Combine(Path.GetTempPath(),"sb-audience-retry-"+Guid.NewGuid().ToString("N"));
-        var store=new LocalPrivacyStore(root);
+        var store=Answered(root);
         var remoteRevision="initial"; bool support=true; int reads=0; long generation=1;
         var bridge=new OfficialFleetRealtimePrivacyBridge(store,()=> (Owner,generation),(_,_,_)=> {
             reads++; return Task.FromResult(new OfficialRealtimeContextWire(4,"officialFleet:7",Target,null,remoteRevision,true,support));
@@ -96,7 +103,7 @@ internal static class OfficialFleetAudienceTests
         var scope=(await bridge.DispatchAsync(BridgeEnvelope.Request("privacy.officialFleetRead",Guid.NewGuid().ToString("N"),1,
             new{schemaVersion=1},Owner),default)).Response;
         var operation=Guid.NewGuid().ToString("N");
-        async Task<BridgeEnvelope> Save(int fields=15,int? maximum=2,long expected=0,string? op=null,long gen=1) =>
+        async Task<BridgeEnvelope> Save(int fields=15,int? maximum=2,long expected=1,string? op=null,long gen=1) =>
             (await bridge.DispatchAsync(BridgeEnvelope.Request("privacy.officialFleetSave",Guid.NewGuid().ToString("N"),gen,
                 new{schemaVersion=1,contextRef=scope.Payload.GetProperty("contextRef").GetString(),expectedRevision=expected,
                     operationId=op??operation,fields,maximumRankValue=maximum},Owner),default)).Response;
@@ -104,18 +111,18 @@ internal static class OfficialFleetAudienceTests
         remoteRevision=Guid.NewGuid().ToString("N"); // publication advanced the remote consent
         var calls=reads;
         var retry=await Save();
-        Check(retry.Status=="ok" && retry.Payload.GetProperty("revision").GetInt64()==1 && reads==calls && store.Read(Owner).Revision==1,
+        Check(retry.Status=="ok" && retry.Payload.GetProperty("revision").GetInt64()==2 && reads==calls && store.Read(Owner).Revision==2,
             "exact committed retry returns original revision without remote precheck after publication");
         support=false;
         Check((await Save()).Status=="ok" && reads==calls,"exact committed retry survives relay capability loss without publishing");
         support=true;
         Check((await Save(fields:1)).Status=="error" && (await Save(maximum:1)).Status=="error" &&
-            (await Save(expected:1)).Status=="error" && store.Read(Owner).Revision==1,
+            (await Save(expected:2)).Status=="error" && store.Read(Owner).Revision==2,
             "operation reuse with changed fields, audience or version cannot receive committed success");
-        Check((await Save(expected:1,op:Guid.NewGuid().ToString("N"))).Error?.Code=="privacy_local.changed",
+        Check((await Save(expected:2,op:Guid.NewGuid().ToString("N"))).Error?.Code=="privacy_local.changed",
             "new restricted save still checks remote revision");
         support=false;
-        Check((await Save(expected:1,op:Guid.NewGuid().ToString("N"))).Error?.Code=="official_fleet.audience_unsupported",
+        Check((await Save(expected:2,op:Guid.NewGuid().ToString("N"))).Error?.Code=="official_fleet.audience_unsupported",
             "new restricted save still checks current remote capability");
         // The unsupported save above retired the positive context; read a live
         // one so this checks the generation, not an expired reference.

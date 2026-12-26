@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../design_system/icons/marketplace_icon.dart';
 import 'catalog_controller.dart';
 import 'catalog_details.dart';
 import 'catalog_port.dart';
@@ -12,8 +13,10 @@ class CatalogBlueprintCard extends StatelessWidget {
   const CatalogBlueprintCard({
     required this.controller,
     required this.row,
+    this.owned = false,
     super.key,
   });
+  final bool owned;
   final CatalogController controller;
   final CatalogRow row;
   @override
@@ -32,7 +35,7 @@ class CatalogBlueprintCard extends StatelessWidget {
               border: Border(
                 bottom: BorderSide(
                   width: 3,
-                  color: selected ? t.colors.accent : Colors.transparent,
+                  color: selected ? t.colors.stateAccent : Colors.transparent,
                 ),
               ),
             ),
@@ -96,21 +99,59 @@ class CatalogBlueprintCard extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 4,
+                        Row(
                           children: [
-                            Text(
-                              catalogDuration(strings, row['craftTimeSeconds']),
-                              style: toolNumber(context, size: 14),
-                            ),
-                            Text(
-                              '${strings.text('catalog.sources')} ${row['rewardMissionCount'] ?? '—'}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: t.colors.textSecondary,
+                            Expanded(
+                              child: Wrap(
+                                spacing: 12,
+                                runSpacing: 4,
+                                children: [
+                                  Text(
+                                    catalogDuration(
+                                      strings,
+                                      row['craftTimeSeconds'],
+                                    ),
+                                    style: toolNumber(context, size: 14),
+                                  ),
+                                  Text(
+                                    '${strings.text('catalog.sources')} ${row['rewardMissionCount'] ?? '—'}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: t.colors.textSecondary,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
+                            if (owned)
+                              Container(
+                                key: const Key('catalog-owned-badge'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  border: Border.all(color: t.colors.success),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    MarketplaceIcon(
+                                      MarketplaceGlyph.check,
+                                      size: 14,
+                                      color: t.colors.success,
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      strings.text('catalog.owned'),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: t.colors.success,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                           ],
                         ),
                       ],

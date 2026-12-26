@@ -2,6 +2,7 @@ import 'page_state_strings.dart';
 import 'account_header_strings.dart';
 import 'leaderboard_strings.dart';
 import 'points_strings.dart';
+import 'points_visor_view_strings.dart';
 import 'menu_overlay_strings.dart';
 import 'room_tag_strings.dart';
 import 'community_tag_strings.dart';
@@ -59,11 +60,10 @@ const englishAppStrings = <String, String>{
   ...spacesEn,
   ...lobbyEn,
   ...pointsEn,
+  ...pointsVisorViewEn,
   ...menuOverlayEn,
   'account.error.compatibilityProofRejected':
       'The linking proof is invalid or expired. Start account linking again.',
-  'account.legacyLogin.retired':
-      'This legacy account has moved to SCM. Sign in with your SCM account.',
   ...execHangarEn,
   ...keyBindingsEn,
   ...catalogEn,
@@ -176,6 +176,7 @@ const englishAppStrings = <String, String>{
       'Not signed in · Friends, chat and more after sign-in',
   'account.signedOut.title': 'Continue with your SCM account',
   'account.signedOut.body': 'Sign in in your system browser. Your password never passes through StarBridge.',
+  'account.signedOut.oldAccountHint': 'Have an old account but no SCM account? Create an SCM account and sign in, then link or migrate the old one under “Old data” on this page.',
   'account.credentialUnavailable.title': 'SCM is temporarily unavailable',
   'account.credentialUnavailable.body': 'Your sign-in credential is still stored securely on this PC, but StarBridge cannot reach SCM right now. The credential will not be deleted, and the old account will not be enabled automatically.',
   'account.credentialUnavailable.retry': 'Check connection again',
@@ -188,6 +189,9 @@ const englishAppStrings = <String, String>{
   'account.login.menu': 'Sign in',
   'account.login.waiting': 'Complete authorization in your browser. StarBridge will continue when you return.',
   'account.login.cancel': 'Cancel sign-in',
+  'account.accountChanged.restartAction': 'Restart StarBridge',
+  'account.accountChanged.restarting': 'Restarting…',
+  'account.accountChanged.restartFailed': 'Couldn’t restart. Close StarBridge and open it again.',
   'account.accountChanged.restart': 'Your account details changed. Restart StarBridge.',
   'account.login.cancelling': 'Cancelling sign-in…',
   'account.login.cancelled':
@@ -195,6 +199,9 @@ const englishAppStrings = <String, String>{
   'account.login.success': 'Your SCM account is connected.',
   'account.login.loading': 'Authorized. Loading your account details…',
   'account.login.stage.authorize': 'Authorize',
+  'account.login.stage.authorized': 'Authorized',
+  'account.login.stage.identity': 'Check game identity',
+  'account.login.resuming': 'Game identity verified. Continuing sign-in.',
   'account.login.stage.loading': 'Load details',
   'account.login.stage.done': 'Signed in',
   'account.action.refresh': 'Refresh account profile',
@@ -258,34 +265,12 @@ const englishAppStrings = <String, String>{
   'account.logout.signingOut': 'Signing out…',
   'account.logout.success': 'You are fully signed out of SCM.',
   'account.compatibility.title': 'Legacy data compatibility',
-  'account.recovery.title': 'Recover legacy account password',
-  'account.legacyLogin.title': 'Legacy StarBridge sign-in',
-  'account.legacyLogin.body': 'Sign in with your existing email and password. Sign-in credentials are encrypted on this device; your password is not saved.',
+  'account.recovery.title': 'Recover old account password',
   'account.legacySession.status': 'Legacy account signed in',
   'account.legacySession.body': 'You are using your existing StarBridge account. SCM authorization is optional and separate.',
   'account.legacySession.scmFailed': 'SCM authorization did not complete. Your existing account remains signed in. You can try authorizing again when needed.',
   'account.legacySession.unavailable': 'Unable to verify this session right now. Your credentials are retained. Try refreshing later.',
   'account.legacySession.refresh': 'Refresh account status',
-  'account.legacyLogin.password': 'Legacy password',
-  'account.legacyLogin.submit': 'Sign in to legacy account',
-  'account.legacyLogin.skip': 'Continue browsing',
-  'account.legacyLogin.retry': 'Try again later',
-  'account.legacyLogin.verified':
-      'Legacy account verified and credentials saved securely.',
-  'account.legacyLogin.rejected':
-      'Incorrect email or password. Check them and try again.',
-  'account.legacyLogin.invalidInput': 'Enter your legacy email and password.',
-  'account.legacyLogin.scmRequired': 'This legacy account is linked. Sign in with your SCM account to continue using your existing data.',
-  'account.legacyLogin.throttled':
-      'Too many attempts. Wait for the countdown before trying again.',
-  'account.legacyLogin.unavailable':
-      'Unable to confirm sign-in. Try again later.',
-  'account.legacyLogin.storageUnavailable': 'Account verified, but credentials could not be saved. Check local storage and try again.',
-  'account.legacyLogin.busy':
-      'Another account operation is in progress. Try again shortly.',
-  'account.legacyLogin.sessionChanged': 'Account status changed. Close this window and check the current account.',
-  'account.legacyLogin.cancelled':
-      'Stopped waiting. Credentials already saved are not removed.',
   'account.recovery.body': 'Reset only your old StarBridge password, not your SCM password. Use the email registered to your legacy account.',
   'account.recovery.email': 'Legacy account email',
   'account.recovery.send': 'Send verification code',
@@ -315,7 +300,7 @@ const englishAppStrings = <String, String>{
       'Check the legacy account link and compatibility service connection.',
   'account.compatibility.unavailable':
       'Legacy data compatibility has not been read yet.',
-  'account.compatibility.unlinked': 'This SCM account is not linked to a legacy account. Registration is not available in this version.',
+  'account.compatibility.unlinked': 'This SCM account is not linked to a legacy account.',
   'account.compatibility.linkedRelayPending': 'The old account is linked, but legacy fleets, friends, chat, and other data channels are not connected yet.',
   'account.compatibility.ready':
       'The legacy account session has been verified.',
@@ -374,6 +359,8 @@ const englishAppStrings = <String, String>{
   'settings.scmRoute.fixedOverseas': 'Overseas mode is selected.',
   'account.error.credentialTemporarilyUnavailable':
       "Sign-in data on this computer can't be read right now. Try again later.",
+  'account.error.scmUnreachable':
+      "The SCM server can't be reached right now. Please try again later.",
   'account.error.networkInterrupted': "The connection was interrupted and sign-in didn't finish. If an accelerator or proxy is on, check it and try again.",
   'account.error.loginRouteSwitchedRestart':
       "This route couldn't connect, so the other route will be used. Restart StarBridge and sign in again.",
@@ -441,6 +428,11 @@ const englishAppStrings = <String, String>{
   'presence.inGame': 'In game',
   'presence.notInGame': 'Game not running',
   'presence.gameUnknown': 'Game status unknown',
+  'networkTakeover.menu':
+      'An accelerator or proxy is carrying your connection, which may be unstable. Set StarBridge to bypass it.',
+  'networkTakeover.title': 'Connection goes through an accelerator or proxy',
+  'networkTakeover.hint':
+      'Your status may often show Connection unconfirmed. In your accelerator, set StarBridge to bypass (direct), or select Mainland China under Settings › SCM route.',
   'presence.unknown': 'Connection unconfirmed',
   'presence.offline': 'Offline',
   'sync.current': 'Current',

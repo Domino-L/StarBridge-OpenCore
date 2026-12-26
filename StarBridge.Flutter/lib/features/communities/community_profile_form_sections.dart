@@ -111,7 +111,7 @@ final class CommunityProfileFormSections {
               ? t('shortTextHint')
               : null,
           counterText: communityProfileEditLimits.containsKey(key)
-              ? '${key == 'websiteUrl' || key == 'name' ? (fields[key] as String? ?? '').runes.length : communityTextUnits(fields[key] as String? ?? '')}/${communityProfileEditLimits[key]}'
+              ? '${_count(key, fields[key] as String? ?? '')}/${communityProfileEditLimits[key]}'
               : null,
         ),
         validator: (value) =>
@@ -124,6 +124,12 @@ final class CommunityProfileFormSections {
       ),
     ),
   );
+  int _count(String key, String value) => switch (key) {
+    'name' => communityIdentityTrim(value).runes.length,
+    'websiteUrl' => value.runes.length,
+    _ => communityTextUnits(value),
+  };
+
   Widget select(String key, Map<String, String> choices) {
     final value = fields[key] as String? ?? '';
     final all = {

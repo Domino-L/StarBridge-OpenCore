@@ -50,7 +50,7 @@ public sealed class OverlayAudioLoopback : IOverlayAudioSource
     public bool FailedDuringStartup => Volatile.Read(ref current)?.EarlyFailure == true;
 
     public int? ResolveProcessId(OverlayAudioRequest request) =>
-        OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348) ? FindProcess(request) : null;
+        StarBridge.HostRuntime.Overlay.OverlayAppAudioSupport.IsSupported ? FindProcess(request) : null;
 
     public bool TryStart(OverlayAudioRequest request, OverlayAudioSamples receive, int? processId = null,
         bool waitForFirstPacket = false) => TryStart(request, receive, processId, waitForFirstPacket, null);

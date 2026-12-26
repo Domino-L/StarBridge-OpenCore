@@ -190,9 +190,9 @@ class _EntitlementRedemptionDialogState
                       'Redeem for the current legacy StarBridge account.',
                     )
                   : copy(
-                      '目前仅支持旧星海舰桥账号兑换，SCM 账号暂不支持。',
-                      '目前僅支援舊星海艦橋帳號兌換，SCM 帳號暫不支援。',
-                      'Redemption currently supports legacy StarBridge accounts only, not SCM accounts.',
+                      '兑换码目前只能用旧星海舰桥账号兑换。SCM 账号从 0.8.0 起可以兑换。',
+                      '兌換碼目前只能用舊星海艦橋帳號兌換。SCM 帳號從 0.8.0 起可以兌換。',
+                      'Codes can only be redeemed with an old StarBridge account for now. SCM accounts can redeem from 0.8.0.',
                     ),
             ),
             if (widget.supported) ...[

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../app/localization/app_strings.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
@@ -13,7 +14,11 @@ import 'profile_wallpaper_decoration.dart';
 import 'profile_wallpaper_packs.dart';
 
 class ProfileWallpaperPickerDialog extends StatelessWidget {
-  const ProfileWallpaperPickerDialog({required this.selectedId, required this.currentId, super.key});
+  const ProfileWallpaperPickerDialog({
+    required this.selectedId,
+    required this.currentId,
+    super.key,
+  });
 
   final String selectedId, currentId;
 
@@ -37,9 +42,11 @@ class ProfileWallpaperPickerDialog extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          strings.text(port?.available == true
-                              ? 'profile.wallpaper.decorations'
-                              : 'profile.edit.backgroundPickerTitle'),
+                          strings.text(
+                            port?.available == true
+                                ? 'profile.wallpaper.decorations'
+                                : 'profile.edit.backgroundPickerTitle',
+                          ),
                           style: Theme.of(context).textTheme.headlineSmall,
                         ),
                         SizedBox(height: tokens.space.xxs),
@@ -67,22 +74,20 @@ class ProfileWallpaperPickerDialog extends StatelessWidget {
               ),
               SizedBox(height: tokens.space.md),
               if (port != null && port.available)
-                Expanded(child: ProfileWallpaperDecoration(
-                  port: port, currentId: currentId, selectedId: selectedId,
-                  onUse: (id) => dismissStarBridgeDialog(context, result: id),
-                  legacy: _legacyGrid(context),
-                  defaultChoice: Container(
-                    alignment: Alignment.centerLeft,
-                    // The pack cards below sit inside their 4 px card margin.
-                    padding: const EdgeInsets.only(left: 4),
-                    child: SizedBox(
-                      width: 180,
-                      height: 140,
-                      child: _choice(context, PersonalProfileWallpaperCatalog
-                          .resolve(PersonalProfileWallpaperCatalog.noneId)),
+                Expanded(
+                  child: ProfileWallpaperDecoration(
+                    port: port,
+                    currentId: currentId,
+                    selectedId: selectedId,
+                    onUse: (id) => dismissStarBridgeDialog(context, result: id),
+                    legacy: _legacyGrid(context),
+                    defaultChoice: ProfileWallpaperPickerPreview(
+                      preset: PersonalProfileWallpaperCatalog.resolve(
+                        PersonalProfileWallpaperCatalog.noneId,
+                      ),
                     ),
                   ),
-                ))
+                )
               else ...[
                 Expanded(child: _legacyGrid(context)),
                 const Divider(),
@@ -95,9 +100,13 @@ class ProfileWallpaperPickerDialog extends StatelessWidget {
     );
   }
 
+  static final _builtIns = PersonalProfileWallpaperCatalog.presets
+      .where((preset) => !preset.isPicture || preset.hasImage)
+      .toList();
+
   Widget _legacyGrid(BuildContext context) => GridView.builder(
     key: const Key('profile-background-picker-grid'),
-    itemCount: PersonalProfileWallpaperCatalog.presets.length,
+    itemCount: _builtIns.length,
     gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
       maxCrossAxisExtent: 190,
       mainAxisSpacing: 12,
@@ -105,7 +114,7 @@ class ProfileWallpaperPickerDialog extends StatelessWidget {
       childAspectRatio: 1.28,
     ),
     itemBuilder: (context, index) =>
-        _choice(context, PersonalProfileWallpaperCatalog.presets[index]),
+        _choice(context, _builtIns[index]),
   );
 
   Widget _choice(BuildContext context, PersonalProfileWallpaperPreset preset) =>
@@ -113,11 +122,8 @@ class ProfileWallpaperPickerDialog extends StatelessWidget {
         key: Key('profile-wallpaper-choice-${preset.id}'),
         preset: preset,
         selected: selectedId == preset.id,
-        onPressed: (source) => dismissStarBridgeDialog(
-          context,
-          source: source,
-          result: preset.id,
-        ),
+        onPressed: (source) =>
+            dismissStarBridgeDialog(context, source: source, result: preset.id),
       );
 }
 
@@ -147,9 +153,8 @@ class _BackgroundChoice extends StatelessWidget {
       child: StarBridgeActionRow(
         controlKey: Key('profile-wallpaper-target-${preset.id}'),
         semanticSelected: selected,
-        semanticLabel: preset.hasImage
-            ? preset.displayNumber
-            : strings.text(preset.labelKey),
+        semanticLabel:
+            "${strings.text('profile.wallpaper.use')} ${preset.hasImage ? preset.displayNumber : strings.text(preset.labelKey)}",
         baseRadius: tokens.shape.radiusSmall,
         onActivate: (_, source) => onPressed(source),
         child: DefaultTextStyle.merge(
@@ -171,7 +176,9 @@ class _BackgroundChoice extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Flexible(child: ProfileWallpaperPickerPreview(preset: preset)),
+                  Flexible(
+                    child: ProfileWallpaperPickerPreview(preset: preset),
+                  ),
                   SizedBox(height: tokens.space.xs),
                   Text(
                     preset.hasImage
@@ -213,7 +220,7 @@ class ProfileWallpaperPickerPreview extends StatelessWidget {
       child: ClipRRect(
         borderRadius: tokens.shape.small,
         child: drawn.assetPath == null
-            ? placeholder
+            ? WallpaperPickerThumbnail(id: drawn.id)
             : Image.asset(
                 drawn.assetPath!,
                 cacheWidth: 640,

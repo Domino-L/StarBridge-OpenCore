@@ -1,4 +1,6 @@
 const simplifiedLegacyMigrationStrings = <String, String>{
+  'migration.commanderLinkHint':
+      '如果这个旧账号还没关联 SCM，请在{date}前用 SCM 登录，在“设置 › 账号与识别”里关联，否则你担任负责人的社区组织会先停用，关联后恢复。',
   'migration.localApplyRequired': '导入记录已找到，本机主页尚未完成应用。请核对原预览后继续。',
   'migration.localPreviewRequired': '此设备缺少本机导入预览。请重新预览已导入的内容，再确认应用到本机。',
   'migration.localTargetChanged': '本机主页已有新的修改。请重新预览，核对后再应用。',
@@ -43,7 +45,7 @@ const simplifiedLegacyMigrationStrings = <String, String>{
   'migration.previewed': "请核对以下资料，并在 15 分钟内确认迁移。",
   'migration.completed': "所选资料已导入。",
   'migration.sourceUnavailable': "暂时无法读取旧资料，请稍后重试。",
-  'migration.linkRequired': "请先在“旧数据兼容”中关联旧账号，再导入该账号的资料。",
+  'migration.linkRequired': "请先在“设置 › 账号与识别”里关联旧账号，再导入该账号的资料。",
   'migration.accountMismatch': "这个旧账号已用于其他迁移，请核对账号或联系支持。",
   'migration.authorizationRequired': "登录已失效，请重新登录后继续。",
   'migration.unsupportedData': "暂不支持这份旧资料，请联系支持。",
@@ -72,6 +74,8 @@ const simplifiedLegacyMigrationStrings = <String, String>{
 };
 
 const traditionalLegacyMigrationStrings = <String, String>{
+  'migration.commanderLinkHint':
+      '如果這個舊帳號尚未關聯 SCM，請在{date}前用 SCM 登入，並在「設定 › 帳號與識別」中關聯，否則你擔任負責人的社群組織會先停用，關聯後恢復。',
   'migration.localApplyRequired': '已找到匯入記錄，本機主頁尚未完成套用。請核對原預覽後繼續。',
   'migration.localPreviewRequired': '此裝置缺少本機匯入預覽。請重新預覽已匯入的內容，再確認套用到本機。',
   'migration.localTargetChanged': '本機主頁已有新的修改。請重新預覽，核對後再套用。',
@@ -116,7 +120,7 @@ const traditionalLegacyMigrationStrings = <String, String>{
   'migration.previewed': "請核對以下資料，並在 15 分鐘內確認遷移。",
   'migration.completed': "所選資料已匯入。",
   'migration.sourceUnavailable': "暫時無法讀取舊資料，請稍後重試。",
-  'migration.linkRequired': "請先在「舊資料相容」中關聯舊帳號，再匯入該帳號的資料。",
+  'migration.linkRequired': "請先在「設定 › 帳號與識別」中關聯舊帳號，再匯入該帳號的資料。",
   'migration.accountMismatch': "這個舊帳號已用於其他遷移，請核對帳號或聯絡支援。",
   'migration.authorizationRequired': "登入已失效，請重新登入後繼續。",
   'migration.unsupportedData': "暫不支援這份舊資料，請聯絡支援。",
@@ -145,6 +149,8 @@ const traditionalLegacyMigrationStrings = <String, String>{
 };
 
 const englishLegacyMigrationStrings = <String, String>{
+  'migration.commanderLinkHint':
+      "If this legacy account isn't linked to SCM yet, sign in with SCM and link it in Settings › Account & identity by {date}, or communities you own will be paused until you link.",
   'migration.localApplyRequired': 'The import record was found, but this device has not finished applying it. Review the original preview to continue.',
   'migration.localPreviewRequired': 'This device needs a local preview. Preview the previously imported content again before applying it here.',
   'migration.localTargetChanged': 'Your local profile has newer edits. Preview again before applying the import.',
@@ -197,7 +203,7 @@ const englishLegacyMigrationStrings = <String, String>{
   'migration.completed': "The selected content has been imported.",
   'migration.sourceUnavailable':
       "Unable to read your old profile right now. Please try again later.",
-  'migration.linkRequired': "Link your old account in legacy account compatibility before importing its profile.",
+  'migration.linkRequired': "Link your old account in Settings › Account & identity before importing its profile.",
   'migration.accountMismatch': "This old account is already assigned to another import. Check the account or contact support.",
   'migration.authorizationRequired':
       "Your session has expired. Sign in again to continue.",

@@ -114,7 +114,7 @@ class PersonalProfileSignedOutView extends StatelessWidget {
           StarBridgeIcon(
             StarBridgeIconSemantic.profile,
             size: tokens.icons.large,
-            color: tokens.colors.accent,
+            color: tokens.colors.info,
           ),
           SizedBox(height: tokens.space.md),
           Text(

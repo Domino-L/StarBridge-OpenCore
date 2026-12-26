@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'outline_field_guard.dart';
 import '../_support/restricted_files.dart';
 
 typedef GuardHit = ({int line, String text});
@@ -158,6 +159,57 @@ List<GuardHit> chineseBrandHits(String path, String source) {
 }
 
 void main() {
+  test('G7 custom TextField outlines only decrease in app and features', () {
+    final sources = <String, String>{};
+    for (final root in ['lib/app', 'lib/features']) {
+      for (final file in Directory(root).listSync(recursive: true)) {
+        if (file is! File || !file.path.endsWith('.dart')) continue;
+        final source = file.readAsStringSync();
+        if (source.contains('TextField') ||
+            source.contains('OutlineInputBorder')) {
+          sources[file.path.replaceAll(r'\', '/')] = source;
+        }
+      }
+    }
+    expect(
+      baselineProblems(
+        outlineFieldHits(sources),
+        _baseline('g7_text_field_outline'),
+      ),
+      isEmpty,
+      reason: 'Inherit the shared input theme. Only lower stale TSV counts.',
+    );
+  });
+
+  test(
+    'G7 follows decorations without counting nearby controls or literals',
+    () {
+      final hits = outlineFieldHits({
+        'helpers.dart': 'InputDecoration custom() => const InputDecoration(border: OutlineInputBorder());',
+        'fields.dart': '''
+        // TextField(decoration: InputDecoration(border: OutlineInputBorder()))
+        const sample = "TextField(decoration: custom())";
+        final edge = const OutlineInputBorder();
+        final decorated = InputDecoration(enabledBorder: edge);
+        TextField(decoration: decorated);
+        TextField(decoration: custom().copyWith(isDense: true));
+        TextField(
+          controller: makeController(')'),
+          decoration: const InputDecoration(
+            focusedBorder: OutlineInputBorder(),
+          ),
+        );
+        TextField(decoration: InputDecoration(border: InputBorder.none));
+        TextField(decoration: const InputDecoration(isDense: true));
+        TextFormField(decoration: custom());
+        StarBridgeSelectFormField(decoration: InputDecoration(border: edge));
+      ''',
+      });
+      expect(hits.keys, ['fields.dart']);
+      expect(hits['fields.dart']!.map((hit) => hit.line), [5, 6, 7]);
+    },
+  );
+
   for (final guard in _patterns.keys) {
     test('$guard only decreases from its checked-in baseline', () {
       final found = <String, List<GuardHit>>{};

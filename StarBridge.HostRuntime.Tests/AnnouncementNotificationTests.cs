@@ -173,11 +173,10 @@ internal static class AnnouncementNotificationTests
         await Tick(0, "baseline");
         Check(sink.Notices.Count == 0 && output.Count == 0, "First use only records announcements, even with the default follow mode.");
         await Tick(1, "default-follow");
-        Check(sink.Notices.Count == 1 && output.Count == 1, "Missing announcement type follows the normal source for card and sound.");
+        Check(sink.Notices.Count == 1 && output.Count == 0, "Missing announcement type follows the normal source for the card and stays silent.");
         sink.Notices.Clear();
-        output.Count = 0; // Keep the following explicit-choice/channel checks independent of the default delivery.
         Rule(NotificationSourceMode.Normal); await Tick(2, "enabled");
-        Check(sink.Notices.Count == 1 && output.Count == 1 && sink.Notices[0].Community is { Announcement: true, Callsign: "", Text: "" }, "Announcement desktop/audio use only organization label, never author/title/body.");
+        Check(sink.Notices.Count == 1 && output.Count == 0 && sink.Notices[0].Community is { Announcement: true, Callsign: "", Text: "" }, "Announcement card uses only organization label, never author/title/body.");
         sink.Notices[0].Activated!();
         var activated = (await settings.DispatchAsync(BridgeEnvelope.Request("notificationSettings.consumeActivation", "synthetic-click", 1,
             new { schemaVersion = 1, activationId = sink.Notices[0].Id.ToString("N") }))).Response;
@@ -185,21 +184,21 @@ internal static class AnnouncementNotificationTests
             activated.Payload.GetProperty("ref").GetString() == new string('a', 32), "Click reauthorizes the current feed and returns only its current announcement-page reference.");
         await Tick(3, "enabled"); Check(sink.Notices.Count == 1, "Unknown output result never replays.");
         Rule(NotificationSourceMode.DoNotDisturb); await Tick(4, "muted");
-        Check(audio.TryPlayRally(() => true) && output.Count == 2, "Independent rally sound still plays while announcement source is DND.");
+        Check(audio.TryPlayRally(() => true) && output.Count == 1, "Independent rally sound still plays while announcement source is DND.");
         Rule(NotificationSourceMode.Normal); await Tick(5, "muted");
-        Check(sink.Notices.Count == 1 && output.Count == 2, "Source DND is absolute for desktop/audio and unmuting never catches up.");
+        Check(sink.Notices.Count == 1 && output.Count == 1, "Source DND is absolute for desktop/audio and unmuting never catches up.");
         Rule(NotificationSourceMode.ImportantOnly); await Tick(6, "important");
-        Check(sink.Notices.Count == 1 && output.Count == 2, "Enabled type cannot expand importantOnly for either channel.");
+        Check(sink.Notices.Count == 1 && output.Count == 1, "Enabled type cannot expand importantOnly for either channel.");
         Rule(NotificationSourceMode.Normal, new(true, 720, 721)); await Tick(7, "quiet");
         await Tick(20, "quiet"); await Tick(40, "quiet"); await Tick(59, "quiet"); await Tick(60, "quiet");
-        Check(sink.Notices.Count == 1 && output.Count == 2, "Ending daily quiet hours does not catch up on either channel.");
+        Check(sink.Notices.Count == 1 && output.Count == 1, "Ending daily quiet hours does not catch up on either channel.");
         Check(attempted == 5, "Suppressed events are consumed through the sole runtime.");
         foreach (var mode in new[] { "inherit", "enabled" }) {
             var rule = new NotificationPolicyRule(Policy, NotificationSourceMode.Normal) { TypeRules = [new("announcement", mode)] };
             Check(NotificationOrganizationPolicy.Allows(rule, NotificationEventKind.OrganizationAnnouncement, Day, TimeZoneInfo.Utc), "Explicit inherit and enabled follow a normal source.");
         }
         await Tick(61, "after-quiet");
-        Check(sink.Notices.Count == 2 && output.Count == 3, "A newly published post-quiet announcement resumes both channels.");
+        Check(sink.Notices.Count == 2 && output.Count == 1, "A newly published post-quiet announcement resumes the card and stays silent.");
         reader.Feed = Feed(62, "after-quiet", available: false);
         sink.Notices.Last().Activated!();
         var revoked = (await settings.DispatchAsync(BridgeEnvelope.Request("notificationSettings.consumeActivation", "synthetic-revoked-click", 1,
@@ -208,8 +207,8 @@ internal static class AnnouncementNotificationTests
             revokedDestination.ValueKind == JsonValueKind.Null), "Click with revoked announcement access cannot navigate using cached content.");
         await settings.DispatchAsync(BridgeEnvelope.Request("notificationSettings.save", "synthetic-no-windows", 1, new {
             schemaVersion = 1, expectedRevision = 1, inAppEnabled = true, position = "bottomRight", preview = "sourceOnly", windowsEnabled = false }));
-        await Tick(63, "audio-only");
-        Check(sink.Notices.Count == 2 && output.Count == 4, "Announcement audio remains independent of the Windows channel setting.");
+        await Tick(63, "no-windows");
+        Check(sink.Notices.Count == 2 && output.Count == 1, "Announcements stay silent when the Windows channel is off too.");
     }
     private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> send) : HttpMessageHandler {
         internal bool HoldAnnouncements;

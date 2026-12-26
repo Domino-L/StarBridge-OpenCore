@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using StarBridge.Core.PartyRooms;
 using StarBridge.HostRuntime.Account;
+using StarBridge.HostRuntime.Auth;
 using StarBridge.HostRuntime.PartyRooms;
 using StarBridge.NativeBridge;
 
@@ -82,6 +83,7 @@ internal static partial class LegacyPasswordLoginTests
     private sealed class OverlayRoomTransport : HttpMessageHandler
     {
         internal string? ViewerAccountId;
+        internal string? SelfAvatar, PeerAvatar;
         internal bool SupportsMembershipKeepalive;
         internal int KeepaliveCalls;
         internal string? LastKeepaliveBearer;
@@ -133,8 +135,8 @@ internal static partial class LegacyPasswordLoginTests
             var now = DateTimeOffset.UtcNow;
             var room = new PartyRoomSnapshot("fixture-room", "fixture-code", ViewerAccountId ?? "legacy-synthetic", "Fixture", "", [], [], 4,
                 true, "everyone", "direct", false, "recommended", "zh", null, now.AddHours(1),
-                [new("", "Same callsign", "Self_Handle", null, true, "游戏中 · LIVE", "尚未识别", "", "US", now) { PublicProfileId = ViewerAccountId ?? "legacy-synthetic" },
-                 new("", "Same callsign", "Peer_Handle", null, false, "遊戲中 · PTU", "", "", "EU", now) { PublicProfileId = "peer-fixture" }], now, now, 1)
+                [new("", "Same callsign", "Self_Handle", SelfAvatar, true, "游戏中 · LIVE", "尚未识别", "", "US", now) { PublicProfileId = ViewerAccountId ?? "legacy-synthetic" },
+                 new("", "Same callsign", "Peer_Handle", PeerAvatar, false, "遊戲中 · PTU", "", "", "EU", now) { PublicProfileId = "peer-fixture" }], now, now, 1)
                 { ViewerIsHost = true };
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
                 JsonSerializer.Serialize(new { Rooms = new[] { room }, CurrentRoomId = Joined ? room.RoomId : null, ServerTime = now,
@@ -142,6 +144,73 @@ internal static partial class LegacyPasswordLoginTests
                     ViewerMembershipToken = SupportsMembershipKeepalive && Joined ? "0123456789abcdef0123456789abcdef" : null },
                     new JsonSerializerOptions(JsonSerializerDefaults.Web)), Encoding.UTF8, "application/json") });
         }
+    }
+
+    internal static async Task RoomSelfAvatar()
+    {
+        static string Image(int size) => "data:image/png;base64," + Convert.ToBase64String(CommunityImageFixtures.Png(size, size));
+        var uploaded = Image(2);
+        var rsi = Image(3);
+        var relay = Image(4);
+        var peer = Image(5);
+        var uri = new Uri("https://example.invalid/");
+        static async Task CheckRoom(ScmAccountBridgeHost host, string? expected, string? expectedPeer, string message)
+        {
+            var directory = await host.GetPartyRoomsAsync(host.CurrentContext!, default);
+            var members = directory.Rooms.Single().Members;
+            Check(members.Single(m => m.IsSelf).AvatarImageData == expected, message);
+            Check(members.Single(m => !m.IsSelf).AvatarImageData == expectedPeer,
+                "A same-callsign peer retains only the relay avatar.");
+        }
+
+        var cacheRoot = Path.Combine(Path.GetTempPath(), "starbridge-room-avatar-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var transport = new OverlayRoomTransport {
+                ViewerAccountId = "scm-v1:" + new string('a', 64), SelfAvatar = relay, PeerAvatar = peer
+            };
+            using var rooms = new PartyRoomReader(uri, transport);
+            var profiles = new ScmProfileCacheStore(cacheRoot);
+            var route = AccountRouteIdentity.Create("integration", "synthetic", "owner", legacyAccountId: null);
+            profiles.Save(route, new StarBridge.Core.Profiles.ScmSelfProfileContract("owner", "Pilot",
+                "https://robertsspaceindustries.com/media/synthetic/heap_infobox/first.png", null, null, null), DateTimeOffset.UtcNow);
+            using var profile = new ScmAvatarTransport(uploaded);
+            var oauth = new OAuthPkceClient(new ScmHttpClient(profile), new ScmBackgroundVault(),
+                new ScmOAuthOptions("synthetic", uri, uri, uri, "synthetic", "synthetic", "openid profile.read", "/callback"));
+            using var host = new ScmAccountBridgeHost(oauth, profiles, "integration", () => null,
+                initialSession: new ScmOAuthSession("synthetic", "owner", "Pilot", "synthetic-read-token",
+                    DateTimeOffset.UtcNow.AddHours(1), ["profile.read"]), profileAuthorization: new ScmBackgroundAuthorization(),
+                partyRooms: rooms, rsiAvatarDownload: (_, _) => Task.FromResult<byte[]?>(CommunityImageFixtures.Png(3, 3)));
+            // Seed stale local data independently of the upload returned by the profile fixture.
+            const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(ScmAccountBridgeHost).GetField("_legacyAvatarImageData", fields)!.SetValue(host, uploaded);
+            await host.ReadAvatarAsync(host.CurrentContext!, default);
+            Check((await host.GetCurrentAsync(default)).AvatarImageData == rsi, "Top bar received the RSI image.");
+            await CheckRoom(host, rsi, peer, "SCM self must prefer the top bar RSI image over both relay and legacy images.");
+
+            var cached = typeof(ScmAccountBridgeHost).GetField("_scmAvatarImageData", fields)!;
+            cached.SetValue(host, "invalid");
+            await CheckRoom(host, relay, peer, "Invalid RSI data must preserve the relay image.");
+            cached.SetValue(host, null);
+            await CheckRoom(host, relay, peer, "Missing RSI data must preserve the relay image.");
+            transport.SelfAvatar = null;
+            transport.PeerAvatar = null;
+            await CheckRoom(host, null, null, "Missing RSI and relay images must never reveal the legacy upload.");
+        }
+        finally
+        {
+            if (Directory.Exists(cacheRoot)) Directory.Delete(cacheRoot, recursive: true);
+        }
+
+        using var legacyTransport = new OverlayRoomTransport { SelfAvatar = relay, PeerAvatar = peer };
+        using var legacyRooms = new PartyRoomReader(uri, legacyTransport);
+        var response = System.Text.Json.Nodes.JsonNode.Parse(Transport.Valid)!;
+        response["avatarImageData"] = uploaded;
+        using var legacy = new Transport { Body = response.ToJsonString() };
+        using var login = new LegacyPasswordLoginClient(uri, new Store(), legacy);
+        using var legacyHost = CreateHost(login, partyRooms: legacyRooms);
+        await legacyHost.LoginLegacyAsync(BridgePayload.From(new { schemaVersion = 1, email = "old@example.invalid", password = "synthetic" }), 0, default);
+        await CheckRoom(legacyHost, uploaded, peer, "Legacy self still prefers the local upload over the relay image.");
     }
 
     private static async Task ScmRoomOverlayIdentityPipeline()
@@ -192,6 +261,7 @@ internal static partial class LegacyPasswordLoginTests
         Check(!BridgePayload.From(directory).GetRawText().Contains(transport.ViewerAccountId, StringComparison.Ordinal),
             "SCM business identity never crosses the Flutter bridge.");
         transport.SupportsMembershipKeepalive = true;
+        RoomLeaseTests.Observe(host, 1);
         host.EnableRoomMembershipKeepalive(TimeSpan.FromMilliseconds(30));
         await transport.KeepaliveSeen.Task.WaitAsync(TimeSpan.FromSeconds(3));
         Check(transport.KeepaliveCalls > 0, "SCM Host renews with no Flutter page or overlay demand");
@@ -221,6 +291,7 @@ internal static partial class LegacyPasswordLoginTests
             using var rooms = new PartyRoomReader(new Uri("https://example.invalid/"), transport);
             using var host = CreateHost(login, new StarBridge.HostRuntime.Auth.ScmOAuthSession(
                 "scm-development", "synthetic", "Synthetic", "old-generation-bearer", DateTimeOffset.UtcNow.AddMinutes(5), []), partyRooms: rooms);
+            RoomLeaseTests.Observe(host, 1);
             host.EnableRoomMembershipKeepalive(TimeSpan.FromMilliseconds(30));
             await transport.DirectoryHeld.Task.WaitAsync(TimeSpan.FromSeconds(3));
             var oldCompletion = host.RoomKeepaliveCompletion;
@@ -238,6 +309,7 @@ internal static partial class LegacyPasswordLoginTests
             oauth.GetType().GetField("_currentSession",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(oauth, replacement);
             publish.Invoke(host, [replacement, false, null, false, null, null, null, null]);
+            RoomLeaseTests.Observe(host, 1);
             held.TrySetResult(new HttpResponseMessage(HttpStatusCode.OK) {
                 Content = new ByteArrayContent(PartyRoomReaderTests.Wire("one", PartyRoomReaderTests.Room("one"))) });
             await oldCompletion.WaitAsync(TimeSpan.FromSeconds(3));

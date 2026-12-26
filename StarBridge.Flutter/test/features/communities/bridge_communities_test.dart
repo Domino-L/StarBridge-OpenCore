@@ -3,12 +3,41 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/communities/bridge_communities.dart';
 import 'package:starbridge_flutter/features/communities/communities_module.dart';
+import 'package:starbridge_flutter/features/communities/community_admissions_port.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_connection.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 void main() {
+  for (final error in ['inviteInvalid', 'requestChanged', 'unavailable']) {
+    test('admission rejection preserves $error', () {
+      final outcome = CommunityAdmissionOutcome.parse({
+        'schemaVersion': 1,
+        'status': 'rejected',
+        'error': error,
+      });
+      expect(outcome.status, 'rejected');
+      expect(outcome.error, error);
+    });
+  }
+
+  for (final (status, error) in [
+    ('accepted', 'inviteInvalid'),
+    ('rejected', 'unexpectedCode'),
+  ]) {
+    test('admission parser rejects $status with $error', () {
+      expect(
+        () => CommunityAdmissionOutcome.parse({
+          'schemaVersion': 1,
+          'status': status,
+          'error': error,
+        }),
+        throwsFormatException,
+      );
+    });
+  }
+
   for (final scenario in [
     'account timeout',
     'missing capability',

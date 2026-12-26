@@ -22,15 +22,74 @@ internal static class JourneyAchievementCelebrationTests
                     ["journey-levski"] = ["岩中列夫斯基", "岩中列夫斯基", "Levski in the Rock"],
                     ["journey-pyro-majors"] = ["初探派罗", "初探派羅", "First Steps in Pyro"],
                     ["journey-pyro-all"] = ["火海行者", "火海行者", "Walker of the Fire Sea"],
-                    ["journey-grimhex"] = ["法外六角湾", "法外六角灣", "Lawless Grim HEX"]
+                    ["journey-grimhex"] = ["法外六角湾", "法外六角灣", "Lawless Grim HEX"],
+                    [JourneyAchievementPolicy.FatalCollisionId] = ["斯坦顿交通委提醒您", "斯坦頓交通委提醒您", "Stanton Transit Reminds You"],
+                    [JourneyAchievementPolicy.NarrowEscapeId] = ["死里逃生", "死裡逃生", "Narrow Escape"],
+                    [JourneyAchievementPolicy.FirstDeathId] = ["欢迎来到星际公民", "歡迎來到星際公民", "Welcome to Star Citizen"],
+                    [JourneyAchievementPolicy.LastDrinkId] = ["最后一杯", "最後一杯", "One for the Road"]
                 };
                 Require(names.Keys.SequenceEqual(JourneyAchievementPolicy.AwardIds), "visible catalog order");
                 var locales = new[] { "zh-CN", "zh-TW", "en-US" };
+                foreach (var (id, titles, memories) in new[]
+                {
+                    (CollectionAchievementPolicy.PearlId, new[] { "这玩意怎么发绿光", "這玩意怎麼發綠光", "Why Is This Glowing?" },
+                        new[] { "好消息：它在发光，坏消息：它不发热\n—— 海拉", "好消息：它在發光，壞消息：它不發熱\n—— 海拉", "Good news: it glows. Bad news: no heat.\n—— 海拉" }),
+                    (CollectionAchievementPolicy.GunsId, new[] { "武器大师", "武器大師", "Weapon Master" },
+                        new[] { "每一把握起来都不一样。", "每一把握起來都不一樣。", "Every grip felt different." })
+                })
+                for (var i = 0; i < locales.Length; i++)
+                {
+                    var card = new AchievementCelebrationCard(locales[i], false, false, id);
+                    Require(card.Memory == memories[i] &&
+                        System.Windows.Automation.AutomationProperties.GetName(card).EndsWith(titles[i]), "collection copy");
+                    RequireFits(card, id + " " + locales[i]); // art pending
+                }
+                foreach (var id in CollectionItemPolicy.Cards.Keys.Concat(CollectionItemPolicy.Groups.Keys))
+                {
+                    var titles = new HashSet<string>();
+                    foreach (var locale in locales)
+                    {
+                        var card = new AchievementCelebrationCard(locale, false, false, id);
+                        titles.Add(System.Windows.Automation.AutomationProperties.GetName(card));
+                        Require(card.HasArtwork && card.Memory.EndsWith("\n—— 海拉", StringComparison.Ordinal), "collection item card: " + id);
+                        RequireFits(card, id + " " + locale);
+                    }
+                    Require(titles.Count > 1 && !Draw(new AchievementCelebrationCard("zh-CN", false, false, id), 450)
+                        .SequenceEqual(Draw(new AchievementCelebrationCard("zh-CN", false, false, id), 1400)), "own name and reveal: " + id);
+                }
+                // Every signature is readable at every display scale; a card without one draws the text it always drew.
+                var unsigned = 0;
+                foreach (var id in CollectionItemPolicy.Cards.Keys.Concat(CollectionItemPolicy.Groups.Keys).Concat(names.Keys)
+                    .Concat([CollectionAchievementPolicy.PearlId, CollectionAchievementPolicy.GunsId, "first-entry", "hangar-home", "hangar-collection", "hangar-paths"]))
+                foreach (var locale in locales)
+                foreach (var scale in new[] { 1, 1.25, 1.5, 1.75, 2, 2.5, 3 })
+                {
+                    var card = new AchievementCelebrationCard(locale, false, false, id);
+                    var look = (G1CelebrationCardAppearance)card.Appearance;
+                    var shown = look.ShownMemory(scale);
+                    if (!card.Memory.Contains("\n—— ", StringComparison.Ordinal)) { unsigned++; Require(shown == card.Memory, "unsigned text: " + id); continue; }
+                    Require(look.MemoryFits(shown, scale), $"signature cut off: {id} {locale} {scale}");
+                    Require(shown.Replace(" —— ", "\n—— ") == card.Memory && (shown == card.Memory) == look.MemoryFits(card.Memory, scale),
+                        $"own line whenever there is room: {id} {locale} {scale}");
+                }
+                Require(unsigned > 0, "unsigned cards compared");
                 foreach (var (id, labels) in names)
                 foreach (var light in new[] { false, true })
                 for (var locale = 0; locale < locales.Length; locale++)
                 {
                     var card = new AchievementCelebrationCard(locales[locale], light, false, id);
+                    if (id == JourneyAchievementPolicy.FatalCollisionId)
+                        Require(card.Memory == new[] { "行船不规范，保险两行泪\n—— S.G.Winterlight", "行船不規範，保險兩行淚\n—— S.G.Winterlight", "Fly sloppy, and insurance weeps.\n—— S.G.Winterlight" }[locale], "exact collision memory");
+                    if (id == JourneyAchievementPolicy.FirstDeathId)
+                        Require(card.Memory == new[] { "谁还没有个第一次呢？\n—— 千禧", "誰還沒有個第一次呢？\n—— 千禧", "Everyone has a first time.\n—— 千禧" }[locale], "exact first death memory");
+                    if (id == JourneyAchievementPolicy.LastDrinkId)
+                        Require(card.Memory == new[] { "喝船不开酒，开酒不喝船", "喝船不開酒，開酒不喝船", "Don't drink the ship, don't fly the drink." }[locale], "exact last drink memory");
+                    if (id == JourneyAchievementPolicy.NarrowEscapeId)
+                    {
+                        Require(card.Memory == new[] { "还能看见星星，真好。", "還能看見星星，真好。", "Good to see the stars again." }[locale],
+                            "exact escape memory");
+                        RequireFits(card, id + " " + locales[locale]);
+                    }
                     Require(card.HasArtwork && System.Windows.Automation.AutomationProperties.GetName(card).EndsWith(labels[locale]),
                         "exact localized name and bundled PNG pair: " + id);
                     Require(!Draw(card, 450).SequenceEqual(Draw(card, 1400)), "locked to earned reveal: " + id);
@@ -40,8 +99,8 @@ internal static class JourneyAchievementCelebrationTests
                         Require(card.Memory == new[] { "环中暗礁，自成一港", "環中暗礁，自成一港", "A hidden reef in the ring, a harbour of its own" }[locale], "exact Grim HEX memory");
                 }
                 // 11-05 paired art (seven), 11-07 Grim HEX and Open for Business: each carries its own earned and locked PNGs.
-                foreach (var id in new[] { "journey-levski", "journey-pyro-majors", "journey-pyro-all", "journey-grimhex",
-                    "contract-tsg-lead", "contract-tsg-complete", "contract-tsg-swift", "contract-tsg-deathless", "contract-first" })
+                foreach (var id in CollectionItemPolicy.Cards.Keys.Concat(CollectionItemPolicy.Groups.Keys).Concat(new[] { "journey-levski", "journey-pyro-majors", "journey-pyro-all", "journey-grimhex",
+                    JourneyAchievementPolicy.FatalCollisionId, JourneyAchievementPolicy.FirstDeathId, "contract-tsg-lead", "contract-tsg-complete", "contract-tsg-swift", "contract-tsg-deathless", "contract-first" }))
                 {
                     foreach (var state in new[] { "earned", "locked" })
                     {
@@ -77,10 +136,10 @@ internal static class JourneyAchievementCelebrationTests
         allowed = false; playback.Advance(50); playback.Advance(100000);
         Require(started.Count == 1 && surfaces[0].Elapsed == 500, "blocked desktop pauses current city without skipping");
         allowed = true; playback.Advance(250);
-        for (var i = 0; i < 120; i++) playback.Advance(500);
+        for (var i = 0; i < 40 * JourneyAchievementPolicy.AwardIds.Count; i++) playback.Advance(500);
         Require(started.SequenceEqual(JourneyAchievementPolicy.AwardIds) && surfaces.All(s => s.Disposed),
-            "nine journey cards use existing complete FIFO playback");
-        Console.WriteLine("PASS CITYHOST artwork/playback: 1 group, 0 failed (54 offscreen cards, nine-card FIFO)");
+            "all cards use existing complete FIFO playback");
+        Console.WriteLine("PASS CITYHOST artwork/playback: 1 group, 0 failed (60 offscreen cards, ten-card FIFO)");
     }
     private sealed class Surface : IAchievementCelebrationSurface
     {

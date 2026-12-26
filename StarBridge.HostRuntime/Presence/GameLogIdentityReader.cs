@@ -18,6 +18,8 @@ public sealed partial class GameLogIdentityReader
     private string? _source;
     private long _position;
     private long? _liveFrom;
+    private long? _contractAttachFrom;
+    internal bool AppendedDuringAttach => _lineStart >= _contractAttachFrom;
     private bool _following;
     private long _lineStart;
     private long? _identityLineStartThisRead;
@@ -90,6 +92,7 @@ public sealed partial class GameLogIdentityReader
         _contractProcessStart = null;
         ReplacingGameSession = false;
         _source = null; _position = 0; _identities.Clear(); _quit = false;
+        _contractAttachFrom = null;
         _liveFrom = null; _lineStart = 0; _following = false;
         _identityLineStartThisRead = null;
         ResetDetailedSource();
@@ -132,7 +135,7 @@ public sealed partial class GameLogIdentityReader
         ReadCurrent(path, process, now, requireCompleteLines: false);
 
     internal GameLogIdentityObservation ReadCurrent(string path, GameProcessSession process, DateTimeOffset now,
-        bool requireCompleteLines)
+        bool requireCompleteLines, AttachPoint? attach = null)
     {
         _identityLineStartThisRead = null;
         _journal?.BeginRead();
@@ -143,7 +146,7 @@ public sealed partial class GameLogIdentityReader
             process.StartedAt < DateTimeOffset.UnixEpoch || process.StartedAt > now ||
             process.SessionId.Length is 0 or > 256 || process.SessionId.Any(char.IsControl)))
         { Reset(); return new("unknown"); }
-        return ReadFile(path, process, now, requireCompleteLines);
+        return ReadFile(path, process, now, requireCompleteLines, attach);
     }
 
     /// <summary>Latest valid identity in the selected log, never live presence or gameplay events.</summary>
@@ -175,7 +178,7 @@ public sealed partial class GameLogIdentityReader
     }
 
     private GameLogIdentityObservation ReadFile(string path, GameProcessSession? process, DateTimeOffset now,
-        bool requireCompleteLines = false)
+        bool requireCompleteLines = false, AttachPoint? attach = null)
     {
         var recent = process is null;
         try
@@ -230,6 +233,9 @@ public sealed partial class GameLogIdentityReader
                 {
                     _contractPath = path; _contractFileIdentity = fileIdentity;
                     _contractProcessStart = process!.StartedAt;
+                    if (attach is not null && attach.Process == process && attach.Identity == fileIdentity &&
+                        attach.Length <= length)
+                        _contractAttachFrom = attach.Length;
                     if (previousEnd is { } end) ContractSessionEnded?.Invoke(end, true);
                 }
             }
@@ -256,17 +262,24 @@ public sealed partial class GameLogIdentityReader
                         ReadDetailedByte(value, _position + i, process!, now);
                     if (value == (byte)'\n')
                     {
+                        if (_longLine && _session?.AwaitingBlueprint == true) _session.FinishBlueprint("", null);
                         if (!_longLine)
                         {
                             var lineBytes = _line.ToArray();
                             try
                             {
-                                Observe(new UTF8Encoding(false, true).GetString(lineBytes).TrimEnd('\r').TrimStart('\uFEFF'), process, now);
+                                var line = new UTF8Encoding(false, true).GetString(lineBytes).TrimEnd('\r').TrimStart('\uFEFF');
+                                // Resolve the physical successor before contract joining or evidence filters can hide it.
+                                if (_session?.AwaitingBlueprint == true)
+                                    _session.FinishBlueprint(line, !recent && _following && _lineStart >= _liveFrom &&
+                                        TryObservationTimestamp(line, process, now, out var at) ? at : null);
+                                Observe(line, process, now);
                             }
                             catch (DecoderFallbackException)
                             {
                                 if (_session?.TracksContracts == true)
                                 { _contractNotification = null; NoteDamagedContractLine(lineBytes, complete: true); InterruptContracts(); }
+                                if (_session?.AwaitingBlueprint == true) _session.FinishBlueprint("", null);
                                 // One damaged diagnostic line must not restart the whole file on
                                 // every sample. Do not replace bytes and fabricate trusted evidence.
                                 // A possible identity/quit in a damaged line invalidates this session

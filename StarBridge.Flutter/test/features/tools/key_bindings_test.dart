@@ -163,6 +163,14 @@ Future<void> _pump(
     app(KeyBindingsPage(port: port, shortcuts: shortcuts)),
   );
   await tester.pumpAndSettle();
+  if (find.byKey(const Key('key-bindings-list')).evaluate().isNotEmpty) {
+    await _expand(tester);
+  }
+}
+
+Future<void> _expand(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('key-bindings-expand')));
+  await tester.pumpAndSettle();
 }
 
 Future<void> _clear(WidgetTester tester) async {
@@ -189,7 +197,9 @@ void main() {
     );
 
     test('say each key in words', () {
-      expect(label(entry('keyboardMouse', 'lalt+f8')), '左 Alt + F8');
+      expect(label(entry('keyboardMouse', 'lalt+f8')), 'LAlt + F8');
+      expect(label(entry('keyboardMouse', 'lctrl+space')), 'LCtrl + Space');
+      expect(label(entry('keyboardMouse', 'lalt+n')), 'LAlt + N');
       expect(label(entry('keyboardMouse', 'mouse5')), '鼠标按键 5');
       expect(label(entry('keyboardMouse', 'mouse1')), '鼠标左键');
       expect(label(entry('joystick', 'button3')), '摇杆 1：按钮 3');
@@ -263,6 +273,42 @@ void main() {
       expect(snapshot.defaultsVersion, isNull);
       expect(snapshot.modifiedAt, DateTime.utc(2026, 11, 1, 2, 34, 23));
       expect(snapshot.maps.single.actions.single.customized, isTrue);
+    });
+
+    test('reads replaced defaults separately from the current key', () {
+      final snapshot = BridgeKeyBindings.parseKeyBindings({
+        ...payload(),
+        'defaultsVersion': '4.10.196.36804',
+        'maps': [
+          {
+            'name': 'spaceship_movement',
+            'actions': [
+              {
+                'name': 'v_toggle_landing_system',
+                'bindings': [
+                  {
+                    'device': 'keyboardMouse',
+                    'instance': 1,
+                    'input': 'g',
+                    'customized': true,
+                  },
+                ],
+                'defaultBindings': [
+                  {
+                    'device': 'keyboardMouse',
+                    'instance': 1,
+                    'input': 'n',
+                    'customized': false,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }, 'LIVE');
+      final action = snapshot.maps.single.actions.single;
+      expect(action.bindings.single.input, 'g');
+      expect(action.defaultBindings!.single.input, 'n');
     });
 
     test('rejects an answer for the other version or of another shape', () {
@@ -600,6 +646,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(app(KeyBindingsPage(port: port)));
     await tester.pump();
+    await _expand(tester);
     await tester.tap(find.byKey(const Key('key-bindings-fold')));
     await tester.pump();
     await tester.tap(find.byKey(const Key('key-bindings-size-p60')));
@@ -817,11 +864,15 @@ void main() {
     expect(port.reads, ['LIVE']);
     expect(find.textContaining('默认按键基于游戏 4.10.196.36804'), findsOneWidget);
     expect(inList(find.text('开关所有舱门')), findsOneWidget);
-    expect(inList(find.text('左 Alt + F8（已改）')), findsOneWidget);
+    expect(inList(find.text('LAlt + F8')), findsOneWidget);
     await tester.tap(find.byKey(const Key('key-bindings-device-stick')));
     await tester.pumpAndSettle();
     expect(inList(find.text('暂无中文名')), findsOneWidget);
-    expect(inList(find.text('v_untranslated')), findsOneWidget);
+    expect(
+      inList(find.byKey(const Key('key-binding-v_untranslated'))),
+      findsOneWidget,
+    );
+    expect(inList(find.text('v_untranslated')), findsNothing);
     await tester.tap(find.byKey(const Key('key-bindings-help')));
     await tester.pumpAndSettle();
     expect(
@@ -881,7 +932,7 @@ void main() {
     expect(find.text('已改'), findsWidgets);
     await tester.tap(find.byKey(const Key('key-cap-o')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('星海舰桥也用 Alt+O'), findsOneWidget);
+    expect(find.textContaining('星海舰桥也用 LAlt + O'), findsOneWidget);
     expect(find.textContaining('两边都可能响应'), findsOneWidget);
     await _clear(tester);
   });
@@ -933,7 +984,9 @@ void main() {
     );
     await _pump(tester, port);
     expect(find.textContaining('这个游戏版本的默认按键可能和这张表不同'), findsNothing);
-    await tester.tap(find.text('PTU 测试版'));
+    await tester.tap(find.byKey(const Key('key-bindings-channel')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('PTU').last);
     await tester.pumpAndSettle();
     expect(port.reads, ['LIVE', 'PTU']);
     expect(find.textContaining('这个游戏版本的默认按键可能和这张表不同'), findsOneWidget);
@@ -977,6 +1030,43 @@ void main() {
     });
   }
 
+  for (final locale in const [
+    Locale('zh', 'CN'),
+    Locale('zh', 'TW'),
+    Locale('en'),
+  ]) {
+    for (final state in ['notInstalled', 'multiple']) {
+      testWidgets('$state names the real settings page ($locale)', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          app(
+            Builder(
+              builder: (context) => Localizations.override(
+                context: context,
+                locale: locale,
+                child: KeyBindingsPage(
+                  port: _Port(
+                    (_) => KeyBindingsSnapshot(state: state, channel: 'LIVE'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final page = AppStrings.resolve(locale)
+            .text('settings.accountIdentity');
+        expect(find.textContaining(page), findsOneWidget);
+        expect(find.textContaining('{0}'), findsNothing);
+        await _clear(tester);
+      });
+    }
+  }
+
   testWidgets('a failed read says so, and reading again recovers', (
     tester,
   ) async {
@@ -1009,7 +1099,9 @@ void main() {
       final first = Completer<KeyBindingsSnapshot>();
       final port = _LatePort(first);
       await _pump(tester, port);
-      await tester.tap(find.text('PTU 测试版'));
+      await tester.tap(find.byKey(const Key('key-bindings-channel')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('PTU').last);
       await tester.pumpAndSettle();
       first.complete(_official);
       await tester.pumpAndSettle();
@@ -1050,7 +1142,11 @@ void main() {
       expect(inList(find.text('开关所有舱门')), findsNothing);
       expect(inList(find.text('打开星图')), findsOneWidget);
       expect(inList(find.text('徒步 - 通用')), findsOneWidget);
-      expect(inList(find.text('v_no_name_anywhere')), findsOneWidget);
+      expect(
+        inList(find.byKey(const Key('key-binding-v_no_name_anywhere'))),
+        findsOneWidget,
+      );
+      expect(inList(find.text('v_no_name_anywhere')), findsNothing);
       expect(inList(find.text('暂无中文名')), findsOneWidget);
       expect(find.textContaining('操作名来自你游戏文件夹里的本地化文件'), findsOneWidget);
       await _clear(tester);
@@ -1064,7 +1160,11 @@ void main() {
       expect(inList(find.text('攻击或开火')), findsOneWidget);
       expect(inList(find.text('使用物品')), findsOneWidget);
       expect(inList(find.text('同名')), findsNWidgets(2));
-      expect(inList(find.text('v_no_own_a')), findsOneWidget);
+      expect(
+        inList(find.byKey(const Key('key-binding-v_no_own_a'))),
+        findsOneWidget,
+      );
+      expect(inList(find.text('v_no_own_a')), findsNothing);
       await _clear(tester);
     });
 
@@ -1145,8 +1245,9 @@ void main() {
         );
         await _pump(tester, port);
         expect(port.languages, ['zh-Hans']);
-        expect(inList(find.text('Bundled name')), findsOneWidget);
-        expect(find.textContaining('游戏版本 1.2.3.4 的英文名称'), findsOneWidget);
+        expect(inList(find.text('Bundled name')), findsNothing);
+        expect(inList(find.text('暂无中文名')), findsOneWidget);
+        expect(find.textContaining('游戏版本 1.2.3.4 只附带英文名称'), findsOneWidget);
         await _clear(tester);
       },
     );
@@ -1273,14 +1374,14 @@ void main() {
       final strings = AppStrings.resolve(const Locale('zh', 'CN'));
       expect(
         keyBindingCapLabel(strings, 'v_target_toggle_lock_index_1'),
-        '锁定目标 1',
+        '锁定1',
       );
       expect(
         keyBindingCapLabel(
           AppStrings.resolve(const Locale('en', 'US')),
           'v_target_toggle_lock_index_1',
         ),
-        'Lock 1',
+        'Lock1',
       );
       expect(keyBindingCapLabel(strings, 'not_an_action'), isNull);
     });

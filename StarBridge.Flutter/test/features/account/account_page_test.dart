@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/bootstrap/starbridge_app.dart';
 import 'package:starbridge_flutter/app/composition/app_composition.dart';
 import 'package:starbridge_flutter/app/preferences/app_preferences.dart';
@@ -26,7 +27,6 @@ import 'package:starbridge_flutter/features/account/account_profile_preferences_
 import 'package:starbridge_flutter/features/account/account_signed_in_view.dart';
 import 'package:starbridge_flutter/features/account/account_view_components.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
-import 'package:starbridge_flutter/features/account/legacy_password_login.dart';
 import 'package:starbridge_flutter/features/account/legacy_profile_migration.dart';
 import 'package:starbridge_flutter/features/account/legacy_profile_migration_card.dart';
 import 'package:starbridge_flutter/features/account/password_recovery.dart';
@@ -347,7 +347,7 @@ void main() {
     testWidgets(
       'current game remains visible without SCM session: legacy=$legacySignedIn',
       (tester) async {
-        final port = _LegacyLoginPort()..legacySignedIn = legacySignedIn;
+        final port = _LegacySessionPort()..legacySignedIn = legacySignedIn;
         await _pumpAccount(tester, port);
         expect(find.byKey(const Key('game-session-overview')), findsOneWidget);
         expect(port.scmCommands, 0);
@@ -358,7 +358,7 @@ void main() {
   testWidgets(
     'optional SCM failure leaves legacy account usable without global alarm',
     (tester) async {
-      final port = _LegacyLoginPort()..legacySignedIn = true;
+      final port = _LegacySessionPort()..legacySignedIn = true;
       port.failScmLogin = true;
       await _pumpAccount(tester, port);
       await tester.tap(find.byKey(const Key('account-login')));
@@ -377,7 +377,7 @@ void main() {
   testWidgets(
     'avatar menu login navigates to account settings without authorization',
     (tester) async {
-      final port = _LegacyLoginPort();
+      final port = _LegacySessionPort();
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1280, 720);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -393,190 +393,42 @@ void main() {
       await tester.tap(find.byKey(const Key('account-menu-login')));
       await tester.pumpAndSettle();
       expect(port.scmCommands, 0);
-      expect(port.calls, 0);
       expect(find.byKey(const Key('account-login')), findsOneWidget);
-      expect(find.byKey(const Key('account-legacy-login')), findsOneWidget);
+      // D1782: no old-account sign-in or password recovery while signed out.
+      expect(find.text('旧星海舰桥账号登录'), findsNothing);
+      expect(find.text('找回旧账号密码'), findsNothing);
+      // The way on for an old account names the group found after sign-in.
+      expect(
+        find.text('有旧账号、还没有 SCM 账号的，先注册并登录 SCM，再到本页的「旧数据」关联或迁移旧账号。'),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('account-cancel-login')), findsNothing);
     },
   );
-  testWidgets(
-    'bound legacy login explains SCM sign-in instead of wrong password',
-    (tester) async {
-      final port = _LegacyLoginPort()
-        ..result = const LegacyPasswordLoginResult('scmRequired');
-      await _pumpAccount(tester, port);
-      await tester.tap(find.byKey(const Key('account-legacy-login')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const Key('legacy-login-email')),
-        'old@example.invalid',
-      );
-      await tester.enterText(
-        find.byKey(const Key('legacy-login-password')),
-        'short',
-      );
-      await tester.tap(find.byKey(const Key('legacy-login-submit')));
-      await tester.pumpAndSettle();
-      expect(find.text('此旧账号已绑定，请使用 SCM 账号登录。原有数据会继续沿用。'), findsOneWidget);
-      expect(find.text('邮箱或密码不正确，请检查后重试。'), findsNothing);
-      expect(port.legacySignedIn, isFalse);
-      expect(
-        tester
-            .widget<TextField>(find.byKey(const Key('legacy-login-password')))
-            .controller!
-            .text,
-        isEmpty,
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
-  testWidgets('legacy sign-in verifies without SCM state and clears password', (
+  testWidgets('a kept old account signs out and is not offered again', (
     tester,
   ) async {
-    final port = _LegacyLoginPort();
+    final port = _LegacySessionPort()..legacySignedIn = true;
     await _pumpAccount(tester, port);
-    await tester.tap(find.byKey(const Key('account-legacy-login')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('legacy-login-email')),
-      'old@example.invalid',
-    );
-    await tester.enterText(
-      find.byKey(const Key('legacy-login-password')),
-      ' short ',
-    );
-    await tester.tap(find.byKey(const Key('legacy-login-submit')));
-    await tester.pumpAndSettle();
-    expect(port.calls, 1);
-    expect(port.password, ' short ');
-    expect(find.byKey(const Key('legacy-login-password')), findsNothing);
     expect(find.byKey(const Key('account-legacy-session')), findsOneWidget);
     expect(find.textContaining('已登录旧账号'), findsWidgets);
     expect(port.scmCommands, 0);
     await tester.tap(find.byKey(const Key('account-legacy-logout')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('account-legacy-session')), findsNothing);
-    expect(find.byKey(const Key('legacy-login-email')), findsNothing);
+    expect(find.text('旧星海舰桥账号登录'), findsNothing);
+    expect(find.text('找回旧账号密码'), findsNothing);
+    expect(find.byKey(const Key('account-old-account-hint')), findsOneWidget);
+    for (final locale in AppStrings.supportedLocales) {
+      final strings = AppStrings.resolve(locale);
+      expect(
+        strings.text('account.signedOut.oldAccountHint'),
+        contains(strings.text('account.legacy.group')),
+        reason: 'It names the group the user will find on this page.',
+      );
+    }
     expect(find.byKey(const Key('account-login')), findsOneWidget);
   });
-  testWidgets('skip legacy sign-in performs no authentication or logout', (
-    tester,
-  ) async {
-    final port = _LegacyLoginPort();
-    await _pumpAccount(tester, port);
-    await tester.tap(find.byKey(const Key('account-legacy-login')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('legacy-login-skip')));
-    await tester.pumpAndSettle();
-    expect(port.calls, 0);
-    expect(port.scmCommands, 0);
-  });
-  testWidgets('closing pending legacy login ignores late completion', (
-    tester,
-  ) async {
-    final port = _LegacyLoginPort()
-      ..pending = Completer<LegacyPasswordLoginResult>();
-    await _pumpAccount(tester, port);
-    await tester.tap(find.byKey(const Key('account-legacy-login')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('legacy-login-email')),
-      'old@example.invalid',
-    );
-    await tester.enterText(
-      find.byKey(const Key('legacy-login-password')),
-      'short',
-    );
-    await tester.tap(find.byKey(const Key('legacy-login-submit')));
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('legacy-login-close')));
-    await tester.pumpAndSettle();
-    expect(port.cancels, 1);
-    port.pending!.complete(const LegacyPasswordLoginResult('verified'));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('legacy-login-result')), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-  for (final entry in {
-    const Locale('zh', 'CN'): '此旧账号已迁入 SCM，请使用 SCM 账号登录。',
-    const Locale('zh', 'TW'): '此舊帳號已遷入 SCM，請使用 SCM 帳號登入。',
-    const Locale('en', 'US'):
-        'This legacy account has moved to SCM. Sign in with your SCM account.',
-  }.entries) {
-    testWidgets('retired legacy sign-in shows SCM hint in ${entry.key}', (
-      tester,
-    ) async {
-      final port = _LegacyLoginPort()
-        ..result = const LegacyPasswordLoginResult('retired');
-      await _pumpAccount(
-        tester,
-        port,
-        preferences: InMemoryAppPreferences(
-          initial: AppPreferences.defaults.copyWith(locale: entry.key),
-        ),
-      );
-      await tester.tap(find.byKey(const Key('account-legacy-login')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const Key('legacy-login-email')),
-        'old@example.invalid',
-      );
-      await tester.enterText(
-        find.byKey(const Key('legacy-login-password')),
-        'short',
-      );
-      await tester.tap(find.byKey(const Key('legacy-login-submit')));
-      await tester.pumpAndSettle();
-      expect(find.text(entry.value), findsOneWidget);
-      expect(find.byKey(const Key('legacy-login-result')), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      await tester.tap(find.byKey(const Key('legacy-login-close')));
-      await tester.pumpAndSettle();
-    });
-  }
-  for (final locale in [const Locale('zh', 'TW'), const Locale('en', 'US')]) {
-    testWidgets(
-      'legacy sign-in fits compact $locale and disables rate-limited submit',
-      (tester) async {
-        final port = _LegacyLoginPort()
-          ..result = const LegacyPasswordLoginResult(
-            'throttled',
-            retryAfterSeconds: 90,
-          );
-        await _pumpAccount(
-          tester,
-          port,
-          size: const Size(900, 620),
-          preferences: InMemoryAppPreferences(
-            initial: AppPreferences.defaults.copyWith(locale: locale),
-          ),
-        );
-        await tester.tap(find.byKey(const Key('account-legacy-login')));
-        await tester.pumpAndSettle();
-        await tester.enterText(
-          find.byKey(const Key('legacy-login-email')),
-          'old@example.invalid',
-        );
-        await tester.enterText(
-          find.byKey(const Key('legacy-login-password')),
-          'short',
-        );
-        await tester.tap(find.byKey(const Key('legacy-login-submit')));
-        await tester.pumpAndSettle();
-        expect(
-          tester
-              .widget<FilledButton>(
-                find.byKey(const Key('legacy-login-submit')),
-              )
-              .onPressed,
-          isNull,
-        );
-        expect(tester.takeException(), isNull);
-        await tester.tap(find.byKey(const Key('legacy-login-close')));
-        await tester.pumpAndSettle();
-      },
-    );
-  }
   TestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('recovery server cooldown blocks both actions', (tester) async {
     final port = _RecoveryPort()
@@ -585,8 +437,7 @@ void main() {
         retryAfterSeconds: 120,
       );
     await _pumpAccount(tester, port);
-    await tester.tap(find.byKey(const Key('account-password-recovery')));
-    await tester.pumpAndSettle();
+    await _openRecovery(tester);
     await tester.enterText(
       find.byKey(const Key('recovery-email')),
       'old@example.invalid',
@@ -619,8 +470,7 @@ void main() {
           initial: AppPreferences.defaults.copyWith(locale: locale),
         ),
       );
-      await tester.tap(find.byKey(const Key('account-password-recovery')));
-      await tester.pumpAndSettle();
+      await _openRecovery(tester);
       expect(find.byKey(const Key('recovery-email')), findsOneWidget);
       final close = find.byKey(const Key('recovery-close'));
       await tester.ensureVisible(close);
@@ -630,13 +480,12 @@ void main() {
     });
   }
 
-  testWidgets('signed-out recovery sends once and never exposes registration', (
+  testWidgets('recovery sends once and never exposes registration', (
     tester,
   ) async {
     final port = _RecoveryPort();
     await _pumpAccount(tester, port);
-    await tester.tap(find.byKey(const Key('account-password-recovery')));
-    await tester.pumpAndSettle();
+    await _openRecovery(tester);
     expect(find.textContaining('不修改 SCM 密码'), findsOneWidget);
     await tester.enterText(
       find.byKey(const Key('recovery-email')),
@@ -656,7 +505,7 @@ void main() {
     await tester.tap(find.byKey(const Key('recovery-close')));
     await tester.pumpAndSettle();
     expect(port.cancels, 1);
-    expect(find.text('未登录'), findsWidgets);
+    expect(find.byType(AccountCompatibilityCard), findsOneWidget);
   });
 
   testWidgets(
@@ -664,8 +513,7 @@ void main() {
     (tester) async {
       final port = _RecoveryPort();
       await _pumpAccount(tester, port);
-      await tester.tap(find.byKey(const Key('account-password-recovery')));
-      await tester.pumpAndSettle();
+      await _openRecovery(tester);
       await tester.enterText(
         find.byKey(const Key('recovery-email')),
         'old@example.invalid',
@@ -728,8 +576,7 @@ void main() {
   ) async {
     final port = _RecoveryPort()..pending = Completer<PasswordRecoveryResult>();
     await _pumpAccount(tester, port);
-    await tester.tap(find.byKey(const Key('account-password-recovery')));
-    await tester.pumpAndSettle();
+    await _openRecovery(tester);
     await tester.enterText(
       find.byKey(const Key('recovery-email')),
       'old@example.invalid',
@@ -1143,39 +990,6 @@ void main() {
       expect(adapter.commands.whereType<LogoutAccount>(), isEmpty);
       expect(tester.takeException(), isNull);
     });
-
-    testWidgets('old-account sign-in submits and disables when rate-limited', (
-      tester,
-    ) async {
-      final port = _LegacyLoginPort()
-        ..result = const LegacyPasswordLoginResult(
-          'throttled',
-          retryAfterSeconds: 90,
-        );
-      await _pumpAccount(tester, port, interaction: InteractionStyle.scan);
-      final entry = find.byKey(const Key('account-legacy-login'));
-      expectScanSuite(tester, entry);
-      expectButtonState(tester, entry, enabled: true);
-      await tester.tap(entry);
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const Key('legacy-login-email')),
-        'old@example.invalid',
-      );
-      await tester.enterText(
-        find.byKey(const Key('legacy-login-password')),
-        'short',
-      );
-      final submit = find.byKey(const Key('legacy-login-submit'));
-      expectButtonState(tester, submit, enabled: true);
-      await tester.tap(submit);
-      await tester.pumpAndSettle();
-      expect(port.calls, 1);
-      expectButtonState(tester, submit, enabled: false);
-      await tester.tap(find.byKey(const Key('legacy-login-close')));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-    });
   });
 }
 
@@ -1218,6 +1032,15 @@ AccountHostSnapshot _storedCredentialSnapshot() {
       ),
     ],
   );
+}
+
+/// Recovery stays with the old-data card of a signed-in SCM account.
+Future<void> _openRecovery(WidgetTester tester) async {
+  final entry = find.byKey(const Key('account-linked-password-recovery'));
+  await tester.ensureVisible(entry);
+  await tester.pumpAndSettle();
+  await tester.tap(entry);
+  await tester.pumpAndSettle();
 }
 
 Future<void> _pumpAccount(
@@ -1348,7 +1171,7 @@ final class _MigrationAvailablePort
 
 final class _RecoveryPort implements AccountPort, PasswordRecoveryPort {
   final delegate = InMemoryAccountAdapter.forReview(
-    AccountReviewState.signedOut,
+    AccountReviewState.signedIn,
   );
   int sends = 0, resets = 0, cancels = 0;
   PasswordRecoveryResult sendResult = const PasswordRecoveryResult(
@@ -1390,37 +1213,27 @@ final class _RecoveryPort implements AccountPort, PasswordRecoveryPort {
   Future<void> close() => delegate.close();
 }
 
-final class _LegacyLoginPort implements AccountPort, LegacyPasswordLoginPort {
+final class _LegacySessionPort implements AccountPort, PasswordRecoveryPort {
+  // The Host can recover a password, so only the page decides not to offer it.
+  @override
+  bool get supportsPasswordRecovery => true;
+  @override
+  Future<PasswordRecoveryResult> sendPasswordResetCode(String email) =>
+      throw UnimplementedError();
+  @override
+  Future<PasswordRecoveryResult> confirmPasswordReset(
+    String email,
+    String code,
+    String password,
+  ) => throw UnimplementedError();
+  @override
+  Future<void> cancelPasswordRecovery() async {}
   bool legacySignedIn = false;
   bool failScmLogin = false;
   final delegate = InMemoryAccountAdapter.forReview(
     AccountReviewState.signedOut,
   );
-  int calls = 0, cancels = 0, scmCommands = 0;
-  String? password;
-  LegacyPasswordLoginResult result = const LegacyPasswordLoginResult(
-    'verified',
-  );
-  Completer<LegacyPasswordLoginResult>? pending;
-  @override
-  bool get supportsLegacyPasswordLogin => true;
-  @override
-  Future<LegacyPasswordLoginResult> loginLegacy(
-    String email,
-    String password,
-  ) async {
-    calls++;
-    this.password = password;
-    final value = await (pending?.future ?? Future.value(result));
-    if (value.outcome == 'verified') legacySignedIn = true;
-    return value;
-  }
-
-  @override
-  Future<void> cancelLegacyPasswordLogin() async {
-    cancels++;
-  }
-
+  int scmCommands = 0;
   @override
   Stream<AccountInvalidation> get invalidations => delegate.invalidations;
   @override

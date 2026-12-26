@@ -78,8 +78,7 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
   InteractionSource _previewSource = InteractionSource.programmatic;
   InteractionSource _testSource = InteractionSource.programmatic;
   int _testRevision = 0;
-  final _hours = TextEditingController(text: '1'),
-      _minutes = TextEditingController(text: '0');
+  int _customMinutes = 60;
   final _form = GlobalKey<FormState>();
   String t(String key) => AppStrings.of(context).text('execHangar.$key');
   String time(DateTime d) {
@@ -96,56 +95,7 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
         : clock;
   }
 
-  /// One custom-duration list backed by its text controller; a saved value
-  /// off the presets stays listed. The total is checked on the minutes.
-  Widget _durationPart(
-    String id,
-    TextEditingController controller,
-    List<int> presets,
-    String label,
-    String Function(int) text,
-  ) {
-    final current = int.tryParse(controller.text);
-    final values = [
-      ...presets,
-      if (current != null &&
-          current >= 0 &&
-          current <= presets.last + 4 &&
-          !presets.contains(current))
-        current,
-    ]..sort();
-    return StarBridgeSelectFormField<int>(
-      identity: id,
-      controlKey: Key(id),
-      initialValue: values.contains(current) ? current : null,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText: label,
-        border: const OutlineInputBorder(),
-      ),
-      items: [
-        for (final v in values)
-          DropdownMenuItem(value: v, child: Text(text(v))),
-      ],
-      validator: (_) {
-        final h = int.tryParse(_hours.text), m = int.tryParse(_minutes.text);
-        return h != null && m != null && h * 60 + m >= 1 && h * 60 + m <= 1440
-            ? null
-            : t('durationRange');
-      },
-      onChanged: widget.busy
-          ? null
-          : (v) {
-              if (v == null) return;
-              setState(() => controller.text = '$v');
-            },
-    );
-  }
-
-  int get _minutesValue => _duration == 0
-      ? (int.tryParse(_hours.text) ?? -1440) * 60 +
-            (int.tryParse(_minutes.text) ?? -1440)
-      : _duration;
+  int get _minutesValue => _duration == 0 ? _customMinutes : _duration;
   String get _rulesKey =>
       '${widget.previewRules?.wire}|${widget.snapshot?.revision}|${widget.snapshot?.reliable}';
   @override
@@ -155,8 +105,6 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
         widget.snapshot?.plan?.endsAt == null) {
       _duration = -1;
     }
-    _hours.addListener(_queuePreview);
-    _minutes.addListener(_queuePreview);
     _queuePreview();
   }
 
@@ -180,10 +128,6 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
         experience != null &&
         rules != null &&
         widget.canStart &&
-        (_duration != 0 ||
-            (int.tryParse(_hours.text) ?? -1) >= 0 &&
-                (int.tryParse(_minutes.text) ?? -1) >= 0 &&
-                (int.tryParse(_minutes.text) ?? 60) < 60) &&
         (_minutesValue == -1 || _minutesValue >= 1 && _minutesValue <= 1440) &&
         rules.beforeOpenMinutes >= 1 &&
         rules.beforeOpenMinutes <= 120 &&
@@ -239,8 +183,6 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
 
   @override
   void dispose() {
-    _hours.dispose();
-    _minutes.dispose();
     ++_previewEpoch;
     super.dispose();
   }
@@ -496,29 +438,24 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
                 ),
                 if (_duration == 0) ...[
                   const SizedBox(height: 12),
-                  // Hour and minute presets (user decision 2026-10-22).
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _durationPart(
-                          'exec-watch-hours',
-                          _hours,
-                          [for (var h = 0; h <= 24; h++) h],
-                          t('hours'),
-                          (h) => clockCopy(context, 'hours', {'h': '$h'}),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _durationPart(
-                          'exec-watch-minutes',
-                          _minutes,
-                          [for (var m = 0; m < 60; m += 5) m],
-                          t('durationMinutes'),
-                          (m) => clockCopy(context, 'minutes', {'m': '$m'}),
-                        ),
-                      ),
-                    ],
+                  StarBridgeDurationField(
+                    keyPrefix: 'exec-watch',
+                    keyOnControl: true,
+                    value: _customMinutes,
+                    hoursLabel: t('hours'),
+                    minutesLabel: t('durationMinutes'),
+                    minuteSteps: [for (var m = 0; m < 60; m += 5) m],
+                    validator: (_) =>
+                        _customMinutes >= 1 && _customMinutes <= 1440
+                        ? null
+                        : t('durationRange'),
+                    onChanged: widget.busy
+                        ? null
+                        : (value) {
+                            if (value == _customMinutes) return;
+                            setState(() => _customMinutes = value);
+                            _queuePreview();
+                          },
                   ),
                 ],
                 if (_duration == -1)
@@ -612,10 +549,7 @@ final class _ExecHangarMonitorPanelState extends State<ExecHangarMonitorPanel> {
                                 _duration == -1
                                     ? ExecHangarAction.continuous
                                     : ExecHangarAction.start,
-                                _duration == 0
-                                    ? int.parse(_hours.text) * 60 +
-                                          int.parse(_minutes.text)
-                                    : _duration,
+                                _minutesValue,
                                 _duration != -1 && _onlyNext,
                               );
                             },

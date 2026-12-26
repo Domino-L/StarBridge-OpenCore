@@ -51,6 +51,40 @@ internal static class ShipSpecificationProjection
         ("radar", "radar.size", ""), ("radar", "radar.count", ""), ("radar", "radar.cooldown", "s"),
         ("insurance", "insurance.expeditedCost", "aUEC")
     ];
+    // A ship can truly have none of these. A zero anywhere else is a gap in the source, not a fact.
+    private static readonly HashSet<string> MayBeZero = new(StringComparer.Ordinal) {
+        "cargo", "weaponCrew", "missiles", "torpedoes", "dps.pilotDps", "dps.turretDps", "shield.hp", "shield.regen",
+        "countermeasures.decoy.ammo", "countermeasures.noise.ammo", "component.size"
+    };
+    private static readonly HashSet<string> Whole = new(StringComparer.Ordinal) {
+        "crew", "seats", "weaponCrew", "missiles", "torpedoes", "countermeasures.decoy.ammo", "countermeasures.noise.ammo",
+        "radar.size", "radar.count", "component.size"
+    };
+    // Far above the largest ship in the game: beyond these the source changed its meaning or unit.
+    private static decimal Highest(string path, string unit) => (path, unit) switch
+    {
+        ("quantum.speed", _) => 3_000_000_000m,
+        ("quantum.range", _) => 10_000_000_000_000m,
+        ("crew" or "seats" or "weaponCrew", _) => 1_000m,
+        ("missiles" or "torpedoes", _) => 10_000m,
+        ("radar.size" or "radar.count" or "component.size", _) => 100m,
+        (_, "kg") => 10_000_000_000m,
+        (_, "SCU") => 200_000m,
+        (_, "m") => 2_000m,
+        (_, "m/s") => 5_000m,
+        (_, "°/s") => 1_000m,
+        (_, "m/s²") => 10_000m,
+        (_, "s") => 1_000_000m,
+        (_, "×") => 100m,
+        _ => 10_000_000_000m
+    };
+    // SCM 5.0 flattened these; the wire keeps its established keys.
+    private static readonly IReadOnlyDictionary<string, string> CurrentPaths = new Dictionary<string, string>(StringComparer.Ordinal) {
+        ["length"] = "dimensions.length", ["width"] = "dimensions.width", ["height"] = "dimensions.height",
+        ["flight.speed.scm"] = "flight.scmSpeed", ["flight.speed.max"] = "flight.navSpeed",
+        ["flight.maneuvering.pitch"] = "flight.pitch", ["flight.maneuvering.yaw"] = "flight.yaw",
+        ["flight.maneuvering.roll"] = "flight.roll"
+    };
     private static readonly HashSet<string> ComponentGroups = new(StringComparer.Ordinal) {
         "weapons", "turrets", "missiles", "missileRacks", "shields", "shieldGenerators", "coolers",
         "powerPlants", "powerplants", "quantumDrives", "quantumDrive", "radars", "radar", "thrusters",
@@ -61,7 +95,9 @@ internal static class ShipSpecificationProjection
     {
         var attrs = At(item, "extendedAttrs");
         if (At(item, "itemType").ValueKind != JsonValueKind.Number ||
-            At(item, "itemType").GetInt32() != 1 || attrs.ValueKind != JsonValueKind.Object)
+            At(item, "itemType").GetInt32() != 1 ||
+            // A vehicle SCM has no facts for yet is still that vehicle.
+            attrs.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null or JsonValueKind.Undefined))
             throw new JsonException("Not a vehicle specification.");
         var groups = new List<ShipSpecificationGroup>();
         foreach (var group in Metrics.GroupBy(x => x.Group))
@@ -70,9 +106,9 @@ internal static class ShipSpecificationProjection
             foreach (var metric in group)
             {
                 var value = At(attrs, metric.Path);
-                if (value.ValueKind == JsonValueKind.Undefined && metric.Path is "length" or "width" or "height")
-                    value = At(attrs, "dimensions." + metric.Path);
-                if (Number(value) is { } text) fields.Add(new(metric.Path, text, metric.Unit));
+                if (value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null &&
+                    CurrentPaths.TryGetValue(metric.Path, out var current)) value = At(attrs, current);
+                if (Number(value, metric.Path, metric.Unit) is { } text) fields.Add(new(metric.Path, text, metric.Unit));
             }
             if (fields.Count > 0) groups.Add(new(group.Key, fields));
         }
@@ -86,7 +122,7 @@ internal static class ShipSpecificationProjection
                 var editable = At(part, "editable");
                 var kind = Text(part, "type");
                 components.Add(new(kind?.StartsWith("WeaponGun.", StringComparison.Ordinal) == true ? "weapons" : group,
-                    name, Text(part, "equipped_cn"), Number(At(part, "size")), Text(part, "grade"),
+                    name, Text(part, "equipped_cn"), Number(At(part, "size"), "component.size", ""), Text(part, "grade"),
                     editable.ValueKind is JsonValueKind.True or JsonValueKind.False ? editable.GetBoolean() : null));
             }
             var children = At(part, "children");
@@ -115,6 +151,9 @@ internal static class ShipSpecificationProjection
     internal static string? Text(JsonElement value, string path) => At(value, path) is var field &&
         field.ValueKind == JsonValueKind.String && field.GetString()?.Trim() is { Length: > 0 and <= 240 } text &&
         !text.Any(char.IsControl) ? text : null;
-    private static string? Number(JsonElement value) => value.ValueKind == JsonValueKind.Number &&
-        value.TryGetDecimal(out var number) && number >= 0 ? number.ToString("0.####", CultureInfo.InvariantCulture) : null;
+    private static string? Number(JsonElement value, string path, string unit) =>
+        value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) &&
+        (number > 0 || number == 0 && MayBeZero.Contains(path)) && number <= Highest(path, unit) &&
+        (number == 0 || number >= 0.0001m) && (!Whole.Contains(path) || number % 1 == 0)
+            ? number.ToString("0.####", CultureInfo.InvariantCulture) : null;
 }

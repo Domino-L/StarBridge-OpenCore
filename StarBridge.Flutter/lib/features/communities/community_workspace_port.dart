@@ -77,41 +77,49 @@ final class CommunityWorkspaceMember {
     final projected = _organizationMemberProjection(m, parsed.publicPresence);
     return identical(projected, m)
         ? parsed
-        : CommunityWorkspaceMember._parse(projected);
+        : CommunityWorkspaceMember._parse(
+            projected,
+            publicOffline: parsed.liveStatus.trim().toLowerCase() == 'offline',
+          );
   }
 
-  CommunityWorkspaceMember._parse(Map<String, Object?> m)
-    : memberRef = _text(m, 'memberRef', 32),
-      gameName = _text(m, 'gameName'),
-      callsign = _text(m, 'callsign'),
-      roleTitle = _text(m, 'roleTitle', 128),
-      roleColor = _text(m, 'roleColor', 7),
-      isSelf = _flag(m, 'isSelf'),
-      isOwner = _flag(m, 'isOwner'),
-      online = _flag(m, 'online'),
-      hasAvatar = _flag(m, 'hasAvatar'),
-      avatarVersion = _optional(m, 'avatarVersion'),
-      liveStatus = _text(m, 'liveStatus', 64),
-      ship = _optional(m, 'ship'),
-      shipLabels = parseRuntimeNameLabels(m['shipLabels']),
-      location = _optional(m, 'location'),
-      locationLabels = parseRuntimeNameLabels(m['locationLabels']),
-      arrivalTargetLabels = parseRuntimeNameLabels(m['arrivalTargetLabels']),
-      locationConfidence = _optional(m, 'locationConfidence'),
-      locationHiddenReason = m['locationHiddenReason'] == 'lowConfidence'
-          ? 'lowConfidence'
-          : null,
-      serverRegion = _optional(m, 'serverRegion'),
-      hasServerSession = m['hasServerSession'] == null
-          ? null
-          : m['hasServerSession'] is bool
-          ? m['hasServerSession'] as bool
-          : (throw const FormatException()),
-      arrivalPendingConfirmation = _flag(m, 'arrivalPendingConfirmation'),
-      arrivalTargetCode = _optional(m, 'arrivalTargetCode'),
-      lastOnlineDays = readLastOnlineDays(m['lastOnlineDays']),
-      joinedAt = _date(m, 'joinedAt'),
-      lastUpdated = _date(m, 'lastUpdated') {
+  CommunityWorkspaceMember._parse(
+    Map<String, Object?> m, {
+    bool publicOffline = false,
+  }) : memberRef = _text(m, 'memberRef', 32),
+       gameName = _text(m, 'gameName'),
+       callsign = _text(m, 'callsign'),
+       roleTitle = _text(m, 'roleTitle', 128),
+       roleColor = _text(m, 'roleColor', 7),
+       isSelf = _flag(m, 'isSelf'),
+       isOwner = _flag(m, 'isOwner'),
+       online = _flag(m, 'online'),
+       hasAvatar = _flag(m, 'hasAvatar'),
+       avatarVersion = _optional(m, 'avatarVersion'),
+       liveStatus = _text(m, 'liveStatus', 64),
+       ship = _optional(m, 'ship'),
+       shipLabels = parseRuntimeNameLabels(m['shipLabels']),
+       location = _optional(m, 'location'),
+       locationLabels = parseRuntimeNameLabels(m['locationLabels']),
+       arrivalTargetLabels = parseRuntimeNameLabels(m['arrivalTargetLabels']),
+       locationConfidence = _optional(m, 'locationConfidence'),
+       locationHiddenReason = m['locationHiddenReason'] == 'lowConfidence'
+           ? 'lowConfidence'
+           : null,
+       serverRegion = _optional(m, 'serverRegion'),
+       hasServerSession = m['hasServerSession'] == null
+           ? null
+           : m['hasServerSession'] is bool
+           ? m['hasServerSession'] as bool
+           : (throw const FormatException()),
+       arrivalPendingConfirmation = _flag(m, 'arrivalPendingConfirmation'),
+       arrivalTargetCode = _optional(m, 'arrivalTargetCode'),
+       filterOfflineDays = publicOffline
+           ? readLastOnlineDays(m['lastOnlineDays'])
+           : null,
+       lastOnlineDays = readLastOnlineDays(m['lastOnlineDays']),
+       joinedAt = _date(m, 'joinedAt'),
+       lastUpdated = _date(m, 'lastUpdated') {
     if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(memberRef) ||
         avatarVersion != null &&
             !RegExp(r'^[a-f0-9]{64}$').hasMatch(avatarVersion!) ||
@@ -129,6 +137,9 @@ final class CommunityWorkspaceMember {
       locationHiddenReason,
       serverRegion,
       arrivalTargetCode;
+  // Public display folds hidden states into Offline. Only an explicit
+  // offline observation can qualify for the inactivity filter.
+  final int? filterOfflineDays;
   final int? lastOnlineDays;
   final DateTime? joinedAt, lastUpdated;
   final Map<String, String> shipLabels, locationLabels, arrivalTargetLabels;

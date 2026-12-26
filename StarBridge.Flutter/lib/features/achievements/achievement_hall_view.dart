@@ -21,6 +21,7 @@ import 'achievement_hall_scene_card.dart';
 import 'achievement_hall_rows.dart';
 import 'achievement_hall_density.dart';
 import 'achievement_hall_tab.dart';
+import 'achievement_hall_sidebar.dart';
 import 'achievement_hall_toolbar.dart';
 import 'achievement_entry.dart' show achievementPointsText;
 import 'achievement_points.dart';
@@ -39,6 +40,7 @@ class AchievementHallView extends StatefulWidget {
     this.reachId,
     this.onViewChanged,
     this.actions,
+    this.leaderboardEntry,
     this.notices = const [],
     super.key,
   });
@@ -49,6 +51,7 @@ class AchievementHallView extends StatefulWidget {
   final AchievementToolbarActions Function(List<AchievementDefinition> shown)?
   actions;
   final List<Widget> notices;
+  final Widget? leaderboardEntry;
 
   /// A card that must exist even far off screen (focus returns to it).
   final String? reachId;
@@ -242,36 +245,33 @@ class _AchievementHallViewState extends State<AchievementHallView> {
         }
         return KeyEventResult.handled;
       },
-      child: SingleChildScrollView(
-        key: const Key('achievement-hall-sidebar'),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final group in groups.entries)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Semantics(
+      child: AchievementHallSidebar(
+        entry: widget.leaderboardEntry,
+        cards: [
+          for (final group in groups.entries)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Semantics(
+                selected: group.key == selected,
+                child: AchievementHallSceneCard(
+                  entries: group.value,
+                  title: group.key == _all
+                      ? AppStrings.of(context).text('achievements.hallAll')
+                      : null,
+                  journeyComplete:
+                      group.key == achievementJourneyHall &&
+                      journeyHallComplete(group.value),
                   selected: group.key == selected,
-                  child: AchievementHallSceneCard(
-                    entries: group.value,
-                    title: group.key == _all
-                        ? AppStrings.of(context).text('achievements.hallAll')
-                        : null,
-                    journeyComplete:
-                        group.key == achievementJourneyHall &&
-                        journeyHallComplete(group.value),
-                    selected: group.key == selected,
-                    buttonKey: Key('achievement-hall-group-${group.key}'),
-                    focus: _categoryFocusNodes.putIfAbsent(
-                      group.key,
-                      () => FocusNode(debugLabel: 'hall-category-${group.key}'),
-                    ),
-                    onPressed: () => _select(group.key),
+                  buttonKey: Key('achievement-hall-group-${group.key}'),
+                  focus: _categoryFocusNodes.putIfAbsent(
+                    group.key,
+                    () => FocusNode(debugLabel: 'hall-category-${group.key}'),
                   ),
+                  onPressed: () => _select(group.key),
                 ),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
@@ -494,6 +494,13 @@ class _AchievementHallViewState extends State<AchievementHallView> {
           controller: widget.scrollController,
           slivers: [
             if (!sidebar) SliverToBoxAdapter(child: toolbar),
+            if (!sidebar && widget.leaderboardEntry != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(side, 16, side, 0),
+                  child: widget.leaderboardEntry,
+                ),
+              ),
             if (!sidebar)
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(side, 16, side, 0),

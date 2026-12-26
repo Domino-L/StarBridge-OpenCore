@@ -137,5 +137,30 @@ public sealed partial class AccountBridgeRuntime
                 .ToFrozenSet(StringComparer.Ordinal)
             : null; // The only successful owned reply without rows is notLive.
         PointsOwnership.ApplyRead(context, generation, read, items);
+        PointsOwnershipLog.Write(ledger: true, items is null ? null : rows.GetArrayLength(),
+            items?.Contains(PointsOwnershipLog.Nightshade) == true, IsPointsReadOwner(context, generation));
+    }
+}
+
+internal static class PointsOwnershipLog
+{
+    internal const string Nightshade = "visor.nightshade-v2";
+
+    internal static void Write(bool ledger, int? count, bool nightshade, bool bound)
+    {
+        try
+        {
+            var source = ledger ? "ledger cache=miss" : "overlay cache=hit";
+            var result = count switch
+            {
+                null when ledger => "notLive",
+                null => bound ? "notRead" : "unbound",
+                0 => "empty",
+                _ => $"{count} items"
+            };
+            Trace.TraceInformation("Points ownership read: source={0} result={1} nightshade={2} bound={3}",
+                source, result, nightshade ? "yes" : "no", bound ? "yes" : "no");
+        }
+        catch (Exception) { /* A failing trace listener must not interrupt ownership reads. */ }
     }
 }

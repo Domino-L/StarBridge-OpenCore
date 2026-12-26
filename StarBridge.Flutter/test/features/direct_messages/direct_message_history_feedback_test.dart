@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
+import 'package:starbridge_flutter/design_system/components/starbridge_page_state.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_module.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_page.dart';
 import 'package:starbridge_flutter/shared/diagnostics/loading_content_probe.dart';
@@ -29,6 +30,7 @@ class HistoryPort implements DirectMessagesPort, DirectMessageSender {
   final events = StreamController<void>.broadcast(sync: true);
   final reads = <(String, int, int)>[];
   int sends = 0;
+  bool noConversations = false;
   Object? failure;
   Completer<DirectPage>? pending;
   Conversation get peer => Conversation(
@@ -52,7 +54,8 @@ class HistoryPort implements DirectMessagesPort, DirectMessageSender {
   @override
   Stream<void> get invalidations => events.stream;
   @override
-  Future<List<Conversation>> directory() async => [peer, other];
+  Future<List<Conversation>> directory() async =>
+      noConversations ? [] : [peer, other];
   @override
   Future<DirectPage> history(
     String ref, {
@@ -188,6 +191,50 @@ void main() {
           .load();
     }
   });
+  testWidgets('an empty list keeps its card and the history a plain line', (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1000, 760);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.view.resetPhysicalSize);
+    final port = HistoryPort()..noConversations = true;
+    final module = DirectMessagesModule(port);
+    addTearDown(module.dispose);
+    await module.refresh();
+    await mount(t, module, port, locale: const Locale('zh', 'CN'));
+    final card = t.widget<StarBridgePageState>(
+      find.byType(StarBridgePageState),
+    );
+    expect(card.title, '暂无会话');
+    expect(find.text('选择会话查看历史'), findsOneWidget);
+    expect(find.text('从左边选一个会话，或给好友发起私信。'), findsNothing);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('empty history explains how to select a conversation', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1000, 760);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.view.resetPhysicalSize);
+    final port = HistoryPort();
+    final module = DirectMessagesModule(port);
+    addTearDown(module.dispose);
+    await module.refresh();
+    await mount(t, module, port, locale: const Locale('zh', 'CN'));
+    final state = t.widget<StarBridgePageState>(
+      find.byType(StarBridgePageState),
+    );
+    expect(state.kind, StarBridgePageStateKind.empty);
+    expect(state.size, StarBridgePageStateSize.page);
+    expect(state.title, '选择会话查看历史');
+    expect(find.text('从左边选一个会话，或给好友发起私信。'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey(('chat-conversation-menu', 'peer'))));
+    await pump(t);
+    expect(module.selected?.ref, 'peer');
+    expect(find.text('选择会话查看历史'), findsNothing);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
   test(
     'loading older messages does not clear a failed latest-message sync',
     () async {

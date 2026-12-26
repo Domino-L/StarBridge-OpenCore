@@ -76,7 +76,9 @@ final class SocialSpacesController extends ChangeNotifier {
   }
 
   bool get isOwner => selected?.isOwner == true;
-  bool get unreadShown => (_forward ?? 0) > lastRead;
+  int _localRead = 0;
+  int get displayedRead => max(lastRead, _localRead);
+  bool get unreadShown => (_forward ?? 0) > displayedRead;
   bool get usable => active && bridge.available;
   int get scope => _scope;
   int get selectionScope => _chat;
@@ -179,7 +181,7 @@ final class SocialSpacesController extends ChangeNotifier {
     selected = room;
     if (active) _hold(room);
     _historyGeneration = _oldest = _forward = null;
-    lastRead = 0;
+    lastRead = _localRead = 0;
     reading = marking = hasOlder = false;
     chatError = null;
     _messages.clear();
@@ -389,10 +391,15 @@ final class SocialSpacesController extends ChangeNotifier {
     }
   }
 
-  Future<void> markRead() async {
+  Future<void> markRead({bool localOnly = false}) async {
     final room = selected;
     final through = _forward;
     if (!usable || room == null || through == null || !unreadShown || marking) {
+      return;
+    }
+    if (localOnly) {
+      _localRead = through;
+      notifyListeners();
       return;
     }
     final ticket = _chat;
@@ -438,8 +445,39 @@ final class SocialSpacesController extends ChangeNotifier {
   }
 }
 
-String socialSpaceError(Object error, {bool write = false}) {
+enum RoomAdmission {
+  create,
+  acceptInvitation,
+  approveApplication,
+  revokeInvitation,
+}
+
+String socialSpaceError(
+  Object error, {
+  bool write = false,
+  RoomAdmission? admission,
+}) {
   final code = error is BridgeClientException ? error.code : '';
+  if (code == 'socialSpaces.already_in_room') {
+    return switch (admission) {
+      RoomAdmission.create => 'alreadyInRoomCreate',
+      RoomAdmission.acceptInvitation => 'alreadyInRoomInvite',
+      RoomAdmission.approveApplication => 'alreadyInRoomApproval',
+      RoomAdmission.revokeInvitation || null => 'rejected',
+    };
+  }
+  if (code == 'socialSpaces.already_member') {
+    return switch (admission) {
+      RoomAdmission.acceptInvitation => 'alreadyMemberInvite',
+      RoomAdmission.approveApplication => 'alreadyMemberApproval',
+      _ => 'rejected',
+    };
+  }
+  if (code == 'socialSpaces.invitation_not_pending') {
+    return admission == RoomAdmission.revokeInvitation
+        ? 'invitationNotPending'
+        : 'rejected';
+  }
   if (code == 'spaces.sign_in' ||
       code == 'account.reauthorization_required' ||
       code.endsWith('.identity_unavailable')) {
@@ -467,7 +505,8 @@ String socialSpaceError(Object error, {bool write = false}) {
   if (code == 'spaces.unavailable' ||
       code == 'socialSpaces.unavailable' ||
       code == 'host.capability_missing' ||
-      code == 'account.credential_temporarily_unavailable') {
+      code == 'account.credential_temporarily_unavailable' ||
+      code == 'account.scm_unreachable') {
     return 'unavailable';
   }
   return write ? 'writeUnknown' : 'unavailable';

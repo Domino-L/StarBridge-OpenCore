@@ -12,8 +12,8 @@ namespace StarBridge.HostRuntime.Records;
 internal sealed class GameplayLogObservation(Action<GameplayRecordChange> emit, TimeZoneInfo zone)
 {
     private static readonly Lazy<GameLogLocationNameIndex> Locations = new(GameLogLocationNameIndex.Load);
-    private static readonly Regex Destroyed = new(
-        @"<Vehicle Destroyed>.*?\b(?<model>[A-Za-z][A-Za-z0-9_]*)_(?<id>[0-9]{1,20})\b.*?\(owner player\s+\[(?<owner>[^\]]+)\]\).*?\breason\s*\[(?<reason>[^\]]*)\]",
+    internal static readonly Regex Destroyed = new(
+        @"<Vehicle Destroyed>.*?\b(?<model>[A-Za-z][A-Za-z0-9_]*)_(?<id>[0-9]{1,20})\b.*?\(owner player\s+\[(?<owner>[^\]]+)\](?:,\s*driver\s*\[[0-9]+\])?\).*?\breason\s*\[(?<reason>[^\]]*)\]",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     private static readonly Regex LegacyDeath = new(
         @"<Actor Death>.*?\b(?:CActor::Kill:\s*'(?<victim>[^']+)'|victim\s*\[(?<victim>[^\]]+)\])",
@@ -79,7 +79,7 @@ internal sealed class GameplayLogObservation(Action<GameplayRecordChange> emit, 
     private string Position(long offset) => _source + ":" + offset.ToString(CultureInfo.InvariantCulture);
 
     internal void Observe(string line, long offset, DateTimeOffset at, bool capture, string? handle,
-        FleetEvent? e = null, string? region = null, bool disconnected = false)
+        FleetEvent? e = null, string? region = null, bool disconnected = false, string? playerId = null)
     {
         if (offset < 0 || handle is null || _source is null) return;
         var position = Position(offset);
@@ -137,7 +137,7 @@ internal sealed class GameplayLogObservation(Action<GameplayRecordChange> emit, 
         if (region is not null) Add("region", category: region);
         if (line.Contains("<Vehicle Destroyed>", StringComparison.OrdinalIgnoreCase) &&
             Destroyed.Match(line) is { Success: true } destroyed &&
-            Same(destroyed.Groups["owner"].Value, handle) &&
+            OwnedByLocal(destroyed.Groups["owner"].Value, handle, playerId) &&
             LocalShipRecords.Model(destroyed.Groups["model"].Value) is { } destroyedModel)
         {
             var id = destroyed.Groups["id"].Value;
@@ -280,6 +280,15 @@ internal sealed class GameplayLogObservation(Action<GameplayRecordChange> emit, 
 
     private static bool SameInstance(GameplayShip? a, GameplayShip? b) =>
         a?.Instance is not null && b is not null && a.Instance == b.Instance && a.Model == b.Model;
+
+    // Current logs print the owner of a destroyed vehicle as the numeric
+    // playerGEID; older logs print the nickname. Both identify the local player
+    // only when they equal the identity bound to this log session.
+    private static bool OwnedByLocal(string owner, string handle, string? playerId) =>
+        Same(owner, handle) || playerId is { Length: > 0 } &&
+        owner.Length > 0 && owner.All(char.IsAsciiDigit) && playerId.All(char.IsAsciiDigit) &&
+        owner.TrimStart('0') is { Length: > 0 } number &&
+        number.Equals(playerId.TrimStart('0'), StringComparison.Ordinal);
 
     private static bool Same(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
 

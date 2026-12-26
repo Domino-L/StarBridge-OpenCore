@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/components/starbridge_page_state.dart';
 import 'package:starbridge_flutter/app/composition/local_records_composition.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/localization/journal_strings.dart';
@@ -177,25 +178,6 @@ void main() {
     expect(find.text(journalSimplified['journal.day.noShip']!), findsNothing);
   }, variant: windows);
 
-  testWidgets('older records waiting for the game to close are announced', (
-    tester,
-  ) async {
-    await _show(
-      tester,
-      _Journal({
-        ..._busyMonth(days: 2, ships: 1),
-        'backfill': 'waitingForGame',
-      }),
-    );
-    expect(_key('journal-backfill-waiting'), findsOneWidget);
-    expect(
-      find.text(journalSimplified['journal.backfill.waiting']!),
-      findsOneWidget,
-    );
-    await _show(tester, _Journal(_busyMonth(days: 2, ships: 1)));
-    expect(_key('journal-backfill-waiting'), findsNothing);
-  }, variant: windows);
-
   testWidgets('empty journal keeps the import tool', (tester) async {
     await _show(
       tester,
@@ -207,6 +189,14 @@ void main() {
     expect(_key('journal-overview'), findsNothing);
     expect(_key('journal-month-label'), findsNothing);
     expect(find.text('从游戏日志补录'), findsOneWidget);
+    // Said once, with the import tool right under it.
+    expect(find.text('还没有记录'), findsOneWidget);
+    expect(find.byType(StarBridgePageState), findsNothing);
+    expect(
+      tester.getRect(find.text('从游戏日志补录')).top -
+          tester.getRect(_key('journal-empty')).bottom,
+      inInclusiveRange(0, 80),
+    );
   }, variant: windows);
 
   testWidgets('off keeps this PC total above the records prompt', (

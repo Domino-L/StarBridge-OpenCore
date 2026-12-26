@@ -8,7 +8,7 @@ import 'package:starbridge_flutter/features/communities/communities_page.dart';
 import 'package:starbridge_flutter/features/communities/community_directory_details.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import 'interaction_batch3aj_test.dart' show Directory, Privacy, page;
+import 'interaction_batch3aj_test.dart' show Directory, page;
 import 'interaction_batch3ac_test.dart' show Live, LiveState, mount;
 import 'interaction_batch3ae_test.dart' show action;
 import '../../features/friends/social_layout_test.dart' show loadFonts;
@@ -28,8 +28,7 @@ Future<void> _frames(WidgetTester t, {int count = 6}) async {
 class _Fixture {
   final port = Directory();
   late final owner = CommunitiesModule(port);
-  late final privacy = Privacy(port.invites.calls);
-  late final child = page(port, owner, privacy);
+  late final child = page(port, owner);
 
   Future<LiveState> show(
     WidgetTester t,
@@ -40,7 +39,6 @@ class _Fixture {
   void expectReadOnly() {
     expect(port.writes, isEmpty);
     expect(port.invites.acceptedRequests, isEmpty);
-    expect(privacy.sources.where((item) => item.$1 == 'privacy-save'), isEmpty);
     expect(port.recovery, isEmpty);
     expect(owner.selected, isNull);
   }
@@ -51,7 +49,6 @@ class _Fixture {
     owner.dispose();
     await t.runAsync(() async {
       await port.disposeFixtures();
-      await privacy.events.close();
     });
   }
 }

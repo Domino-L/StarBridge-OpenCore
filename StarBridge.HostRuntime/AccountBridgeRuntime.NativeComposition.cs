@@ -27,22 +27,26 @@ public sealed partial class AccountBridgeRuntime
         private readonly ContractCollaborationNotices? _contractNotices;
         private readonly ILocalGameOverlayEventSink? _contractOverlay;
         private readonly GlobalQuietRuntime? _quiet;
+        private readonly ILeaderboardPlaceSink? _leaderboardPlaces;
 
         internal NativeBusinessComposition(string dataRoot, Func<ICommunityLogoPicker> images,
             IGameplayExportPicker export, Func<AccountBridgeRuntime, PlayerActivityRuntime> activity,
             IInformationOverlayLiveUpdateSink? overlay, ISharedActivitySink? shared,
             IAchievementCelebrationSink celebration, NotificationSettingsBridgeDispatcher notifications,
             NotificationAudioBridgeDispatcher audio, ContractCollaborationNotices? contractNotices = null,
-            ILocalGameOverlayEventSink? contractOverlay = null, GlobalQuietRuntime? quiet = null)
+            ILocalGameOverlayEventSink? contractOverlay = null, GlobalQuietRuntime? quiet = null,
+            ILeaderboardPlaceSink? leaderboardPlaces = null)
         {
             _dataRoot = dataRoot; _images = images; _export = export; _activity = activity;
             _overlay = overlay; _shared = shared; _celebration = celebration;
             _notifications = notifications; _audio = audio;
             _contractNotices = contractNotices; _contractOverlay = contractOverlay; _quiet = quiet;
+            _leaderboardPlaces = leaderboardPlaces;
             Configure = ConfigureCore; // Stable identity for the one physical installation.
         }
 
         internal Action<AccountBridgeRuntime> Configure { get; }
+        internal Func<bool>? TelemetryAchievementsEnabled { get; init; }
 
         private void ConfigureCore(AccountBridgeRuntime owner)
         {
@@ -54,9 +58,9 @@ public sealed partial class AccountBridgeRuntime
                 if (!work.IsCurrent || owner._disposed || owner._localBusinessRetired)
                     throw new OperationCanceledException("Original Native configuration retired.");
             }
+            Current(); if (TelemetryAchievementsEnabled is not null) owner.TelemetryAchievementsEnabled = TelemetryAchievementsEnabled;
             Current(); InstallImage(owner.ConfigureCommunityLogoPicker);
             Current(); InstallImage(owner.ConfigureHangarImagePicker);
-            Current(); InstallImage(owner.ConfigureAchievementIdeaImagePicker);
             Current(); owner.ConfigureGameplayExportPicker(_export, _dataRoot);
             Current(); owner.ConfigureOverlayCommunitySource(_dataRoot);
             Current(); if (_contractNotices is not null) owner._gameLog?.ConfigureContractCollaboration(_contractNotices, _contractOverlay);
@@ -79,6 +83,7 @@ public sealed partial class AccountBridgeRuntime
                     _notifications.PresentActivityReminderAsync,
                     eventRemindersEnabled: _notifications.EventRemindersEnabled);
             Current(); owner.ConfigureAchievementCelebration(_celebration, _notifications.AchievementReminders);
+            Current(); owner.ConfigureLeaderboardPlaces(_leaderboardPlaces, _quiet, _notifications.AchievementReminders);
             Current();
             if (!owner.ConfigureCommunityNotifications(_notifications, _audio))
                 throw new InvalidOperationException("Community notification observer is unavailable.");

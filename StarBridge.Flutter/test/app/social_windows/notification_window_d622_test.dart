@@ -120,8 +120,14 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await t.pumpWidget(const SocialWindowApp(kind: 'notifications'));
     await t.pumpAndSettle();
-    // The inline empty state joins title and body on one line.
-    final empty = find.textContaining('这里暂无通知');
+    final empty = find.text('这里暂无通知');
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('page-state-empty')),
+        matching: empty,
+      ),
+      findsOneWidget,
+    );
     final more = find.byKey(const Key('notification-load-more'));
     expect(empty, findsOneWidget);
     expect(more, findsOneWidget);

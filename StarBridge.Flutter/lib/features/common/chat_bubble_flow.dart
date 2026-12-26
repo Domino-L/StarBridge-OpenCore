@@ -228,7 +228,12 @@ class ChatBubbleFlowPainter extends CustomPainter {
     required this.shape,
     this.flowPaint,
     this.quietOnJoin = false,
-  }) : super(repaint: phase);
+    this.layeredPlate,
+  }) : super(repaint: layeredPlate ?? phase);
+
+  /// A layered skin supplies only the animated foreground here.
+  /// Its painter listens to both the entrance and this same phase.
+  final CustomPainter? layeredPlate;
 
   final ValueListenable<double?> phase;
   final Color color;
@@ -251,6 +256,10 @@ class ChatBubbleFlowPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (layeredPlate case final plate?) {
+      plate.paint(canvas, size);
+      return;
+    }
     final progress = phase.value;
     if (progress == null || size.shortestSide <= 10) return;
     final slot = phase;
@@ -284,6 +293,7 @@ class ChatBubbleFlowPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(ChatBubbleFlowPainter oldDelegate) =>
+      oldDelegate.layeredPlate != layeredPlate ||
       oldDelegate.phase != phase ||
       oldDelegate.color != color ||
       oldDelegate.radius != radius ||

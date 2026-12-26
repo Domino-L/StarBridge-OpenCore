@@ -3,18 +3,24 @@ using System.Text.Json;
 namespace StarBridge.HostRuntime.Auth;
 
 // Device-local route policy and failure cooldown. This file never contains account data.
-internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = null)
+internal sealed partial class ScmRouteState(string path, Func<DateTimeOffset>? clock = null)
 {
     private readonly object _gate = new();
     private readonly CancellationTokenSource _lifetime = new();
-    private Task<(ScmRegionRoute Route, ScmOAuthOptions Options)>? _startup;
+    private volatile Task<(ScmRegionRoute Route, ScmOAuthOptions Options)>? _startup;
     internal bool Stopped => _lifetime.IsCancellationRequested;
     internal bool HasStartup => _startup is not null;
     internal bool Checking => _startup is { IsCompleted: false };
     internal (ScmRegionRoute Route, ScmOAuthOptions Options) Resolved =>
         _startup is { IsCompletedSuccessfully: true } ready ? ready.Result : throw new InvalidOperationException("Route unavailable.");
     internal Task WaitAsync(CancellationToken token) => _startup?.WaitAsync(token) ?? Task.CompletedTask;
-    internal void Stop() { lock (_gate) _ = _lifetime.CancelAsync(); }
+    internal static string LocalTimeZoneId() => TimeZoneInfo.Local.Id;
+    internal RealtimeTakeoverHint Takeover { get; init; } = new(TimeProvider.System, LocalTimeZoneId);
+    internal void Stop()
+    {
+        lock (_gate) _ = _lifetime.CancelAsync();
+        Takeover.Dispose();
+    }
 
     internal void Start(Func<CancellationToken, Task<(ScmRegionRoute Route, ScmOAuthOptions Options)>> select)
     {
@@ -141,6 +147,9 @@ internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = n
     {
         lock (_gate)
         {
+            _revision++;
+            _active = route;
+            _failures.Clear();
             _classification = Classify(route);
             _domestic = IsDomesticRoute(route);
             _overseas = route.ApiBaseUri.Host.Equals("scmk.flowcld.com", StringComparison.OrdinalIgnoreCase) ||
@@ -153,11 +162,14 @@ internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = n
             _pendingRestart = false;
             _reason = route.Source switch
             {
+                "runtime-domestic" => "runtimeDomestic",
+                "runtime-overseas" => "runtimeOverseas",
                 "fallback-login" => "domesticLoginFailed",
                 "user-overseas" => "userOverseas",
                 _ => null
             };
         }
+        Takeover.Select(route.NetworkPath);
     }
 
     internal Projection Inspect()
@@ -180,6 +192,7 @@ internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = n
             if (state.ScmRouteMode != mode)
             {
                 Write(new State(mode));
+                ResetRuntimeTracking();
                 _pendingRestart = false;
             }
             return Inspect();
@@ -196,7 +209,9 @@ internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = n
             token.ThrowIfCancellationRequested();
             RequirePlainPath(path);
             var state = Read(requireAccessible: true);
-            if (state != state.ClearFailures()) Write(state.ClearFailures());
+            var cleared = new State(state.ScmRouteMode);
+            if (state != cleared) Write(cleared);
+            ResetRuntimeTracking();
             _pendingRestart = false;
             mode = state.ScmRouteMode;
             _classification = null;
@@ -216,15 +231,18 @@ internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = n
     private static bool IsDomesticRoute(ScmRegionRoute route) =>
         route.ApiBaseUri.Host.Equals("flowcld.xyz", StringComparison.OrdinalIgnoreCase);
 
-    internal bool LoginNetworkFailed()
+    internal bool LoginNetworkFailed(Observation? observed = null)
     {
         lock (_gate)
         {
+            if (observed is not null && !Current(observed)) return false;
             if (!_automatic || _usingLoginFallback || (!_domestic && !_overseas)) return false;
             try
             {
-                if (Read(requireAccessible: true).ScmRouteMode != "auto") return false;
+                var state = Read(requireAccessible: true);
+                if (state.ScmRouteMode != "auto") return false;
                 Write(_domestic ? new State(DomesticLoginFailedAt: Now) : new State(OverseasLoginFailedAt: Now));
+                ResetRuntimeTracking();
                 _pendingRestart = true;
                 return true;
             }
@@ -236,10 +254,21 @@ internal sealed class ScmRouteState(string path, Func<DateTimeOffset>? clock = n
         }
     }
 
+    // The refresh may only meet the brake that another request closed, again and again:
+    // record the outage for the next start, but only once.
+    internal void DomesticBlocked(Observation observed)
+    {
+        lock (_gate)
+        {
+            if (!_pendingRestart) LoginNetworkFailed(observed);
+        }
+    }
+
     internal void LoginSucceeded()
     {
         lock (_gate)
         {
+            ClearStreak();
             var state = Read();
             if (state != state.ClearFailures()) TryWrite(state.ClearFailures());
             _pendingRestart = false;

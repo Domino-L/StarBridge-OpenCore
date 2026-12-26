@@ -116,11 +116,11 @@ internal static partial class FirstUseBusinessOwnerTests
         using var c = new CompositionFixture(f, native);
         var result = await Finish(native.InstallConfirmedOnlineAsync(3, c.Composition.Configure));
         var owner = f.Original.Candidate!;
-        Check(result.State == "online" && c.Images.Count == 3 && c.Observers.Count == 1 &&
+        Check(result.State == "online" && c.Images.Count == 2 && c.Observers.Count == 1 &&
             ReferenceEquals(CompositionField(owner, "_playerActivity"), c.Observers.Single()) &&
             ReferenceEquals(f.Original.Host!.PlayerActivityObserved?.Target, c.Observers.Single()),
             "Real installed SCM callbacks use their owned observer, never the device controls or an old owner.");
-        foreach (var field in new[] { "_communityLogo", "_hangarImages", "_achievementIdeaImages", "_gameplayExport", "_overlayCommunities",
+        foreach (var field in new[] { "_communityLogo", "_hangarImages", "_gameplayExport", "_overlayCommunities",
             "_liveRoomRefresh", "_activityReceiver", "_communityNotifications", "_achievementCelebration" })
             Check(CompositionField(owner, field) is not null, "Actual Native graph is missing " + field);
         await c.AssertDevice(native.Generation);
@@ -139,7 +139,7 @@ internal static partial class FirstUseBusinessOwnerTests
         await Finish(f.Original.Mode.ApplyOfflineAsync(4, Id(), native.Generation));
         f.Original.Mode.RequestResume(6, Id()); await ConfirmRetained(f);
         Check((await Finish(native.InstallConfirmedOnlineAsync(7, c.Composition.Configure))).State == "online" &&
-            c.Images.Count == 6 && c.Observers.Count == 2 && !ReferenceEquals(c.Observers[0], c.Observers[1]) &&
+            c.Images.Count == 4 && c.Observers.Count == 2 && !ReferenceEquals(c.Observers[0], c.Observers[1]) &&
             ReferenceEquals(f.Original.Host!.PlayerActivityObserved?.Target, c.Observers[1]) && f.Original.Transport.Revokes == 0,
             "Same original composition allocates a fresh observer after retained identity confirmation, without logout.");
         await c.AssertDevice(native.Generation);
@@ -154,7 +154,7 @@ internal static partial class FirstUseBusinessOwnerTests
         await using var native = new NativeAccountRuntimeBinding(f.Original.Local.Runtime);
         using var c = new CompositionFixture(f, native) { FailActivity = true };
         Check((await Finish(native.InstallConfirmedOnlineAsync(3, c.Composition.Configure))).State == "local" &&
-            c.Images.Count == 3 && c.Images.All(p => p.Disposed) && c.Observers.Count == 0 &&
+            c.Images.Count == 2 && c.Images.All(p => p.Disposed) && c.Observers.Count == 0 &&
             f.Original.Clock.Timers == 0 && f.Original.Vault.LoadActiveAccountKey() is null &&
             native.Read(owner => ReferenceEquals(owner, f.Original.Local.Runtime), false),
             "Real partially allocated original graph retires before restoring both local graphs.");

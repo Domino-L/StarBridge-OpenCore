@@ -1,4 +1,6 @@
 const simplifiedProfileModuleStrings = <String, String>{
+  'profile.achievements.usedBadge': '已在展柜 {n}',
+  'profile.achievements.used': '这个成就已在成就展柜 {n}，先从那里拿出来才能放到这里。',
   'profile.showcase.achievements': '成就展柜',
   'profile.showcase.gameplayTime': '游戏时长',
   'profile.showcase.tradeCard': '交易名片',
@@ -47,6 +49,8 @@ const simplifiedProfileModuleStrings = <String, String>{
   'profile.favorites.restore': '恢复隐藏模块',
 };
 const traditionalProfileModuleStrings = <String, String>{
+  'profile.achievements.usedBadge': '已在展櫃 {n}',
+  'profile.achievements.used': '這個成就已在成就展櫃 {n}，先從那裡拿出來才能放到這裡。',
   'profile.showcase.achievements': '成就展櫃',
   'profile.showcase.gameplayTime': '遊戲時長',
   'profile.showcase.tradeCard': '交易名片',
@@ -95,6 +99,8 @@ const traditionalProfileModuleStrings = <String, String>{
   'profile.favorites.restore': '恢復隱藏模組',
 };
 const englishProfileModuleStrings = <String, String>{
+  'profile.achievements.usedBadge': 'In showcase {n}',
+  'profile.achievements.used': 'This achievement is already in achievement showcase {n}. Take it out there first.',
   'profile.showcase.achievements': 'Achievement showcase',
   'profile.showcase.gameplayTime': 'Playtime',
   'profile.showcase.tradeCard': 'Trading card',

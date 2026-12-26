@@ -32,6 +32,12 @@ const listingErrors = <String, List<String>>{
   'marketplace.listing_manifest_limit': ['清单挂单最多 5 条。', '清單掛單最多 5 條。', 'You can publish up to 5 checklist listings.'],
   'marketplace.listing_item_invalid': ['物品已不可用，请重新选择。', '物品已不可用，請重新選擇。', 'This item is unavailable. Select another item.'],
   'marketplace.listing_invalid': ['请核对物品、单价、数量、品质和地点。', '請核對物品、單價、數量、品質和地點。', 'Check the items, price, quantity, quality and location.'],
+  'marketplace.listing_not_tradable': ['有物品不能在 SCM 交易，请换一件，或把它从清单里去掉。', '有物品不能在 SCM 交易，請換一件，或把它從清單裡移除。', 'An item cannot be traded on SCM. Choose another one, or take it out of the checklist.'],
+  'marketplace.listing_quality_invalid': ['SCM 不接受这个品质。请重新选择品质，或不填品质再提交。', 'SCM 不接受這個品質。請重新選擇品質，或不填品質再送出。', 'SCM does not accept this quality. Choose another one, or submit without a quality.'],
+  'marketplace.listing_quality_warehouse': ['这条挂单的物品来自仓库，不能改品质。', '這條掛單的物品來自倉庫，不能改品質。', 'This listing is backed by warehouse stock, so its quality cannot be changed.'],
+  'marketplace.listing_quality_locked': ['有进行中的交易，暂时不能改品质。', '有進行中的交易，暫時不能改品質。', 'This listing has ongoing trades, so its quality cannot be changed yet.'],
+  // Reads worked but held no item, so the Host cannot tell which quality field this SCM takes.
+  'marketplace.quality_unknown': ['暂时确认不了 SCM 能不能接收品质，这次没有提交。请稍后再试，或去掉品质后再提交。', '暫時無法確認 SCM 能不能接收品質，這次沒有送出。請稍後再試，或去掉品質後再送出。', 'Couldn\'t confirm whether SCM can accept a quality right now, so nothing was submitted. Try again later, or remove the quality and submit.'],
   'marketplace.listing_has_ongoing': ['有进行中的交易，暂时不能删除挂单。', '有進行中的交易，暫時不能刪除掛單。', 'This listing has ongoing trades and cannot be deleted yet.'],
   'marketplace.listing_cannot_publish': ['库存不足或已有交易占用库存，暂时不能上架。', '庫存不足或已有交易佔用庫存，暫時不能上架。', 'Stock is insufficient or reserved by ongoing trades. This listing cannot be published.'],
   'marketplace.listing_quantity_below_ongoing': ['库存不能低于进行中的交易所需数量。', '庫存不能低於進行中的交易所需數量。', 'Stock cannot be lower than the quantity needed by ongoing trades.'],

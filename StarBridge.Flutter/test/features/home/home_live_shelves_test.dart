@@ -30,7 +30,14 @@ void main() {
       final fixture = _Home(tester, kind: account);
       await fixture.show();
       expect(homeKey('home-shelf-today'), findsOneWidget);
-      expect(homeKey('home-shelf-card-official-status'), findsOneWidget);
+      final status = homeKey('home-shelf-card-official-status');
+      expect(status, findsOneWidget);
+      final news = homeKey('home-shelf-card-game-news');
+      expect(tester.getSize(news), const Size(420, 252));
+      expect(
+        tester.getTopLeft(news).dx,
+        greaterThan(tester.getTopLeft(status).dx),
+      );
       expect(homeKey('home-shelf-card-executive-hangar'), findsOneWidget);
       expect(homeKey('home-shelf-card-rally'), findsNothing);
       expect(homeKey('home-shelf-card-current-room'), findsNothing);
@@ -50,16 +57,16 @@ void main() {
   }
 
   testWidgets(
-    'Updates keeps hangar, status and rally in order while Social owns the sign',
+    'Updates keeps hangar, status, news and rally in order',
     (tester) async {
-      final fixture = _Home(tester)..roomsPort.room = _sampleRoom;
+      final fixture = _Home(tester, wide: true)..roomsPort.room = _sampleRoom;
       fixture.rallyPort.rally = fixture.newRally();
       fixture.rally.bind('officialFleet:7');
       fixture.sign.value = (card: _signCard, drawn: false);
       await fixture.show();
       final row = homeScroll(tester, 'home-carousel-today', Axis.horizontal);
       expect(row.position.pixels, 0);
-      final ordered = ['executive-hangar', 'official-status', 'rally'];
+      final ordered = ['executive-hangar', 'official-status', 'game-news', 'rally'];
       for (var index = 1; index < ordered.length; index++) {
         expect(
           tester.getTopLeft(homeKey('home-shelf-card-${ordered[index]}')).dx,
@@ -111,7 +118,7 @@ void main() {
   testWidgets('Today rally response failure shows a four-second error readout', (
     tester,
   ) async {
-    final fixture = _Home(tester);
+    final fixture = _Home(tester, wide: true);
     fixture.rallyPort
       ..rally = fixture.newRally()
       ..rejectResponse = true;

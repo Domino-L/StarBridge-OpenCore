@@ -26,7 +26,9 @@ inline constexpr Holiday kHolidays[] = {
 };
 
 // Lunar New Year's Eve as a Gregorian date; the season lasts 8 days. Keep in
-// parity with springHolidayStarts. Years outside the table have no season.
+// parity with springHolidayStarts. Years outside the table have no season:
+// the table covers 2027-2036, so extend it (here and in Dart) before 2036 ends,
+// or the spring look silently stops working from 2037.
 struct SpringStart {
   int year, month, day;
 };

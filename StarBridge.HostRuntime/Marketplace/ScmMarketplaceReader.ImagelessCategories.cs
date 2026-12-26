@@ -10,7 +10,8 @@ internal sealed partial class ScmMarketplaceReader
     private sealed record ItemMetadata(long? Category, bool HasQuality, DateTimeOffset Expires);
     private readonly Dictionary<long, ItemMetadata> _itemCategories = new();
     private readonly Dictionary<long, long> _categoryBackoff = new();
-    private readonly Dictionary<long, Task<ItemMetadata?>> _categoryReads = new();
+    private sealed record CategoryRead(Task<ItemMetadata?> Task, List<CancellationToken> Callers);
+    private readonly Dictionary<long, CategoryRead> _categoryReads = new();
     private readonly Queue<long> _categoryRequests = new();
     private readonly Queue<long> _userQualityRequests = new();
     private const int CategoryCapacity = 2000;
@@ -47,8 +48,11 @@ internal sealed partial class ScmMarketplaceReader
         if (candidates.Count == 0) return rows;
 
         var started = Stopwatch.GetTimestamp();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        // One timer for the whole batch. Independent timers can release a slot just before
+        // the other workers observe expiry. A page may leave while another still shares work.
+        var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2), MonotonicTime);
+        var batch = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, timeout.Token);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, batch.Token);
         static bool HasImage((Dictionary<string, object?> Row, Dictionary<string, object?>? Item) target) =>
             !string.IsNullOrWhiteSpace(target.Row.GetValueOrDefault("thumbnailUrl") as string) ||
             !string.IsNullOrWhiteSpace(target.Item?.GetValueOrDefault("thumbnailUrl") as string);
@@ -70,10 +74,18 @@ internal sealed partial class ScmMarketplaceReader
                 .OrderBy(id => candidates[id].All(HasImage))
                 .Take(10).ToArray();
         }
-        var tasks = cold.Select(id => (Id: id, Read: ReadItemMetadata(id, started))).ToArray();
+        var tasks = cold.Select(id => (Id: id, Read: ReadItemMetadata(id, started, batch.Token, ct))).ToArray();
+        var all = Task.WhenAll(tasks.Select(t => t.Read));
+        void DisposeBatch()
+        {
+            batch.Dispose();
+            timeout.Dispose();
+        }
+        if (all.IsCompleted) DisposeBatch();
+        else _ = all.ContinueWith(_ => DisposeBatch(), TaskScheduler.Default);
         // A misbehaving transport must not hold up the page. Workers only return values and cache
         // successes; they never mutate rows after the response has been returned.
-        try { await Task.WhenAll(tasks.Select(t => t.Read)).WaitAsync(deadline.Token); }
+        try { await all.WaitAsync(deadline.Token); }
         catch (OperationCanceledException) { }
         foreach (var (id, read) in tasks)
         {
@@ -136,33 +148,40 @@ internal sealed partial class ScmMarketplaceReader
         }
     }
 
-    private Task<ItemMetadata?> ReadItemMetadata(long id, long started, bool userTriggered = false)
+    private Task<ItemMetadata?> ReadItemMetadata(long id, long started, CancellationToken batch,
+        CancellationToken caller, bool userTriggered = false)
     {
         lock (_categoryLock)
         {
             PruneCategories();
             var now = MonotonicTime.GetTimestamp();
             if (_itemCategories.TryGetValue(id, out var entry)) return Task.FromResult<ItemMetadata?>(entry);
-            if (_categoryReads.TryGetValue(id, out var shared)) return shared;
+            if (_categoryReads.TryGetValue(id, out var shared))
+            {
+                if (shared.Callers.Count != 0 && !shared.Task.IsCompleted && !shared.Callers.Contains(caller)) shared.Callers.Add(caller);
+                return shared.Task;
+            }
             if (_categoryBackoff.ContainsKey(id) || CategoriesPaused(now) || (userTriggered ? _userQualityRequests.Count >= 60 : _categoryRequests.Count >= 30) ||
                 _categoryReads.Count >= 30) return Task.FromResult<ItemMetadata?>(null);
             var completion = new TaskCompletionSource<ItemMetadata?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _categoryReads[id] = completion.Task;
-            _ = FetchItemCategory(id, completion, started, userTriggered);
+            _categoryReads[id] = new(completion.Task, [caller]);
+            _ = FetchItemCategory(id, completion, started, userTriggered, batch);
             return completion.Task;
         }
     }
 
-    private async Task FetchItemCategory(long id, TaskCompletionSource<ItemMetadata?> completion, long started, bool userTriggered)
+    private async Task FetchItemCategory(long id, TaskCompletionSource<ItemMetadata?> completion, long started,
+        bool userTriggered, CancellationToken ct)
     {
-        // The shared request belongs to the reader, not the first page's cancellation token.
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        var remaining = TimeSpan.FromSeconds(2) - Stopwatch.GetElapsedTime(started);
-        deadline.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
-        var ct = deadline.Token;
         var entered = false;
         Task<JsonElement>? transport = null;
         ItemMetadata? result = null;
+        // Under _categoryLock. A retry may already own this ID by the time cleanup runs.
+        void RemoveIfCurrent()
+        {
+            if (_categoryReads.TryGetValue(id, out var current) && ReferenceEquals(current.Task, completion.Task))
+                _categoryReads.Remove(id);
+        }
         try
         {
             await _categoryGate.WaitAsync(ct);
@@ -171,16 +190,29 @@ internal sealed partial class ScmMarketplaceReader
             // Admission runs inside Get, after its shared gate, immediately before sending.
             transport = Get("product/items/get?id=" + id.ToString(CultureInfo.InvariantCulture), ct, () =>
             {
-                if (Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(2)) throw new TimeoutException();
-                return AdmitCategoryRequest(userTriggered);
+                lock (_categoryLock)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(2)) throw new TimeoutException();
+                    var callers = _categoryReads[id].Callers;
+                    if (callers.All(caller => caller.IsCancellationRequested))
+                    {
+                        RemoveIfCurrent();
+                        return false;
+                    }
+                    callers.Clear(); // Once admitted, the transport is reader-owned.
+                    return AdmitCategoryRequest(userTriggered);
+                }
             });
             var data = await transport.WaitAsync(ct);
             var category = Long(data, "categoryId");
             ct.ThrowIfCancellationRequested();
             if (Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(2)) throw new TimeoutException();
-            if (category is not > 0 && At(data, "qualityInfo").ValueKind == JsonValueKind.Undefined)
+            if (category is not > 0 && At(data, "qualityInfo").ValueKind == JsonValueKind.Undefined &&
+                At(data, "qualityProfile").ValueKind == JsonValueKind.Undefined)
             { CategoryFailed(id); return; }
-            result = new ItemMetadata(category is > 0 ? category : null, HasQuality(At(data, "qualityInfo")), Clock().AddHours(24));
+            result = new ItemMetadata(category is > 0 ? category : null,
+                MarketplaceQuality.FromProfile(data, out var rules) ? rules is not null : HasQuality(At(data, "qualityInfo")), Clock().AddHours(24));
             lock (_categoryLock)
             {
                 PruneCategories();
@@ -208,12 +240,12 @@ internal sealed partial class ScmMarketplaceReader
                     _ = transport.ContinueWith(t =>
                     {
                         _ = t.Exception;
-                        lock (_categoryLock) _categoryReads.Remove(id);
+                        lock (_categoryLock) RemoveIfCurrent();
                         _categoryGate.Release();
                     }, TaskScheduler.Default);
                 else
                 {
-                    _categoryReads.Remove(id);
+                    RemoveIfCurrent();
                     if (entered) _categoryGate.Release();
                 }
             }

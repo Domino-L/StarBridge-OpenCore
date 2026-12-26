@@ -8,6 +8,7 @@ import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_controller.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_copy.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_models.dart';
+import 'package:starbridge_flutter/features/account/sign_in_verification.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_page.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_progress.dart';
 import 'package:starbridge_flutter/features/onboarding/device_review_controller.dart';
@@ -18,6 +19,10 @@ import 'package:starbridge_flutter/features/onboarding/app_behavior_choice_contr
 import 'package:starbridge_flutter/features/onboarding/native_overlay_check_controller.dart';
 import 'package:starbridge_flutter/features/onboarding/online_review_controller.dart';
 
+import 'package:starbridge_flutter/features/game_log/game_telemetry_port.dart';
+
+import '../account/login_firstuse_harness.dart' show FakeSignInVerification;
+import 'compact_setup_test.dart' show ReadOnlyTelemetry;
 import 'onboarding_test_support.dart';
 
 Future<OnboardingController> pumpSetup(
@@ -37,8 +42,10 @@ Future<OnboardingController> pumpSetup(
   LocalHistoryController? localHistory,
   NativeOverlayCheckController? nativeOverlay,
   OnlineReviewController? onlineReview,
+  GameTelemetryPort? telemetry,
   bool twoStepSetup = false,
   Future<String?> Function()? setupSignIn,
+  FakeSignInVerification? verification,
 }) async {
   final fake =
       port ??
@@ -58,7 +65,11 @@ Future<OnboardingController> pumpSetup(
     sourceKey: fake.facts.sourceKey,
     evidenceKey: fake.facts.evidenceKey,
   );
-  final controller = OnboardingController(fake, twoStepSetup: twoStepSetup);
+  final controller = OnboardingController(
+    fake,
+    twoStepSetup: twoStepSetup,
+    skipWelcomeIntro: twoStepSetup,
+  );
   addTearDown(controller.dispose);
   final tokens = FutureRestraintStyle.resolve(appearance);
   await tester.pumpWidget(
@@ -71,6 +82,10 @@ Future<OnboardingController> pumpSetup(
         Locale('en', 'US'),
       ],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder: (_, child) => SignInVerificationScope(
+        prepare: verification?.prepare,
+        child: child!,
+      ),
       home: MediaQuery(
         data: MediaQueryData(
           size: tester.view.physicalSize,
@@ -90,6 +105,7 @@ Future<OnboardingController> pumpSetup(
             nativeOverlay: nativeOverlay,
             onlineReview: onlineReview,
             setupSignIn: setupSignIn,
+            telemetry: telemetry,
           ),
         ),
       ),
@@ -149,6 +165,117 @@ void main() {
     await tester.pumpAndSettle();
     expect(attempts, 2);
     expect(controller.value.completed, isTrue);
+  });
+
+  testWidgets('two-step sign-in verifies the game identity and continues', (
+    tester,
+  ) async {
+    final port = FakeOnboardingPort(
+      facts(confirmed: false, signedIn: false, onlineReviewed: false),
+    );
+    final verification = FakeSignInVerification();
+    var attempts = 0;
+    final controller = await pumpSetup(
+      tester,
+      port: port,
+      twoStepSetup: true,
+      verification: verification,
+      setupSignIn: () async =>
+          ++attempts == 1 ? 'firstUse.verification_required' : null,
+    );
+    await tester.tap(find.byKey(const Key('onboarding-next')));
+    await tester.pumpAndSettle();
+    final verify = find.byKey(const Key('onboarding-verify-identity'));
+    expect(verify, findsNothing);
+    await tester.tap(find.byKey(const Key('onboarding-sign-in')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('还没有绑定游戏身份'), findsOneWidget);
+
+    // Nothing held by the Host: say so, never a silent button.
+    verification.held = false;
+    await tester.tap(verify);
+    await tester.pumpAndSettle();
+    expect(find.text('暂时打不开身份验证，请重新检查后再试。'), findsOneWidget);
+    expect(attempts, 1);
+
+    verification.held = true;
+    await tester.tap(verify);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('game-identity-primary')));
+    await tester.pumpAndSettle();
+    expect(verification.handles, ['Pilot-Example']);
+    expect(attempts, 2);
+    expect(controller.value.completed, isTrue);
+  });
+
+  testWidgets('a verified sign-in still stops at the telemetry step', (
+    tester,
+  ) async {
+    final telemetry = ReadOnlyTelemetry();
+    addTearDown(telemetry.state.dispose);
+    final port = FakeOnboardingPort(
+      facts(confirmed: false, signedIn: false, onlineReviewed: false),
+    );
+    var attempts = 0;
+    final controller = await pumpSetup(
+      tester,
+      port: port,
+      twoStepSetup: true,
+      telemetry: telemetry,
+      verification: FakeSignInVerification(),
+      setupSignIn: () async =>
+          ++attempts == 1 ? 'firstUse.verification_required' : null,
+    );
+    await tester.tap(find.byKey(const Key('onboarding-next')));
+    await tester.pumpAndSettle();
+    expect(find.text('第 2 步，共 3 步'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('onboarding-sign-in')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('onboarding-verify-identity')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('game-identity-primary')));
+    await tester.pumpAndSettle();
+
+    expect(attempts, 2);
+    expect(find.text('第 3 步，共 3 步'), findsOneWidget);
+    expect(port.finishes, 0);
+    expect(controller.value.completed, isFalse);
+    await tester.tap(find.byKey(const Key('onboarding-next')));
+    await tester.pumpAndSettle();
+    expect(port.finishes, 1);
+    expect(controller.value.completed, isTrue);
+  });
+
+  testWidgets('two-step sign-in names the SCM block once', (tester) async {
+    await pumpSetup(
+      tester,
+      port: FakeOnboardingPort(
+        facts(confirmed: false, signedIn: false, onlineReviewed: false),
+      ),
+      twoStepSetup: true,
+      setupSignIn: () async => 'account.scm_unreachable',
+    );
+    await tester.tap(find.byKey(const Key('onboarding-next')));
+    await tester.pumpAndSettle();
+    final signIn = find.byKey(const Key('onboarding-sign-in'));
+    await tester.tap(signIn);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('SCM 服务器暂时无法访问，请稍后再试。'), findsOneWidget);
+    const copy = OnboardingCopy(Locale('zh', 'CN'));
+    for (final key in const [
+      'error',
+      'unavailable',
+      'signInNotConfirmed',
+      'signInAccountUnreachable',
+      'signInInstallFailed',
+    ]) {
+      expect(find.textContaining(copy.text(key)), findsNothing, reason: key);
+    }
+    expect(
+      find.descendant(of: signIn, matching: find.text(copy.text('retry'))),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   for (final hasLog in [false, true]) {

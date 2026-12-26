@@ -21,6 +21,7 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
     private readonly IBridgeRequestDispatcher? _audio;
     private readonly Notifications.NotificationDndBridgeDispatcher? _notificationDnd;
     private readonly IBridgeRequestDispatcher? _support;
+    private readonly IBridgeRequestDispatcher? _telemetry;
     private readonly IBridgeRequestDispatcher? _runtimeFacts;
     private readonly IBridgeRequestDispatcher? _clientLicense;
     private readonly IBridgeRequestDispatcher? _updates;
@@ -30,7 +31,9 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
     private readonly Marketplace.MarketplacePublicBridgeDispatcher? _marketplacePublic;
     private readonly Images.PublicImageBridgeDispatcher? _publicImages;
     private readonly OfficialStatusBridgeDispatcher? _officialStatus;
+    private readonly HomeNewsBridgeDispatcher? _homeNews;
     private readonly IBridgeRequestDispatcher? _storageMigration;
+    private readonly IBridgeRequestDispatcher? _clientRestart;
     private readonly IBridgeRequestDispatcher? _notificationPolicies;
     private readonly IBridgeRequestDispatcher? _overlayRuntimeStatus;
     private readonly IBridgeRequestDispatcher? _localHistory;
@@ -75,6 +78,7 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         Notifications.PlayerActivityRuntime? playerActivity = null,
         IBridgeRequestDispatcher? updates = null,
         IBridgeRequestDispatcher? storageMigration = null,
+        IBridgeRequestDispatcher? clientRestart = null,
         IBridgeRequestDispatcher? notificationPolicies = null,
         IBridgeRequestDispatcher? helpSupport = null,
         IBridgeRequestDispatcher? menuHotkeys = null,
@@ -99,13 +103,17 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         Ships.ShipSpecificationsBridgeDispatcher? shipSpecifications = null,
         Marketplace.MarketplacePublicBridgeDispatcher? marketplacePublic = null,
         Images.PublicImageBridgeDispatcher? publicImages = null,
-        OfficialStatusBridgeDispatcher? officialStatus = null)
+        OfficialStatusBridgeDispatcher? officialStatus = null,
+        IBridgeRequestDispatcher? telemetry = null,
+        HomeNewsBridgeDispatcher? homeNews = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _account = account ?? throw new ArgumentNullException(nameof(account));
         _applicationPreferences = applicationPreferences ??
             throw new ArgumentNullException(nameof(applicationPreferences));
         _host.EventReady += Publish;
+        _telemetry = telemetry;
+        if (_telemetry != null) _telemetry.EventReady += Publish;
         _hangarSandbox = hangarSandbox;
         _overlay = overlay;
         if (_overlay != null) _overlay.EventReady += Publish;
@@ -128,7 +136,9 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         _marketplacePublic = marketplacePublic;
         _publicImages = publicImages;
         _officialStatus = officialStatus;
+        _homeNews = homeNews;
         _storageMigration = storageMigration;
+        _clientRestart = clientRestart;
         _notificationPolicies = notificationPolicies;
         _overlayRuntimeStatus = overlayRuntimeStatus;
         _localHistory = localHistory;
@@ -194,8 +204,10 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         "_menuHotkeys" => name.StartsWith("menuHotkey.", StringComparison.Ordinal),
         "_helpSupport" => Support.HelpSupportBridgeDispatcher.Capabilities.Contains(name),
         "_officialStatus" => name == OfficialStatusBridgeDispatcher.Read,
+        "_homeNews" => HomeNewsBridgeDispatcher.Capabilities.Contains(name),
         "_storageMigration" => name is Storage.StorageMigrationBridgeDispatcher.ChooseRequest or Storage.StorageMigrationBridgeDispatcher.ConfirmRequest
             or Storage.StorageMigrationBridgeDispatcher.ResultRequest or Storage.StorageMigrationBridgeDispatcher.AcknowledgeRequest,
+        "_clientRestart" => name == Updates.ClientRestartBridgeDispatcher.RequestName,
         "_wallpapers" => Wallpapers.WallpaperBridge.Capabilities.Contains(name),
         "_updates" => name is Updates.FlutterUpdateBridgeDispatcher.RequestName or Updates.FlutterUpdateBridgeDispatcher.ReadyRequestName
             or Updates.FlutterUpdateBridgeDispatcher.PrepareRequestName or Updates.FlutterUpdateBridgeDispatcher.HandoffRequestName
@@ -209,6 +221,7 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         "_clientLicense" => name is Support.ClientLicenseBridgeDispatcher.RequestName
             or Support.ClientLicenseBridgeDispatcher.NoticeRead or Support.ClientLicenseBridgeDispatcher.NoticeAccept,
         "_overlayRuntimeStatus" => name == Support.OverlayRuntimeStatusBridgeDispatcher.RequestName,
+        "_telemetry" => Telemetry.TelemetryBridgeDispatcher.Requests.Contains(name),
         "_runtimeFacts" => name == Support.RuntimeFactsBridgeDispatcher.RequestName,
         "_localEventClear" => name == Support.LocalEventClearDispatcher.RequestName,
         "_localEventExport" => name == Support.LocalEventExportDispatcher.RequestName,
@@ -251,10 +264,10 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
             name.StartsWith("gameIdentity.", StringComparison.Ordinal) ||
             name.StartsWith("gameplayTime.", StringComparison.Ordinal) ||
             name.StartsWith("gameLog.", StringComparison.Ordinal) ||
+            BlueprintRecordsRuntime.Handles(name) ||
             MissionRecordsRuntime.Handles(name) ||
             name.StartsWith("achievements.", StringComparison.Ordinal) ||
             name.StartsWith("scmAchievements.", StringComparison.Ordinal) ||
-            name == "achievementIdeas.pickImage" ||
             name.StartsWith("officialFleet.", StringComparison.Ordinal) ||
             name.StartsWith("friends.", StringComparison.Ordinal) ||
             name.StartsWith("directMessages.", StringComparison.Ordinal) ||
@@ -312,6 +325,8 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
             return _helpSupport.DispatchAsync(request, cancellationToken);
         if (_storageMigration != null && MatchesRoute(request.Name, "_storageMigration"))
             return _storageMigration.DispatchAsync(request, cancellationToken);
+        if (_clientRestart != null && MatchesRoute(request.Name, "_clientRestart"))
+            return _clientRestart.DispatchAsync(request, cancellationToken);
         if (_wallpapers != null && MatchesRoute(request.Name, "_wallpapers"))
             return _wallpapers.DispatchAsync(request, cancellationToken);
         if (_updates != null && MatchesRoute(request.Name, "_updates"))
@@ -322,6 +337,8 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
             return _clientLicense.DispatchAsync(request, cancellationToken);
         if (_overlayRuntimeStatus != null && MatchesRoute(request.Name, "_overlayRuntimeStatus"))
             return _overlayRuntimeStatus.DispatchAsync(request, cancellationToken);
+        if (_telemetry != null && MatchesRoute(request.Name, "_telemetry"))
+            return _telemetry.DispatchAsync(request, cancellationToken);
         if (_runtimeFacts != null && MatchesRoute(request.Name, "_runtimeFacts"))
             return _runtimeFacts.DispatchAsync(request, cancellationToken);
         if (_localEventClear != null && MatchesRoute(request.Name, "_localEventClear"))
@@ -383,10 +400,13 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
             return _publicImages.DispatchAsync(request, cancellationToken);
         if (_officialStatus is not null && MatchesRoute(request.Name, "_officialStatus"))
             return _officialStatus.DispatchAsync(request, cancellationToken);
+        if (_homeNews is not null && MatchesRoute(request.Name, "_homeNews"))
+            return _homeNews.DispatchAsync(request, cancellationToken);
         if (MatchesRoute(request.Name, "_account"))
         {
             return _wallpapers != null && Wallpapers.WallpaperBridge.Observes(request.Name)
                 ? ObserveWallpaperAsync(request, cancellationToken)
+                : request.Name == Account.AccountBridgeRequestNames.GetCurrent ? DispatchClientReadyAsync(request, cancellationToken)
                 : _account.DispatchAsync(request, cancellationToken);
         }
 
@@ -452,7 +472,11 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
             _notifications?.Reset();
             if (_audio is Notifications.NotificationAudioBridgeDispatcher audio)
                 audio.ResetAutomaticSession();
+            lock (_clientGate) _heldPlace = null;
         }
+        if (envelope.Name == Achievements.LeaderboardPlaceDelivery.ClientEvent)
+            lock (_clientGate)
+                if (!_clientReady || EventReady is null) { _heldPlace = envelope; return; }
         EventReady?.Invoke(envelope);
     }
 
@@ -466,6 +490,50 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
             await stopPublication(token).ConfigureAwait(false);
         return await _host.DispatchAsync(request, token).ConfigureAwait(false);
     }
+
+    // A top-100 place reached while no client can draw it: the latest one waits for the next client.
+    private readonly object _clientGate = new();
+    private bool _clientReady;
+    private BridgeEnvelope? _heldPlace;
+
+    // A client that has read its account can match an account event; before that it would drop it.
+    private async ValueTask<BridgeDispatchBatch> DispatchClientReadyAsync(BridgeEnvelope request, CancellationToken token)
+    {
+        var batch = await _account.DispatchAsync(request, token).ConfigureAwait(false);
+        if (batch.Response.Status != BridgeResponseStatuses.Ok) return batch;
+        BridgeEnvelope? held;
+        lock (_clientGate)
+        {
+            _clientReady = true;
+            held = _heldPlace;
+            _heldPlace = null;
+        }
+        return held is not null && Renumbered(held) is { } place ? batch with { Events = [.. batch.Events, place] } : batch;
+    }
+
+    // The client drops an event older than one it has seen, so a held one takes a new number.
+    private BridgeEnvelope? Renumbered(BridgeEnvelope held)
+    {
+        try
+        {
+            return _account switch
+            {
+                NativeAccountRuntimeBinding binding => binding.HostEvent(held.SessionGeneration, held.Name, held.Payload),
+                AccountBridgeRuntime account => held.SessionGeneration == account.Generation
+                    ? account.HostEvent(held.SessionGeneration, held.Name, held.Payload) : null,
+                _ => held
+            };
+        }
+        catch (OperationCanceledException) { return null; } // The account it belongs to is gone.
+    }
+
+    internal void ClientDisconnected()
+    {
+        lock (_clientGate) _clientReady = false;
+    }
+
+    internal void DisconnectTelemetry() =>
+        (_telemetry as Telemetry.TelemetryBridgeDispatcher)?.Disconnect();
 
     public void Dispose()
     {
@@ -495,7 +563,9 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         _marketplacePublic?.Dispose();
         _publicImages?.Dispose();
         _officialStatus?.Dispose();
+        _homeNews?.Dispose();
         _storageMigration?.Dispose();
+        _clientRestart?.Dispose();
         _overlayRuntimeStatus?.Dispose();
         _localHistory?.Dispose();
         _localEventExport?.Dispose();
@@ -514,6 +584,8 @@ public sealed class CompositeBridgeDispatcher : IBridgeRequestDispatcher
         _firstUseStartup?.Dispose();
         _firstUse?.Dispose();
         _host.EventReady -= Publish;
+        if (_telemetry != null) _telemetry.EventReady -= Publish;
+        _telemetry?.Dispose();
         _account.EventReady -= Publish;
         _applicationPreferences.EventReady -= Publish;
         if (_notifications != null) _notifications.EventReady -= Publish;

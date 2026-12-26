@@ -119,6 +119,8 @@ internal sealed partial class FirstUseModeRuntime
                 throw new LocalFirstUseException("firstUse.context_changed");
             var result = await candidate.DispatchAsync(StarBridge.NativeBridge.BridgeEnvelope.Request("account.login",
                 Guid.NewGuid().ToString("N"), candidate.Generation, new { schemaVersion = 1 }), token).ConfigureAwait(false);
+            if (result.Response.Error?.Code == Account.AccountBridgeStableErrors.ScmUnreachable)
+                throw new LocalFirstUseException(Account.AccountBridgeStableErrors.ScmUnreachable);
             return result.Response.Status == StarBridge.NativeBridge.BridgeResponseStatuses.Ok && result.Response.Error is null &&
                 !_closed && _candidateCancel is null && LocalMode().Active &&
                 candidate.IsFirstUseOnlineCandidateFor(OnlineIntent(pending));

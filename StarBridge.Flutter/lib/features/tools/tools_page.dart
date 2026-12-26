@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../../shared/diagnostics/loading_content_probe.dart';
@@ -75,14 +73,15 @@ final class ToolsPage extends StatefulWidget {
   State<ToolsPage> createState() => _ToolsPageState();
 }
 
-class _ToolsPageState extends State<ToolsPage> {
+class _ToolsPageState extends State<ToolsPage>
+    with MissionRecordsVisibility<ToolsPage> {
+  @override
   late final MissionRecordsController records;
 
   @override
   void initState() {
     super.initState();
-    records = MissionRecordsController(widget.recordsPort);
-    unawaited(records.load());
+    records = MissionRecordsController(widget.recordsPort, active: false);
   }
 
   @override

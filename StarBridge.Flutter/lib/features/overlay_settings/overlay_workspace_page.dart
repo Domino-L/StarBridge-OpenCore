@@ -50,7 +50,6 @@ import 'overlay_workspace_runtime_card.dart';
 import 'overlay_workspace_schema.dart';
 import 'overlay_workspace_global_group.dart';
 import 'overlay_nightshade_notice.dart';
-import 'overlay_visor_switch_notice.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 
 class OverlayWorkspacePage extends StatefulWidget {
@@ -258,14 +257,6 @@ class _OverlayWorkspacePageState extends State<OverlayWorkspacePage> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ValueListenableBuilder<bool>(
-          valueListenable: widget.module.visorNotice.visible,
-          builder: (_, show, _) => show
-              ? OverlayVisorSwitchNotice(
-                  onClose: widget.module.visorNotice.close,
-                )
-              : const SizedBox.shrink(),
-        ),
         ValueListenableBuilder<bool>(
           valueListenable: widget.module.visorNotice.nightShadowVisible,
           builder: (_, show, _) => show

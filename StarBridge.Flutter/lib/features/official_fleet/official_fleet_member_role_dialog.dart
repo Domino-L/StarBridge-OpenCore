@@ -1,3 +1,8 @@
+import '../common/organization_role_assign_dialog.dart';
+import '../common/management_member_copy.dart';
+import '../../design_system/styles/member_role_style.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
@@ -20,6 +25,8 @@ class OfficialFleetMemberRoleDialog extends StatefulWidget {
     this.onReadFailed,
     this.onRoleRead,
     this.writer,
+    this.revokeOnly = false,
+    this.readBinding,
     super.key,
   });
   final OfficialFleetGovernanceManagementPort port;
@@ -33,6 +40,9 @@ class OfficialFleetMemberRoleDialog extends StatefulWidget {
   /// A role reread after a conflict; null when it no longer exists.
   final void Function(Object? roleKey, GovernanceRow? role)? onRoleRead;
 
+  final bool revokeOnly;
+  final Future<GovernanceRow> Function(String)? readBinding;
+
   /// Outlives this dialog when given, with any unconfirmed write it holds.
   final FleetGovernanceWriter? writer;
   @override
@@ -42,6 +52,45 @@ class OfficialFleetMemberRoleDialog extends StatefulWidget {
 class _MemberState extends State<OfficialFleetMemberRoleDialog> {
   GovernanceRow? _page;
   String? _selected, _error;
+  final _add = <String>{};
+  final _drop = <(Object?, Object?, Object?)>{};
+  (Object?, Object?, Object?) _grant(GovernanceRow g) =>
+      (g['roleKey'], g['grantId'], g['version']);
+  Set<String> get _selectedRoles => {
+    ..._add,
+    for (final g in _active)
+      if (!_drop.contains(_grant(g))) g['roleKey'] as String,
+  };
+
+  void _choose(Set<String> next) {
+    final previous = _selectedRoles;
+    _add
+      ..clear()
+      ..addAll(next.difference(_current));
+    for (final g in _active) {
+      final key = g['roleKey'];
+      if (previous.contains(key) == next.contains(key)) continue;
+      if (next.contains(key)) {
+        _drop.remove(_grant(g));
+      } else {
+        _drop.add(_grant(g));
+      }
+    }
+  }
+
+  // A replacement grant, even for the same role, requires a new uncheck.
+  void _rebase() {
+    _add.removeAll(_current);
+    _drop.retainAll(_active.map(_grant));
+  }
+
+  bool _saving = false;
+  List<GovernanceRow> get _active => _page == null
+      ? []
+      : governanceRows(_page!['grants'])
+            .where((g) => g['revoked'] == false && !_deleted(g))
+            .toList();
+  Set<String> get _current => {for (final g in _active) g['roleKey'] as String};
   bool _loading = true;
   late final List<GovernanceRow> _roles = [...widget.roles];
   late final FleetGovernanceWriter _writer =
@@ -66,15 +115,24 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
 
   Future<void> _reload() async {
     try {
-      final page = await widget.port.read('readMemberRoles', widget.source, {
-        'targetRef': widget.member['memberRef'],
-      });
+      final ref = widget.member['memberRef'] as String;
+      final page =
+          await (widget.readBinding?.call(ref) ??
+              widget.port.read('readMemberRoles', widget.source, {
+                'targetRef': ref,
+              }));
       if (page['targetRef'] != widget.member['memberRef']) {
         throw const FormatException();
       }
       if (mounted) {
         setState(() {
+          if (_page != null &&
+              _page!['membershipEpoch'] != page['membershipEpoch']) {
+            _add.clear();
+            _drop.clear();
+          }
           _page = page;
+          _rebase();
           _error = null;
         });
       }
@@ -130,39 +188,13 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
     final page = _page;
     final role = _roles.where((r) => r['roleKey'] == _selected).firstOrNull;
     if (page == null || role == null) return;
-    final permissions = _assignablePermissions(role)
-        .map(
-          (p) => {
-            'capability': p['capability'],
-            'canUse': true,
-            'canDelegate': false,
-          },
-        )
-        .toList();
-    if (permissions.isEmpty) return;
-    await _writer.submit('assignRole', {
-      'expectedPolicyRevision': page['policyRevision'],
-      'targetRef': widget.member['memberRef'],
-      'expectedTargetMembershipEpoch': page['membershipEpoch'],
-      'roleKey': role['roleKey'],
-      'expectedRolePermissionVersion': role['permissionVersion'],
-      'parts': [
-        {
-          'grantId': governanceOperationId(),
-          'ceiling': permissions,
-          'rootActivationId': page['rootActivationId'],
-          'expectedRootVersion': page['rootActivationVersion'],
-        },
-      ],
-    });
+    final fields = fleetAssignmentFields(
+      page,
+      role,
+      widget.member['memberRef'] as String,
+    );
+    if (fields != null) await _submit('assignRole', fields);
   }
-
-  Iterable<GovernanceRow> _assignablePermissions(GovernanceRow role) =>
-      governanceRows(role['permissions']).where(
-        (p) =>
-            p['canUse'] == true &&
-            allEditableGovernancePermissions.contains(p['capability']),
-      );
 
   @override
   void dispose() {
@@ -170,30 +202,116 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
     super.dispose();
   }
 
+  Future<void> _submit(String command, GovernanceRow fields) async {
+    await _writer.submit(command, fields);
+    if (mounted && _writer.pending != null) {
+      await _reload();
+      await widget.onAuthorityRead();
+    }
+  }
+
+  Future<void> _save({bool retry = false}) async {
+    if (_saving || _writer.busy || _writer.retired) return;
+    setState(() => _saving = true);
+    try {
+      if (retry) {
+        await _submit('', {});
+        return;
+      }
+      if (_page == null) return;
+      final epoch = _page!['membershipEpoch'];
+      final additions = {..._add};
+      final removals = _active.where((g) => _drop.contains(_grant(g))).toList();
+      bool valid() =>
+          mounted &&
+          !_writer.retired &&
+          _page != null &&
+          _page!['membershipEpoch'] == epoch;
+      bool ok() =>
+          valid() && const {'accepted', 'duplicate'}.contains(_writer.result);
+      for (final key in additions) {
+        if (!valid() || !widget.port.supports('assignRole')) return;
+        if (!_add.contains(key) || _current.contains(key)) continue;
+        _selected = key;
+        await _assign();
+        if (!ok()) return;
+      }
+      for (final original in removals) {
+        if (!valid() || !widget.port.supports('revokeRole')) return;
+        final grant = _active
+            .where(
+              (g) =>
+                  _drop.contains(_grant(g)) &&
+                  _grant(g) == _grant(original) &&
+                  g['roleKey'] == original['roleKey'],
+            )
+            .firstOrNull;
+        if (grant == null) continue;
+        _selected = grant['roleKey'] as String;
+        await _submit('revokeRole', fleetRevocationFields(_page!, grant));
+        if (!ok()) return;
+      }
+      _add.clear();
+      _drop.clear();
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _writer,
     builder: (context, _) {
-      String t(String key) => fleetGovernanceText(context, key);
-      if (_writer.retired) {
-        return AlertDialog(
-          content: Text(t('identityUnavailable')),
-          actions: [
-            StarBridgeActionButton(
-              kind: StarBridgeActionKind.secondary,
-              onActivate: (_) => Navigator.of(context).pop(),
-              child: Text(t('discard')),
-            ),
-          ],
+      String t(String k) => fleetGovernanceText(context, k);
+      String copy(String k) => managementText(context, k);
+      final busy = _saving || _writer.busy;
+      final locked =
+          busy || _loading || _writer.pending != null || _writer.retired;
+      final initial = _current;
+      final options = <OrganizationRoleOption>[];
+      for (final key in {
+        ...initial,
+        if (!widget.revokeOnly)
+          for (final role in _roles)
+            if (role['enabled'] == true) role['roleKey'] as String,
+      }) {
+        final role = _roles.where((r) => r['roleKey'] == key).firstOrNull;
+        final active = initial.contains(key);
+        final grants = _active.where((g) => g['roleKey'] == key);
+        final dropping = grants.where((g) => _drop.contains(_grant(g))).length;
+        final stale = _active.any((g) => g['roleKey'] == key && _stale(g));
+        options.add(
+          OrganizationRoleOption(
+            key,
+            _roleName(key),
+            role == null
+                ? null
+                : memberRoleColor(
+                    fleetRoleColorValue(role) ?? '',
+                    fallback: context.tokens.colors.textSecondary,
+                  ),
+            partialDrop: dropping > 0 && dropping < grants.length
+                ? '$dropping/${grants.length}'
+                : null,
+            note: stale ? t('roleNeedsConfirmation') : null,
+            reason: !widget.port.supports(active ? 'revokeRole' : 'assignRole')
+                ? copy('denied')
+                : !active &&
+                      (role == null || fleetAssignablePermissions(role).isEmpty)
+                ? copy('noPermission')
+                : null,
+          ),
         );
       }
-      final locked =
-          _loading ||
-          _writer.busy ||
-          _writer.pending != null ||
-          _writer.retired;
+      final selected = _selectedRoles;
+      final changed = options.any(
+        (o) =>
+            o.reason == null &&
+            (o.partialDrop != null ||
+                selected.contains(o.id) != initial.contains(o.id)),
+      );
       return PopScope(
-        canPop: !_writer.busy,
+        canPop: !busy,
         child: AlertDialog(
           title: Text(widget.member['callsign'] as String? ?? t('member')),
           content: SizedBox(
@@ -201,91 +319,63 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 8,
                 children: [
-                  Text(t('additive')),
-                  if (_loading || _writer.busy) const LinearProgressIndicator(),
-                  if (_error case final error?) Text(t(error)),
-                  if (_page case final page?) ...[
-                    for (final grant in governanceRows(
-                      page['grants'],
-                    ).where((g) => g['revoked'] == false && !_deleted(g)))
-                      ListTile(
-                        title: Text(_roleName(grant['roleKey'])),
-                        subtitle: _stale(grant)
-                            ? Text(t('roleNeedsConfirmation'))
-                            : null,
-                        trailing: StarBridgeActionButton(
-                          kind: StarBridgeActionKind.secondary,
-                          onActivate:
-                              locked || !widget.port.supports('revokeRole')
-                              ? null
-                              : (_) => _writer.submit('revokeRole', {
-                                  'expectedPolicyRevision':
-                                      page['policyRevision'],
-                                  'grantId': grant['grantId'],
-                                  'expectedGrantVersion': grant['version'],
-                                }),
-                          child: Text(
-                            t(_stale(grant) ? 'roleRevokeStale' : 'revoke'),
-                          ),
+                  if (!_writer.retired) ...[
+                    Text(t('additive')),
+                    if (_loading || busy) const LinearProgressIndicator(),
+                    if (_error != null) Text(t(_error!)),
+                    if (_error != null)
+                      StarBridgeActionButton(
+                        onActivate: locked ? null : (_) => _reload(),
+                        child: Text(t('reload')),
+                      ),
+                    if (_page != null)
+                      OrganizationRoleAssignDialog(
+                        multiple: true,
+                        revokeOnly: widget.revokeOnly,
+                        options: options,
+                        initial: initial,
+                        selected: selected,
+                        onChanged: locked
+                            ? null
+                            : (v) => setState(() => _choose(v)),
+                      ),
+                    if (_writer.pending != null) Text(copy('pending')),
+                    if (changed &&
+                        !busy &&
+                        _writer.result != null &&
+                        _writer.pending == null)
+                      Text(
+                        copy(
+                          _writer.result == 'conflict'
+                              ? 'replayed'
+                              : 'incomplete',
                         ),
                       ),
-                    DropdownButton<String>(
-                      key: const Key('member-role-choice'),
-                      isExpanded: true,
-                      value: _selected,
-                      hint: Text(t('assign')),
-                      items: [
-                        for (final role in _roles.where(
-                          (r) => r['enabled'] == true,
-                        ))
-                          DropdownMenuItem(
-                            value: role['roleKey'] as String,
-                            enabled: _assignablePermissions(role).isNotEmpty,
-                            child: Text(fleetRoleName(context, role)),
-                          ),
-                      ],
-                      onChanged: locked
-                          ? null
-                          : (v) => setState(() => _selected = v),
-                    ),
-                    FilledButton(
-                      key: const Key('member-role-assign'),
-                      onPressed:
-                          !locked &&
-                              _selected != null &&
-                              _roles.any(
-                                (role) =>
-                                    role['roleKey'] == _selected &&
-                                    _assignablePermissions(role).isNotEmpty,
-                              ) &&
-                              widget.port.supports('assignRole')
-                          ? _assign
-                          : null,
-                      child: Text(t('assign')),
-                    ),
                   ],
                   if (_writer.result case final result?) Text(t(result)),
-                  if (_writer.pending != null)
-                    FilledButton(
-                      onPressed: _writer.busy
-                          ? null
-                          : () => _writer.submit('', {}),
-                      child: Text(t('retry')),
-                    ),
                 ],
               ),
             ),
           ),
           actions: [
             StarBridgeActionButton(
-              kind: StarBridgeActionKind.secondary,
-              onActivate: _writer.busy
-                  ? null
-                  : (_) => Navigator.of(context).pop(),
+              onActivate: busy ? null : (_) => Navigator.of(context).pop(),
               child: Text(t('discard')),
             ),
+            if (_writer.pending != null)
+              StarBridgeActionButton(
+                onActivate: busy || _loading ? null : (_) => _save(retry: true),
+                child: Text(t('retry')),
+              )
+            else if (!_writer.retired)
+              StarBridgeActionButton(
+                controlKey: const Key('member-role-assign'),
+                onActivate: !locked && changed ? (_) => _save() : null,
+                child: Text(t('save')),
+              ),
           ],
         ),
       );
@@ -310,3 +400,49 @@ class _MemberState extends State<OfficialFleetMemberRoleDialog> {
         : fleetRoleName(context, role);
   }
 }
+
+GovernanceRow? fleetAssignmentFields(
+  GovernanceRow page,
+  GovernanceRow role,
+  String ref,
+) {
+  final permissions = fleetAssignablePermissions(role)
+      .map(
+        (p) => {
+          'capability': p['capability'],
+          'canUse': true,
+          'canDelegate': false,
+        },
+      )
+      .toList();
+  if (permissions.isEmpty) return null;
+  return {
+    'expectedPolicyRevision': page['policyRevision'],
+    'targetRef': ref,
+    'expectedTargetMembershipEpoch': page['membershipEpoch'],
+    'roleKey': role['roleKey'],
+    'expectedRolePermissionVersion': role['permissionVersion'],
+    'parts': [
+      {
+        'grantId': governanceOperationId(),
+        'ceiling': permissions,
+        'rootActivationId': page['rootActivationId'],
+        'expectedRootVersion': page['rootActivationVersion'],
+      },
+    ],
+  };
+}
+
+Iterable<GovernanceRow> fleetAssignablePermissions(GovernanceRow role) =>
+    governanceRows(role['permissions']).where(
+      (p) =>
+          p['canUse'] == true &&
+          allEditableGovernancePermissions.contains(p['capability']),
+    );
+
+GovernanceRow fleetRevocationFields(GovernanceRow page, GovernanceRow grant) =>
+    {
+      'expectedPolicyRevision': page['policyRevision'],
+      'grantId': grant['grantId'],
+      'expectedGrantVersion': grant['version'],
+    };

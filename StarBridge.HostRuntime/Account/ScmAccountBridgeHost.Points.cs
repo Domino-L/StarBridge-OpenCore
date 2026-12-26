@@ -75,6 +75,9 @@ internal sealed partial class ScmAccountBridgeHost
                 CommitSharingSession(new(session), new(active));
             }).ConfigureAwait(false);
             RequireOwner();
+            // Still inside the account mutation gate. Rejections and notLive have no balance.
+            if (request.Name == PointsRedeem && result.Result.TryGetProperty("balance", out _))
+                Interlocked.Increment(ref _profileUnlockRedemptionRevision);
             if (request.Name == PointsReadOwned && result.Result.TryGetProperty("items", out _))
             {
                 // Use the SCM account's grants. The overlay surface can also be

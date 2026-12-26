@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/components/starbridge_page_state.dart';
 import '../../app/localization/app_strings.dart';
 import '../../app/shell/widgets/attention_badge.dart';
 import '../../app/shell/chrome/presence_color.dart';
@@ -43,24 +44,31 @@ class DirectMessageDirectory extends StatelessWidget {
   final List<DirectoryExtraRow> extra;
   final Future<void> Function(Conversation) onOpen;
   final void Function(Conversation)? onOpenProfile;
+
+  List<Conversation> _matches() => [
+    for (final row in module.visible)
+      if ((include?.call(row) ?? true) &&
+          (search.isEmpty ||
+              row.name.toLowerCase().contains(search) ||
+              row.gameId.toLowerCase().contains(search)))
+        row,
+  ];
+
+  List<DirectoryExtraRow> _matchingExtras() => [
+    for (final row in extra)
+      if (search.isEmpty || row.name.toLowerCase().contains(search)) row,
+  ];
+
+  /// False while this list shows its own empty, loading or failed state.
+  bool get hasRows => _matches().isNotEmpty || _matchingExtras().isNotEmpty;
+
   @override
   Widget build(BuildContext context) {
     String t(String key) => AppStrings.of(context).text('direct.$key');
     String time(DateTime value) =>
         communicationTime(value, AppStrings.of(context).locale);
-    final visible = module.visible
-        .where(
-          (row) =>
-              (include?.call(row) ?? true) &&
-              (search.isEmpty ||
-                  row.name.toLowerCase().contains(search) ||
-                  row.gameId.toLowerCase().contains(search)),
-        )
-        .toList();
-    final extras = [
-      for (final row in extra)
-        if (search.isEmpty || row.name.toLowerCase().contains(search)) row,
-    ];
+    final visible = _matches();
+    final extras = _matchingExtras();
     // One list, newest first: a group row goes before the first conversation
     // that is older than it.
     final entries = <Object>[...visible];
@@ -84,21 +92,15 @@ class DirectMessageDirectory extends StatelessWidget {
       );
     }
     if (entries.isEmpty) {
-      return Center(
-        child: Text(
-          t(
-            search.isNotEmpty
-                ? 'noSearchResults'
-                : module.error == 'identity_unavailable'
-                ? directIdentitySyncHint(context, module)
-                : module.loaded
-                ? 'empty'
-                : module.busy
-                ? 'loading'
-                : 'refreshHint',
-          ),
-        ),
-      );
+      if (search.isNotEmpty) {
+        return StarBridgePageState.empty(title: t('noSearchResults'));
+      }
+      if (module.error == 'identity_unavailable') {
+        return Center(child: Text(t(directIdentitySyncHint(context, module))));
+      }
+      if (module.loaded) return StarBridgePageState.empty(title: t('empty'));
+      if (module.busy) return StarBridgePageState.loading(title: t('loading'));
+      return Center(child: Text(t('refreshHint')));
     }
     return ListView.builder(
       itemCount: entries.length,

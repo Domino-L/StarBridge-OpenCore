@@ -50,6 +50,7 @@ internal static class NotificationInboxPushTests
                 var socket = new Transport(); sockets.Add(socket); transports.Writer.TryWrite(socket); return socket;
             },
             inboxInvalidated: _ => signals.Writer.TryWrite("inbox"));
+        client.ReconnectFailed += _ => signals.Writer.TryWrite("failed");
         client.Start(session);
         var first = await transports.Reader.ReadAsync(timeout.Token);
         Check(await signals.Reader.ReadAsync(timeout.Token) == "heartbeat", "Heartbeat alone is not a subscription acknowledgement");
@@ -68,6 +69,8 @@ internal static class NotificationInboxPushTests
         Check(sockets.Count == 1 && first.SubscriptionCount == 0, "Malformed or unknown frames neither disconnect nor cause a subscription");
         first.Incoming.Writer.TryWrite(null);
         Check(await signals.Reader.ReadAsync(timeout.Token) == "disconnected", "A closed connection immediately invalidates health");
+        Check(await signals.Reader.ReadAsync(timeout.Token) == "failed",
+            "RTHINT must notify takeover only after disconnect invalidates authority");
         var second = await transports.Reader.ReadAsync(timeout.Token);
         Check(await signals.Reader.ReadAsync(timeout.Token) == "heartbeat", "Reconnect does not assume subscription health");
         second.Frame("unread-count-update", new { total = 3 });

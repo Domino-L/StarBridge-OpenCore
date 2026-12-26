@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_art.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_catalog.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_collection_port.dart';
@@ -476,8 +475,39 @@ void main() {
     expect(tester.widget<AchievementArt>(art).earned, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  for (final width in [1400.0, 900.0, 400.0]) {
+    testWidgets('toolbar ends with refresh and keeps its spacing at $width', (
+      tester,
+    ) async {
+      sizeAchievementPageTest(tester, Size(width, 900));
+      final account = ValueNotifier(achievementTestAccount(1));
+      addTearDown(account.dispose);
+      await tester.pumpWidget(
+        achievementPageTestApp(
+          account: account,
+          port: PageTestRecords({'first-entry': DateTime.utc(2026, 9, 4)}),
+        ),
+      );
+      await settleAchievementHall(tester);
+      await tester.pumpAndSettle();
+      Rect rect(String key) => tester.getRect(find.byKey(Key(key)));
+      final row = rect('achievement-hall-controls');
+      final refresh = rect('achievement-refresh');
+      final totals = [
+        rect('achievement-summary').right,
+        rect('achievement-total-points').right,
+      ].reduce((a, b) => a > b ? a : b);
+      expect(refresh.left - totals, inInclusiveRange(11, 24));
+      expect(refresh.right, lessThanOrEqualTo(row.right + 1));
+      // On the wide page the row still reaches the right edge: no hole is left
+      // where the idea button used to be.
+      if (width == 1400) expect(row.right - refresh.right, lessThan(12));
+      expect(find.byKey(const Key('achievement-contribute')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
   testWidgets(
-    'network outage shows confirmed collection without contribution and clears on logout',
+    'network outage shows confirmed collection and clears on logout',
     (tester) async {
       sizeAchievementPageTest(tester, const Size(1200, 900));
       final account = ValueNotifier(
@@ -504,17 +534,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('已收藏 1'), findsWidgets);
-      expect(
-        tester
-            .widget<StarBridgeActionButton>(
-              find.ancestor(
-                of: find.byKey(const Key('achievement-contribute')),
-                matching: find.byType(StarBridgeActionButton),
-              ),
-            )
-            .onActivate,
-        isNull,
-      );
+      expect(find.byKey(const Key('achievement-contribute')), findsNothing);
       account.value = achievementTestAccount(1, signedIn: false);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('achievement-cached-notice')), findsNothing);
@@ -523,7 +543,7 @@ void main() {
     },
   );
   testWidgets(
-    'offline page retains confirmed collection but disables contribution and clears on mode change',
+    'offline page retains confirmed collection and clears on mode change',
     (tester) async {
       sizeAchievementPageTest(tester, const Size(1200, 900));
       final mode = PageTestOfflineMode();
@@ -548,17 +568,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('上次同步的收藏'), findsOneWidget);
-      expect(
-        tester
-            .widget<StarBridgeActionButton>(
-              find.ancestor(
-                of: find.byKey(const Key('achievement-contribute')),
-                matching: find.byType(StarBridgeActionButton),
-              ),
-            )
-            .onActivate,
-        isNull,
-      );
+      expect(find.byKey(const Key('achievement-contribute')), findsNothing);
       expect(find.textContaining('已收藏 1'), findsWidgets);
       mode.clear();
       await tester.pumpAndSettle();

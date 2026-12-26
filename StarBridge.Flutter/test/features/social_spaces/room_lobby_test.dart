@@ -1049,7 +1049,7 @@ void main() {
       await tester.pumpAndSettle();
       final password = tile(tester, 'space-room-password');
       expect(password.onChanged, isNull, reason: 'No 0.7.4 backend: greyed');
-      expect(password.label, contains('0.7.4 暂不支持房间密码'));
+      expect(password.label, contains('暂不支持房间密码'));
 
       await tester.enterText(find.byKey(const Key('space-room-title')), '新房');
       await tester.tap(find.byKey(const Key('space-room-submit')));

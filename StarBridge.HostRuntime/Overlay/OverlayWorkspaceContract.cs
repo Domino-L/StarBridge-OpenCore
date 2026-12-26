@@ -33,8 +33,6 @@ internal sealed record OverlayWorkspaceReadResult(
     IReadOnlyList<OverlayWorkspacePresetSnapshot> Presets,
     bool RemovedOrganizationBindings = false,
     bool SourcePresetsEnabled = false,
-    // 0.7.3 overlay v2: the earlier overlay was used here and the "settings reset" line is unseen.
-    bool VisorSwitchNotice = false,
     // 0.7.4 W5: this user's earlier 夜影 was switched to the new 夜影 and the one-time line is unseen.
     bool NightShadowNotice = false, bool VerdictNotice = false);
 

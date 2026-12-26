@@ -93,6 +93,8 @@ void main() {
       'contract',
       'flight-school',
       'hangar',
+      'adventures',
+      'collection',
     ]);
     expect(_contracts.map((d) => d.id), [
       'contract-first',

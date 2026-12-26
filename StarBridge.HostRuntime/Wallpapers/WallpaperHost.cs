@@ -31,7 +31,8 @@ public sealed class WallpaperHost : IAsyncDisposable
         { Timeout = Timeout.InfiniteTimeSpan };
         _downloads = new(new(Path.Combine(dataRoot, "profile-wallpapers"), assets, clock, WallpaperStorage.VisitorLimit),
             new(_http, routes, clock, LogRoute), FlutterReleaseUpdateSource.ReadTrustedKeys(), clock,
-            () => GameLogIdentityReader.Probe().State != "notRunning", LogImage, FreeSpace, routes.Length != 0, publicNetwork);
+            () => GameLogIdentityReader.Probe().State != "notRunning", LogImage, FreeSpace, routes.Length != 0, publicNetwork,
+            () => account.Generation);
         Bridge = new(_downloads, () => account.Generation, ReadOwner, LogImage);
         NetworkChange.NetworkAddressChanged += OnAddressChanged;
         NetworkChange.NetworkAvailabilityChanged += OnAvailabilityChanged;
@@ -120,7 +121,7 @@ public sealed class WallpaperHost : IAsyncDisposable
                         LogImage("-", "unlocks_unavailable", 0);
                     }
                 }
-                if (state is not null && State()?.Owner == state.Owner) unlocks.QueuePending();
+                if (State()?.Owner == state?.Owner) unlocks.QueuePending();
             }
             while (await timer.WaitForNextTickAsync(_ending.Token).ConfigureAwait(false));
         }

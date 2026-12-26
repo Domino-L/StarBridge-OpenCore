@@ -21,6 +21,25 @@ public sealed class ApplicationPreferencesBridgeDispatcher : IBridgeRequestDispa
     private readonly Lazy<string?> _initialLocale;
     private readonly Lazy<ApplicationPreferencesSnapshot> _initialPresentation;
     public string CurrentAppearanceMode => Volatile.Read(ref _current)?.Snapshot.AppearanceMode ?? _initialPresentation.Value.AppearanceMode;
+    internal ApplicationPreferencesSnapshot TelemetryPreferences =>
+        Volatile.Read(ref _current)?.Snapshot ?? _store.Load().Snapshot;
+
+    // Share the device store and its write gate. Leave startup reconciliation to Current().
+    internal async Task<ApplicationPreferencesSnapshot> SaveTelemetryAsync(
+        Func<ApplicationPreferencesSnapshot, ApplicationPreferencesSnapshot> update, CancellationToken token)
+    {
+        await _gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var next = update((_current ?? _store.Load()).Snapshot);
+            _store.Save(next);
+            if (_current != null)
+                Volatile.Write(ref _current, _current with { Snapshot = next });
+            return next;
+        }
+        finally { _gate.Release(); }
+    }
+
     // The health reader polls this; it only ever reads the committed snapshot.
     public bool CurrentReadOwnHealth => Volatile.Read(ref _current)?.Snapshot.ReadOwnHealth ?? _initialPresentation.Value.ReadOwnHealth;
     public bool CurrentReadOwnHealthInBackground => Volatile.Read(ref _current)?.Snapshot.ReadOwnHealthInBackground ?? _initialPresentation.Value.ReadOwnHealthInBackground;

@@ -16,8 +16,10 @@ class MenuScreenshotDirectoryCard extends StatefulWidget {
   const MenuScreenshotDirectoryCard({
     super.key,
     required this.port,
+    this.embedded = false,
     this.controller,
   });
+  final bool embedded;
   final MenuScreenshotDirectoryPort port;
   final MenuScreenshotDirectoryController? controller;
   @override
@@ -64,91 +66,92 @@ class _MenuScreenshotDirectoryCardState
         String t(String key) =>
             AppStrings.of(context).text('menu.screenshot.directory.$key');
         final value = controller.saved;
-        return StarBridgeSurface(
-          role: SurfaceRole.panel,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+        final content = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!widget.embedded)
               Text(t('title'), style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
-              OverlaySettingsHelp(t('hint')),
-              const SizedBox(height: 12),
-              if (value != null) ...[
-                Text(
-                  t(
-                    controller.failed
-                        ? 'lastConfirmed'
-                        : value.isDefault
-                        ? 'default'
-                        : 'custom',
-                  ),
-                  style: Theme.of(context).textTheme.labelMedium,
+            if (!widget.embedded) const SizedBox(height: 8),
+            OverlaySettingsHelp(t('hint')),
+            const SizedBox(height: 12),
+            if (value != null) ...[
+              Text(
+                t(
+                  controller.failed
+                      ? 'lastConfirmed'
+                      : value.isDefault
+                      ? 'default'
+                      : 'custom',
                 ),
-                SelectableText(
-                  value.directory,
-                  key: const Key('menu-screenshot-directory-path'),
-                  style: Theme.of(context).textTheme.bodySmall,
-                  contextMenuBuilder: starBridgeTextContextMenu,
-                ),
-                const SizedBox(height: 12),
-              ],
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  StarBridgeActionButton(
-                    controlKey: const Key('menu-screenshot-directory-choose'),
-                    onActivate: controller.canAct
-                        ? (origin) => run(origin, controller.choose)
-                        : null,
-                    child: Text(t('choose')),
-                  ),
-                  StarBridgeActionButton(
-                    controlKey: const Key('menu-screenshot-directory-open'),
-                    onActivate: controller.canAct
-                        ? (origin) => run(origin, controller.open)
-                        : null,
-                    child: Text(t('open')),
-                  ),
-                  StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
-                    controlKey: const Key('menu-screenshot-directory-reset'),
-                    onActivate: controller.canAct && value?.isDefault == false
-                        ? (origin) => run(origin, controller.reset)
-                        : null,
-                    child: Text(t('reset')),
-                  ),
-                ],
+                style: Theme.of(context).textTheme.labelMedium,
               ),
-              const SizedBox(height: 8),
-              if (controller.busy)
-                OverlaySettingsCommandWait(
-                  key: const Key('menu-screenshot-directory-state'),
-                  label: t(controller.status),
-                  source: source(),
-                )
-              else
-                Text(
-                  t(controller.status),
-                  key: const Key('menu-screenshot-directory-state'),
-                ),
-              if (controller.failed || value == null && !controller.busy)
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
-                    controlKey: const Key('menu-screenshot-directory-reload'),
-                    onActivate: controller.busy
-                        ? null
-                        : (origin) => run(origin, controller.load),
-                    child: Text(t('reload')),
-                  ),
-                ),
-              const SizedBox(height: 8),
-              OverlaySettingsHelp(t('privacy')),
+              SelectableText(
+                value.directory,
+                key: const Key('menu-screenshot-directory-path'),
+                style: Theme.of(context).textTheme.bodySmall,
+                contextMenuBuilder: starBridgeTextContextMenu,
+              ),
+              const SizedBox(height: 12),
             ],
-          ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                StarBridgeActionButton(
+                  controlKey: const Key('menu-screenshot-directory-choose'),
+                  onActivate: controller.canAct
+                      ? (origin) => run(origin, controller.choose)
+                      : null,
+                  child: Text(t('choose')),
+                ),
+                StarBridgeActionButton(
+                  controlKey: const Key('menu-screenshot-directory-open'),
+                  onActivate: controller.canAct
+                      ? (origin) => run(origin, controller.open)
+                      : null,
+                  child: Text(t('open')),
+                ),
+                StarBridgeActionButton(
+                  kind: StarBridgeActionKind.quiet,
+                  controlKey: const Key('menu-screenshot-directory-reset'),
+                  onActivate: controller.canAct && value?.isDefault == false
+                      ? (origin) => run(origin, controller.reset)
+                      : null,
+                  child: Text(t('reset')),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (controller.busy)
+              OverlaySettingsCommandWait(
+                key: const Key('menu-screenshot-directory-state'),
+                label: t(controller.status),
+                source: source(),
+              )
+            else
+              Text(
+                t(controller.status),
+                key: const Key('menu-screenshot-directory-state'),
+              ),
+            if (controller.failed || value == null && !controller.busy)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: StarBridgeActionButton(
+                  kind: StarBridgeActionKind.quiet,
+                  controlKey: const Key('menu-screenshot-directory-reload'),
+                  onActivate: controller.busy
+                      ? null
+                      : (origin) => run(origin, controller.load),
+                  child: Text(t('reload')),
+                ),
+              ),
+            const SizedBox(height: 8),
+            OverlaySettingsHelp(t('privacy')),
+          ],
         );
+        return widget.embedded
+            ? content
+            : StarBridgeSurface(role: SurfaceRole.panel, child: content);
       },
     ),
   );

@@ -19,10 +19,12 @@ class MenuShortcutSettingsCard extends StatefulWidget {
   const MenuShortcutSettingsCard({
     required this.port,
     this.embedded = false,
+    this.rowDivider,
     super.key,
   });
   final MenuShortcutSettingsPort port;
   final bool embedded;
+  final Widget? rowDivider;
   @override
   State<MenuShortcutSettingsCard> createState() =>
       _MenuShortcutSettingsCardState();
@@ -137,6 +139,7 @@ class _MenuShortcutSettingsCardState extends State<MenuShortcutSettingsCard> {
                 ),
               ),
             ),
+            ?widget.rowDivider,
             Material(
               type: MaterialType.transparency,
               child: StarBridgeSwitch.tile(

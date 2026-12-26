@@ -496,8 +496,9 @@ class _PeekKeyState extends State<_PeekKey> {
                     ? copy('overlay.calm.peekUnbound')
                     : widget.binding,
                 key: const Key('overlay-calm-peek-binding'),
-                style: Theme.of(context).textTheme.labelLarge
-                    ?.copyWith(color: _capturing ? tokens.colors.accent : null),
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: _capturing ? tokens.colors.stateAccent : null,
+                ),
               ),
             ],
           ),

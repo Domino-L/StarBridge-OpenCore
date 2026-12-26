@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../app/shell/chrome/shell_chrome_projection.dart';
+import '../../app/presence/manual_presence_widgets.dart';
+import '../../app/presence/own_presence_builder.dart';
 import '../../app/shell/chrome/presence_color.dart';
 import '../../app/shell/chrome/presence_label.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
@@ -194,26 +196,27 @@ class _Identity extends StatelessWidget {
                 runSpacing: tokens.space.xs,
                 children: [
                   if (presence != null)
-                    ValueListenableBuilder<ShellChromeProjection>(
-                      valueListenable: presence!,
-                      builder: (context, current, _) => Wrap(
+                    OwnPresenceBuilder(
+                      presence: presence!,
+                      builder: (context, current, presenceKey, showsGame) => Wrap(
                         spacing: tokens.space.sm,
                         runSpacing: tokens.space.xs,
                         children: [
                           _PresenceLabel(
-                            label: strings.text(current.presenceKey),
-                            color: presenceColor(
+                            label: manualPresenceText(context, presenceKey),
+                            color: manualPresenceColor(
                               tokens.colors,
-                              current.presenceKey,
+                              presenceKey,
                             ),
                           ),
-                          _PresenceLabel(
-                            label: gamePresenceLabel(strings, current),
-                            color: presenceColor(
-                              tokens.colors,
-                              current.gamePresenceKey,
+                          if (showsGame)
+                            _PresenceLabel(
+                              label: gamePresenceLabel(strings, current),
+                              color: presenceColor(
+                                tokens.colors,
+                                current.gamePresenceKey,
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ),

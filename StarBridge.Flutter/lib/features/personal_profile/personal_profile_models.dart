@@ -5,6 +5,7 @@ import 'personal_profile_edit_models.dart';
 import 'personal_profile_presentation.dart';
 import 'personal_profile_public_header.dart';
 import 'personal_profile_showcases.dart';
+import 'profile_background_reset_model.dart';
 
 export 'personal_profile_action_result.dart';
 export 'personal_profile_edit_models.dart';
@@ -372,30 +373,6 @@ final class PersonalProfileHangarSummary {
   final String syncedAtLabel;
 }
 
-/// Identity is shared by every projection of the same response.
-@immutable
-final class ProfileBackgroundReset {
-  const ProfileBackgroundReset(this.previousWallpaperId, this.setId);
-
-  final String previousWallpaperId;
-  final String setId;
-  static ProfileBackgroundReset? tryParse(Object? value) {
-    if (value case {
-      'previousWallpaperId': final String previous,
-      'setId': final String set,
-    }) {
-      if (previous.length <= 80 &&
-          previous != 'none' &&
-          RegExp(r'^[a-z0-9][a-z0-9-]*$').hasMatch(previous) &&
-          set.length <= 100 &&
-          RegExp(r'^wallpapers\.[a-z0-9][a-z0-9._-]*$').hasMatch(set)) {
-        return ProfileBackgroundReset(previous, set);
-      }
-    }
-    return null;
-  }
-}
-
 @immutable
 final class PersonalProfileSnapshot {
   const PersonalProfileSnapshot.signedOut()
@@ -418,6 +395,7 @@ final class PersonalProfileSnapshot {
       affiliations = const [],
       availabilityWindows = const [],
       timeZoneLabel = '',
+      availabilityUtcOffsetMinutes = null,
       gameplayMinutes = null,
       activityRhythm = PersonalProfileActivityRhythm.casual,
       hasActivityRhythm = false,
@@ -457,6 +435,7 @@ final class PersonalProfileSnapshot {
        affiliations = const [],
        availabilityWindows = const [],
        timeZoneLabel = '',
+       availabilityUtcOffsetMinutes = null,
        gameplayMinutes = null,
        activityRhythm = PersonalProfileActivityRhythm.casual,
        hasActivityRhythm = false,
@@ -491,6 +470,7 @@ final class PersonalProfileSnapshot {
     required this.affiliations,
     required this.availabilityWindows,
     required this.timeZoneLabel,
+    this.availabilityUtcOffsetMinutes,
     required this.gameplayMinutes,
     required this.activityRhythm,
     this.hasActivityRhythm = false,
@@ -554,6 +534,9 @@ final class PersonalProfileSnapshot {
   final List<PersonalProfileAffiliationSummary> affiliations;
   final List<PersonalProfileAvailabilityWindow> availabilityWindows;
   final String timeZoneLabel;
+
+  /// Offset of [timeZoneLabel] when a visitor page was read, resolved by the Host.
+  final int? availabilityUtcOffsetMinutes;
 
   /// Null means the account profile did not return a playtime observation.
   final int? gameplayMinutes;

@@ -369,7 +369,6 @@ const overlayWorkspaceZhTw = <String, String>{
   'overlay.workspace.field.eventNotificationDurationSeconds': '預設事件停留時間',
   'overlay.workspace.field.eventNotificationY': '事件垂直位置',
   'overlay.workspace.field.visorModuleAtmosphere': '模組氛圍',
-  'overlay.workspace.disabled.nightShadowOnly': '使用「夜影」外觀後可調整',
   'overlay.workspace.field.visorEventsX': '事件橫向位置',
   'overlay.workspace.field.visorBadgeX': '私訊角標橫向位置',
   'overlay.workspace.field.visorBadgeY': '私訊角標縱向位置',

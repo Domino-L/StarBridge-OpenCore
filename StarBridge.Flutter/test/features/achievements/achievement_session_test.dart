@@ -6,10 +6,69 @@ import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_collection_port.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_collection_session.dart';
 
+import 'package:starbridge_flutter/features/onboarding/connection_mode_port.dart';
+
 import 'achievement_collection_controller_test.dart'
     show achievementTestAccount, DeferredAchievementPort;
 
 void main() {
+  testWidgets('hidden recovery, fresh re-entry and offline to online recheck', (
+    tester,
+  ) async {
+    final mode = _Mode();
+    final source = _LocalPort();
+    final owner = _ObservedAccount(achievementTestAccount(1));
+    final shared = AchievementCollectionSession(
+      account: owner,
+      port: source,
+      mode: mode,
+    );
+    final c = shared.collection;
+    void visible() {}
+    try {
+      source.edges.add(1);
+      expect(source.reads, 0);
+      c
+        ..addListener(visible)
+        ..attachPage();
+      await shared.activate();
+      expect(source.reads, 1);
+      source.version++;
+      await tester.pump(const Duration(seconds: 3));
+      expect(c.value.revision, 2);
+      c
+        ..detachPage()
+        ..removeListener(visible);
+      source.version++;
+      await tester.pump(const Duration(minutes: 2));
+      expect(source.probes, [1]);
+      c
+        ..addListener(visible)
+        ..attachPage();
+      await shared.activate();
+      expect(c.value.revision, 3);
+      expect(source.probes, [1, 2]);
+      mode.setOnline(false);
+      await tester.pump();
+      source.edges.add(1);
+      await tester.pump(const Duration(minutes: 2));
+      expect(source.probes, [1, 2]);
+      expect(c.value.cachedAtUtc, isNotNull);
+      mode.setOnline(true);
+      await tester.pump();
+      source.version++;
+      await tester.pump(const Duration(seconds: 3));
+      expect(c.value.revision, 4);
+      expect(source.probes, [1, 2, 3]);
+      expect(source.reads, 3);
+    } finally {
+      shared.dispose();
+      mode.dispose();
+      owner.dispose();
+      await source.edges.close();
+    }
+  });
+
   late _ObservedAccount account;
   late _NotifyingPort port;
   late AchievementCollectionSession session;
@@ -169,5 +228,65 @@ final class _NotifyingPort extends DeferredAchievementPort
   Future<void> close() async {
     await content.close();
     await hard.close();
+  }
+}
+
+class _Mode extends ChangeNotifier implements ConnectionModeControl {
+  @override
+  ConnectionModeSnapshot snapshot = const ConnectionModeSnapshot(
+    state: ConnectionModeState.online,
+  );
+  void setOnline(bool online) {
+    snapshot = ConnectionModeSnapshot(
+      state: online ? ConnectionModeState.online : ConnectionModeState.offline,
+      offlineAccount: online
+          ? null
+          : OfflineAccountDisplay('Fixture', DateTime.utc(2026)),
+    );
+    notifyListeners();
+  }
+
+  @override
+  bool get allowsOnlineTraffic => !snapshot.isOffline;
+  @override
+  bool get failed => false;
+  @override
+  bool get busy => false;
+  @override
+  bool get canEnterOffline => false;
+  @override
+  Future<bool> enterOffline() async => false;
+}
+
+class _LocalPort implements AchievementCollectionPort, AchievementRecoveryPort {
+  final edges = StreamController<int>.broadcast(sync: true);
+  final probes = <int>[];
+  int reads = 0, version = 1;
+  @override
+  Stream<int> get recoveries => edges.stream;
+  @override
+  Future<AchievementCollection> read({required int generation}) async {
+    reads++;
+    return AchievementCollection(
+      generation: generation,
+      status: AchievementCollectionStatus.ready,
+      revision: version,
+      cachedAtUtc: reads == 2 ? DateTime.utc(2026) : null,
+    );
+  }
+
+  @override
+  Future<AchievementCollection?> readLocal({
+    required int generation,
+    required int revision,
+  }) async {
+    probes.add(revision);
+    return revision == version
+        ? null
+        : AchievementCollection(
+            generation: generation,
+            status: AchievementCollectionStatus.ready,
+            revision: version,
+          );
   }
 }

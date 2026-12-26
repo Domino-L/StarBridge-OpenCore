@@ -22,8 +22,39 @@ internal static partial class CoreSpacesTests
         "starbridge-desktop", "starbridge-api", "profile.read", "/oauth/callback")
         { CoreSpacesChat = true, CoreDirectChat = unifyDirect };
 
+    private static async Task VerifySpaceResponseErrors()
+    {
+        const string occupied = """{"code":"already_in_room","message":"ignored"}""";
+        await Expect(HttpStatusCode.Conflict, occupied, "already_in_room");
+        await Expect(HttpStatusCode.Conflict, """{"code":"already_member","message":"ignored"}""", "already_member");
+        await Expect(HttpStatusCode.Conflict, """{"code":"invitation_not_pending","message":"ignored"}""", "invitation_not_pending");
+        await Expect(HttpStatusCode.Conflict, """{"code":"other","message":"already_in_room"}""", "conflict");
+        await Expect(HttpStatusCode.Conflict, "{", "conflict");
+        await Expect(HttpStatusCode.Conflict, occupied + new string(' ', 768 * 1024), "conflict");
+        await Expect(HttpStatusCode.NotFound, occupied, "target_unavailable");
+        await Expect(HttpStatusCode.OK, """{"code":409}""", "conflict");
+        await Expect(HttpStatusCode.OK, """{"code":1000000001}""", "rejected");
+
+        static async Task Expect(HttpStatusCode status, string body, string expected)
+        {
+            using var response = new HttpResponseMessage(status) { Content = new StringContent(body) };
+            try
+            {
+                await OAuthPkceClient.ReadCoreSpaceResponseAsync(response, false, false, CancellationToken.None);
+            }
+            catch (AccountBridgeHostException error)
+            {
+                Check(error.Code == "socialSpaces." + expected && !error.Retryable,
+                    $"Core spaces HTTP {status} should report {expected}");
+                return;
+            }
+            throw new InvalidOperationException($"Expected Core spaces error {expected}");
+        }
+    }
+
     internal static async Task Verify()
     {
+        await VerifySpaceResponseErrors();
         var core = new CoreFixture();
         var options = Options(FixtureOrigin, unifyDirect: true);
         Check(options.SignInScope.EndsWith("social.space.read social.space.write", StringComparison.Ordinal),
@@ -543,7 +574,11 @@ internal static partial class CoreSpacesTests
                     ownerMessage.GetProperty("id").GetInt64() == message.GetProperty("id").GetInt64() && first.GetProperty("body").GetString() == send.body,
                     "Other authorized account sees Core-authored sender and history; polling never marks read");
                 if (offsets is not null)
+                {
                     await offsets.Verify(() => b.Read(new { operation = "history", kind, spaceKey = key }), "body", send.body);
+                    await offsets.VerifyRetracted(() => b.Read(new { operation = "history", kind, spaceKey = key }), "body", send.body,
+                        row => row.TryGetProperty("retracted", out var value) && value.GetBoolean());
+                }
                 Check((await b.Write(new { operation = "markRead", kind, spaceKey = key, through = sequence })).GetInt64() == sequence,
                     "Explicit read receipt advances the Core sequence");
                 Check((await b.Write(new { operation = "markRead", kind, spaceKey = key, through = 0 })).GetInt64() == sequence,
@@ -839,9 +874,8 @@ internal static partial class CoreSpacesTests
                         return Result(space.Messages.Last());
                     case "chat/history":
                         return Result(new { conversationId = 17, actorId = actor,
-                            messages = space.Messages.Skip(request.RequestUri.Query.Contains("after=1&") ? 1 : 0)
-                                .Select(Offsets.Project).ToArray(),
-                            latestSequence = space.Messages.Count, lastReadSequence = space.Reads.GetValueOrDefault(actor) });
+                            messages = Offsets.Page(space.Messages.Skip(request.RequestUri.Query.Contains("after=1&") ? 1 : 0)),
+                            latestSequence = Offsets.Latest(space.Messages.Count), lastReadSequence = space.Reads.GetValueOrDefault(actor) });
                     case "chat/read":
                         return Result(space.Reads[actor] = Math.Max(space.Reads.GetValueOrDefault(actor), body.GetProperty("through").GetInt64()));
                     case "members":
@@ -885,15 +919,20 @@ internal static partial class CoreSpacesTests
         private readonly ScmOAuthSession _session;
         internal ScmAccountBridgeHost Host { get; }
         internal NativeClient(ScmHttpClient http, ScmOAuthOptions options, string subject, string token, RelayTrap relay,
-            bool keepalive = false, string[]? scopes = null, Uri? relayOrigin = null, Func<DateTimeOffset>? clock = null)
+            bool keepalive = false, string[]? scopes = null, Uri? relayOrigin = null, Func<DateTimeOffset>? clock = null,
+            TimeProvider? realtimeClock = null)
         {
             _oauth = new OAuthPkceClient(http, new Vault(), options);
             _session = new ScmOAuthSession("scm-local", subject, "Fixture", token, DateTimeOffset.UtcNow.AddHours(1), scopes ?? Scopes);
             Host = new ScmAccountBridgeHost(_oauth, new ScmProfileCacheStore(), "local", () => null, _session,
                 partyRooms: new PartyRoomReader(relayOrigin ?? new Uri("http://127.0.0.1:1/"), relay))
-                { MarketTraderClock = clock ?? (() => DateTimeOffset.UtcNow) };
+                { MarketTraderClock = clock ?? (() => DateTimeOffset.UtcNow), RealtimeClock = realtimeClock ?? TimeProvider.System };
             _dispatch = new CompositeBridgeDispatcher(new RejectDispatch(), new AccountBridgeRuntime(Host), new RejectDispatch());
-            if (keepalive) Host.EnableRoomMembershipKeepalive(TimeSpan.FromMilliseconds(160));
+            if (keepalive)
+            {
+                if (relayOrigin is null) RoomLeaseTests.Observe(Host, 1);
+                Host.EnableRoomMembershipKeepalive(TimeSpan.FromMilliseconds(160));
+            }
         }
         internal Task<JsonElement> Read(object payload) => Data(AccountBridgeRequestNames.ReadCoreSpaces, payload);
         internal Task<JsonElement> Write(object payload) => Data(AccountBridgeRequestNames.WriteCoreSpaces, payload);

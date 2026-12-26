@@ -649,13 +649,9 @@ void moreCases() {
           await open(t, p, source == 'pointer' ? 'keyboard' : 'pointer');
           await t.enterText(find.byKey(const Key('log-search')), 'pilot');
           p.logs.fake.pending = Completer();
-          if (source == 'keyboard') {
-            await t.testTextInput.receiveAction(TextInputAction.done);
-            await frames(t);
-          } else {
-            await activate(t, const Key('log-search-submit'), source);
-          }
-          waiting(t, 'logs-read', animated: source == 'pointer');
+          await t.testTextInput.receiveAction(TextInputAction.search);
+          await frames(t);
+          waiting(t, 'logs-read', animated: false);
           expect(p.logs.reads.last, (_target, 'All', 'pilot', 0));
           p.logs.readDone();
           await flush(t);

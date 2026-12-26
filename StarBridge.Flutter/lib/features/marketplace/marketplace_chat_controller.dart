@@ -173,6 +173,7 @@ class MarketplaceChatController extends ChangeNotifier
 
   @override
   String? openRef;
+  String? partnerBubbleItem;
 
   /// The order to attach, bound to the conversation it was picked for; it
   /// never rides along to another one (CX-HALL-FIX2-REVIEW P2).
@@ -443,6 +444,7 @@ class MarketplaceChatController extends ChangeNotifier
     _autoBlocked = false;
     _logs.obtain(reference);
     switchChatSendOwner(reference);
+    if (openRef != reference) partnerBubbleItem = null;
     openRef = reference;
     _markStale();
     _notify();
@@ -520,6 +522,7 @@ class MarketplaceChatController extends ChangeNotifier
     switchChatSendOwner(null);
     _periodicNewestQueued = false;
     openRef = null;
+    partnerBubbleItem = null;
     _notify();
     await quietTradeChatWork(() => _focus.serialize(() => port.chat('focus')));
   }
@@ -586,6 +589,8 @@ class MarketplaceChatController extends ChangeNotifier
         if (!current()) return;
         final rows = chatRows(data);
         log.apply(rows, before: cursor, allowEmptyLatest: allowEmptyLatest);
+        final item = data['partnerBubbleItem'];
+        if (cursor == null) partnerBubbleItem = item is String ? item : null;
         _failedHistory = null;
         log.periodic.applied(cursor, rows.isEmpty);
         if (log.periodic.paused) log.autoLoadPaused = true;
@@ -764,6 +769,7 @@ class MarketplaceChatController extends ChangeNotifier
     _threadRead.clear();
     _periodicNewestQueued = false;
     openRef = null;
+    partnerBubbleItem = null;
     threadLoading = false;
     clearChatSends();
     _seen.clear();

@@ -20,7 +20,7 @@ String catalogGrade(Object? value) => switch (value?.toString()) {
 Color catalogGradeColor(BuildContext context, Object? value) =>
     switch (catalogGrade(value)) {
       'A' => context.tokens.colors.warning,
-      'B' => context.tokens.colors.accent,
+      'B' => context.tokens.colors.stateAccent,
       _ => context.tokens.colors.textSecondary,
     };
 String catalogDuration(AppStrings strings, Object? seconds) {
@@ -113,13 +113,13 @@ class CatalogTableRow extends StatelessWidget {
     );
     return Container(
       decoration: BoxDecoration(
-        color: selected ? t.colors.accent.withValues(alpha: .08) : null,
+        color: selected ? t.colors.stateAccent.withValues(alpha: .08) : null,
         border: Border(
           top: BorderSide(color: marketLine(context)),
           left: BorderSide(
             width: 3,
             color: selected
-                ? t.colors.accent
+                ? t.colors.stateAccent
                 : row['illegal'] == true
                 ? t.colors.danger
                 : group != null

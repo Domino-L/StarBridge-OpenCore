@@ -138,8 +138,8 @@ void main() {
         (t) async {
           fixture.size(t, const Size(960, 900));
           final gate = Completer<bool>();
-          // JOIN-SHARING FIX3: 在共享范围、协作活动、机库的新顺序中逐阶段验证失效。
-          final started = [1, stage > 0 ? 1 : 0, stage > 1 ? 1 : 0];
+          // 协作活动没有勾，先关掉；再存共享范围；最后才共享机库。
+          final started = [stage == 1 ? 0 : 1, 1, stage == 2 ? 1 : 0];
           final port = GatedPrivacy()
             ..gate = stage == 0 ? gate : null
             ..settings = LocalPrivacySettings.editorDefaults.copyWith(

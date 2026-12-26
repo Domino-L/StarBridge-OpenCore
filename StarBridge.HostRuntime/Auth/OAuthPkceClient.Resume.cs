@@ -32,6 +32,8 @@ public sealed partial class OAuthPkceClient
             token.ThrowIfCancellationRequested();
             return new("unavailable");
         }
+        // The caller names this cause. A credential rotated before it is already saved.
+        catch (ScmUpstreamBlockedException) when (!token.IsCancellationRequested) { throw; }
         catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
             System.Security.Cryptography.CryptographicException or UnauthorizedAccessException or
             System.Security.SecurityException or NotSupportedException or OperationCanceledException or InvalidOperationException)

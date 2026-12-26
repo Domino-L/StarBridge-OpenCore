@@ -579,7 +579,7 @@ class _OverlayWorkspaceLayoutWorkbenchState
                 settings: widget.settings,
                 surface: _surfaceSize,
                 guides: _visor.guides,
-                guideColor: tokens.colors.accent,
+                guideColor: tokens.colors.stateAccent,
                 warningColor: tokens.colors.danger,
                 onSettingChanged: _editor.layoutLocked
                     ? null

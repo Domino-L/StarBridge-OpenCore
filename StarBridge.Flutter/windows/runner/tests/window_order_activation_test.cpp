@@ -18,7 +18,7 @@ void Forward(const std::string* op) {
 int main() {
   for (const bool minimized : {false, true}) {
     iconic = minimized;
-    for (const std::string op : {"profile", "openInvite", "sendInvite", "navigate", "openOrder"}) {
+    for (const std::string op : {"serviceUpdate", "profile", "openInvite", "sendInvite", "navigate", "openOrder"}) {
       shows = activations = 0;
       Forward(&op);
       if (shows != 1 || activations != 1 || last_show != (iconic ? SW_RESTORE : SW_SHOW)) {
@@ -28,8 +28,9 @@ int main() {
     }
   }
   shows = activations = 0;
-  const std::string background = "directory";
-  Forward(&background);
+  // serviceUpdate is only sent when the user clicks the banner update button;
+  // everything that is not an explicit user navigation must stay in the background.
+  for (const std::string background : {"directory", "presence", "refresh", "serviceModes"}) Forward(&background);
   Forward(nullptr);
   return shows == 0 && activations == 0 ? 0 : 1;
 }

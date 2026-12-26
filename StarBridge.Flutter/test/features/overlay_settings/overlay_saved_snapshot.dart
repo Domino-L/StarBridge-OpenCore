@@ -43,5 +43,6 @@ OverlayWorkspaceSnapshot savedOverlaySnapshot(
   appearanceConfigurations: current.appearanceConfigurations,
   livePreviewAppearanceIds: current.livePreviewAppearanceIds,
   appearanceProgressIds: current.appearanceProgressIds,
+  appAudioSupported: current.appAudioSupported,
   appearanceOptions: save.appearanceOptions ?? current.appearanceOptions,
 );

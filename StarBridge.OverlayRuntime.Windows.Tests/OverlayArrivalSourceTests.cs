@@ -62,6 +62,12 @@ internal static class OverlayArrivalSourceTests
 
     private static void ArrivalUsesCurrentTarget()
     {
+        // 5.0 targets from older clients are bare numbers: say the place is pending, never the number.
+        foreach (var (language, expected) in new[] { ("zh", "地点待确认"), ("zh-Hant", OverlayPlaceholderText.PendingLocationTraditional), ("en", OverlayPlaceholderText.LocationEn) })
+            Check(LocationArrivalPresentation.ResolveCurrentLocation(PlayerPresenceKind.InGame, true, "Old place", true, "900000000022", language) == expected,
+                "a bare target number is not shown: " + language);
+        Check(LocationNameLocalizer.DisplayName("900000000022", "zh") == "未知地点" &&
+            LocationNameLocalizer.DisplayName("900000000022", "en") == "Unknown location", "a bare number never becomes a place name");
         var local = new GameLogSessionSnapshot(new("connected", "US", "pub_test_local_1"),
             new("confirmed", "old place", "上次地点") { ArrivalPendingConfirmation = true, ArrivalTargetCode = "本次目标" },
             new("confirmed", "ANVL_Arrow", "Anvil Arrow", "箭矢"));

@@ -185,14 +185,15 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final multiple in [true, false]) {
-    testWidgets('LS11 bundle detail hint only when a line is above 1 ($multiple)', (tester) async {
+  for (final (multiple, multiplied) in [(true, null), (true, false), (false, null), (true, true)]) {
+    testWidgets('LS11 bundle detail hint only when SCM omits a quantity above 1 ($multiple, $multiplied)', (tester) async {
       final p = _Port();
       final c = MarketplaceController(p);
       addTearDown(c.dispose);
       await _mount(tester, MarketOrderDetail(c, {
         'orderNumber': 'B1', 'displayType': 2, 'creatorType': 1, 'itemsComplete': true,
         'itemName': '测试清单', 'unitPrice': 150000, 'remainingQuantity': 5,
+        'bundlePriceMultiplied': ?multiplied,
         'items': [
           {'itemId': 7, 'itemName': '测试物品', 'quantity': multiple ? 2 : 1, 'unitPrice': 100000},
           {'itemId': 8, 'itemName': '测试物品二', 'quantity': 1, 'unitPrice': 50000},
@@ -201,7 +202,7 @@ void main() {
       expect(find.text('每套价格'), findsWidgets);
       expect(
         find.text('这张清单有数量大于 1 的物品。SCM 目前按各行价格直接相加算每套价格，没有乘数量；成交价以 SCM 交易单上的为准。'),
-        multiple ? findsOneWidget : findsNothing,
+        multiple && multiplied != true ? findsOneWidget : findsNothing,
       );
       expect(p.calls.where((call) => call.$1 == 'order'), isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());

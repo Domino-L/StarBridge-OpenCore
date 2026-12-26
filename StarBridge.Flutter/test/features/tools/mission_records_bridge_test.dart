@@ -16,6 +16,47 @@ const owner = BridgeAccountContext(
 );
 
 void main() {
+  test(
+    'mission changes notify once per newer version in this generation',
+    () async {
+      final pair = InMemoryBridgeConnection.createPair();
+      final session = BridgeClientSession(
+        connection: pair.client,
+        sessionGeneration: 1,
+      );
+      session.acceptHostCapabilities(['missionRecords.read']);
+      final mode = Mode(away: ConnectionModeState.offline);
+      final port = BridgeMissionRecordsPort(session, mode);
+      final versions = <int>[];
+      port.addListener(() => versions.add(port.recordsVersion));
+      var sequence = 0;
+      Future<void> send(int version, {int generation = 1}) => pair.host.send(
+        BridgeEnvelope(
+          protocolVersion: 1,
+          messageType: 'event',
+          name: 'missionRecords.changed',
+          sessionGeneration: generation,
+          sequence: ++sequence,
+          payload: {'schemaVersion': 1, 'recordsVersion': version},
+        ),
+      );
+      try {
+        await send(2);
+        await send(2);
+        await send(1);
+        await send(9, generation: 2);
+        await send(3);
+        await Future<void>.delayed(Duration.zero);
+        expect(versions, [2, 3]);
+      } finally {
+        port.dispose();
+        mode.dispose();
+        await session.close();
+        await pair.host.close();
+      }
+    },
+  );
+
   test('Host wire shape, owner, capabilities and mapped errors with no catalog RPC', () async {
     final pair = InMemoryBridgeConnection.createPair();
     final session = BridgeClientSession(

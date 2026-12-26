@@ -17,7 +17,7 @@ import 'official_fleet_members_models.dart';
 import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_snack_bar.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
-import '../../design_system/interaction/panel_dialog_scope.dart';
+import '../../design_system/interaction/starbridge_dialog_scope.dart';
 
 /// Whether a member row offers 设置角色: the roles pane's own decisions, read
 /// once per source. Every write is still decided by the relay.
@@ -135,9 +135,8 @@ class OfficialFleetMemberRoleActions extends ChangeNotifier {
         existing?.dispose();
         _writers[key] = FleetGovernanceWriter(port, source, read);
       }
-      await showDialog<void>(
+      await showOwnedDialog<void>(
         context: context,
-        useRootNavigator: PanelDialogScope.allowsRoot(context),
         barrierDismissible: false,
         builder: (_) => OfficialFleetMemberRoleDialog(
           port: port,

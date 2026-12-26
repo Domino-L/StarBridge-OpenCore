@@ -73,13 +73,27 @@ public sealed partial class GameLogIdentityReader
         if (!complete) InterruptContracts();
     }
 
-    private (string Identity, long Length) ReadContractSourceMetadata()
+    // While account settings are unavailable, capture only the running game's file
+    // metadata. Never consume a line or open an owner store at this point.
+    internal sealed record AttachPoint(GameProcessSession Process, string Identity, long Length);
+    internal static AttachPoint? CaptureAttachPoint(GameProcessSession process)
     {
-        using var handle = CheckedGameLogAccess.OpenChecked(_contractPath!, directory: false, readContent: false);
+        if (process is not { State: "running", LogPath: { } path, StartedAt: not null, SessionId: not null })
+            return null;
+        var metadata = ReadMetadata(ValidatePath(path), false);
+        return new(process, metadata.Identity, metadata.Length);
+    }
+
+    private (string Identity, long Length) ReadContractSourceMetadata() =>
+        ReadMetadata(_contractPath!, _strictLocalEvidence);
+
+    private static (string Identity, long Length) ReadMetadata(string path, bool strict)
+    {
+        using var handle = CheckedGameLogAccess.OpenChecked(path, directory: false, readContent: false);
         if (!GetFileInformationByHandle(handle, out var info) ||
-            (info.IndexHigh == 0 && info.IndexLow == 0) || (_strictLocalEvidence && info.Links != 1))
+            (info.IndexHigh == 0 && info.IndexLow == 0) || (strict && info.Links != 1))
             throw new IOException();
-        var identity = _strictLocalEvidence ? CheckedGameLogAccess.PersistentIdentity(handle) :
+        var identity = strict ? CheckedGameLogAccess.PersistentIdentity(handle) :
             info.Volume + ":" + info.IndexHigh + ":" + info.IndexLow;
         return (identity, ((long)info.SizeHigh << 32) | info.SizeLow);
     }

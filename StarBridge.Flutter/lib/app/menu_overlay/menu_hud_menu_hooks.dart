@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../../features/overlay_settings/overlay_workspace_layout_geometry.dart';
+import 'menu_backdrop_text.dart';
 import 'menu_bridge_preview.dart';
 import 'menu_hud_placement.dart';
 import 'menu_hud_quick_view.dart';
@@ -45,50 +47,64 @@ class MenuHudScrim extends StatelessWidget {
     if (quick == null || quick.layout.isEmpty) {
       return ColoredBox(key: scrimKey, color: color);
     }
-    return CustomPaint(
-      key: scrimKey,
-      painter: _Scrim(color, quick),
-      child: const SizedBox.expand(),
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final holes = _holes(quick, bounds.biggest);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            CustomPaint(
+              key: scrimKey,
+              painter: _Scrim(color, holes),
+              child: const SizedBox.expand(),
+            ),
+            // D1052: a see-through window over a lit module backs it like
+            // menu text, so the module does not show through the window.
+            for (final rect in holes)
+              Positioned.fromRect(
+                rect: rect,
+                child: const MenuBackdropText(child: SizedBox.expand()),
+              ),
+          ],
+        );
+      },
     );
   }
 }
 
+List<Rect> _holes(MenuHudQuickView quick, Size size) => [
+  ...OverlayWorkspaceLayoutGeometry.resolveItems([
+    for (final item in quick.layout)
+      if (quick.modules[item.key] ?? false) item,
+  ], surfaceSize: size).values,
+  if (quick.modules['Events'] ?? false)
+    OverlayWorkspaceLayoutGeometry.resolveEventNotificationRect(
+      surfaceWidth: size.width,
+      surfaceHeight: size.height,
+      side: quick.eventSide,
+      normalizedY: quick.eventY,
+      preferredHeight:
+          OverlayWorkspaceLayoutGeometry
+              .singleEventNotificationPlacementHeight *
+          2,
+    ),
+];
+
 class _Scrim extends CustomPainter {
-  const _Scrim(this.color, this.quick);
+  const _Scrim(this.color, this.holes);
   final Color color;
-  final MenuHudQuickView quick;
+  final List<Rect> holes;
   @override
   void paint(Canvas canvas, Size size) {
-    final holes = Path()..fillType = PathFillType.evenOdd;
-    holes.addRect(Offset.zero & size);
-    final shown = [
-      for (final item in quick.layout)
-        if (quick.modules[item.key] ?? false) item,
-    ];
-    for (final rect in OverlayWorkspaceLayoutGeometry.resolveItems(
-      shown,
-      surfaceSize: size,
-    ).values) {
-      holes.addRect(rect);
+    final path = Path()..fillType = PathFillType.evenOdd;
+    path.addRect(Offset.zero & size);
+    for (final rect in holes) {
+      path.addRect(rect);
     }
-    if (quick.modules['Events'] ?? false) {
-      holes.addRect(
-        OverlayWorkspaceLayoutGeometry.resolveEventNotificationRect(
-          surfaceWidth: size.width,
-          surfaceHeight: size.height,
-          side: quick.eventSide,
-          normalizedY: quick.eventY,
-          preferredHeight:
-              OverlayWorkspaceLayoutGeometry
-                  .singleEventNotificationPlacementHeight *
-              2,
-        ),
-      );
-    }
-    canvas.drawPath(holes, Paint()..color = color);
+    canvas.drawPath(path, Paint()..color = color);
   }
 
   @override
   bool shouldRepaint(_Scrim old) =>
-      old.color != color || !identical(old.quick, quick);
+      old.color != color || !listEquals(old.holes, holes);
 }

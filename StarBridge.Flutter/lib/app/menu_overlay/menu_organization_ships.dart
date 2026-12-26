@@ -121,6 +121,7 @@ final class MenuOrganizationShips {
                   when key.isNotEmpty)
                 'profileKey': key,
             },
+            media,
             target,
             owners[i],
           ),

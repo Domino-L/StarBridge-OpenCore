@@ -51,6 +51,22 @@ void main() {
     }
   }
 
+  for (final confirmed in [false, true]) {
+    testWidgets('confirming says it starts listening (confirmed=$confirmed)', (
+      tester,
+    ) async {
+      final payload = wire();
+      (payload['facts']! as Map<String, Object?>).addAll({
+        'localIdentityConfirmed': confirmed,
+      });
+      await pumpLogEvidence(tester, payload);
+      expect(
+        find.text('Confirming turns log listening on.'),
+        confirmed ? findsNothing : findsOneWidget,
+      );
+    });
+  }
+
   for (final allowOnlineSetup in [false, true]) {
     testWidgets('unfinished setup retries in panel (online=$allowOnlineSetup)', (
       tester,

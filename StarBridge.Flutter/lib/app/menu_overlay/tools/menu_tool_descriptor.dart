@@ -48,6 +48,7 @@ final class MenuToolDescriptor {
 
   final String id;
   String get titleKey => 'menu.tools.$id';
+  String get shortTitleKey => '$titleKey.short';
   final MenuGlyph icon;
   final MenuToolGroup group;
   final List<String> keywords;

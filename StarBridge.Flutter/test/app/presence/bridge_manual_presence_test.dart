@@ -182,87 +182,116 @@ void main() {
       await pair.host.close();
     }
   });
-  test(
-    'SCM heartbeat confirms display without publishing a saved mode',
-    () async {
-      final pair = InMemoryBridgeConnection.createPair();
-      final session = BridgeClientSession(
-        connection: pair.client,
-        sessionGeneration: 1,
-      );
-      const owner = BridgeAccountContext(
-        environment: 'test',
-        authority: 'scm.invalid',
-        subject: 'pilot',
-      );
-      int? status = 1;
-      Completer<void>? hold;
-      final calls = <String>[];
-      final sub = pair.host.incoming.listen((request) async {
-        if (request.messageType != 'request') return;
-        calls.add(request.name);
-        final captured = status;
-        await hold?.future;
-        await pair.host.send(
-          BridgeEnvelope(
-            protocolVersion: 1,
-            messageType: 'response',
-            name: request.name,
-            sessionGeneration: request.sessionGeneration,
-            correlationId: request.correlationId,
-            accountContext: request.accountContext,
-            status: 'ok',
-            payload: {
-              'schemaVersion': 1,
-              'state': 'unconfirmed',
-              'revision': 'missing',
-              'mode': 'online',
-              'realtimeStatus': captured,
-            },
-          ),
-        );
-      });
-      final account = ValueNotifier(
-        const PresenceAccountScope(
-          generation: 1,
-          account: owner,
-          available: true,
-          automaticKey: 'presence.unknown',
+  Future<void> checkInvalidation({required bool failRead}) async {
+    final pair = InMemoryBridgeConnection.createPair();
+    final session = BridgeClientSession(
+      connection: pair.client,
+      sessionGeneration: 1,
+    );
+    const owner = BridgeAccountContext(
+      environment: 'test',
+      authority: 'scm.invalid',
+      subject: 'pilot',
+    );
+    int? status = 1;
+    Completer<void>? hold;
+    final calls = <String>[];
+    final sub = pair.host.incoming.listen((request) async {
+      if (request.messageType != 'request') return;
+      calls.add(request.name);
+      final captured = status;
+      final failed = failRead && calls.length == 3;
+      await hold?.future;
+      await pair.host.send(
+        BridgeEnvelope(
+          protocolVersion: 1,
+          messageType: 'response',
+          name: request.name,
+          sessionGeneration: request.sessionGeneration,
+          correlationId: request.correlationId,
+          accountContext: request.accountContext,
+          status: failed ? 'error' : 'ok',
+          error: failed
+              ? const BridgeErrorBody(
+                  code: 'presence.unavailable',
+                  message: 'Temporary',
+                  retryable: true,
+                )
+              : null,
+          payload: failed ? const {} : {
+            'schemaVersion': 1,
+            'state': 'unconfirmed',
+            'revision': 'missing',
+            'mode': 'online',
+            'realtimeStatus': captured,
+            'networkTakeover': captured == 3,
+          },
         ),
       );
-      final source = BridgeManualPresence(session, account);
-      try {
-        for (var i = 0; i < 10; i++) {
-          await Future<void>.delayed(Duration.zero);
-        }
-        expect(source.value.selfKey, 'presence.online');
-        expect(source.value.confirmedMode, isNull);
-        hold = Completer<void>();
-        final delayed = hold;
-        final oldRead = source.refresh();
+    });
+    final account = ValueNotifier(
+      const PresenceAccountScope(
+        generation: 1,
+        account: owner,
+        available: true,
+        automaticKey: 'presence.unknown',
+      ),
+    );
+    final source = BridgeManualPresence(session, account);
+    try {
+      for (var i = 0; i < 10; i++) {
         await Future<void>.delayed(Duration.zero);
-        status = 3;
-        source.invalidateRealtime();
-        expect(source.value.selfKey, 'presence.unknown');
-        hold = null;
-        delayed.complete();
-        await oldRead;
-        for (var i = 0; i < 10; i++) {
-          await Future<void>.delayed(Duration.zero);
-        }
-        expect(source.value.selfKey, 'presence.invisible');
-        status = null;
-        await source.refresh();
-        expect(source.value.selfKey, 'presence.unknown');
-        expect(calls.every((call) => call == 'presence.read'), isTrue);
-      } finally {
-        source.dispose();
-        account.dispose();
-        await sub.cancel();
-        await session.close();
-        await pair.host.close();
       }
-    },
+      expect(source.value.selfKey, 'presence.online');
+      expect(source.value.confirmedMode, isNull);
+      final displayed = <String>[];
+      source.addListener(() => displayed.add(source.value.selfKey));
+      status = 2;
+      hold = Completer<void>();
+      final delayed = hold;
+      final oldRead = source.refresh();
+      await Future<void>.delayed(Duration.zero);
+      status = 3;
+      source.invalidateRealtime();
+      expect(source.value.selfKey, 'presence.online');
+      expect(displayed, isEmpty);
+      hold = null;
+      delayed.complete();
+      await oldRead;
+      for (var i = 0; i < 10; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(calls, List.filled(3, 'presence.read'));
+      if (failRead) {
+        expect(displayed, ['presence.unknown']);
+        expect(source.value.selfKey, 'presence.unknown');
+        expect(source.value.realtimeStatus, isNull);
+        return;
+      }
+      expect(displayed, ['presence.invisible']);
+      expect(source.value.selfKey, 'presence.invisible');
+      expect(source.value.networkTakeover, isTrue);
+      status = null;
+      await source.refresh();
+      expect(source.value.networkTakeover, isFalse);
+      expect(source.value.selfKey, 'presence.unknown');
+      expect(calls.every((call) => call == 'presence.read'), isTrue);
+    } finally {
+      source.dispose();
+      account.dispose();
+      await sub.cancel();
+      await session.close();
+      await pair.host.close();
+    }
+  }
+
+  test(
+    'SCM heartbeat confirms display without publishing a saved mode',
+    () => checkInvalidation(failRead: false),
+  );
+  test(
+    'invalidateRealtime keeps self status until a failed reread clears it',
+    () => checkInvalidation(failRead: true),
   );
   const owner = BridgeAccountContext(
     environment: 'test',

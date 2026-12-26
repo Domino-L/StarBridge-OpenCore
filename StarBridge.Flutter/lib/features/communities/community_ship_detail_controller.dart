@@ -1,3 +1,5 @@
+import '../../shared/relay_services.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -153,7 +155,10 @@ final class CommunityShipDetailController extends ChangeNotifier {
       } else {
         ship = await readOrRelocate();
       }
-      if (!canReadImage) {
+      if (RelayService.shipImages.blocked && canReadImage) {
+        if (image?.version != ship!.imageVersion) image = null;
+        imageError = null;
+      } else if (!canReadImage) {
         image = null;
         imageError = null;
       } else if (image?.version != ship!.imageVersion) {

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/app/routing/exit_application_intent.dart';
 import 'package:starbridge_flutter/features/settings/application_update_dialog.dart';
+import 'package:starbridge_flutter/features/settings/application_update_install_guard.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
@@ -166,6 +167,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(exit, isNull);
+      await tester.pump(UpdateInstallGuard.window);
       await tester.tap(find.text('重启并安装'));
       await tester.pumpAndSettle();
       expect(exit, isNotNull);

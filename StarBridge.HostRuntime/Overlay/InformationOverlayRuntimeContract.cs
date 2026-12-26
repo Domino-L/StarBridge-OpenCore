@@ -86,7 +86,8 @@ public sealed record InformationOverlayAppearanceProfile(
     bool RequiresEntitlement,
     bool IsReleased,
     bool IsAvailable,
-    bool? IsPreviewAvailable = null);
+    bool? IsPreviewAvailable = null,
+    bool IsOwnershipPending = false);
 
 /// <summary>
 /// Projects listed appearance metadata, explicit preview visibility, and the

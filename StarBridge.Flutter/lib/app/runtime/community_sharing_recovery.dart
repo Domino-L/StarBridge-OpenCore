@@ -10,6 +10,9 @@ import '../../features/settings/local_privacy_controller.dart';
 import 'community_join_pending_store.dart';
 import 'community_event_retry_settlement.dart';
 import 'community_sharing_explicit_save.dart';
+import 'community_join_confirm.dart';
+import 'community_join_pending_book.dart';
+import 'community_unfinished_stops.dart';
 
 (String, String) communityJoinMembership(CommunitySharingTarget target) =>
     (target.code.toLowerCase(), target.joinedAt);
@@ -30,7 +33,7 @@ final class CommunitySharingRecovery {
     required this.isDisposed,
     required this.promptMembership,
     required this.onChanged,
-    required this.defaultAllowed,
+    this.asksEvents = false,
   });
   final LocalPrivacyController privacy;
   final bool Function() ready;
@@ -45,18 +48,24 @@ final class CommunitySharingRecovery {
   final bool Function() isDisposed;
   final (String, String)? Function() promptMembership;
   final void Function() onChanged;
-  final bool Function(CommunitySharingTarget) defaultAllowed;
+
+  /// Activity can be shared here, though perhaps not just now.
+  final bool asksEvents;
+  bool get hasEvents => asksEvents || eventController != null;
+  bool get hasHangar => hangarSharing != null;
   String? get _owner => currentOwner();
   bool get _disposed => isDisposed();
-  final PendingJoinChoices _savedPending = {};
-  final _eventBases = <(String, String), EventSaveBasis?>{};
+  late final book = JoinPendingBook(pendingStore, isOwner);
+  PendingJoinChoices get _savedPending => book.choices;
+  Map<(String, String), EventSaveBasis?> get _eventBases => book.bases;
   bool restorePending = true;
   final _retries =
       <
         ((String, String), String),
         (CommunitySharingTarget, Future<bool> Function())
       >{};
-  Timer? _retryTimer;
+  final _stops = UnfinishedStops();
+  late final _pace = RetryPace(_retry);
   bool _retrying = false;
   final _inFlight =
       <(CommunityExplicitSaveScope, (String, String)), Future<bool>>{};
@@ -83,19 +92,21 @@ final class CommunitySharingRecovery {
         if (!mayInvalidateEventPending(this, target)) continue;
         final key = communityJoinMembership(target);
         _retries.remove((key, 'events'));
-        _eventBases.remove(key);
-        final remaining = _savedPending[key]?.without('events');
-        if (remaining == null || remaining.isEmpty) {
-          _savedPending.remove(key);
-        } else {
-          _savedPending[key] = remaining;
-        }
+        // What he refused in the dialog stays until it is off.
+        if (_ownConflict && !pendingShares(key, 'events')) continue;
+        book.replace(key, _savedPending[key]?.without('events'));
       }
       persistPending(owner);
       scheduleRetry();
       onChanged();
     },
   );
+  bool _ownConflict = false;
+  void _outdateEvents(String owner, CommunitySharingTarget target) {
+    _ownConflict = true;
+    _explicit.invalidateEventScopes(owner, [target]);
+    _ownConflict = false;
+  }
   CommunityExplicitSaveScope _scope(String owner, String lane) =>
       (owner, sessionGeneration?.call(), lane);
   bool _current(CommunityExplicitSaveScope scope) =>
@@ -104,6 +115,13 @@ final class CommunitySharingRecovery {
       _scope(scope.$1, scope.$3) == scope;
   PendingJoinChoice? pendingChoice((String, String) membership) =>
       _savedPending[membership];
+  bool pendingShares((String, String) membership, String lane) =>
+      _savedPending[membership]?.isPositive(lane) == true;
+
+  /// Refused and not off yet, so it is tried again.
+  bool refuses((String, String) membership, String lane) =>
+      _savedPending[membership]?.of(lane) != null &&
+      !pendingShares(membership, lane);
   bool isRecovered((String, String) membership) {
     final choice = _savedPending[membership];
     if (choice == null ||
@@ -119,36 +137,62 @@ final class CommunitySharingRecovery {
         );
   }
 
-  EventSaveBasis? eventBasisFor((String, String) key) => _eventBases[key];
-  bool hasScopeRetry((String, String) membership) =>
-      _retries.containsKey((membership, 'scope'));
-  bool hasRetry((String, String) membership) =>
-      _retries.keys.any((key) => key.$1 == membership);
-  void readInitialPending(String owner) {
-    final stored = pendingStore?.read(owner, removeDifferentOwner: false);
-    if (stored != null) restorePendingEventChoices(_savedPending, _eventBases, stored);
+  /// Organizations where switching off has failed so far.
+  ({List<String> shared, List<String> unknown}) get notStopped =>
+      _stops.names(privacy, _savedPending);
+
+  /// He has switched it on again since, so it is not switched off any more.
+  bool _yields(
+    String owner,
+    CommunitySharingTarget target,
+    String lane,
+    Object? now, {
+    required bool shared,
+    bool fresh = true,
+  }) {
+    final key = communityJoinMembership(target);
+    if (!_stops.reopened(key, lane, now, shared: shared, fresh: fresh)) {
+      return false;
+    }
+    final pending = _savedPending[key];
+    _retries.remove((key, lane));
+    if (pending != null) rememberPending(owner, target, pending.without(lane));
+    return true;
   }
 
+  EventSaveBasis? eventBasisFor((String, String) key) => _eventBases[key];
+  bool retries((String, String) membership, String lane) =>
+      _retries.containsKey((membership, lane));
+  bool hasScopeRetry((String, String) membership) =>
+      retries(membership, 'scope');
+  bool hasRetry((String, String) membership) =>
+      _retries.keys.any((key) => key.$1 == membership);
+  void readInitialPending(String owner) =>
+      book.load(owner, removeDifferentOwner: false);
+
   void clearPending() {
-    _savedPending.clear();
-    _eventBases.clear();
+    book.forget();
+    _stops.clear();
     _explicit.clearIntents();
     restorePending = true;
   }
   void clearRetries() {
-    _retryTimer?.cancel();
-    _retryTimer = null;
+    _pace.stop();
     _retries.clear();
   }
 
   void dispose() => clearRetries();
   bool hasMembership(CommunitySharingTarget target) =>
-      !privacy.communityTargetsFailed &&
-      (privacy.communityTargets?.communities.any(
-            (row) =>
-                communityJoinMembership(row) == communityJoinMembership(target),
-          ) ??
-          false);
+      !privacy.communityTargetsFailed && _listed(target);
+
+  /// In the last list there was, though it may not be readable now. Enough to
+  /// keep a refusal, which is carried out once the list can be read.
+  bool _listed(CommunitySharingTarget target) =>
+      privacy.communityTargets?.communities.any(
+        (row) =>
+            communityJoinMembership(row) == communityJoinMembership(target),
+      ) ==
+      true;
   void prunePending() {
     final owner = _owner;
     final targets = privacy.communityTargets;
@@ -162,10 +206,65 @@ final class CommunitySharingRecovery {
     persistPending(owner);
   }
 
-  void persistPending(String owner) {
-    final store = pendingStore;
-    if (_disposed || owner != _owner || store == null) return;
-    store.replace(owner, _savedPending);
+  bool persistPending(String owner) => book.persist(owner);
+
+  // One press of the dialog: see JoinConfirm.
+  final _confirming = <(String, String)>{};
+  int chosen((String, String) key, String lane) => book.chosen(key, lane);
+  bool isChoosing(String owner, (String, String) key, String lane) =>
+      _explicit.hasIntent(owner, lane, key.$1);
+  bool isOwner(String owner) => !_disposed && _owner == owner;
+
+  Future<T> confirming<T>((String, String) key, Future<T> Function() run) async {
+    _confirming.add(key);
+    try {
+      return await run();
+    } finally {
+      _confirming.remove(key);
+      final owner = _owner;
+      if (owner != null) unawaited(resumeRefusals(owner));
+    }
+  }
+
+  /// A try from before he pressed ends first.
+  Future<void> idle((String, String) key) async {
+    while (true) {
+      final flight = _inFlight.entries
+          .where((entry) => entry.key.$2 == key)
+          .firstOrNull;
+      if (flight == null) return;
+      await flight.value;
+    }
+  }
+
+  /// What is to be shared now is not switched off any more.
+  void dropRetry((String, String) key, String lane) =>
+      _retries.remove((key, lane));
+
+  void settle(String owner, CommunitySharingTarget target, String lane) {
+    final pending = _savedPending[communityJoinMembership(target)];
+    if (pending != null) rememberPending(owner, target, pending.without(lane));
+  }
+
+  /// Takes up every refusal nobody is working on: written down by an earlier
+  /// run, or unavailable until now.
+  Future<void> resumeRefusals(String owner) async {
+    if (!isOwner(owner) || restorePending || privacy.communityTargetsFailed) {
+      return;
+    }
+    if (book.unwritten) persistPending(owner);
+    scheduleRetry();
+    for (final target
+        in privacy.communityTargets?.communities ??
+            const <CommunitySharingTarget>[]) {
+      final key = communityJoinMembership(target);
+      if (_confirming.contains(key)) continue;
+      if (_savedPending[key]?.scopeFields == 0 && !hasScopeRetry(key)) {
+        await refuseScope(owner, target);
+      }
+      if (!isOwner(owner)) return;
+      if (!_confirming.contains(key)) await _resumeAfterScope(owner, target);
+    }
   }
 
   Future<EventSaveOutcome> saveExplicitEvents(
@@ -182,14 +281,11 @@ final class CommunitySharingRecovery {
     EventSaveBasis? eventBasis,
     bool eventBasisCaptured = false,
   }) {
-    if (_disposed || _owner != owner || !hasMembership(target)) return;
+    if (_disposed || _owner != owner) return;
     final key = communityJoinMembership(target);
+    if (!hasMembership(target) && (choice.shares || !_listed(target))) return;
     rememberPendingEventBasis(_eventBases, key, choice, eventBasis, captured: eventBasisCaptured);
-    if (choice.isEmpty) {
-      _savedPending.remove(key);
-    } else {
-      _savedPending[key] = choice;
-    }
+    book.replace(key, choice);
     persistPending(owner);
   }
 
@@ -203,43 +299,15 @@ final class CommunitySharingRecovery {
         privacy.savedSettings == null) {
       return;
     }
-    restorePending = false;
-    final stored = store.read(owner);
-    restorePendingEventChoices(_savedPending, _eventBases, stored);
+    restorePending = !book.load(owner);
+    if (restorePending) return scheduleRetry();
     prunePending();
-    for (final target in targets.communities) {
-      final key = communityJoinMembership(target);
-      final choice = _savedPending[key];
-      if (choice == null) continue;
-      if (!await check(owner, target)) {
-        if (!_disposed && _owner == owner) restorePending = true;
-        return;
-      }
-      if (choice.scopeFields == 0 && !hasScopeRetry(key)) {
-        await saveScope(
-          owner,
-          target,
-          target.choice(fields: 0),
-          recovering: true,
-        );
-      } else {
-        await _resumeAfterScope(owner, target);
-      }
-    }
+    await resumeRefusals(owner);
   }
 
   bool _scopeSaved(CommunitySharingTarget target) =>
       _savedPending[communityJoinMembership(target)]?.scopeFields == null &&
       privacy.savedSettings?.communities?.any(target.matches) == true;
-  bool _hangarScopeReady(CommunitySharingTarget target) {
-    final pending = _savedPending[communityJoinMembership(target)];
-    // An explicit refusal can narrow hangar sharing without a joined scope.
-    return _scopeSaved(target) ||
-        pending != null &&
-            pending.scopeFields == null &&
-            pending.explicitHangar &&
-            pending.hangar == false;
-  }
 
   Future<void> _resumeAfterScope(
     String owner,
@@ -249,16 +317,15 @@ final class CommunitySharingRecovery {
     final key = communityJoinMembership(target);
     final choice = _savedPending[key];
     if (choice == null) return;
-    if (_scopeSaved(target) &&
-        choice.events != null &&
+    // Switching off does not wait for the four items.
+    if (choice.events != null &&
         !choice.isPositive('events') &&
         eventController != null &&
         !_retries.containsKey((key, 'events')) &&
         !_explicit.isSaving(_scope(owner, 'events'))) {
       await saveEvents(owner, target, choice.events!, defer: defer);
     }
-    if (_hangarScopeReady(target) &&
-        choice.hangar == false &&
+    if (choice.hangar == false &&
         hangarSharing?.hangarSharingAvailable == true &&
         !_retries.containsKey((key, 'hangar')) &&
         !_explicit.isSaving(_scope(owner, 'hangar'))) {
@@ -270,8 +337,9 @@ final class CommunitySharingRecovery {
     String owner,
     CommunitySharingTarget target,
     EventSharingChoice choice, {
-    bool automatic = false,
     bool defer = false,
+    bool Function()? stands,
+    bool Function(EventSharingChoice now)? opens,
   }) {
     final basis = pendingEventBasis(
       _eventBases,
@@ -285,19 +353,28 @@ final class CommunitySharingRecovery {
       'events',
       (current) async {
         final key = communityJoinMembership(target);
-        if (_savedPending[key]?.events != choice) return true;
-        if (!_scopeSaved(target)) return false;
-        final publicationRevision = automatic ? privacy.revision : null;
-        bool canDefault() =>
-            !automatic ||
-            privacy.revision == publicationRevision && defaultAllowed(target);
-        final bool saved;
-        if (!automatic) {
+        if (_savedPending[key]?.events != choice) return false;
+        if (choice.effectiveTypes != 0 && !_scopeSaved(target)) return false;
           // Join saves can arrive while the event controller is still loading.
           // Await authority before entering settlement's snapshot-based path.
           await eventController!.refresh();
           if (!current()) return false;
+          final now = activityChoice(eventController, target);
+          if (choice.effectiveTypes == 0 &&
+              now != null &&
+              _yields(owner, target, 'events', now, shared: now.effectiveTypes != 0)) {
+            return false;
+          }
+          if (opens != null) {
+            if (now == null) return false;
+            if (now == choice) {
+              settle(owner, target, 'events');
+              return true;
+            }
+            if (!opens(now)) return false;
+          }
           final attempt = EventSaveAttempt();
+          final chosen = _savedPending[key];
           final outcome = await eventController!.saveChoicesOutcome(
             {target.code: choice},
             originalMemberships: {target.code: target.joinedAt},
@@ -307,27 +384,36 @@ final class CommunitySharingRecovery {
             conflictCurrent: eventConflictCurrent(this, owner, target),
             basis: basis == null
                 ? null
-                : EventSaveBasis(
-                    revision: basis.revision,
-                    memberships: basis.memberships,
-                    choices: basis.choices,
-                    edits: {target.code: choice},
-                    revisions: basis.revisions,
-                  ),
+                : basisEditing(basis, {target.code: choice}),
             retryCurrent: () =>
                 current() &&
                 _savedPending[key]?.events == choice &&
+                stands?.call() != false &&
                 hasMembership(target),
             retryObserveRevision: choice.effectiveTypes == 0
                 ? (revision) =>
-                      _rememberVersion(owner, target, eventRevision: revision)
+                      book.read(owner, key, eventRevision: revision)
                 : null,
             recoveredWithoutBasis: basis == null,
             recoveredRevision: _savedPending[key]?.eventRevision,
             omitUnconfirmedCommunities: true,
           );
           if (outcome == EventSaveOutcome.conflict) {
-            _explicit.invalidateEventScopes(owner, [target]);
+            _outdateEvents(owner, target);
+            if (choice.effectiveTypes != 0 ||
+                _owner != owner ||
+                _explicit.hasIntent(owner, 'events', key.$1) ||
+                pendingShares(key, 'events')) {
+              return false;
+            }
+            final now = activityChoice(eventController, target);
+            if (now?.effectiveTypes == 0) {
+              settle(owner, target, 'events');
+              return true;
+            }
+            if (now != null && _yields(owner, target, 'events', now, shared: true)) return false;
+            // Still on, so switching it off is tried again.
+            retainNarrowedEventRetry(this, owner, target, chosen, choice, null);
             return false;
           }
           if (outcome == EventSaveOutcome.stale) {
@@ -336,7 +422,7 @@ final class CommunitySharingRecovery {
           }
           if (outcome == EventSaveOutcome.failed && attempt.conflict) {
             final pending = _savedPending[key];
-            _explicit.invalidateEventScopes(owner, [target]);
+            _outdateEvents(owner, target);
             retainNarrowedEventRetry(
               this,
               owner,
@@ -347,28 +433,7 @@ final class CommunitySharingRecovery {
             );
             return false;
           }
-          saved = outcome == EventSaveOutcome.saved;
-        } else {
-          saved = await eventController!.saveJoinedCommunityChoice(
-            target,
-            choice,
-            preserveExisting: automatic, basisRevision: basis?.basisRevision,
-            membershipCurrent: () async =>
-                await check(owner, target) &&
-                current() &&
-                _savedPending[key]?.events == choice &&
-                canDefault(),
-            acceptRevision: choice.effectiveTypes != 0
-                ? null
-                : (revision) =>
-                      _rememberVersion(owner, target, eventRevision: revision),
-            beforeWrite: () =>
-                current() &&
-                _savedPending[key]?.events == choice &&
-                canDefault(),
-            expectedPublicationRevision: publicationRevision,
-          );
-        }
+          final saved = outcome == EventSaveOutcome.saved;
         final confirmed = saved && await check(owner, target) && current();
         final pending = _savedPending[key];
         if (confirmed &&
@@ -378,7 +443,6 @@ final class CommunitySharingRecovery {
         }
         return confirmed;
       },
-      automatic: automatic,
       defer: defer,
     );
   }
@@ -387,29 +451,32 @@ final class CommunitySharingRecovery {
     String owner,
     CommunitySharingTarget target,
     bool choice, {
-    bool automatic = false,
     bool defer = false,
+    bool Function(bool now)? opens,
   }) => _saveOrRetry(
     owner,
     target,
     'hangar',
     (current) async {
       final key = communityJoinMembership(target);
-      if (_savedPending[key]?.hangar != choice) return true;
-      if (!_hangarScopeReady(target)) return false;
+      if (_savedPending[key]?.hangar != choice) return false;
+      if (choice && !_scopeSaved(target)) return false;
+      bool? now;
       final saved = await saveJoinedCommunityHangarChoice(
         port: hangarSharing!,
         target: target,
         share: choice,
+        observed: (shared) {
+          now = shared;
+          _stops.saw(key, 'hangar', shared);
+        },
         membershipCurrent: () async =>
             await check(owner, target) &&
             current() &&
-            _savedPending[key]?.hangar == choice &&
-            (!automatic || defaultAllowed(target)),
+            _savedPending[key]?.hangar == choice,
         acceptVersion: choice
-            ? null
-            : (version) =>
-                  _rememberVersion(owner, target, hangarVersion: version),
+            ? (_) => opens?.call(now ?? false) ?? true
+            : (version) => book.read(owner, key, hangarVersion: version),
       );
       final pending = _savedPending[key];
       if (saved &&
@@ -420,36 +487,8 @@ final class CommunitySharingRecovery {
       }
       return saved;
     },
-    automatic: automatic,
     defer: defer,
   );
-  bool _rememberVersion(
-    String owner,
-    CommunitySharingTarget target, {
-    int? eventRevision,
-    String? hangarVersion,
-  }) {
-    final pending = _savedPending[communityJoinMembership(target)];
-    if (pending == null) return false;
-    // Refusals survive unrelated writes. Each attempt reads fresh authority
-    // and rechecks the membership before resubmitting the same narrowing intent.
-    rememberPending(
-      owner,
-      target,
-      PendingJoinChoice(
-        scopeFields: pending.scopeFields,
-        events: pending.events,
-        hangar: pending.hangar,
-        eventRevision: eventRevision ?? pending.eventRevision,
-        hangarVersion: hangarVersion ?? pending.hangarVersion,
-        automatic: pending.automatic,
-        explicitEvents: pending.explicitEvents,
-        explicitHangar: pending.explicitHangar,
-      ),
-    );
-    return true;
-  }
-
   Future<bool> check(String owner, CommunitySharingTarget target) async {
     if (_disposed || !ready()) return false;
     final epoch = privacy.scopeEpoch;
@@ -470,22 +509,15 @@ final class CommunitySharingRecovery {
     CommunitySharingTarget target,
     String lane,
     Future<bool> Function(bool Function() current) save, {
-    bool automatic = false,
     bool defer = false,
   }) async {
-    if (_disposed || _owner != owner) return false;
     final key = (communityJoinMembership(target), lane);
+    if (_disposed || _owner != owner) return false;
     final scope = _scope(owner, lane);
     final eventVersion = _explicit.eventVersion(owner, target);
-    Object? laneChoice(PendingJoinChoice? choice) => switch (lane) {
-      'scope' => choice?.scopeFields,
-      'events' => choice?.events,
-      'hangar' => choice?.hangar,
-      _ => null,
-    };
     final queued = _savedPending[key.$1];
-    final submitted = laneChoice(queued);
-    if (submitted == null) return true;
+    final submitted = queued?.of(lane);
+    if (submitted == null) return false; // Nothing here has been confirmed.
     final positive = queued!.isPositive(lane);
     if (positive && defer) {
       onChanged();
@@ -498,6 +530,7 @@ final class CommunitySharingRecovery {
         if (_retries[key] == pending) _retries.remove(key);
         return false;
       }
+      if (lane == 'scope' && privacy.needsReload) await privacy.refresh();
       final attemptScope = _scope(owner, lane);
       final epoch = privacy.scopeEpoch;
       bool current() =>
@@ -507,24 +540,30 @@ final class CommunitySharingRecovery {
           _owner == owner &&
           epoch == privacy.scopeEpoch &&
           _retries[key] == pending &&
-          laneChoice(_savedPending[key.$1]) == submitted;
+          _savedPending[key.$1]?.of(lane) == submitted;
       if (!current()) return false;
       try {
         if (!await privacy.refreshCommunityTargets()) return false;
         if (!await check(owner, target) || !current()) return false;
-        if (automatic && !defaultAllowed(target)) return false;
         return await save(current);
       } on Object {
         return false;
       }
     }
 
-    _retries[key] = pending = (target, attempt);
+    // Saved elsewhere meanwhile: read that, then once more.
+    bool again() =>
+        lane == 'scope' && privacy.needsReload && _retries[key] == pending;
+    Future<bool> tries() async => await attempt() || again() && await attempt();
+    _retries[key] = pending = (target, tries);
     if (defer) {
       scheduleRetry();
       return false;
     }
+    _stops.begin(key.$1, lane);
+    _pace.stop(); // Chosen just now, so not left for a slow round.
     final saved = await _runSave(scope, key, pending);
+    if (!saved) _stops.failed(key.$1, lane);
     if ((saved || positive || _owner != owner) && _retries[key] == pending) {
       _retries.remove(key);
     }
@@ -560,26 +599,32 @@ final class CommunitySharingRecovery {
 
   void scheduleRetry() {
     if (_disposed ||
-        !_retries.keys.any(
+        !book.unwritten && !_retries.keys.any(
           (key) => _savedPending[key.$1]?.isPositive(key.$2) == false,
         )) {
-      _retryTimer?.cancel();
-      _retryTimer = null;
+      _pace.stop();
       return;
     }
-    _retryTimer ??= Timer(const Duration(seconds: 5), _retry);
+    _pace.start();
   }
 
   Future<void> _retry() async {
-    _retryTimer = null;
-    if (_disposed || _retrying || _retries.isEmpty) return;
+    if (_disposed || _retrying) return;
     final currentOwner = _owner;
+    if (book.unwritten && currentOwner != null && persistPending(currentOwner)) {
+      onChanged();
+    }
+    if (_retries.isEmpty) {
+      if (book.unwritten) _pace.slower();
+      return scheduleRetry();
+    }
     if (currentOwner != null &&
         _retries.keys.every(
           (key) => _explicit.isSaving(_scope(currentOwner, key.$2)),
         )) {
       return;
     }
+    _pace.slower();
     if (!ready()) {
       scheduleRetry();
       return;
@@ -594,7 +639,10 @@ final class CommunitySharingRecovery {
           !acceptOwner(owner)) {
         return;
       }
-      if (!await privacy.refreshCommunityTargets()) return;
+      if (!await privacy.refreshCommunityTargets()) {
+        _stops.nothingRead();
+        return;
+      }
       if (_disposed || epoch != privacy.scopeEpoch || _owner != owner) return;
       prunePending();
       for (final entry in _retries.entries.toList()) {
@@ -605,17 +653,19 @@ final class CommunitySharingRecovery {
             _retries[entry.key] != entry.value ||
             _explicit.isSaving(scope) ||
             _inFlight.containsKey((scope, entry.key.$1)) ||
-            _savedPending[entry.key.$1]?.isPositive(entry.key.$2) == true ||
-            (isRecovered(entry.key.$1) && promptMembership() == entry.key.$1)) {
+            pendingShares(entry.key.$1, entry.key.$2)) {
           continue;
         }
         final (target, _) = entry.value;
         if (await _runSave(scope, entry.key, entry.value) &&
             _retries[entry.key] == entry.value) {
           _retries.remove(entry.key);
+          _pace.reset();
           if (entry.key.$2 == 'scope') {
             await _resumeAfterScope(owner, target);
           }
+        } else {
+          _stops.failed(entry.key.$1, entry.key.$2);
         }
       }
     } finally {
@@ -625,103 +675,55 @@ final class CommunitySharingRecovery {
     }
   }
 
-  Future<bool> saveScope(
+  /// Switches the four items off, now or as soon as it can be done. Whether they
+  /// are off, and what the last try did.
+  Future<({bool off, ScopeWrite written})> refuseScope(
     String owner,
     CommunitySharingTarget target,
-    CommunitySharingScope scope, {
-    bool automatic = false,
-    bool recovering = false,
-  }) async {
-    if (_owner != owner || !hasMembership(target) || !target.matches(scope)) {
-      return false;
-    }
+  ) async {
     final key = communityJoinMembership(target);
-    final previous = _savedPending[key];
-    rememberPending(
-      owner,
-      target,
-      PendingJoinChoice(
-        scopeFields: scope.fields,
-        events: previous?.events,
-        hangar: previous?.hangar,
-        eventRevision: previous?.eventRevision,
-        hangarVersion: previous?.hangarVersion,
-        automatic: previous?.automatic ?? automatic,
-        explicitEvents: previous?.explicitEvents ?? false,
-        explicitHangar: previous?.explicitHangar ?? false,
-      ),
-    );
-    final saved = await _saveOrRetry(owner, target, 'scope', (current) async {
-      final saved = await _writeScope(
-        owner,
+    var again = false;
+    var written = ScopeWrite.failed;
+    final off = await _saveOrRetry(owner, target, 'scope', (current) async {
+      final fields = savedScope(privacy, target)?.fields;
+      // The first try goes by what was read before he chose.
+      final fresh = again;
+      again = true;
+      if (_yields(owner, target, 'scope', fields, shared: (fields ?? 0) != 0, fresh: fresh)) {
+        return false;
+      }
+      written = await writeJoinedScope(
+        privacy,
         target,
-        scope,
-        automatic: automatic,
+        fields: 0,
+        sharing: _savedPending[key]?.shares == true,
+        current: () => ready() && current() && hasMembership(target),
+        persist: () => persistPending(owner),
       );
       final confirmed =
-          saved &&
           await check(owner, target) &&
           current() &&
-          privacy.savedSettings?.communities?.any(
-                (item) => target.matches(item) && item.fields == scope.fields,
-              ) ==
-              true;
-      final pending = _savedPending[key];
-      if (confirmed && pending != null) {
-        rememberPending(owner, target, pending.without('scope'));
-      }
+          savedScope(privacy, target)?.fields == 0;
+      if (confirmed) settle(owner, target, 'scope');
       return confirmed;
-    }, automatic: automatic);
-    if (saved && recovering) await _resumeAfterScope(owner, target);
-    return saved;
+    });
+    // Or a try from before he pressed has done it meanwhile.
+    final done =
+        isOwner(owner) &&
+        !refuses(key, 'scope') &&
+        savedScope(privacy, target)?.fields == 0;
+    return (off: off || done, written: written);
   }
 
-  Future<bool> _writeScope(
-    String owner,
-    CommunitySharingTarget target,
-    CommunitySharingScope scope, {
-    required bool automatic,
-  }) async {
-    final epoch = privacy.scopeEpoch;
-    if (privacy.needsReload) await privacy.refresh();
-    if (_disposed ||
-        !ready() ||
-        epoch != privacy.scopeEpoch ||
-        !hasMembership(target) ||
-        !privacy.canEdit ||
-        automatic && (!defaultAllowed(target) || privacy.dirty)) {
-      return false;
-    }
-    final saved = privacy.savedSettings?.communities
-        ?.where(target.matches)
-        .firstOrNull;
-    if (saved?.fields == scope.fields || automatic && saved != null) {
-      persistPending(owner);
-      return true;
-    }
-    final defaultRevision = automatic ? privacy.revision : null;
-    final wasDirty = privacy.dirty;
-    if (privacy.draft?.communities == null) privacy.enableCommunityChoices();
-    if (!privacy.editCommunity(
-      saved?.copyWith(fields: scope.fields) ?? scope,
-    )) {
-      return false;
-    }
-    final staged = privacy.draft;
-    final result = await privacy.save(
-      onlyCommunity: target.code,
-      defaultAuthority: defaultRevision == null
-          ? null
-          : (
-              revision: defaultRevision,
-              membershipCurrent: () => check(owner, target),
-            ),
-      onLocalCommitted: () => persistPending(owner),
-    );
-    if (!result && !wasDirty && identical(privacy.draft, staged)) {
-      privacy.discard();
-    }
-    return result;
+  /// He has chosen again since, so an earlier answer is not written any more.
+  void forgetScope(CommunitySharingTarget target) {
+    final key = communityJoinMembership(target);
+    final owner = _owner, pending = _savedPending[key];
+    book.chose(key, 'scope');
+    _retries.remove((key, 'scope'));
+    if (owner == null || pending?.scopeFields == null) return;
+    rememberPending(owner, target, pending!.without('scope'));
+    onChanged();
   }
 
   void _settleExplicitLane(
@@ -738,6 +740,7 @@ final class CommunitySharingRecovery {
   }) {
     if (_owner != owner) return;
     final key = communityJoinMembership(target);
+    if (!onlyIfPending) book.chose(key, lane);
     final previous = _savedPending[key] ?? const PendingJoinChoice();
     if (onlyIfPending && !previous.isPositive(lane)) {
       final closed = lane == 'hangar'
@@ -764,33 +767,24 @@ final class CommunitySharingRecovery {
     }
     final next = saved
         ? remaining
-        : PendingJoinChoice(
-            scopeFields: remaining.scopeFields,
-            events: events ?? remaining.events,
-            eventRevision: events?.effectiveTypes == 0
-                ? eventRevision
-                : remaining.eventRevision,
-            hangar: hangar ?? remaining.hangar,
-            hangarVersion: hangar == false
-                ? hangarVersion
-                : remaining.hangarVersion,
-            automatic: previous.automatic,
-            explicitEvents: events != null || remaining.explicitEvents,
-            explicitHangar: hangar != null || remaining.explicitHangar,
+        : remaining.notSaved(
+            events: events,
+            eventRevision: eventRevision,
+            hangar: hangar,
+            hangarVersion: hangarVersion,
           );
     _retries.remove((key, lane));
-    if (next.isEmpty) {
-      _savedPending.remove(key);
-    } else {
-      _savedPending[key] = next;
-    }
+    _stops.begin(key, lane);
+    book.replace(key, next);
     persistPending(owner);
     if (!saved && !next.isEmpty) {
-      if (events != null && eventController != null && _scopeSaved(target)) {
+      if (events != null &&
+          eventController != null &&
+          (events.effectiveTypes == 0 || _scopeSaved(target))) {
         unawaited(saveEvents(owner, target, events, defer: true));
       } else if (hangar != null &&
           hangarSharing != null &&
-          _hangarScopeReady(target)) {
+          (!hangar || _scopeSaved(target))) {
         unawaited(saveHangar(owner, target, hangar, defer: true));
       }
     }

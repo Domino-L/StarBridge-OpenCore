@@ -3,6 +3,7 @@ import 'dart:ui' show Locale;
 import '../../features/account/account_migration_controller.dart';
 import '../../features/account/account_module.dart';
 import '../../features/account/account_relay_features.dart';
+import '../../features/common/chat_receipt_scope.dart';
 import '../presence/connected_manual_presence.dart';
 import '../../platform/window/menu_bridge_relay.dart';
 import '../../shared/remote_image_loader.dart';
@@ -37,7 +38,6 @@ import '../menu_overlay/menu_holiday.dart';
 import '../menu_overlay/menu_comms_session.dart';
 import '../menu_overlay/menu_chat_archive.dart';
 import '../menu_overlay/menu_comms_invitations.dart';
-import '../../features/settings/bridge_local_privacy.dart';
 import '../../features/settings/scm_route_port.dart';
 import '../../features/direct_messages/bridge_direct_messages.dart';
 import '../../features/common/bridge_user_interaction.dart';
@@ -51,6 +51,7 @@ import '../menu_overlay/menu_organizations_session.dart';
 import '../menu_overlay/menu_hud_session.dart';
 import '../../platform/window/menu_window_preferences.dart';
 import '../../features/game_log/game_log_controller.dart';
+import 'menu_game_context.dart';
 import '../../platform/window/menu_hotkey_port.dart';
 import '../../platform/window/bridge_menu_hotkeys.dart';
 import '../../platform/window/menu_attention.dart';
@@ -63,6 +64,7 @@ import '../../features/social_spaces/bridge_social_spaces.dart';
 
 OverlaySettingsModule composeOverlaySettings(
   OverlaySettingsPort port, {
+  void Function()? openSafety,
   required MenuWindowLifetime menuLifetime,
   required OverlayWorkspacePort? workspacePort,
   required BridgeClientSession? session,
@@ -80,7 +82,13 @@ OverlaySettingsModule composeOverlaySettings(
 }) {
   final coreSpaces =
       session?.hostCapabilities.contains(BridgeSocialSpaces.capability) == true;
-  MenuChatBubbleFeed? menuBubbles;
+  bool mayPublishReceipt() {
+    final presence = menuPresence?.call();
+    return presence != null &&
+        session?.connectionModeChanging == false &&
+        ChatReceiptScope.canPublish(presence);
+  }
+
   Object? settingsScope;
   Object? menuScope() =>
       (session?.activeGeneration, account.projection.value.sessionState);
@@ -150,7 +158,7 @@ OverlaySettingsModule composeOverlaySettings(
                     countedOnline: () => !const {
                       'presence.invisible',
                       'presence.offline',
-                    }.contains(menuPresence?.call()?.source.value.selfKey),
+                    }.contains(menuPresence?.call()?.source.value.observedKey),
                     scmOnly: scmOnly,
                   ),
             interaction: applicationPreferences == null
@@ -248,11 +256,7 @@ OverlaySettingsModule composeOverlaySettings(
                       ? scene?.fleetName ?? strings.text('overlay.source.fleet')
                       : null) ??
                   strings.text('menu.display.noScene');
-              final valid =
-                  game.visible &&
-                  game.match == 'match' &&
-                  game.state == 'identified';
-              final active = valid && game.sessionState == 'ready';
+              final active = game.menuInGame;
               final notInGame = strings.text('menu.display.notInGame');
               return [
                 name,
@@ -281,8 +285,9 @@ OverlaySettingsModule composeOverlaySettings(
                           .where((v) => v.isNotEmpty)
                           .join(' · ')
                     : notInGame,
-                menuPresence?.call()?.source.controller.snapshot.selfKey ??
+                menuPresence?.call()?.source.controller.accountKey ??
                     'presence.unknown',
+                ?game.menuServerChannel,
               ];
             },
             preferences:
@@ -310,6 +315,7 @@ OverlaySettingsModule composeOverlaySettings(
                               .locale ??
                           const Locale('zh', 'CN'),
                       accountAvailable: menuAccountAvailable,
+                      mayPublishReceipt: mayPublishReceipt,
                       overview: menuCommunities == null
                           ? null
                           : CommunityOverviewReader(menuCommunities()),
@@ -350,6 +356,7 @@ OverlaySettingsModule composeOverlaySettings(
                 : (publish) => MenuFriendsSession(
                     BridgeFriendsAdapter(session),
                     publish,
+                    openSafety: openSafety,
                     presence: menuPresence?.call()?.source.controller,
                     identityChanges: account.projection,
                     identity: () {
@@ -374,8 +381,9 @@ OverlaySettingsModule composeOverlaySettings(
                 ? null
                 : (publish) => MenuCommsSession(
                     BridgeDirectMessages(session),
-                    // D394: private messages carry the equipped bubble item.
-                    (menuBubbles ??= MenuChatBubbleFeed(session)).wrap(publish),
+                    publish,
+                    bubbles: MenuChatBubbleFeed(session),
+                    mayPublishReceipt: mayPublishReceipt,
                     archive: BridgeMenuChatArchive(session),
                     ownAvatar: ownAvatar,
                     identityChanges: account.projection,
@@ -390,7 +398,6 @@ OverlaySettingsModule composeOverlaySettings(
                               .effective
                               .locale ??
                           const Locale('zh', 'CN'),
-                      createPrivacy: () => BridgeLocalPrivacy(session),
                     ),
                   ),
             profiles: session == null

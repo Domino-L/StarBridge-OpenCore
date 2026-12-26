@@ -14,7 +14,8 @@ internal static class FlutterInstallerPublisherVerifier
     internal static Task VerifyInstalledBinaryAsync(string file, string version, CancellationToken cancellation) =>
         VerifyCoreAsync(file, version, true, cancellation);
 
-    private static async Task VerifyCoreAsync(string file, string version, bool installedBinary, CancellationToken cancellation)
+    internal static async Task VerifyCoreAsync(string file, string version, bool installedBinary, CancellationToken cancellation,
+        TimeSpan? limit = null)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var expected = ApplicationUpdateVersion.Parse(version);
@@ -43,8 +44,9 @@ internal static class FlutterInstallerPublisherVerifier
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
             Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) }) start.ArgumentList.Add(argument);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        timeout.CancelAfter(limit ?? TimeSpan.FromSeconds(45));
         cancellation.ThrowIfCancellationRequested();
+        var elapsed = Stopwatch.StartNew();
         using var process = Process.Start(start) ?? throw new IOException("Publisher verification unavailable.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
@@ -61,6 +63,12 @@ internal static class FlutterInstallerPublisherVerifier
             if (ResourceVersion(actual, installedBinary) != expected ||
                 installedBinary && ApplicationUpdateVersion.ParseInstalled(FileVersionInfo.GetVersionInfo(file).FileVersion?.Trim()) != expected)
                 throw new InvalidDataException("Installer version differs from the signed offer.");
+        }
+        catch (OperationCanceledException) when (!installedBinary && !cancellation.IsCancellationRequested)
+        {
+            // This limit expired; the caller did not cancel.
+            AutoUpdateDiagnostics.Write($"step=publisher-verify outcome=timeout elapsedMs={elapsed.ElapsedMilliseconds}");
+            throw;
         }
         finally
         {

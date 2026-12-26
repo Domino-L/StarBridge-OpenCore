@@ -17,6 +17,9 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
         internal string Pack { get; } = pack;
         internal WallpaperImage Image { get; } = image;
         internal WallpaperPriority Priority = priority;
+        internal bool Automatic;
+        internal bool DiscardPartial;
+        internal long? Generation;
         internal bool VisitorOnly = priority == WallpaperPriority.Visitor;
         internal long Sequence { get; } = sequence;
         internal long Progress;
@@ -40,6 +43,7 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
     private readonly Func<string, long?> _freeSpace;
     private readonly bool _remoteConfigured;
     private readonly DeviceNetworkAdmission? _publicNetwork;
+    private readonly Func<long>? _currentGeneration;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly SemaphoreSlim _maintenanceWake = new(0, 1);
@@ -55,6 +59,13 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
     private WallpaperDownloadSettings _settings;
     private WallpaperManifest? _manifest;
     private WallpaperManifestFloor? _floor;
+    private static readonly HashSet<string> PublicImages = new(StringComparer.Ordinal)
+    {
+        "sc-4k-exterior-3", "sc-21", "sc-38", "sc-11", "w54", "w121", "w06", "w29", "w30", "w33", "w36"
+    };
+    private long? _generation;
+    private readonly HashSet<string> _owned = new(StringComparer.Ordinal);
+    private bool _autoPending;
     private long _sequence;
     private long? _requiredMb;
     private string? _preparedId;
@@ -67,8 +78,9 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
 
     internal WallpaperDownloads(WallpaperStorage storage, WallpaperTransport transport, IReadOnlyDictionary<string, string> keys,
         TimeProvider clock, Func<bool> gameRunning, Action<string, string, int> log, Func<string, long?> freeSpace,
-        bool remoteConfigured, DeviceNetworkAdmission? publicNetwork = null)
+        bool remoteConfigured, DeviceNetworkAdmission? publicNetwork = null, Func<long>? currentGeneration = null)
     {
+        _currentGeneration = currentGeneration;
         _storage = storage;
         _transport = transport;
         _keys = keys;
@@ -128,6 +140,12 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
                     job.Transfer = new();
                     if (job.Error is "wallpaper.network" or "wallpaper.manual_unavailable") Reset(job);
                 }
+            }
+            if (_settings.AutoDownloadUnlocked != settings.AutoDownloadUnlocked)
+            {
+                _autoPending = settings.AutoDownloadUnlocked;
+                if (!_autoPending)
+                    foreach (var job in _jobs.Values.Where(job => job.Automatic).ToArray()) RemoveJob(job);
             }
             _settings = settings;
             Wake();
@@ -230,39 +248,80 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
     private bool IsProtected(string id) =>
         id == _storage.Pinned || id == _preparedId && _preparedUntil > _clock.GetUtcNow();
 
-    internal void DownloadPack(string id, bool newlyUnlocked)
+    internal string[] DownloadPack(string id, bool newlyUnlocked, long? generation = null,
+        IReadOnlySet<string>? candidates = null)
     {
         lock (_gate)
         {
             var pack = GetPack(id);
-            if (newlyUnlocked && !_settings.AutoDownloadUnlocked) return;
+            if (newlyUnlocked)
+            {
+                var skipped = candidates?.ToHashSet(StringComparer.Ordinal);
+                QueueAutomatic(pack, generation, skipped);
+                return skipped?.ToArray() ?? [];
+            }
+            if (_pendingDeletion.ContainsKey(id)) return [];
+            _storage.MarkCleared(id, false);
             foreach (var image in pack.Images) Queue(image.Id, WallpaperPriority.Pack);
+            return [];
         }
     }
 
-    // Unlocks identify images. Match the signed catalog and queue each whole
-    // available pack at the same priority as an explicit pack download.
-    internal void QueueUnlockedPacks(HashSet<string> pending)
+    internal void SelectGeneration(long? generation)
     {
         lock (_gate)
         {
-            if (_disposed || !_settings.AutoDownloadUnlocked)
+            _generation = generation;
+            _owned.Clear();
+            foreach (var job in _jobs.Values.Where(job => job.Generation.HasValue).ToArray())
             {
-                pending.Clear();
-                return;
+                RemoveJob(job);
+                if (job == _active) job.DiscardPartial = true;
+                else DeletePartial(job);
             }
-            var packs = pending.Select(id => _images.GetValueOrDefault(id).Pack)
-                .OfType<WallpaperPack>().Where(pack => !pack.Withdrawn).DistinctBy(pack => pack.Id);
-            foreach (var pack in packs.ToArray())
+        }
+    }
+
+    internal void ObserveOwned(long generation, IEnumerable<string> ids)
+    {
+        lock (_gate)
+        {
+            if (_generation != generation) return;
+            if (_owned.SetEquals(ids)) return;
+            _owned.Clear();
+            _owned.UnionWith(ids);
+            foreach (var job in _jobs.Values.Where(job => job.Generation.HasValue &&
+                !_owned.Contains(job.Image.Id)).ToArray()) RemoveJob(job);
+            _autoPending = true;
+        }
+    }
+
+    internal void QueueUnlockedPacks()
+    {
+        lock (_gate)
+        {
+            if (_disposed || !_autoPending || !_settings.AutoDownloadUnlocked || _manifest is null) return;
+            _autoPending = false;
+            foreach (var pack in _packs.Values.Where(pack => !pack.Withdrawn))
             {
-                try
-                {
-                    foreach (var image in pack.Images) Queue(image.Id, WallpaperPriority.Pack);
-                    foreach (var image in pack.Images) pending.Remove(image.Id);
-                }
+                try { QueueAutomatic(pack, _generation, null); }
                 catch (Exception error) when (StorageFault(error))
                 { _log("-", "unlocks_queue_unavailable", 1); }
             }
+        }
+    }
+
+    private void QueueAutomatic(WallpaperPack pack, long? generation, HashSet<string>? remaining)
+    {
+        if (!_settings.AutoDownloadUnlocked || _storage.Cleared(pack.Id) || _pendingDeletion.ContainsKey(pack.Id)) return;
+        foreach (var image in pack.Images)
+        {
+            if (remaining is not null && !remaining.Contains(image.Id)) continue;
+            var shared = PublicImages.Contains(image.Id);
+            if (!shared && (generation is null || generation != _generation || !_owned.Contains(image.Id))) continue;
+            remaining?.Remove(image.Id);
+            if (_jobs.ContainsKey(image.Id)) continue;
+            Queue(image.Id, WallpaperPriority.Pack, automatic: true, generation: shared ? null : generation);
         }
     }
 
@@ -272,7 +331,8 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
         {
             var pack = GetPack(id);
             var ids = pack.Images.Select(image => image.Id).ToHashSet(StringComparer.Ordinal);
-            if (ids.Any(IsProtected)) throw new InvalidOperationException("wallpaper.in_use");
+            if (ids.Any(IsProtected) || _storage.HasPin(id, ids)) throw new InvalidOperationException("wallpaper.in_use");
+            _storage.MarkCleared(id, true);
             foreach (var job in _jobs.Values.Where(job => job.Pack == id).ToArray()) RemoveJob(job);
             if (_active?.Pack == id) MergeDeletion(id, ids);
             else _storage.Delete(id, ids, false);
@@ -307,7 +367,7 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
         ? pack : throw new InvalidOperationException("wallpaper.pack_unavailable");
     private bool IsWithdrawn(string id) => _withdrawnIds.Contains(id);
 
-    private Job? Queue(string id, WallpaperPriority priority)
+    private Job? Queue(string id, WallpaperPriority priority, bool automatic = false, long? generation = null)
     {
         if (!_images.TryGetValue(id, out var entry) || entry.Pack.Withdrawn || _pendingDeletion.ContainsKey(entry.Pack.Id)) return null;
         if (_storage.Existing(entry.Pack.Id, entry.Image) is not null)
@@ -322,11 +382,17 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
         }
         if (!_jobs.TryGetValue(id, out var job))
         {
-            job = new(entry.Pack.Id, entry.Image, priority, ++_sequence);
+            job = new(entry.Pack.Id, entry.Image, priority, ++_sequence) { Automatic = automatic, Generation = generation };
             _jobs.Add(id, job);
         }
         else
         {
+            // A current, visitor or explicit request independently needs the same transfer.
+            if (!automatic)
+            {
+                job.Automatic = false;
+                job.Generation = null;
+            }
             if (priority < job.Priority) job.Priority = priority;
             if (priority != WallpaperPriority.Visitor) job.VisitorOnly = false;
         }
@@ -432,6 +498,7 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
                         _activeCancellation!.Dispose();
                         _activeCancellation = null;
                         _active = null;
+                        if (job.DiscardPartial || (IsQueued(job) && DropStale(job))) DeletePartial(job);
                         CleanPending();
                         Wake();
                     }
@@ -441,6 +508,27 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
     }
 
+    private bool DropStale(Job job)
+    {
+        if (job.Generation is not long generation || _currentGeneration is null ||
+            _currentGeneration() == generation) return false;
+        job.DiscardPartial = true;
+        RemoveJob(job);
+        return true;
+    }
+
+    private void DeletePartial(Job job)
+    {
+        try
+        {
+            var part = _storage.PathFor(job.Pack, job.Image) + ".part";
+            _storage.RequireSafePath(part);
+            File.Delete(part);
+        }
+        catch (DirectoryNotFoundException) { }
+        catch (Exception error) when (StorageFault(error)) { _log(job.Image.Id, "partial_cleanup_failed", 1); }
+    }
+
     private async Task RunJobAsync(Job job, string line, CancellationToken token)
     {
         var path = _storage.PathFor(job.Pack, job.Image);
@@ -448,6 +536,7 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
         var remaining = job.Image.Size;
         try
         {
+            lock (_gate) if (!IsQueued(job) || DropStale(job)) return;
             _storage.RequireSafePath(path);
             _storage.RequireSafePath(part);
             var partial = File.Exists(part) ? new FileInfo(part).Length : 0;
@@ -456,6 +545,7 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
             if (remaining > 0)
             {
                 if (_freeSpace(path) is { } free && free < remaining) throw new WallpaperDiskException(remaining - free);
+                lock (_gate) if (!IsQueued(job) || DropStale(job)) return;
                 await _transport.DownloadAsync(job.Pack, job.Image, path, line, job.Transfer,
                     bytes => { lock (_gate) job.Progress = bytes; }, token, _storage.RequireSafePath).ConfigureAwait(false);
             }
@@ -467,6 +557,7 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
                 if (!IsQueued(job)) return;
                 _storage.RequireSafePath(part);
                 _storage.RequireSafePath(path);
+                if (DropStale(job)) return;
                 File.Move(part, path, true);
                 _storage.Record(job.Pack, job.Image, job.VisitorOnly);
                 _jobs.Remove(job.Image.Id);
@@ -621,6 +712,7 @@ internal sealed class WallpaperDownloads : IAsyncDisposable
     {
         var prior = _images.ToArray();
         _manifest = candidate;
+        _autoPending = true;
         _storage.Trust(candidate);
         _packs.Clear();
         _images.Clear();

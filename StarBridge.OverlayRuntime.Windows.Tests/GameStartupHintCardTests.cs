@@ -39,11 +39,17 @@ internal static class GameStartupHintCardTests
                     Check(card.Height==190&&card.VisibleWidth>=260&&!card.IsHitTestVisible&&!card.Focusable,"Compact visible card and click-through travel canvas");
                     Check(card.Binding==key&&System.Windows.Automation.AutomationProperties.GetName(card).Contains(key),"Real custom shortcut remains complete and accessible");
                     Check(RenderOptions.GetBitmapScalingMode(card)==BitmapScalingMode.HighQuality,"Downscaled brand artwork uses high quality sampling");
-                    foreach(var dpi in new uint[]{96,144,192}){
-                        var game=new System.Drawing.Rectangle(-1920,80,1920,1080);var placement=GameStartupHintCard.Placement(game,dpi,card.VisibleWidth);var scale=dpi/96d;
-                        Check(placement.Right==game.Right+(int)Math.Ceiling(16*scale),"Offscreen right extension scales on a negative-origin monitor");
-                        Check(placement.Top+(int)Math.Round(64*scale)==game.Top+(int)Math.Round(160*scale),"Reserve 160DIP above the visible card for driver prompts");
+                    foreach(var dpi in new uint[]{96,144,192})
+                    foreach(var (gw,gh,scale) in new[]{(1920,1080,1.5),(2560,1440,2.0),(3840,2160,3.0)}){
+                        // D1386/D1394: 1.5 x monitor height/1080 whatever the DPI; visible card top at 30% of the monitor height.
+                        var game=new System.Drawing.Rectangle(-gw,80,gw,gh);var (placement,zoom)=GameStartupHintCard.Layout(game,dpi,card.VisibleWidth);
+                        Check(placement.Right==game.Right,"Window ends at the monitor edge, so no overhang reaches a neighbouring monitor (D1394)");
+                        Check(placement.Width==(int)Math.Ceiling((80+card.VisibleWidth)*scale),"Only the travel overhang is clipped; the visible card keeps its full width");
+                        Check(Math.Abs(placement.Top+64*scale-(game.Top+.30*gh))<=1,"Visible card top sits at 30% of the monitor height, clear of the top corners");
+                        Check(Math.Abs(placement.Height-190*scale)<=1&&Math.Abs(zoom*dpi/96d-scale)<1e-9,"Card size follows the monitor height, not the DPI");
+                        Check(placement.Top+64*scale+62*scale<=game.Bottom-.6*gh,"Card stays in the upper half, clear of the bottom corners");
                     }
+                    card.ApplyZoom(1.5);Check(Math.Abs(card.Height-285)<1e-9&&Math.Abs(card.Width-(80+card.VisibleWidth+16)*1.5)<1e-9,"Zoom scales the travel canvas");card.ApplyZoom(1);
                     var done=0;card.BeginPresentation(true,()=>done++);Check(card.PlaybackActive&&card.PlaybackTime==0,"Animated presentation starts at the first meteor");
                     card.Stop();Check(!card.PlaybackActive&&done==0,"Cancellation stops the clock without stale completion");
                     card.BeginPresentation(false,()=>done++);Check(card.PlaybackTime==2200&&card.PlaybackActive,"Reduced motion displays readable information immediately");card.Stop();
@@ -57,8 +63,8 @@ internal static class GameStartupHintCardTests
                         }
                     }
                 }
-                var small=GameStartupHintCard.Placement(new(100,120,640,240),192,260);
-                Check(small.Top+128>=120&&small.Top+128+124<=360,"Visible panel fits a small game client");
+                var (small,smallZoom)=GameStartupHintCard.Layout(new(100,120,640,240),192,260);var smallScale=smallZoom*2;
+                Check(smallScale>=1.5-1e-9&&small.Top+64*smallScale>=120-1&&small.Top+64*smallScale+62*smallScale<=360+1,"Visible panel fits a small game client and stays readable");
                 var playback=new GameStartupHintCard(new(Guid.NewGuid(),false,0,0,"fullContent","topRight","zh-CN","dark",()=>true,GameStartupHint:new("Alt+M",42)));
                 var completed=0;playback.BeginPresentation(true,()=>completed++);Pump(2350);
                 Check(playback.PlaybackActive&&playback.PlaybackTime>=2200&&playback.PlaybackTime<2400&&completed==0,"Reading phase starts after meteor entry and survives the old 4.5s card deadline");

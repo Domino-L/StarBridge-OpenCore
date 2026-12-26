@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../app/feature_registry.dart';
 import '../../app/routing/notification_settings_route.dart';
+import '../../app/routing/game_telemetry_route.dart';
 import '../../app/routing/screen_reading_route.dart';
 import 'settings_models.dart';
 import 'settings_page.dart';
@@ -17,13 +18,14 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
   required SettingsContentBuilder notificationsBuilder,
   SettingsContentBuilder? diagnosticsBuilder,
   SettingsContentBuilder? helpSupportBuilder,
+  SettingsContentBuilder? gameTelemetryBuilder,
+  VoidCallback? gameTelemetryDispose,
   SettingsContentBuilder? screenReadingBuilder,
   SettingsContentBuilder? personalizationBuilder,
   SettingsContentBuilder? dataRecordsBuilder,
   DestinationLeaveGuard? confirmPrivacyLeave,
   DestinationLeaveGuard? confirmNotificationsLeave,
   Map<String, SettingsEntryOpener> entryOpeners = const {},
-  Widget Function(Widget)? accountScope,
   VoidCallback? accountDispose,
 }) sync* {
   Future<bool> confirmLeave(BuildContext context) async {
@@ -56,6 +58,7 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
         syncPrivacyBuilder: syncPrivacyBuilder,
         notificationsBuilder: notificationsBuilder,
         diagnosticsBuilder: diagnosticsBuilder,
+        gameTelemetryBuilder: gameTelemetryBuilder,
         screenReadingBuilder: screenReadingBuilder,
         personalizationBuilder: personalizationBuilder,
         dataRecordsBuilder: dataRecordsBuilder,
@@ -84,6 +87,7 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
         syncPrivacyBuilder: syncPrivacyBuilder,
         notificationsBuilder: notificationsBuilder,
         diagnosticsBuilder: diagnosticsBuilder,
+        gameTelemetryBuilder: gameTelemetryBuilder,
         screenReadingBuilder: screenReadingBuilder,
         personalizationBuilder: personalizationBuilder,
         dataRecordsBuilder: dataRecordsBuilder,
@@ -113,6 +117,7 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
         syncPrivacyBuilder: syncPrivacyBuilder,
         notificationsBuilder: notificationsBuilder,
         diagnosticsBuilder: diagnosticsBuilder,
+        gameTelemetryBuilder: gameTelemetryBuilder,
         screenReadingBuilder: screenReadingBuilder,
         personalizationBuilder: personalizationBuilder,
         dataRecordsBuilder: dataRecordsBuilder,
@@ -142,6 +147,7 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
         syncPrivacyBuilder: syncPrivacyBuilder,
         notificationsBuilder: notificationsBuilder,
         diagnosticsBuilder: diagnosticsBuilder,
+        gameTelemetryBuilder: gameTelemetryBuilder,
         screenReadingBuilder: screenReadingBuilder,
         personalizationBuilder: personalizationBuilder,
         dataRecordsBuilder: dataRecordsBuilder,
@@ -176,7 +182,39 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
         syncPrivacyBuilder: syncPrivacyBuilder,
         notificationsBuilder: notificationsBuilder,
         diagnosticsBuilder: diagnosticsBuilder,
+        gameTelemetryBuilder: gameTelemetryBuilder,
         screenReadingBuilder: screenReadingBuilder,
+        personalizationBuilder: personalizationBuilder,
+        dataRecordsBuilder: dataRecordsBuilder,
+        confirmPrivacyLeave: confirmPrivacyLeave,
+        confirmNotificationsLeave: confirmNotificationsLeave,
+      ),
+    ),
+  );
+  yield FeatureDescriptor(
+    id: 'game-telemetry-settings',
+    onDispose: gameTelemetryDispose,
+    route: gameTelemetrySettingsRoute,
+    labelKey: 'settings.gameTelemetry',
+    descriptionKey: 'settings.gameTelemetry.description',
+    icon: StarBridgeIconSemantic.connected,
+    navigationRegion: NavigationRegion.shortcut,
+    navigationParentId: 'settings',
+    order: 10,
+    confirmLeave: confirmLeave,
+    buildDestination: (_) => SettingsEntryOverrides(
+      openers: entryOpeners,
+      child: SettingsPage(
+        searchResultsBuilder: buildSettingsSearchResults,
+        initialSection: SettingsSection.gameTelemetry,
+        helpSupportBuilder: helpSupportBuilder,
+        accountAndIdentityBuilder: accountAndIdentityBuilder,
+        generalDataBuilder: generalDataBuilder,
+        syncPrivacyBuilder: syncPrivacyBuilder,
+        notificationsBuilder: notificationsBuilder,
+        diagnosticsBuilder: diagnosticsBuilder,
+        screenReadingBuilder: screenReadingBuilder,
+        gameTelemetryBuilder: gameTelemetryBuilder,
         personalizationBuilder: personalizationBuilder,
         dataRecordsBuilder: dataRecordsBuilder,
         confirmPrivacyLeave: confirmPrivacyLeave,
@@ -206,6 +244,7 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
           syncPrivacyBuilder: syncPrivacyBuilder,
           notificationsBuilder: notificationsBuilder,
           diagnosticsBuilder: diagnosticsBuilder,
+          gameTelemetryBuilder: gameTelemetryBuilder,
           screenReadingBuilder: screenReadingBuilder,
           personalizationBuilder: personalizationBuilder,
           dataRecordsBuilder: dataRecordsBuilder,
@@ -217,7 +256,6 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
   }
   yield FeatureDescriptor(
     id: 'account-and-identity',
-    appScopeBuilder: accountScope,
     onDispose: accountDispose,
     route: '/settings/account',
     labelKey: 'settings.accountIdentity',
@@ -238,6 +276,7 @@ Iterable<FeatureDescriptor> createSettingsFeatures({
         syncPrivacyBuilder: syncPrivacyBuilder,
         notificationsBuilder: notificationsBuilder,
         diagnosticsBuilder: diagnosticsBuilder,
+        gameTelemetryBuilder: gameTelemetryBuilder,
         screenReadingBuilder: screenReadingBuilder,
         personalizationBuilder: personalizationBuilder,
         dataRecordsBuilder: dataRecordsBuilder,

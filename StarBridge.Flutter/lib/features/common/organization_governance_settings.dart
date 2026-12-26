@@ -538,22 +538,25 @@ class _SettingsState extends State<OrganizationGovernanceSettings> {
                       pane.retainState && _visitedPanes.contains(pane.id))
                     KeyedSubtree(
                       key: ValueKey('official-fleet-manage-${pane.id}'),
-                      child: pane.ownsScroll
-                          ? _frame(
-                              pane.builder(
-                                (id) => _select(id, selected, selectedPane),
-                              ),
-                            )
-                          : SingleChildScrollView(
-                              padding: widget.mainFleet
-                                  ? EdgeInsets.zero
-                                  : const EdgeInsets.all(20),
-                              child: _frame(
+                      child: TickerMode(
+                        enabled: pane.id == selected,
+                        child: pane.ownsScroll
+                            ? _frame(
                                 pane.builder(
                                   (id) => _select(id, selected, selectedPane),
                                 ),
+                              )
+                            : SingleChildScrollView(
+                                padding: widget.mainFleet
+                                    ? EdgeInsets.zero
+                                    : const EdgeInsets.all(20),
+                                child: _frame(
+                                  pane.builder(
+                                    (id) => _select(id, selected, selectedPane),
+                                  ),
+                                ),
                               ),
-                            ),
+                      ),
                     )
                   else
                     SizedBox.shrink(key: ValueKey(pane.id)),

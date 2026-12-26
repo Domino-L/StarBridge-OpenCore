@@ -58,8 +58,7 @@ void main() {
     test('$locale achievement conditions have no terminal period', () {
       final conditions = values.entries.where(
         (entry) =>
-            entry.key.endsWith('.condition') &&
-            entry.key != 'achievements.idea.condition',
+            entry.key.endsWith('.condition'),
       );
       expect(conditions.length, greaterThanOrEqualTo(17));
       for (final entry in conditions) {

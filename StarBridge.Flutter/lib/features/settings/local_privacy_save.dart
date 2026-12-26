@@ -113,11 +113,11 @@ LocalPrivacySettings? prepareLocalPrivacySubmission(
   required String? onlyCommunity,
   required bool explicitEditsOnly,
   required LocalPrivacySettings? Function(LocalPrivacySettings)
-  bindCommunityChoices,
+  leaveUnanswered,
 }) {
-  // Bind the saved legacy Fleet grant before replacing one community.
+  // The saved legacy Fleet grant is no answer for any community.
   final base = onlyCommunity != null && keptSaved != null
-      ? bindCommunityChoices(keptSaved)
+      ? leaveUnanswered(keptSaved)
       : keptSaved;
   if (onlyCommunity != null && keptSaved != null && base?.communities == null) {
     return null;

@@ -17,6 +17,55 @@ const _fixture =
     'bridge-manifest-without-result.json';
 
 void main() {
+  test('public automatic requests send only candidate IDs without an owner', () async {
+    final pair = InMemoryBridgeConnection.createPair();
+    final session = BridgeClientSession(
+      connection: pair.client,
+      sessionGeneration: 1,
+    );
+    addTearDown(session.close);
+    final port = BridgeProfileWallpaperPacks(session);
+    final incoming = pair.host.incoming.first;
+    final sent = port.queueAutomatic('mixed', ['w54']);
+    final request = await incoming;
+    expect(request.name, 'wallpapers.downloadPack');
+    expect(request.accountContext, isNull);
+    expect(request.payload['reason'], 'automatic');
+    expect(request.payload['imageIds'], ['w54']);
+    await pair.host.send(BridgeEnvelope(
+      protocolVersion: request.protocolVersion,
+      messageType: 'response',
+      name: request.name,
+      correlationId: request.correlationId,
+      sessionGeneration: request.sessionGeneration,
+      status: 'ok',
+      payload: const {'schemaVersion': 1},
+    ));
+    expect(await sent, isEmpty);
+  });
+
+  test('automatic reply reports the skipped subset', () async {
+    final pair = InMemoryBridgeConnection.createPair();
+    final session = BridgeClientSession(connection: pair.client, sessionGeneration: 1);
+    addTearDown(session.close);
+    final incoming = pair.host.incoming.first;
+    final sent = BridgeProfileWallpaperPacks(session).queueAutomatic('mixed', ['w54', 'w06']);
+    final request = await incoming;
+    await pair.host.send(BridgeEnvelope(
+      protocolVersion: request.protocolVersion,
+      messageType: 'response',
+      name: request.name,
+      correlationId: request.correlationId,
+      sessionGeneration: request.sessionGeneration,
+      status: 'ok',
+      payload: const {
+        'schemaVersion': 1,
+        'result': {'skipped': ['w06']},
+      },
+    ));
+    expect(await sent, {'w06'});
+  });
+
   test('manifest changes require schema 1 and no account context', () async {
     final pair = InMemoryBridgeConnection.createPair();
     final session = BridgeClientSession(connection: pair.client, sessionGeneration: 3);

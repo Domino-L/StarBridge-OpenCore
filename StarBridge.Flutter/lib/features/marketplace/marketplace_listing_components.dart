@@ -1,3 +1,4 @@
+import '../../design_system/components/starbridge_page_state.dart';
 import '../../design_system/icons/marketplace_icon.dart';
 import '../../design_system/styles/marketplace_palette.dart';
 import 'marketplace_listing_copy.dart';
@@ -10,6 +11,14 @@ import 'marketplace_states.dart' show marketButtonAction;
 import '../../design_system/interaction/starbridge_action_row.dart';
 import 'marketplace_surfaces.dart';
 import 'marketplace_unified.dart' show MarketSubTab, MarketSubTabs;
+
+Widget manifestListState(BuildContext context, {required bool loading}) {
+  if (loading) return Center(child: Text(listingText(context, '正在读取清单…')));
+  return StarBridgePageState.empty(
+    title: listingText(context, '还没有清单，请先在 SCM 创建'),
+    body: listingText(context, '你在 SCM 创建的清单会列在这里。'),
+  );
+}
 
 /// Compact segmented switch, same style as the trades page.
 class ListingSegments<T> extends StatelessWidget {

@@ -25,7 +25,9 @@ public sealed record CityAchievementReceipt(int SchemaVersion, Dictionary<string
     {
         Snapshot.Validate();
         if (NewlyEarned is null || NewlyEarned.Length > 5 || NewlyEarned.Distinct().Count() != NewlyEarned.Length ||
-            NewlyEarned.Any(id => !JourneyAchievementPolicy.IsKnown(id) || !EarnedAt.ContainsKey(id)))
+            NewlyEarned.Any(id => id is JourneyAchievementPolicy.FatalCollisionId or JourneyAchievementPolicy.NarrowEscapeId or
+                JourneyAchievementPolicy.FirstDeathId or JourneyAchievementPolicy.LastDrinkId ||
+                !JourneyAchievementPolicy.IsKnown(id) || !EarnedAt.ContainsKey(id)))
             throw new InvalidDataException("Invalid city receipt.");
     }
 }

@@ -121,14 +121,14 @@ void main() {
         expect(t.getSize(key('browser-close-t1')), const Size(48, 48));
         expect(
           t.getRect(key('browser-address')),
-          const Rect.fromLTRB(8, 89, 831.5, 133),
+          const Rect.fromLTRB(8, 84, 831.5, 128),
         );
         expect(native.calls.lastWhere((c) => c.$1 == 'browserBounds').$2, {
           'visible': true,
           'x': 0.0,
-          'y': 134.0,
+          'y': 128.0,
           'width': 900.0,
-          'height': 516.0,
+          'height': 522.0,
           'opacity': 1.0,
           'occlusions': [],
         });

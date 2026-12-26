@@ -86,6 +86,18 @@ const spacesEn = <String, String>{
   'spaces.error.forbidden': "You do not have permission for this action. Check your membership and SCM authorization.",
   'spaces.error.authorizeFriends': "The SCM friend list cannot be opened. Check your SCM friend and chat authorization.",
   'spaces.error.notFound': "This chat or request is no longer available.",
+  'spaces.error.alreadyInRoomCreate':
+      "You're already in another room. Leave it before creating a room.",
+  'spaces.error.alreadyInRoomInvite':
+      "You're already in another room. Leave it before accepting the invitation.",
+  'spaces.error.alreadyInRoomApproval':
+      "The applicant is already in another room. You can't approve this request yet.",
+  'spaces.error.alreadyMemberInvite':
+      "You're already in this room.",
+  'spaces.error.alreadyMemberApproval':
+      "They're already in this room. No approval needed.",
+  'spaces.error.invitationNotPending':
+      "This invitation was already answered or has expired, so it can't be withdrawn.",
   'spaces.error.rejected':
       "SCM rejected the request. Check the current settings and try again.",
   'spaces.error.writeUnknown':
@@ -174,6 +186,18 @@ const spacesZhCn = <String, String>{
   'spaces.error.forbidden': "你没有此操作的权限。请检查成员资格和 SCM 授权。",
   'spaces.error.authorizeFriends': "无法读取 SCM 好友列表。请检查 SCM 好友与聊天授权。",
   'spaces.error.notFound': "此聊天或申请已不可用。",
+  'spaces.error.alreadyInRoomCreate':
+      "你已在另一个房间里，先退出那个房间再建房。",
+  'spaces.error.alreadyInRoomInvite':
+      "你已在另一个房间里，先退出那个房间再接受邀请。",
+  'spaces.error.alreadyInRoomApproval':
+      "对方已在另一个房间里，暂时无法批准。",
+  'spaces.error.alreadyMemberInvite':
+      "你已经在这个房间里了。",
+  'spaces.error.alreadyMemberApproval':
+      "对方已经在这个房间里了，无需批准。",
+  'spaces.error.invitationNotPending':
+      "这条邀请已被处理或已过期，无法撤回。",
   'spaces.error.rejected': "SCM 拒绝了请求。请检查当前设置后重试。",
   'spaces.error.writeUnknown': "无法确认操作结果。请刷新后再决定是否重试。",
 };
@@ -260,6 +284,18 @@ const spacesZhTw = <String, String>{
   'spaces.error.forbidden': "你沒有此操作的權限。請檢查成員資格與 SCM 授權。",
   'spaces.error.authorizeFriends': "無法讀取 SCM 好友清單。請檢查 SCM 好友與聊天授權。",
   'spaces.error.notFound': "此聊天或申請已無法使用。",
+  'spaces.error.alreadyInRoomCreate':
+      "你已在另一個房間裡，請先離開該房間再建立房間。",
+  'spaces.error.alreadyInRoomInvite':
+      "你已在另一個房間裡，請先離開該房間再接受邀請。",
+  'spaces.error.alreadyInRoomApproval':
+      "對方已在另一個房間裡，目前無法核准申請。",
+  'spaces.error.alreadyMemberInvite':
+      "你已經在這個房間裡了。",
+  'spaces.error.alreadyMemberApproval':
+      "對方已經在這個房間裡了，不需要核准。",
+  'spaces.error.invitationNotPending':
+      "這則邀請已被處理或已過期，無法撤回。",
   'spaces.error.rejected': "SCM 拒絕了請求。請檢查目前設定後重試。",
   'spaces.error.writeUnknown': "無法確認操作結果。請重新整理後再決定是否重試。",
 };

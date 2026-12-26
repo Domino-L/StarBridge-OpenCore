@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import '../../design_system/styles/chat_bubble_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'chat_bubble_nightfall.dart';
+import 'chat_bubble_nightshade.dart';
 import 'chat_bubble_skin.dart';
 import 'chat_bubble_skin_source.dart';
 import 'chat_bubble_skins_074.dart';
 import 'chat_bubble_sky.dart';
+import 'chat_bubble_verdict.dart';
 
 typedef _EdgePainter = void Function(Canvas, RRect, double, ChatBubbleColors);
 
@@ -24,6 +26,7 @@ typedef _SkinSpec = ({
 
 const _verdictCut = 10.0;
 const _nightfallPadding = EdgeInsets.fromLTRB(16, 13, 16, 10);
+const _mainPadding = EdgeInsets.fromLTRB(14, 10, 14, 9);
 
 const Map<String, _SkinSpec> _skins = {
   'bubble.nightshade': (
@@ -204,11 +207,14 @@ abstract final class ChatBubbleSkins {
       },
       cornerCut: spec.cut,
       // 夜幕之声 keeps room for its bar, codes and HUD marks in the margins.
-      padding: nightfall
+      padding: nightfall ? _nightfallPadding : _mainPadding,
+      // R1 P1-3: the in-game menu layout keeps the same room for the codes;
+      // 裁决 likewise keeps its spine, seam and cap clear of the text there.
+      legacyPadding: nightfall
           ? _nightfallPadding
-          : const EdgeInsets.fromLTRB(14, 10, 14, 9),
-      // R1 P1-3: the in-game menu layout keeps the same room for the codes.
-      legacyPadding: nightfall ? _nightfallPadding : null,
+          : itemId == 'bubble.verdict'
+          ? _mainPadding
+          : null,
       gradientEnd: colors.gradientEnd,
       // Every skin has depth: lit from above, a soft shade at the bottom.
       plateGradient: (fill) => _material(itemId, dark, fill, colors),
@@ -216,7 +222,16 @@ abstract final class ChatBubbleSkins {
       motion: spec.animates
           ? ChatBubbleMotionDescription(
               sweepColor: colors.accent,
-              entranceDuration: const Duration(milliseconds: 800),
+              layers: itemId == 'bubble.verdict'
+                  ? const VerdictLayers()
+                  : itemId == 'bubble.nightshade'
+                  ? const NightshadeLayers()
+                  : null,
+              entranceDuration: itemId == 'bubble.verdict'
+                  ? VerdictLayers.duration
+                  : itemId == 'bubble.nightshade'
+                  ? NightshadeLayers.duration
+                  : const Duration(milliseconds: 800),
               flowColor: switch (itemId) {
                 'bubble.nightshade' => ChatBubblePalette.nightshadeFlow,
                 'bubble.nebula' ||

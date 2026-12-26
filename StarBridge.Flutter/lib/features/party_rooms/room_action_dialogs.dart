@@ -1,3 +1,4 @@
+import '../common/sanction.dart';
 import '../../shared/guide/guide_scope.dart';
 import '../../shared/guide/guide_tours.dart';
 
@@ -141,6 +142,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
       _voice = 'recommended',
       _language = 'zh';
   String? _error;
+  Sanction? _sanction;
   bool get _editing => widget.initialRoom != null;
   @override
   void initState() {
@@ -198,6 +200,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
 
   Future<void> _submit(InteractionSource source) async {
     if (!_form.currentState!.validate()) return;
+    _sanction = null;
     final gameplay = _options
         .where((tag) => tag.isGameplay && _tags.contains(tag.id))
         .toList();
@@ -261,6 +264,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
     }
     setState(() {
       _submitting = false;
+      _sanction = result.sanction;
       _error = result.error ?? 'rejected';
     });
   }
@@ -310,6 +314,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (!_editing) const SizedBox(height: 8),
                       GuideAnchor(
                         id: 'rooms.form.basic',
                         child: StarBridgeFieldFrame(
@@ -320,7 +325,10 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
                             key: const Key('room-create-title'),
                             controller: _title,
                             maxLength: 32,
-                            decoration: InputDecoration(labelText: t('title')),
+                            decoration: InputDecoration(
+                              labelText: t('title'),
+                              errorMaxLines: 2,
+                            ),
                             validator: (value) =>
                                 (value?.trim().length ?? 0) < 2
                                 ? t('titleInvalid')
@@ -355,7 +363,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
                             ? null
                             : (n) => setState(() => _capacity = n!),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       GuideAnchor(
                         id: 'rooms.form.admission',
                         child: choice('admission', _admission, [
@@ -363,20 +371,20 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
                           'approval',
                         ], (v) => _admission = v),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       choice('eligibility', _eligibility, [
                         'everyone',
                         'friends',
                         'fleet',
                         'invite',
                       ], (v) => _eligibility = v),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       choice('voice', _voice, [
                         'none',
                         'recommended',
                         'required',
                       ], (v) => _voice = v),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       choice('language', _language, [
                         'zh',
                         'en',
@@ -407,6 +415,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
                             maxLength: 32,
                             decoration: InputDecoration(
                               labelText: field('password'),
+                              errorMaxLines: 2,
                             ),
                             validator: (value) =>
                                 _editing &&
@@ -424,7 +433,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
                           _passwordEnabled)
                         Text(t('keepPasswordHint')),
                       if (_editing) Text(t('resetDurationHint')),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       StarBridgeSelectFormField<int>(
                         identity: 'room-disband',
                         controlKey: const Key('room-disband'),
@@ -441,7 +450,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
                             ? null
                             : (n) => setState(() => _hours = n!),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       StarBridgeSelectFormField<int>(
                         identity: 'room-recruitment-duration',
                         controlKey: const Key('room-recruitment-duration'),
@@ -511,7 +520,7 @@ class _CreateRoomDialogState extends State<_CreateRoomDialog> {
                   ? null
                   : Padding(
                       padding: const EdgeInsets.only(top: 12),
-                      child: RoomFeedback(_error!),
+                      child: RoomFeedback(_error!, sanction: _sanction),
                     ),
             ),
           ),
@@ -562,6 +571,7 @@ class _JoinRoomDialogState extends State<_JoinRoomDialog> {
   late PartyRoom? _room = widget.initialRoom;
   bool _working = false;
   String? _error;
+  Sanction? _sanction;
   @override
   void dispose() {
     _code.dispose();
@@ -571,7 +581,10 @@ class _JoinRoomDialogState extends State<_JoinRoomDialog> {
 
   Future<void> _submit(InteractionSource source) async {
     if (_room == null && _code.text.trim().isEmpty) {
-      setState(() => _error = 'codeRequired');
+      setState(() {
+        _sanction = null;
+        _error = 'codeRequired';
+      });
       return;
     }
     setState(() {
@@ -601,6 +614,7 @@ class _JoinRoomDialogState extends State<_JoinRoomDialog> {
     }
     setState(() {
       _working = false;
+      _sanction = result.sanction;
       _error = result.error ?? 'rejected';
     });
   }
@@ -660,7 +674,7 @@ class _JoinRoomDialogState extends State<_JoinRoomDialog> {
                 ],
               ],
             ),
-            feedback: _error == null ? null : RoomFeedback(_error!),
+            feedback: _error == null ? null : RoomFeedback(_error!, sanction: _sanction),
           ),
         ),
         actions: [

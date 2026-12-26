@@ -25,6 +25,7 @@ final class MenuOrganizationChatSession {
     required this.nextProfileKey,
     required this.observed,
     required this.chatSelected,
+    this.mayPublishReceipt,
     this.archive,
   });
   final CommunitiesPort port;
@@ -34,6 +35,7 @@ final class MenuOrganizationChatSession {
   final void Function(String, List<CommunityChatMessage>, int) observed;
   final MenuChatArchive? archive;
   final bool Function() chatSelected;
+  final bool Function()? mayPublishReceipt;
   CommunityChatController? active;
   int sentRevision = 0;
   String sendStatus = 'idle';
@@ -269,6 +271,7 @@ final class MenuOrganizationChatSession {
       List<Map<String, Object?>> messages,
       Map<String, String> profiles,
       Map<String, String> receipts,
+      String? focusRead,
       Object notice,
     })
   >
@@ -296,6 +299,54 @@ final class MenuOrganizationChatSession {
     }
     if (chat.error != null) throw CommunityFailure(chat.error!);
     observed(target, chat.messages, chat.unreadCount);
+
+    bool currentChat() =>
+        session.visible &&
+        !session.disposed &&
+        selected() == target &&
+        identical(active, chat) &&
+        chatSelected();
+    bool canPublish() => currentChat() && (mayPublishReceipt?.call() ?? true);
+
+    Future<void> acknowledge(
+      String ref, {
+      bool focus = false,
+      bool retry = false,
+    }) async {
+      if (!currentChat() || (!focus && !canPublish())) return;
+      failedVisibleMessageRef = ref;
+      chat.setReadingContext(visible: true, foreground: true);
+      try {
+        await chat.acknowledgeVisible(
+          ref,
+          userFocus: focus,
+          retry: retry,
+          mayPublish: canPublish,
+        );
+        if (currentChat() && !chat.invalidated) {
+          observed(target, chat.messages, chat.unreadCount);
+        }
+      } finally {
+        // A second acknowledgement can queue behind a visible receipt.
+        // Only the call draining that queue should close the reading context.
+        if (!chat.markingRead) {
+          chat.setReadingContext(visible: false, foreground: false);
+        }
+      }
+    }
+
+    // Capture the exact loaded message, never a newer poll's last message.
+    final latest = chat.messages.lastOrNull;
+    String? focusRead;
+    if (latest != null && chat.unreadCount > 0 &&
+        latest.sequence > chat.displayedReadThrough) {
+      focusRead = session.button(
+        MenuOverlayText('menu.overlay.comms.readMessages'),
+        (_) => acknowledge(latest.messageRef, focus: true, retry: true),
+        silent: true,
+        role: 'readMessages',
+      )['key'] as String;
+    }
     if (chat.localHistoryUnavailable) {
       notice = MenuOverlayText('menu.overlay.comms.cacheFailed');
     }
@@ -366,18 +417,7 @@ final class MenuOrganizationChatSession {
           receipts['$index'] =
               session.button(
                     MenuOverlayText('menu.overlay.comms.readMessages'),
-                    (_) async {
-                      failedVisibleMessageRef = message.messageRef;
-                      chat.setReadingContext(visible: true, foreground: true);
-                      try {
-                        await chat.acknowledgeVisible(message.messageRef);
-                      } finally {
-                        chat.setReadingContext(
-                          visible: false,
-                          foreground: false,
-                        );
-                      }
-                    },
+                    (_) => acknowledge(message.messageRef),
                     silent: true,
                     role: 'readMessages',
                   )['key']
@@ -419,15 +459,7 @@ final class MenuOrganizationChatSession {
         session.button(MenuOverlayText('menu.overlay.comms.retryReadSync'), (
           _,
         ) async {
-          chat.setReadingContext(visible: true, foreground: true);
-          try {
-            await chat.acknowledgeVisible(
-              failedVisibleMessageRef!,
-              retry: true,
-            );
-          } finally {
-            chat.setReadingContext(visible: false, foreground: false);
-          }
+          await acknowledge(failedVisibleMessageRef!, retry: true);
         }, role: 'retryReadReceipt'),
       );
     }
@@ -438,6 +470,7 @@ final class MenuOrganizationChatSession {
       messages: messagePresentation,
       profiles: messageProfiles,
       receipts: receipts,
+      focusRead: focusRead,
       notice: notice,
     );
   }

@@ -456,7 +456,7 @@ class NotificationStateView extends StatelessWidget {
                 StarBridgeIcon(
                   icon,
                   size: tokens.icons.large,
-                  color: warning ? tokens.colors.warning : tokens.colors.accent,
+                  color: warning ? tokens.colors.warning : tokens.colors.info,
                 ),
                 SizedBox(height: tokens.space.md),
                 Text(

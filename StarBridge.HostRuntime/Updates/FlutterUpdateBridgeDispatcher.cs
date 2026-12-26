@@ -95,6 +95,8 @@ public sealed class FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runt
                 return new(BridgeEnvelope.ErrorResponse(request,
                     new BridgeError(BridgeErrorCodes.InvalidEnvelope, "Invalid update check request.")), []);
             }
+            // Looking for an update by hand is also the manual retry of a moved service.
+            if (request.Name == RequestName && !automatic) RelayServicePolicy.Current.AllowMigratedRetry();
             if (request.Name == RequestName && installation?.CheckRecoveryAsync is { } recovery) {
                 var recovered = await recovery(cancellationToken);
                 // Failed/exhausted recovery must not hide normal release checks or
@@ -195,7 +197,15 @@ public sealed class FlutterUpdateBridgeDispatcher(IApplicationUpdateSource? runt
             ApplicationUpdateCheck result;
             try
             {
-                result = runtime is null ? new("channel-unconfigured") : await runtime.CheckForUpdateAsync(cancellationToken);
+                for (var attempt = 0; ; attempt++)
+                {
+                    var since = _autoUpdate?.NewsVersion ?? 0;
+                    result = runtime is null ? new("channel-unconfigured") : await runtime.CheckForUpdateAsync(cancellationToken);
+                    // The channel was switched or a newer answer arrived meanwhile: ask again, and never
+                    // hand out a late answer.
+                    if (runtime is null || _autoUpdate?.NoteManualCheck(result, since) != false) break;
+                    if (attempt == 2) return Error(request);
+                }
             }
             catch (Exception error) when (error is InvalidDataException or JsonException or System.Security.Cryptography.CryptographicException)
             {

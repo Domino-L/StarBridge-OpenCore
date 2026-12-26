@@ -142,6 +142,15 @@ void main() {
       expect(clamped.frameBlur, UserBackgroundImage.maxFrameBlur);
       expect(clamped.coreBlur, 0);
       expect(clamped.extraDim, 0);
+      // D1071：新选的图默认不模糊、只压暗；已经存过的模糊值照旧。
+      final fresh = UserBackgroundPreference.decode('{"path":"a.png"}')!;
+      expect((fresh.frameBlur, fresh.coreBlur), (0, 0));
+      expect(const UserBackgroundImage(path: 'a.png').frameBlur, 0);
+      expect(const UserBackgroundImage(path: 'a.png').coreBlur, 0);
+      final saved = UserBackgroundPreference.decode(
+        '{"path":"a.png","frameBlur":6,"coreBlur":6}',
+      )!;
+      expect((saved.frameBlur, saved.coreBlur), (6, 6));
       first.dispose();
       second.dispose();
     },

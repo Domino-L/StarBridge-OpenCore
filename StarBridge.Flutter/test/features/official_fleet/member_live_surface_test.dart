@@ -101,7 +101,7 @@ void main() {
       final otherRow = find.byKey(const ValueKey('member-row-other'));
       final original = tester.widget<OrganizationMemberRow>(otherRow);
       // The unchanged other pilot is away and remains part of the online total.
-      expect(find.text('游戏中 0 · 在线 1 · 暂离 1'), findsOneWidget);
+      expect(find.text('游戏中 0 · 在线 2'), findsOneWidget);
       expect(module.projection.value.visibleOnlineCount, 2);
       final cardAvatars = find.descendant(
         of: find.byKey(const Key('official-fleet-tile-members')),
@@ -120,7 +120,7 @@ void main() {
         sharingAllowed: true,
       );
       await tester.pumpAndSettle();
-      expect(find.text('游戏中 0 · 在线 0 · 暂离 2'), findsOneWidget);
+      expect(find.text('游戏中 0 · 在线 2'), findsOneWidget);
       expect(module.projection.value.visibleOnlineCount, 2);
       expect(cardAvatars, findsNWidgets(2));
       expect(cardAwayLabels, findsNWidgets(2));
@@ -130,7 +130,7 @@ void main() {
         sharingAllowed: true,
       );
       await tester.pumpAndSettle();
-      expect(find.text('游戏中 0 · 在线 1 · 暂离 1'), findsOneWidget);
+      expect(find.text('游戏中 0 · 在线 2'), findsOneWidget);
       expect(module.projection.value.visibleOnlineCount, 2);
       expect(cardAvatars, findsNWidgets(2));
       expect(cardAwayLabels, findsOneWidget);
@@ -140,7 +140,7 @@ void main() {
         sharingAllowed: true,
       );
       await tester.pumpAndSettle();
-      expect(find.text('游戏中 0 · 在线 0 · 暂离 1'), findsOneWidget);
+      expect(find.text('游戏中 0 · 在线 1'), findsOneWidget);
       expect(module.projection.value.visibleOnlineCount, 1);
       expect(cardAvatars, findsOneWidget);
       expect(cardAwayLabels, findsOneWidget);
@@ -171,7 +171,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byType(EmbeddedAvatar), findsNWidgets(count));
-        expect(find.text('游戏中 1 · 在线 ${count - 1} · 暂离 0'), findsOneWidget);
+        expect(find.text('游戏中 1 · 在线 ${count - 1}'), findsOneWidget);
       },
     );
   }

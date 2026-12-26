@@ -12,12 +12,12 @@ import '../../features/achievements/achievement_collection_controller_test.dart'
     show achievementTestAccount;
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
 import 'interaction_batch3eo_test.dart'
-    show CatalogProbe, IdeasProbe, activate, key;
+    show CatalogProbe, activate, key;
 import 'interaction_batch3i_test.dart' show scopedApp;
 
 void main() {
   testWidgets(
-    'capture achievement directory and idea controls in approved suites',
+    'capture achievement directory controls in approved suites',
     (t) async {
       const output = String.fromEnvironment('INTERACTION_CAPTURE_DIR');
       if (output.isEmpty) return;
@@ -66,7 +66,6 @@ void main() {
               AchievementsPage(
                 account: account,
                 port: CatalogProbe(),
-                ideas: IdeasProbe(),
                 catalog: catalog,
               ),
               suite,
@@ -86,9 +85,7 @@ void main() {
         await capture(frame, '${suite.name}-directory');
         size(t, const Size(380, 950));
         await t.pumpAndSettle();
-        await activate(t, key('achievement-contribute'), 'pointer');
-        await t.pumpAndSettle();
-        await capture(frame, '${suite.name}-idea-narrow');
+        await capture(frame, '${suite.name}-directory-narrow');
         expect(t.takeException(), isNull);
         await t.pumpWidget(const SizedBox());
         account.dispose();

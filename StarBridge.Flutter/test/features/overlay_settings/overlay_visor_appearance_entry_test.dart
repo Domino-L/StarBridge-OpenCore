@@ -241,7 +241,7 @@ void main() {
     });
   });
 
-  test('夜影 atmosphere defaults on and is dimmed for other looks', () {
+  test('夜影 atmosphere defaults on and is only listed with 夜影, value kept', () {
     const field = 'visorModuleAtmosphere';
     expect(overlayWorkspaceVisorDefaults[field], isTrue);
     final chosen = applyOverlayWorkspaceSettingChange(
@@ -249,11 +249,24 @@ void main() {
       'skin',
       'NightShadow',
     );
+    expect(overlayWorkspaceFieldVisible(field, chosen), isTrue);
     expect(overlayWorkspaceFieldDisabledReason(field, chosen), isNull);
-    expect(
-      overlayWorkspaceFieldDisabledReason(field, base),
-      'overlay.workspace.disabled.nightShadowOnly',
-    );
+    expect(overlayWorkspaceFieldVisible(field, base), isFalse);
+    // On or off under 夜影, away to every other look and back: unchanged.
+    for (final value in [true, false]) {
+      final set = applyOverlayWorkspaceSettingChange(chosen, field, value);
+      for (final other in ['Visor', 'Verdict', 'NightfallSignal']) {
+        final away = applyOverlayWorkspaceSettingChange(set, 'skin', other);
+        expect(overlayWorkspaceFieldVisible(field, away), isFalse);
+        final back = applyOverlayWorkspaceSettingChange(
+          away,
+          'skin',
+          'NightShadow',
+        );
+        expect(overlayWorkspaceFieldVisible(field, back), isTrue);
+        expect(back[field], value, reason: other);
+      }
+    }
     final spec = overlayWorkspaceFieldSpecs.singleWhere(
       (f) => f.field == field,
     );

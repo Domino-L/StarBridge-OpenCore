@@ -1,8 +1,40 @@
 using System.Text.Json;
 using StarBridge.HostRuntime.Support;
+using StarBridge.NativeBridge;
 
 internal static partial class ContractAchievementTests
 {
+    internal static async Task MissionRecordsLiveRefresh()
+    {
+        using var live = new ReaderHarness(contracts: false);
+        var records = new LocalMissionRecords(live.DirectoryRoot);
+        var changes = new List<long>();
+        records.RecordsChanged += (owner, version) => { if (owner == Owner) changes.Add(version); };
+        live.Game.ConfigureMissionRecords(records);
+        live.Select();
+        await using var runtime = new MissionRecordsRuntime(records, () => (Owner, 1),
+            () => null, () => "Pilot_A", () => null);
+        async Task<JsonElement> Summary() => (await runtime.DispatchAsync(BridgeEnvelope.Request(
+            "missionRecords.summary", Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 1 }, Owner))).Response.Payload;
+        var before = await Summary();
+        Require(before.GetProperty("total").GetInt32() == 0, "empty before live completion");
+        const string id = LocalMissionRecordsTests.Mission;
+        var lines = string.Join("\n", LocalMissionRecordsTests.Identity(), LocalMissionRecordsTests.Accepted(id),
+            LocalMissionRecordsTests.Defined(id), LocalMissionRecordsTests.Ended(id),
+            $"<{LocalMissionRecordsTests.At.AddSeconds(60):O}> <EndMission> Ending mission for player. MissionId[{id}] Player[Pilot_A] PlayerId[12345] CompletionType[Complete] Reason[Mission Ended]") + "\n";
+        live.Append(lines);
+        await records.FlushAsync();
+        var after = await Summary();
+        Require(after.GetProperty("total").GetInt32() == 1 &&
+            after.GetProperty("groups")[0].GetProperty("count").GetInt32() == 1, "one live completion");
+        var version = after.GetProperty("recordsVersion").GetInt64();
+        Require(version == before.GetProperty("recordsVersion").GetInt64() + 1, "one committed change");
+        live.Append(lines);
+        await records.FlushAsync();
+        Require((await Summary()).GetProperty("recordsVersion").GetInt64() == version &&
+            changes.SequenceEqual([version]), "duplicate is unchanged");
+    }
+
     internal static async Task MissionRecordsLiveRoles()
     {
         using var live = new ReaderHarness(contracts: false);

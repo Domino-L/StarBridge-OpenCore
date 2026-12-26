@@ -5,15 +5,23 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/localization/app_strings.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/features/account/account_migration.dart';
 import 'package:starbridge_flutter/features/account/account_migration_card.dart';
 import 'package:starbridge_flutter/features/account/account_migration_confirm.dart';
 import 'package:starbridge_flutter/features/account/account_migration_controller.dart';
+import 'package:starbridge_flutter/features/account/account_migration_entry.dart';
 import 'package:starbridge_flutter/features/account/account_migration_result.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
+import 'package:starbridge_flutter/features/account/account_module.dart';
 import 'package:starbridge_flutter/features/account/account_payload_decoder.dart';
+import 'package:starbridge_flutter/features/account/account_port.dart';
 import 'package:starbridge_flutter/features/account/bridge_account_migration.dart';
+import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
+import 'package:starbridge_flutter/features/account/password_recovery.dart';
 
+import '../friends/social_layout_test.dart' show loadFonts;
 import '../gameplay_time/gameplay_time_test.dart' as support;
 
 Map<String, Object?> reading({
@@ -75,6 +83,9 @@ AccountProjection account({
 );
 
 void main() {
+  // Real fonts: the test font is wider and would wrap the buttons.
+  setUpAll(loadFonts);
+
   test('the Host reading is parsed strictly and carries no account ID', () {
     final parsed = AccountMigrationReading.parse(reading());
     expect(parsed.state, 'completed');
@@ -545,6 +556,108 @@ void main() {
     });
   }
 
+  testWidgets('a forgotten old password is recovered from the migration card', (
+    tester,
+  ) async {
+    final module = createAccountModule(_RecoverablePort());
+    await tester.runAsync(module.initialize);
+    final controller = AccountMigrationController(
+      FakeMigration()..next = reading(state: 'none', resultPending: false),
+      module.projection,
+      pollFor: Duration.zero,
+    );
+    await tester.pumpWidget(
+      support.app(
+        AccountMigrationEntry(
+          controller: controller,
+          module: module,
+          fallback: const Text('fallback'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('fallback'), findsNothing);
+    expect(find.byKey(const Key('account-migrate-start')), findsOneWidget);
+    // Nothing changed: the buttons still come back after a refresh.
+    await tester.tap(find.byKey(const Key('account-migrate-refresh')));
+    await tester.pumpAndSettle();
+    for (final key in [
+      'account-linked-password-recovery',
+      'account-migrate-refresh',
+      'account-migrate-start',
+    ]) {
+      final button = find.ancestor(
+        of: find.byKey(Key(key)),
+        matching: find.byType(StarBridgeActionButton),
+        matchRoot: true,
+      );
+      expect(
+        tester.widget<StarBridgeActionButton>(button.first).onActivate,
+        isNotNull,
+        reason: key,
+      );
+    }
+    await tester.tap(find.byKey(const Key('account-linked-password-recovery')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('recovery-email')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    module.dispose();
+  });
+
+  for (final locale in AppStrings.supportedLocales) {
+    for (final width in [760.0, 560.0, 420.0]) {
+      testWidgets('the three actions stay together: $locale $width', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          support.app(
+            locale: locale,
+            Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: AccountMigrationCard(
+                  view: const AccountMigrationView(
+                    AccountMigrationState.notLinked,
+                  ),
+                  offerPasswordRecovery: true,
+                  onRecoverPassword: (_) {},
+                  onRefresh: (_) {},
+                  onMigrate: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final rects = [
+          for (final key in [
+            'account-linked-password-recovery',
+            'account-migrate-refresh',
+            'account-migrate-start',
+          ])
+            tester.getRect(find.byKey(Key(key))),
+        ];
+        final strings = AppStrings.resolve(locale);
+        final title = tester.getRect(
+          find.text(strings.text('account.migrate.title')).first,
+        );
+        final below = width < 700;
+        expect(rects.first.top > title.bottom, below);
+        // At the end side in every width; one line wherever it fits.
+        final end = tester.getRect(find.byType(AccountMigrationCard)).right;
+        expect(end - rects.last.right, inInclusiveRange(0, 32));
+        if (width > 420) {
+          expect(rects.map((rect) => rect.top).toSet(), hasLength(1));
+          expect(rects[0].right, lessThan(rects[1].left));
+          expect(rects[1].right, lessThan(rects[2].left));
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
   testWidgets('a retired account without status shows no result button', (
     tester,
   ) async {
@@ -563,6 +676,34 @@ void main() {
     expect(find.byKey(const Key('account-migrate-show-result')), findsNothing);
     expect(find.text('旧账号已迁入这个 SCM 账号。'), findsOneWidget);
   });
+}
+
+final class _RecoverablePort implements AccountPort, PasswordRecoveryPort {
+  final delegate = InMemoryAccountAdapter.forReview(
+    AccountReviewState.signedIn,
+  );
+  @override
+  bool get supportsPasswordRecovery => true;
+  @override
+  Future<PasswordRecoveryResult> sendPasswordResetCode(String email) =>
+      throw UnimplementedError();
+  @override
+  Future<PasswordRecoveryResult> confirmPasswordReset(
+    String email,
+    String code,
+    String password,
+  ) => throw UnimplementedError();
+  @override
+  Future<void> cancelPasswordRecovery() async {}
+  @override
+  Stream<AccountInvalidation> get invalidations => delegate.invalidations;
+  @override
+  Future<AccountPortResult> read() => delegate.read();
+  @override
+  Future<AccountPortResult> execute(AccountPortCommand command) =>
+      delegate.execute(command);
+  @override
+  Future<void> close() => delegate.close();
 }
 
 /// Reads finish only when released, to order a read against acknowledge.

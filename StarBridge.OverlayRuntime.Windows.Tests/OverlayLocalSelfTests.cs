@@ -109,9 +109,46 @@ internal static class OverlayLocalSelfTests
         var revoked = NativeInformationOverlayRuntime.ProjectSource(null, null, OverlayScenePreference.Auto, "zh",
             localSession: local, localPresence: PlayerPresenceKind.InGame);
         Check(revoked.Scene.Players.Count == 0, "Local self is never inserted into a revoked source.");
+        OwnInvisibleRow(local);
         var ambiguous = oldProjection.Scene with { Players = [oldProjection.Scene.Players[0], oldProjection.Scene.Players[0]] };
         Check(ReferenceEquals(ambiguous, NativeInformationOverlayRuntime.ProjectLocalSelf(ambiguous, local, PlayerPresenceKind.InGame, "zh")),
             "Ambiguous self identity never receives local private data.");
     }
+    // D05: the own row says invisible; peers, counts and the shared source stay as they were.
+    private static void OwnInvisibleRow(GameLogSessionSnapshot local)
+    {
+        var community = new InformationOverlayCommunityContent("fixture", "Fixture",
+            [new("Self", "Self", "Member", "InGame", "Remote ship", "Remote location", "US", true),
+             new("Peer", "Peer", "Member", "InGame", "Peer ship", "Peer location", "EU", false)]);
+        foreach (var (language, label) in new[] { ("zh", "隐身"), ("en", "Invisible") })
+        {
+            var source = NativeInformationOverlayRuntime.ProjectSource(null, community, OverlayScenePreference.Auto, language,
+                localSession: local, localPresence: PlayerPresenceKind.InGame);
+            var marked = NativeInformationOverlayRuntime.MarkSelfInvisible(source.Scene, true);
+            Check(ReferenceEquals(source.Scene, NativeInformationOverlayRuntime.MarkSelfInvisible(source.Scene, false)),
+                "A visible user's scene is not touched.");
+            Check(marked.Players.Single(row => row.IsSelf).SharedPresence == source.Scene.Players.Single(row => row.IsSelf).SharedPresence &&
+                marked.Players.Count(row => row.SelfInvisible) == 1 && community.Members[0].Presence == "InGame",
+                "Only a display mark is added to the own row.");
+            OverlayViewModel Model(OverlaySceneSnapshot scene) => new(new(scene.Players),
+                OverlayDisplaySettings.Default with { HideSelfMember = false }, OverlayRosterSelectionSettings.Default,
+                language, true, source.Command, PlayerPresenceKind.InGame, local.Server.Shard!, scene.Context);
+            var plain = Model(source.Scene);
+            var hidden = Model(marked);
+            try
+            {
+                var own = hidden.Members.Single(row => row.IsSelf);
+                Check(own.Presence == PlayerPresenceKind.Offline && own.SelfInvisible && own.ToString().Contains(label, StringComparison.Ordinal),
+                    $"The own row must say {label}; actual: {own}");
+                Check(!plain.Members.Single(row => row.IsSelf).ToString().Contains(label, StringComparison.Ordinal),
+                    "The own row is unchanged without a confirmed invisible.");
+                Check(hidden.Members.Count == plain.Members.Count &&
+                    hidden.Members.Single(row => !row.IsSelf).ToString() == plain.Members.Single(row => !row.IsSelf).ToString(),
+                    "Peers and the number of rows stay as they were.");
+            }
+            finally { plain.ClearAuthorizedContent(); hidden.ClearAuthorizedContent(); }
+        }
+    }
+
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
 }

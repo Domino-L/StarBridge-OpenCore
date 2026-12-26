@@ -45,7 +45,22 @@ public sealed class FleetState
 
     public void Apply(FleetEvent fleetEvent)
     {
+        // A replica abort must not create a player or refresh ship/online evidence.
+        if (fleetEvent.Type == FleetEventType.PlayerNavigationCancelled)
+        {
+            if (_players.TryGetValue(fleetEvent.Player, out var pilot) &&
+                (fleetEvent.ShipInstanceId is null || fleetEvent.ShipInstanceId == (pilot.NavigationShipInstanceId ?? pilot.ShipInstanceId)))
+            {
+                pilot.CancelledJourneys.Stop(fleetEvent, pilot.NavigationShipInstanceId ?? pilot.ShipInstanceId);
+                ClearNavigationJourney(pilot);
+            }
+            return;
+        }
+
         var player = GetOrCreate(fleetEvent.Player);
+        if (fleetEvent.Type == FleetEventType.PlayerLocationChanged && IsQuantumArrivalPlaceholder(fleetEvent.Location) &&
+            player.CancelledJourneys.Rejects(fleetEvent, player.NavigationShipInstanceId, player.NavigationTargetSelectedAt))
+            return;
         var timestamp = fleetEvent.Timestamp ?? DateTimeOffset.Now;
         player.LastSeen = timestamp;
         player.IsIdle = false;
@@ -118,6 +133,8 @@ public sealed class FleetState
                                            player.NavigationTargetSelectedAt is null &&
                                            !HasKnownNavigationTarget(fleetEvent.NavigationTarget);
                     var quantumArrivalTarget = ResolveArrivalTarget(player, fleetEvent, timestamp, duplicateArrival);
+                    if (!duplicateArrival && HasKnownNavigationTarget(quantumArrivalTarget))
+                        player.CancelledJourneys.Complete(fleetEvent);
                     player.ArrivalPendingConfirmation = true;
                     player.ArrivalTargetCode = HasKnownNavigationTarget(quantumArrivalTarget)
                         ? quantumArrivalTarget!.Trim()
@@ -284,11 +301,13 @@ public sealed class FleetState
                     : null;
         }
 
+        player.NavigationShipInstanceId = fleetEvent.ShipInstanceId;
         player.NavigationTarget = target;
     }
 
     private static void ClearNavigationJourney(FleetPlayer player)
     {
+        player.NavigationShipInstanceId = null;
         player.NavigationTarget = "None";
         player.NavigationTargetSelectedAt = null;
         player.NavigationOriginLocation = null;

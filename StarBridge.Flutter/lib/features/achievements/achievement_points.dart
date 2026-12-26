@@ -5,15 +5,37 @@ import 'scm_achievement_key.dart';
 // D180/D207: every card and group header writes out the citizen points an
 // achievement gives. Quality is ours (D146 甲): difficulty and meaning, never
 // SCM rarity or the share of players. Points follow the HK points catalog
-// (points-catalog.json `quality`: steel 250, cyan 600, gold 1500).
+// (points-catalog.json `quality`: steel 250, cyan 600, gold 1500, red 3000).
 
-enum AchievementQuality { steel, cyan, gold }
+enum AchievementQuality { steel, cyan, gold, red }
 
 const _s = AchievementQuality.steel, _c = AchievementQuality.cyan;
-const _g = AchievementQuality.gold;
+const _g = AchievementQuality.gold, _r = AchievementQuality.red;
 
 const _ownQuality = <String, AchievementQuality>{
   'first-entry': _s,
+  'journey-fatal-collision': _s,
+  'journey-narrow-escape': _r,
+  'journey-last-drink': _s,
+  'collection-irradiated-pearl': _c,
+  'collection-weapon-master': _r,
+  'collection-dog-handler': _s,
+  'collection-wild-gifts': _s,
+  'collection-orbital-laser': _c,
+  'collection-worm-slayer': _s,
+  'collection-hunter': _s,
+  'collection-zoologist': _c,
+  'collection-home-grown': _s,
+  'collection-mind-mushrooms': _s,
+  'collection-botanist': _c,
+  'collection-rock-breaker': _c,
+  'collection-more-power': _c,
+  'collection-geologist': _g,
+  'journey-first-death': _s,
+  'partners-man': _s,
+  'partners-legend-captain': _s,
+  'partners-medic': _c,
+  'partners-revived': _c,
   'journey-lorville': _s,
   'journey-area18': _s,
   'journey-orison': _s,
@@ -108,6 +130,13 @@ const _scmQuality = <String, Map<String, AchievementQuality>>{
 }
 
 AchievementQuality achievementQuality(AchievementDefinition d) {
+  final quality = d.serverQuality?.trim().toLowerCase();
+  if (quality != null && quality.isNotEmpty) {
+    return AchievementQuality.values.firstWhere(
+      (tier) => tier.name == quality,
+      orElse: () => AchievementQuality.gold,
+    );
+  }
   if (d.source == AchievementSource.scm) {
     final key = d.scmKey;
     return key == null ? _s : matchScmAchievementQuality(key).quality;
@@ -121,6 +150,7 @@ int achievementQualityPoints(AchievementQuality q) => switch (q) {
   AchievementQuality.steel => 250,
   AchievementQuality.cyan => 600,
   AchievementQuality.gold => 1500,
+  AchievementQuality.red => 3000,
 };
 
 String achievementQualityLabel(AppStrings s, AchievementQuality q) =>

@@ -59,12 +59,27 @@ class HomeShelfLayout {
     'cardOrder': _readCardOrder(cardOrder),
   });
 
+  // Apply the same order for display and for the first move after an upgrade.
+  // Preserve absent slots and any explicit position the user gave the news.
+  List<String> _orderedIds(String key, Iterable<String> visible) {
+    final saved = cardOrder[key] ?? const <String>[];
+    final ids = {...saved, ...visible}.toList();
+    if (key == HomeShelfId.today.name &&
+        !saved.contains('game-news') &&
+        ids.contains('official-status') &&
+        ids.contains('game-news')) {
+      ids.remove('game-news');
+      ids.insert(ids.indexOf('official-status') + 1, 'game-news');
+    }
+    return ids;
+  }
+
   List<HomeShelfCard> cardsFor(HomeShelfData shelf) {
     final cards = shelf.previewCards;
     final saved = cardOrder[shelf.id.name];
     if (shelf.id != HomeShelfId.today || saved == null) return cards;
-    final remaining = {for (final card in cards) card.id: card};
-    return [for (final id in saved) ?remaining.remove(id), ...remaining.values];
+    final byId = {for (final card in cards) card.id: card};
+    return [for (final id in _orderedIds(shelf.id.name, byId.keys)) ?byId[id]];
   }
 
   HomeShelfLayout swapCards(HomeShelfData shelf, String first, String second) {
@@ -75,7 +90,7 @@ class HomeShelfLayout {
     if (from < 0 || to < 0 || (from - to).abs() != 1) return this;
     // Reserve slots for visible cards even if an old file filled the limit.
     // Keep absent cards (including an inactive rally) in their saved slots.
-    final ids = <String>{...?cardOrder[key], ...visible}.toList();
+    final ids = _orderedIds(key, visible);
     while (ids.length > _maxCards) {
       ids.removeAt(ids.lastIndexWhere((id) => !visible.contains(id)));
     }

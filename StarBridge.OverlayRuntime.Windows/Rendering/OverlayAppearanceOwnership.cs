@@ -8,6 +8,7 @@ internal interface IOverlayAppearanceOwnershipSource
 {
     /// <summary>Item IDs the account owns; null while they cannot be read (signed out, offline, server unavailable).</summary>
     IReadOnlySet<string>? OwnedItemIds { get; }
+    bool Pending { get; }
 }
 
 /// <summary>Appearance ownership combines the points ledger and earlier SCM entitlements.</summary>
@@ -21,6 +22,7 @@ internal static class OverlayAppearanceOwnership
     private sealed class NoOwnership : IOverlayAppearanceOwnershipSource
     {
         public IReadOnlySet<string>? OwnedItemIds => null;
+        public bool Pending => false;
     }
 
     private static IOverlayAppearanceOwnershipSource _source = new NoOwnership();

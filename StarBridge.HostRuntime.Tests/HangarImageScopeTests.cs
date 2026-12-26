@@ -78,6 +78,24 @@ internal static class HangarImageScopeTests
         Check(reads == 1 && published[0].ImageMediaId == Fixture.TargetMedia, "The next publication can upload again.");
     }
 
+    internal static async Task PausedImagesKeepJavaScope()
+    {
+        using var f = new Fixture();
+        var policy = StarBridge.HostRuntime.RelayServicePolicy.Current;
+        try
+        {
+            policy.Apply(FlutterServiceStatusTests.Modes("paused"));
+            Response(await f.Set("catalog"), "catalog", "pending");
+            Check(f.Snapshot.Ships[0].ImageScope == "catalog" &&
+                f.Relay.List.SequenceEqual([f.Key(f.ShipId)]) && f.Relay.JapanRequests == 0,
+                "Java accepted catalog scope without relay traffic");
+            f.Reopen();
+            Check(f.Store.ReadImageScopeWork(f.Owner.Account, () => true)!.DeleteIds.Contains(f.ShipId),
+                "old media remains pending across restart");
+        }
+        finally { policy.Apply(FlutterServiceStatusTests.Modes("normal")); }
+    }
+
     internal static async Task UnavailableRelayAndDeleteRetryOnSave()
     {
         foreach (var failure in new[] { "missing", "forbidden", "offline", "delete" })
@@ -614,7 +632,7 @@ internal static class HangarImageScopeTests
         internal string[] List = [];
         internal string[] Published = [];
         internal HttpStatusCode KeyStatus = HttpStatusCode.OK;
-        internal int KeyReads;
+        internal int KeyReads, JapanRequests;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -652,6 +670,7 @@ internal static class HangarImageScopeTests
                 if (Failure == "afterput") return new(HttpStatusCode.ServiceUnavailable);
                 return Json(new { schemaVersion = 1, revision = Revision, catalogImageOnlyInstanceIds = List });
             }
+            JapanRequests++;
             Check(request.RequestUri.Host == "japan.example.invalid" &&
                 request.Headers.Authorization?.Parameter is "fixture" or "legacy-fixture", "Japan handles publication and media.");
             var consent = new { schemaVersion = 1, version = new string('a', 64), usesExplicitTargets = true, selectedCodes = new[] { "A" } };

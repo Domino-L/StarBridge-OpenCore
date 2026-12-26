@@ -21,6 +21,7 @@ internal sealed record ScmRuntimeConfiguration(
     {
         AllowAutoRedirect = false,
         UseCookies = false,
+        UseProxy = false,
     };
 
     internal static ScmRuntimeConfiguration StartDefault(string dataRoot) =>
@@ -30,13 +31,16 @@ internal sealed record ScmRuntimeConfiguration(
     {
         _ = StarBridgeDotEnv.Load();
         var settings = ScmEnvironmentSettings.Load();
+        ScmBlockGate.Shared.TrustedHosts = settings.TrustedRegionHosts;
         return new RoutePolicy(
             settings,
-            async (current, token) =>
+            async (current, token, automatic) =>
             {
                 using var http = new HttpClient(CreateRegionHttpHandler());
-                return await new ScmRegionRouter(http).ResolveAsync(current, token);
-            });
+                return await new ScmRegionRouter(http, timeZoneId: ScmRouteState.LocalTimeZoneId,
+                    pathProbe: NetworkPathProbe.SystemDefault, homeLocation: ScmRegionRouter.ReadHomeLocation)
+                    .ResolveAsync(current, token, automatic);
+            }, NetworkPathProbe.SystemDefault);
     }
 
     internal static async Task<ScmRuntimeConfiguration> ResolveAsync(
@@ -56,34 +60,53 @@ internal sealed record ScmRuntimeConfiguration(
 
     internal sealed record RoutePolicy(
         ScmEnvironmentSettings Settings,
-        Func<ScmEnvironmentSettings, CancellationToken, Task<ScmRegionRoute>> ResolveRoute)
+        Func<ScmEnvironmentSettings, CancellationToken, bool, Task<ScmRegionRoute>> ResolveRoute,
+        NetworkPathProbe? PathProbe = null,
+        Func<Uri, CancellationToken, Task<bool>>? Probe = null)
     {
+        internal RoutePolicy(ScmEnvironmentSettings settings,
+            Func<ScmEnvironmentSettings, CancellationToken, Task<ScmRegionRoute>> resolve)
+            : this(settings, (current, token, _) => resolve(current, token)) { }
+
         internal bool UserRouting => Settings.AccountAccessEnabled && !Settings.IsDevelopment && !Settings.HasExplicitRouteOverride;
 
-        internal Task<ScmRegionRoute> Resolve(string? fallback, CancellationToken token, Action<string>? diagnostic)
+        internal async Task<bool> Reachable(bool domestic, CancellationToken token)
+        {
+            var root = domestic ? ScmWebsiteRouting.DomesticRoot : Settings.ApiBaseUri;
+            if (domestic && !ScmRegionRouter.IsTrustedUri(root, Settings)) return false;
+            if (Probe is not null) return await Probe(root, token).ConfigureAwait(false);
+            using var http = new HttpClient(CreateRegionHttpHandler());
+            return await new ScmRegionRouter(http).StrictProbeAsync(root, token).ConfigureAwait(false);
+        }
+
+        internal Task<ScmRegionRoute> Resolve(string? fallback, CancellationToken token, Action<string>? diagnostic,
+            bool automatic = true)
         {
             token.ThrowIfCancellationRequested();
             // The classifier logs its own decision. Only routes that bypass it are logged here.
             if (Settings.AccountAccessEnabled && fallback is null)
-                return ResolveRoute(Settings, token);
+                return ResolveRoute(Settings, token, automatic);
 
             var source = Settings.AccountAccessEnabled ? fallback! : "environment-locked";
-            var route = source is "user-domestic" or "fallback-login-domestic"
+            var route = source is "user-domestic" or "fallback-login-domestic" or "runtime-domestic"
                 ? ScmRegionRouter.ForcedDomestic() with { Source = source }
                 : new ScmRegionRoute(Settings.ApiBaseUri, Settings.ResourceBaseUri, source,
                     DateTimeOffset.UtcNow, Settings.EffectiveWebSocketBaseUri);
-            ScmRegionDiagnostics.WriteRoute(route, diagnostic);
-            return Task.FromResult(route);
+            return ScmRegionDiagnostics.CompleteAsync(route, PathProbe, token, diagnostic);
         }
     }
 
-    private static ScmRouteState CreateRouteState(string dataRoot, Func<RoutePolicy> policy, Action<string>? diagnostic) =>
-        new(Path.Combine(dataRoot, "scm-route-state.json"))
+    private static ScmRouteState CreateRouteState(string dataRoot, Func<RoutePolicy> policy, Action<string>? diagnostic,
+        Func<DateTimeOffset>? clock = null) =>
+        new(Path.Combine(dataRoot, "scm-route-state.json"), clock)
         {
+            Diagnostic = diagnostic,
             DetectRoute = (mode, token) =>
             {
                 var current = policy();
-                return current.Resolve(current.UserRouting && mode == "domestic" ? "user-domestic" : null, token, diagnostic);
+                // Manual overseas still reports the classifier result, without comparing roots.
+                return current.Resolve(current.UserRouting && mode == "domestic" ? "user-domestic" : null,
+                    token, diagnostic, automatic: mode == "auto");
             }
         };
 
@@ -97,10 +120,12 @@ internal sealed record ScmRuntimeConfiguration(
     }
 
     internal static ScmRuntimeConfiguration Start(
-        RoutePolicy policy, string dataRoot, CancellationToken cancellationToken, Action<string>? diagnostic)
+        RoutePolicy policy, string dataRoot, CancellationToken cancellationToken, Action<string>? diagnostic,
+        Func<DateTimeOffset>? clock = null)
     {
         var settings = policy.Settings;
-        var state = CreateRouteState(dataRoot, () => policy, diagnostic);
+        var state = CreateRouteState(dataRoot, () => policy, diagnostic, clock);
+        state.Policy = policy;
         var fallback = state.StartupFallback(policy.UserRouting);
         state.Start(async lifetime =>
         {

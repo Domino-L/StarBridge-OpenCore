@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import '../../features/communities/community_avatar_cache.dart';
 import '../../features/communities/community_workspace_port.dart';
 import '../../features/communities/community_image_decoder.dart';
+import '../../features/communities/community_own_avatar.dart';
 
 /// Small inline thumbnails only; URLs, disk paths and member refs never cross
 /// into the menu renderer. Clear on organization/account changes.
@@ -28,15 +29,29 @@ final class MenuOrganizationAvatars {
     clear();
   }
 
+  (String, String, String) _key(
+    CommunityWorkspacePort port,
+    String target,
+    CommunityWorkspaceMember member,
+  ) {
+    final own = ownMemberAvatarVersion(port, member);
+    return (
+      target,
+      member.memberRef,
+      own == null ? member.avatarVersion ?? '' : 'current-account:$own',
+    );
+  }
+
   /// Primary-engine-only association. No member reference is serialized into
   /// the presentation or used to guess which visible row owns a late image.
   Map<String, Object?> bind(
     Map<String, Object?> row,
+    CommunityWorkspacePort port,
     String target,
     CommunityWorkspaceMember member,
   ) {
-    if (_enabled && member.hasAvatar) {
-      _bindings[row] = (target, member.memberRef, member.avatarVersion ?? '');
+    if (_enabled && memberHasPortrait(port, member)) {
+      _bindings[row] = _key(port, target, member);
     }
     return row;
   }
@@ -112,8 +127,10 @@ final class MenuOrganizationAvatars {
     String target,
     CommunityWorkspaceMember member,
   ) {
-    if (!_enabled || !member.hasAvatar) return Future.value(null);
-    final key = (target, member.memberRef, member.avatarVersion ?? '');
+    if (!_enabled || !memberHasPortrait(port, member)) {
+      return Future.value(null);
+    }
+    final key = _key(port, target, member);
     final epoch = _epoch;
     if (!_encoded.containsKey(key) && _encoded.length >= 96) {
       _ready.remove(_encoded.keys.first);
@@ -121,7 +138,7 @@ final class MenuOrganizationAvatars {
     }
     final pending = _encoded.putIfAbsent(key, () async {
       try {
-        final bytes = await _cache.member(port, target, member, retry: true);
+        final bytes = await _cache.member(port, target, member);
         if (bytes == null) return null;
         final image = await _cache.images.decode(bytes, 64);
         try {

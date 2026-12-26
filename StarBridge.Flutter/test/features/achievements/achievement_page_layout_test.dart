@@ -500,8 +500,7 @@ void main() {
     await settleAchievementHall(tester);
     await tester.pumpAndSettle();
     final entry = hallCard('first-entry');
-    await tester.ensureVisible(entry);
-    await tester.pumpAndSettle();
+    await showHallCard(tester, entry);
     await tester.tap(entry);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('achievement-detail')), findsOneWidget);

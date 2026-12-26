@@ -1,8 +1,9 @@
-import 'package:flutter/painting.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../../design_system/tokens/starbridge_tokens.dart';
 import '../../localization/app_strings.dart';
 import '../../presence/manual_presence.dart';
+import '../../presence/manual_presence_widgets.dart';
 import 'shell_chrome_projection.dart';
 
 String gamePresenceLabel(AppStrings strings, ShellChromeProjection projection) {
@@ -30,7 +31,45 @@ String ownPresenceKey(
   required bool offline,
 }) => offline
     ? 'presence.offline'
-    : manual?.selfKey ?? projection.displayPresenceKey;
+    : manual == null
+    ? projection.displayPresenceKey
+    : ownShownPresenceKey(manual);
+
+/// The visibility the account's app status gives way to: the confirmed
+/// invisible one, or a change still being written, which must not read online
+/// before it is confirmed. Null leaves the app and game state; offline,
+/// unconfirmed and signed-out states keep saying what they are.
+String? ownVisibilityKey(
+  ShellChromeProjection projection,
+  ManualPresenceController? manual,
+) {
+  if (manual == null ||
+      !projection.accountSignedIn ||
+      !const {
+        'presence.online',
+        'presence.away',
+      }.contains(projection.presenceKey)) {
+    return null;
+  }
+  if (manual.switching) return 'presence.unknown';
+  return manual.selfKey == 'presence.invisible' ? 'presence.invisible' : null;
+}
+
+/// [ownStatusLine] for the signed-in user's own cards: an invisible user reads
+/// only that, not the app or game state others cannot see either (D05).
+String ownStatusText(
+  BuildContext context,
+  ShellChromeProjection projection,
+  ManualPresenceController? manual, {
+  required bool offline,
+}) {
+  final visibility = offline || projection.accountIssue != null
+      ? null
+      : ownVisibilityKey(projection, manual);
+  return visibility != null
+      ? manualPresenceText(context, visibility)
+      : ownStatusLine(AppStrings.of(context), projection, offline: offline);
+}
 
 String ownStatusLine(
   AppStrings strings,

@@ -27,6 +27,7 @@ final class AchievementCollection {
     this.refreshFailed = false,
     this.synchronizedAtUtc,
     this.transientFailure = false,
+    this.revision,
   }) : tiers = Map.unmodifiable(
          status == AchievementCollectionStatus.ready
              ? tiers
@@ -88,6 +89,7 @@ final class AchievementCollection {
   // Set only by an adapter that can distinguish a transport failure from
   // identity, permission, schema and generation failures. Unknown fails closed.
   final bool transientFailure;
+  final int? revision;
   num? progressFor(String id) =>
       isReady && progress != null ? progress![id] : null;
   DateTime? dateFor(String id) => earnedAt[id];
@@ -95,6 +97,15 @@ final class AchievementCollection {
   bool get isReady => status == AchievementCollectionStatus.ready;
   bool isEarned(String id) =>
       isConfirmed(id) && (ownedIds.contains(id) || earnedAt.containsKey(id));
+}
+
+/// A null conditional response means the validated local revision still matches.
+abstract interface class AchievementRecoveryPort {
+  Stream<int> get recoveries;
+  Future<AchievementCollection?> readLocal({
+    required int generation,
+    required int revision,
+  });
 }
 
 /// Read-only account projection. The owning adapter must read the authenticated

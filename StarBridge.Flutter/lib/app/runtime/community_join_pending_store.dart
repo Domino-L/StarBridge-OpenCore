@@ -32,12 +32,69 @@ final class PendingJoinChoice {
 
   bool get isEmpty => scopeFields == null && events == null && hangar == null;
 
+  Object? of(String lane) => switch (lane) {
+    'scope' => scopeFields,
+    'events' => events,
+    'hangar' => hangar,
+    _ => null,
+  };
+
   bool isPositive(String lane) => switch (lane) {
     'scope' => (scopeFields ?? 0) != 0,
     'events' => (events?.effectiveTypes ?? 0) != 0,
     'hangar' => hangar == true,
     _ => false,
   };
+
+  PendingJoinChoice copyWith({
+    int? scopeFields,
+    EventSharingChoice? events,
+    int? eventRevision,
+    bool? hangar,
+    String? hangarVersion,
+  }) => PendingJoinChoice(
+    scopeFields: scopeFields ?? this.scopeFields,
+    events: events ?? this.events,
+    hangar: hangar ?? this.hangar,
+    // What was read for an earlier choice says nothing about a new one.
+    eventRevision: eventRevision ?? (events == null ? this.eventRevision : null),
+    hangarVersion: hangarVersion ?? (hangar == null ? this.hangarVersion : null),
+    automatic: automatic,
+    explicitEvents: explicitEvents,
+    explicitHangar: explicitHangar,
+  );
+
+  /// With an explicit choice for one lane that could not be saved.
+  PendingJoinChoice notSaved({
+    EventSharingChoice? events,
+    int? eventRevision,
+    bool? hangar,
+    String? hangarVersion,
+  }) => PendingJoinChoice(
+    scopeFields: scopeFields,
+    events: events ?? this.events,
+    eventRevision: events?.effectiveTypes == 0
+        ? eventRevision
+        : this.eventRevision,
+    hangar: hangar ?? this.hangar,
+    hangarVersion: hangar == false ? hangarVersion : this.hangarVersion,
+    automatic: automatic,
+    explicitEvents: events != null || explicitEvents,
+    explicitHangar: hangar != null || explicitHangar,
+  );
+
+  bool get shares => ['scope', 'events', 'hangar'].any(isPositive);
+
+  /// This, and of [older] what this says nothing about.
+  PendingJoinChoice over(PendingJoinChoice older) => PendingJoinChoice(
+    scopeFields: scopeFields ?? older.scopeFields,
+    events: events ?? older.events,
+    hangar: hangar ?? older.hangar,
+    eventRevision: events == null ? older.eventRevision : eventRevision,
+    hangarVersion: hangar == null ? older.hangarVersion : hangarVersion,
+    explicitEvents: events == null ? older.explicitEvents : explicitEvents,
+    explicitHangar: hangar == null ? older.explicitHangar : explicitHangar,
+  );
 
   PendingJoinChoice without(String lane) => PendingJoinChoice(
     scopeFields: lane == 'scope' ? null : scopeFields,
@@ -52,6 +109,25 @@ final class PendingJoinChoice {
 }
 
 typedef PendingJoinChoices = Map<(String, String), PendingJoinChoice>;
+
+/// [stored] without what an earlier version meant to switch on by itself.
+/// Nobody was asked about that, so it is no choice of his; refusals stay.
+PendingJoinChoices answeredJoinChoices(PendingJoinChoices stored) {
+  final answered = <(String, String), PendingJoinChoice>{};
+  for (final MapEntry(:key, value: choice) in stored.entries) {
+    var kept = choice;
+    if (choice.automatic) {
+      if (choice.isPositive('scope')) kept = kept.without('scope');
+      for (final lane in ['events', 'hangar']) {
+        if (choice.isPositive(lane) && choice.automaticFor(lane)) {
+          kept = kept.without(lane);
+        }
+      }
+    }
+    if (!kept.isEmpty) answered[key] = kept;
+  }
+  return answered;
+}
 
 /// A bounded, device-local journal for the active account's unfinished joins.
 final class CommunityJoinPendingStore {
@@ -94,43 +170,27 @@ final class CommunityJoinPendingStore {
     }
   }
 
+  /// Throws a [FileSystemException] while the file is there and cannot be read;
+  /// that is not the same as no choices. Of a file with something broken in it
+  /// every line that can be understood counts.
   PendingJoinChoices read(String owner, {bool removeDifferentOwner = true}) {
     try {
       if (!file.existsSync()) return {};
       if (file.lengthSync() > _maxBytes) throw const FormatException();
-      final data = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+      final data =
+          jsonDecode(utf8.decode(file.readAsBytesSync()))
+              as Map<String, dynamic>;
       if (data['account'] != _account(owner)) {
         if (removeDifferentOwner) replace(owner, {});
         return {};
       }
       final result = <(String, String), PendingJoinChoice>{};
       for (final row in data['choices'] as List<dynamic>) {
-        final code = row['code'] as String;
-        final joinedAt = row['joinedAt'] as String;
-        final events = row['events'] as Map<String, dynamic>?;
-        final hangar = row['hangar'] as bool?;
-        final scopeFields = row['scopeFields'] as int?;
-        if (code.isEmpty ||
-            DateTime.tryParse(joinedAt) == null ||
-            (scopeFields != null && (scopeFields < 0 || scopeFields > 15)) ||
-            (scopeFields == null && events == null && hangar == null) ||
-            result.containsKey((code, joinedAt))) {
-          throw const FormatException();
+        if (_line(row) case (final key, final choice)?) {
+          result.putIfAbsent(key, () => choice);
         }
-        result[(code, joinedAt)] = PendingJoinChoice(
-          scopeFields: scopeFields,
-          events: events == null ? null : EventSharingChoice.fromJson(events),
-          hangar: hangar,
-          eventRevision: row['eventRevision'] as int?,
-          hangarVersion: row['hangarVersion'] as String?,
-          automatic: row['automatic'] as bool? ?? false,
-          explicitEvents: row['explicitEvents'] as bool? ?? false,
-          explicitHangar: row['explicitHangar'] as bool? ?? false,
-        );
       }
       return result;
-    } on FileSystemException {
-      return {};
     } on FormatException {
       replace(owner, {});
       return {};
@@ -141,6 +201,41 @@ final class CommunityJoinPendingStore {
       replace(owner, {});
       return {};
     }
+  }
+
+  /// Null for a line without an organization, or without any choice. What else
+  /// is broken in it leaves the other choices in it as they are.
+  ((String, String), PendingJoinChoice)? _line(Object? row) {
+    if (row is! Map) return null;
+    T? value<T>(String name) => row[name] is T ? row[name] as T : null;
+    final code = value<String>('code'), joinedAt = value<String>('joinedAt');
+    if (code == null ||
+        code.isEmpty ||
+        joinedAt == null ||
+        DateTime.tryParse(joinedAt) == null) {
+      return null;
+    }
+    EventSharingChoice? events;
+    try {
+      final stored = value<Map<String, dynamic>>('events');
+      events = stored == null ? null : EventSharingChoice.fromJson(stored);
+    } on Object {
+      // Not a choice.
+    }
+    final fields = value<int>('scopeFields');
+    final choice = PendingJoinChoice(
+      scopeFields: fields != null && fields >= 0 && fields <= 15
+          ? fields
+          : null,
+      events: events,
+      hangar: value<bool>('hangar'),
+      eventRevision: value<int>('eventRevision'),
+      hangarVersion: value<String>('hangarVersion'),
+      automatic: value<bool>('automatic') ?? false,
+      explicitEvents: value<bool>('explicitEvents') ?? false,
+      explicitHangar: value<bool>('explicitHangar') ?? false,
+    );
+    return choice.isEmpty ? null : ((code, joinedAt), choice);
   }
 
   bool replace(String owner, PendingJoinChoices choices) {

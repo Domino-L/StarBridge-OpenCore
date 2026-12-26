@@ -3,6 +3,10 @@ namespace StarBridge.Core.Achievements;
 /// <summary>Resolve catalog canonical ancestors, never substrings or display names.</summary>
 public static class JourneyAchievementPolicy
 {
+    public const string FatalCollisionId = "journey-fatal-collision";
+    public const string NarrowEscapeId = "journey-narrow-escape";
+    public const string FirstDeathId = "journey-first-death";
+    public const string LastDrinkId = "journey-last-drink";
     public const string StantonId = "journey-stanton";
     public const string LevskiId = "journey-levski";
     public const string PyroMajorsId = "journey-pyro-majors";
@@ -25,7 +29,7 @@ public static class JourneyAchievementPolicy
     public static IReadOnlyList<string> PyroMajorStations { get; } = Array.AsReadOnly(
         new[] { "RR_P2_L4", "RR_P3_LEO", "RR_P6_LEO" }.Select(StationToken).ToArray());
     public static IReadOnlyList<string> AwardIds { get; } = Array.AsReadOnly(
-        Cities.Select(Id).Concat([StantonId, LevskiId, PyroMajorsId, PyroAllId, GrimhexId]).ToArray());
+        Cities.Select(Id).Concat([StantonId, LevskiId, PyroMajorsId, PyroAllId, GrimhexId, FatalCollisionId, NarrowEscapeId, FirstDeathId, LastDrinkId]).ToArray());
     public static IReadOnlyList<string> Ids => AwardIds;
     public static IReadOnlyDictionary<string, string> Roots { get; } =
         new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(CreateRoots());

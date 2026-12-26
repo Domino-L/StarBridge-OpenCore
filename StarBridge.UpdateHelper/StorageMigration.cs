@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using StarBridge.HostRuntime.Storage;
+using StarBridge.HostRuntime.Updates;
 
 internal static class StorageMigration
 {
@@ -22,8 +23,8 @@ internal static class StorageMigration
                 !string.Equals(plan.HostPath, Path.Combine(clientDirectory, "native_host", "StarBridge.NativeHost.exe"), StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(helperPath, Path.Combine(clientDirectory, "native_host", "maintenance", "StarBridge.UpdateHelper.exe"), StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(StorageRootLocator.Read(bootstrap), plan.Source, StringComparison.OrdinalIgnoreCase)) return 4;
-            using var client = Pin(plan.ClientPid, plan.ClientStartTicks, plan.ClientPath);
-            using var host = Pin(plan.HostPid, plan.HostStartTicks, plan.HostPath);
+            using var client = ClientRestart.Pin(plan.ClientPid, plan.ClientStartTicks, plan.ClientPath);
+            using var host = ClientRestart.Pin(plan.HostPid, plan.HostStartTicks, plan.HostPath);
             wpf = new Mutex(false, WpfMutexName);
             try { ownsWpf = wpf.WaitOne(0); }
             catch (AbandonedMutexException) { ownsWpf = true; }
@@ -77,18 +78,6 @@ internal static class StorageMigration
         }
     }
 
-    private static Process Pin(int pid, long startTicks, string path)
-    {
-        var process = Process.GetProcessById(pid);
-        try
-        {
-            if (process.HasExited || process.StartTime.ToUniversalTime().Ticks != startTicks ||
-                !string.Equals(process.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
-            return process;
-        }
-        catch { process.Dispose(); throw; }
-    }
-
     private static void WriteResult(StorageMigrationPlan plan, string state)
     {
         var path = Path.Combine(plan.Bootstrap, StorageMigrationPlanFile.ResultName);
@@ -102,10 +91,16 @@ internal static class StorageMigration
         File.Move(temporary, path, overwrite: true);
     }
 
-    private static void Restart(string executable)
+    internal static void Restart(string executable)
     {
         var start = new ProcessStartInfo(executable) { UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(executable)!, WindowStyle = ProcessWindowStyle.Hidden };
+        // An ordinary start: without this the new client inherits a finished
+        // update or migration and starts as its probe.
+        foreach (var name in new[] { FlutterUpdateStartupReporter.PipeVariable, FlutterUpdateStartupReporter.NonceVariable,
+            StorageMigrationHandoff.PipeVariable, StorageMigrationHandoff.NonceVariable,
+            FlutterUpdateHandoff.PipeVariable, FlutterUpdateHandoff.NonceVariable })
+            start.Environment.Remove(name);
         Process.Start(start)?.Dispose();
     }
 }

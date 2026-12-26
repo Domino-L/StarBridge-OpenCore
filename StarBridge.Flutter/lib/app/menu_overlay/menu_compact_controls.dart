@@ -6,27 +6,27 @@ import 'menu_bridge_style.dart';
 /// page keeps the shared controls; in game they read as bulky (user 11-28:
 /// “组件可以升级做一套菜单浮层专用的”). Sizes follow the D378 preview.
 
-/// A thin-bordered card: 15 px title, 12.5 px hint.
+/// A raised round-cornered card: 15 px title, 12.5 px hint.
 class MenuCompactCard extends StatelessWidget {
   const MenuCompactCard({
     super.key,
     required this.title,
     this.hint,
+    this.framed = true,
+    this.showTitle = true,
     required this.children,
   });
+  final bool framed, showTitle;
   final String title;
   final String? hint;
   final List<Widget> children;
   @override
   Widget build(BuildContext context) {
     final ink = MenuBridgeColors.of(context);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      decoration: BoxDecoration(border: Border.all(color: ink.divider)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showTitle)
           Text(
             title,
             style: TextStyle(
@@ -35,17 +35,27 @@ class MenuCompactCard extends StatelessWidget {
               color: ink.text,
             ),
           ),
-          if (hint case final hint?) ...[
-            const SizedBox(height: 4),
-            Text(
-              hint,
-              style: TextStyle(fontSize: 12.5, height: 1.5, color: ink.muted),
-            ),
-          ],
-          const SizedBox(height: 10),
-          ...children,
+        if (hint case final hint?) ...[
+          if (showTitle) const SizedBox(height: 4),
+          Text(
+            hint,
+            style: TextStyle(fontSize: 12.5, height: 1.5, color: ink.muted),
+          ),
         ],
+        const SizedBox(height: 10),
+        ...children,
+      ],
+    );
+    if (!framed) return content;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      // D1040 甲: a raised card with round corners instead of a ruled box.
+      decoration: BoxDecoration(
+        color: ink.raised,
+        borderRadius: BorderRadius.circular(BridgeRadius.plate),
       ),
+      child: content,
     );
   }
 }
@@ -188,8 +198,12 @@ class MenuCompactSegments<T> extends StatelessWidget {
     return Semantics(
       label: label,
       container: true,
-      child: DecoratedBox(
-        decoration: BoxDecoration(border: Border.all(color: ink.line)),
+      child: Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(BridgeRadius.control),
+          border: Border.all(color: ink.line),
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

@@ -10,7 +10,7 @@ using StarBridge.HostRuntime.Account;
 
 namespace StarBridge.HostRuntime.Communities;
 
-internal sealed record CommunityCreationResult(string Status, string? Error = null, CommunityView? Organization = null)
+internal sealed record CommunityCreationResult(string Status, string? Error = null, CommunityView? Organization = null) : CommandRefusal
 {
     public int SchemaVersion => 1;
 }
@@ -46,8 +46,10 @@ internal sealed partial class CommunityClient
             var draft = body.GetProperty("draft");
             Validate(draft, "name", "code", "description", "joinPolicy", "tagIds", "activeSystemIds",
                 "activeFrom", "activeTo", "timeZoneId", "logoImageData");
-            var name = Text(draft, "name", 32);
-            var code = Text(draft, "code", 10);
+            // Validate the raw strings in Core before trimming. Text() counts UTF-16
+            // code units and would reject a valid name of 32 supplementary runes.
+            var name = draft.GetProperty("name").GetString();
+            var code = draft.GetProperty("code").GetString();
             var from = Text(draft, "activeFrom", 5);
             var to = Text(draft, "activeTo", 5);
             var tags = CreationArray(draft, "tagIds", 5);
@@ -109,7 +111,7 @@ internal sealed partial class CommunityClient
                     HttpStatusCode.Conflict => new CommunityCreationResult("rejected", "codeUnavailable"),
                     HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed => new("rejected", "upgradeRequired"),
                     HttpStatusCode.Unauthorized => new("rejected", "identityUnavailable"),
-                    HttpStatusCode.Forbidden => new("rejected", "notAllowed"),
+                    HttpStatusCode.Forbidden => await CommunityRelayRefusal.CreationForbiddenAsync(response, deadline.Token),
                     HttpStatusCode.BadRequest => new("rejected", "invalidDraft"),
                     _ => new("unknown", "outcomeUnknown")
                 };
@@ -127,7 +129,7 @@ internal sealed partial class CommunityClient
             }
             using var confirmation = JsonDocument.Parse(buffer.ToArray());
             var payload = confirmation.RootElement;
-            var code = LegacyFleetCreationRules.NormalizeCode(Text(draft, "code", 10));
+            var code = LegacyFleetCreationRules.NormalizeCode(draft.GetProperty("code").GetString());
             if (payload.GetProperty("schemaVersion").GetInt32() != 1 ||
                 Text(payload, "status", 16) != "created" || Text(payload, "code", 10) != code) throw Invalid();
             var reference = Guid.NewGuid().ToString("N");
@@ -216,7 +218,7 @@ internal sealed partial class CommunityClient
                     {
                         HttpStatusCode.Conflict => new CommunityCreationResult("rejected", "codeUnavailable"),
                         HttpStatusCode.Unauthorized => new("rejected", "identityUnavailable"),
-                        HttpStatusCode.Forbidden => new("rejected", "notAllowed"),
+                        HttpStatusCode.Forbidden => await CommunityRelayRefusal.CreationForbiddenAsync(finalResponse, deadline.Token),
                         HttpStatusCode.BadRequest => new("rejected", "invalidDraft"),
                         HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed => new("rejected", "upgradeRequired"),
                         _ => new("unknown", "outcomeUnknown")
@@ -228,7 +230,7 @@ internal sealed partial class CommunityClient
                 using var payload = await ReadBoundedJsonAsync(finalResponse, 8 * 1024 * 1024, deadline.Token);
                 if (payload.RootElement.ValueKind != JsonValueKind.Object ||
                     !Text(payload.RootElement, "code", 256).Equals(
-                        LegacyFleetCreationRules.NormalizeCode(Text(draft, "code", 10)),
+                        LegacyFleetCreationRules.NormalizeCode(draft.GetProperty("code").GetString()),
                         StringComparison.OrdinalIgnoreCase))
                     throw Invalid();
 
@@ -283,12 +285,12 @@ internal sealed partial class CommunityClient
     {
         var tagIds = CreationArray(draft, "tagIds", LegacyFleetTagCatalog.MaxSelection);
         var tagNames = tagIds.Select(id => LegacyFleetTagCatalog.Tags.Single(tag => tag.Id == id).Name).ToArray();
-        var code = LegacyFleetCreationRules.NormalizeCode(Text(draft, "code", 10));
+        var code = LegacyFleetCreationRules.NormalizeCode(draft.GetProperty("code").GetString());
         var from = Text(draft, "activeFrom", 5);
         var to = Text(draft, "activeTo", 5);
         return new
         {
-            name = Text(draft, "name", 32).Trim(),
+            name = draft.GetProperty("name").GetString()!.Trim(),
             code,
             commander,
             description = Text(draft, "description", 500, multiline: true),

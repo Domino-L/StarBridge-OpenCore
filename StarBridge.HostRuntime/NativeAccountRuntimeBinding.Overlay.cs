@@ -4,9 +4,24 @@ namespace StarBridge.HostRuntime;
 
 public sealed partial class NativeAccountRuntimeBinding
 {
+    private readonly object _ownershipLogGate = new();
+    private (bool Bound, int? Count, bool Nightshade)? _lastOwnershipLog;
+
+    private void LogOverlayOwnership(bool bound, IReadOnlySet<string>? items)
+    {
+        var count = items?.Count;
+        var nightshade = items?.Contains(PointsOwnershipLog.Nightshade) == true;
+        lock (_ownershipLogGate)
+        {
+            if (_lastOwnershipLog == (bound, count, nightshade)) return;
+            _lastOwnershipLog = (bound, count, nightshade);
+        }
+        PointsOwnershipLog.Write(ledger: false, count, nightshade, bound);
+    }
+
     internal sealed record OverlayAuthority(Slot Slot, bool SlotOpen, (bool Active, long Generation) Mode,
         long ControlGeneration, long AccountGeneration, bool Committed, BridgeAccountContext? Account,
-        (bool Hidden, string? Revision) Visibility);
+        (bool Hidden, string? Revision) Visibility, bool SelfInvisible);
 
     public sealed class OverlayScope
     {
@@ -25,9 +40,16 @@ public sealed partial class NativeAccountRuntimeBinding
             _authority.Account == account && _authority.AccountGeneration == generation;
         public bool AllowsOnline => _authority is
             { SlotOpen: true, Mode: (false, >= 0), ControlGeneration: >= 0, Account: not null, Visibility: (false, _) };
+        /// <summary>The user confirmed being invisible. Labels the own row only; nothing is sent or counted from it.</summary>
+        public bool SelfInvisible => AllowsOnline && _authority.SelfInvisible;
         public bool IsCurrent => _authority == _binding.ReadOverlayAuthority();
-        public IReadOnlySet<string>? ReadPointsOwnership() =>
-            AllowsOnline ? Read(owner => owner.PointsOwnership.OwnedItemIds, (IReadOnlySet<string>?)null) : null;
+        public IReadOnlySet<string>? ReadPointsOwnership()
+        {
+            var bound = AllowsOnline;
+            var items = bound ? Read(owner => owner.PointsOwnership.OwnedItemIds, (IReadOnlySet<string>?)null) : null;
+            _binding.LogOverlayOwnership(bound, items);
+            return items;
+        }
 
         public T Read<T>(Func<AccountBridgeRuntime, T> read, T unavailable)
         {
@@ -58,9 +80,10 @@ public sealed partial class NativeAccountRuntimeBinding
         var committed = runtime?.AllowsCommittedOverlayOwner(slot.Owner) ?? true;
         var account = open && mode is (false, >= 0) && committed ? slot.Owner.OverlayAccount : null;
         var visibility = account is null ? default : slot.Owner.ReadOverlayVisibility(account, generation);
+        var selfInvisible = account is not null && slot.Owner.IsOverlaySelfInvisible(account, generation);
         lock (_gate)
             open = open && !_disposed && ReferenceEquals(_current, slot) && !slot.Work.IsClosed;
-        return new(slot, open, mode, control, generation, committed, account, visibility);
+        return new(slot, open, mode, control, generation, committed, account, visibility, selfInvisible);
     }
 }
 
@@ -70,4 +93,7 @@ public sealed partial class AccountBridgeRuntime
 
     internal (bool Hidden, string? Revision) ReadOverlayVisibility(BridgeAccountContext account, long generation) =>
         _presenceVisibility?.ReadOverlayVisibility(account, generation) ?? default;
+
+    internal bool IsOverlaySelfInvisible(BridgeAccountContext account, long generation) =>
+        _presenceVisibility?.IsSelfInvisible(account, generation) == true;
 }

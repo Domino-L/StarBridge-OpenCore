@@ -212,7 +212,8 @@ internal static class ScmRealtimeLifecycleTests
             await Until(() => marketInvalidations == 4, "Reconnect did not reconcile missed marketplace events.");
             if (vault.LoadRefreshToken(accountKey) != "synthetic-refresh" || vault.LoadActiveAccountKey() != accountKey)
                 throw new InvalidOperationException("Realtime disconnect deleted the refresh credential or active account.");
-            if (invalidations < 3) throw new InvalidOperationException("Realtime transitions did not invalidate Flutter presence.");
+            await Until(() => Volatile.Read(ref invalidations) >= 3,
+                "Initial ACK, disconnect and reconnect must each invalidate presence.");
             if (ticketCount != 2) throw new InvalidOperationException("Reconnect did not obtain one fresh ticket.");
             // A different writer may have rotated this account since the socket
             // was opened. Explicit device revocation still deletes that version.

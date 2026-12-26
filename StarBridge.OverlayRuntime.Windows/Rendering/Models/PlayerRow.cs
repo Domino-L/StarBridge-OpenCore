@@ -44,6 +44,8 @@ public sealed record PlayerRow(
     string? ArrivalTargetCode = null)
 {
     public bool RealtimeStateUnknown { get; init; }
+    /// <summary>The own row while the user is invisible: names that state; counts and groups do not read it.</summary>
+    internal bool SelfInvisible { get; init; }
     internal string? OfficialFleetRuntimePersonKey { get; init; }
     public string? LocationHiddenReason { get; init; }
     public bool IsLowConfidenceLocationHidden => SharedLocationVisibility.NormalizeReason(LocationHiddenReason,

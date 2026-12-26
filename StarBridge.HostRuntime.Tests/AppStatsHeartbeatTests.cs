@@ -294,6 +294,27 @@ internal static class AppStatsHeartbeatTests
         Check(f.Meter.TakeCalls == 4, "one meter sample per heartbeat");
     }
 
+    internal static async Task ShutdownBackoff()
+    {
+        using var f = new Fixture();
+        using var runtime = f.Create();
+        var policy = RelayServicePolicy.Current;
+        try
+        {
+            policy.Apply(FlutterServiceStatusTests.Modes("paused"));
+            for (var i = 0; i < 6; i++) await runtime.HeartbeatAsync();
+            Check(f.Handler.Paths.Count == 0, "no heartbeat while all services paused");
+            policy.Apply(FlutterServiceStatusTests.Modes("retired", "friends"));
+            f.Handler.Legacy = true;
+            await runtime.HeartbeatAsync();
+            Check(f.Handler.Paths.SequenceEqual(["/api/app-stats/v2/heartbeat", "/api/app-stats/heartbeat"]), "partial shutdown allows both protocols");
+            policy.Apply(FlutterServiceStatusTests.Modes("retired"));
+            await runtime.HeartbeatAsync();
+            Check(f.Handler.Paths.Count == 2, "cached legacy route blocked too");
+        }
+        finally { policy.Apply(FlutterServiceStatusTests.Modes("normal")); }
+    }
+
     private static async Task Retries()
     {
         using var f = new Fixture();

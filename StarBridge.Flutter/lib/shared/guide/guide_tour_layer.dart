@@ -137,7 +137,7 @@ class _GuideTourLayerState extends State<GuideTourLayer> {
     // Without its anchor on screen it waits without blocking the page.
     final wait = step.waits;
     final open = step.interactive || (wait && hole == null);
-    final ring = wait ? t.colors.warning : t.colors.accent;
+    final ring = wait ? t.colors.warning : t.colors.stateAccent;
     return SizedBox.expand(
       key: _self,
       child: Stack(
@@ -328,7 +328,7 @@ class _CoachCard extends StatelessWidget {
     final t = context.tokens;
     final copy = GuideCopy.of(context);
     final text = Theme.of(context).textTheme;
-    final tone = waiting ? t.colors.warning : t.colors.accent;
+    final tone = waiting ? t.colors.warning : t.colors.stateAccent;
     final prefix = 'tour.${run.spec.id}.${run.index + 1}';
     final note = copy.maybe('$prefix.note');
     final finish = run.spec.kind == GuideTourKind.doIt

@@ -28,7 +28,7 @@ internal sealed class S2CompatibilityReader(
     }
 
     internal async Task<AccountBridgeCompatibilityProjection> ReadAsync(
-        ScmOAuthSession session, CancellationToken token)
+        ScmOAuthSession session, CancellationToken token, Action? enteringRelay = null)
     {
         if (route is not null) await route.WaitAsync(token).ConfigureAwait(false);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -45,6 +45,13 @@ internal sealed class S2CompatibilityReader(
             relay.Reset();
             return projection;
         }
+        // Keep the SCM link proof, but never infer a legacy lease from it.
+        if (RelayServicePolicy.Current.PathBlocked("/api/auth/session"))
+        {
+            relay.Reset();
+            return projection with { RelayState = "notEstablished", AvailableActions = [] };
+        }
+        enteringRelay?.Invoke();
         var state = await relay.EstablishAsync(session, projection.LegacyAccountId, deadline.Token)
             .ConfigureAwait(false);
         return projection with

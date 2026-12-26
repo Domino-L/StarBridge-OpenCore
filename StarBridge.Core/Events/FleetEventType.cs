@@ -1,4 +1,4 @@
-﻿namespace StarBridge.Core.Events;
+namespace StarBridge.Core.Events;
 
 public enum FleetEventType
 {
@@ -28,5 +28,14 @@ public enum FleetEventType
     ContractLimitReached,
     OrisonInstanceEntered,
     OrisonSessionEnded,
-    OrisonEvidenceLost
+    OrisonEvidenceLost,
+    FatalCollision,
+    TierOneInjury,
+    MedBedSurgery,
+    DriverCrash,
+    PearlPickup,
+    GunPickup,
+    DrinkPickup,
+    PlayerNavigationCancelled,
+    ItemCollected
 }

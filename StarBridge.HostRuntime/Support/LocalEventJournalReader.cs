@@ -8,6 +8,8 @@ using System.Text.Json.Serialization;
 public sealed record LocalEventEntry(string Id, DateTimeOffset OccurredAt,
     string Category, string EventType, string Title, string Detail)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? ReasonCode { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ReasonKind { get; init; }
     // Live parser context only; preserve the existing on-disk journal format.
     [JsonIgnore] public StarBridge.Core.Events.LifeEventContext LifeContext { get; init; }
     [JsonIgnore] public string? DisplayValue { get; init; }
@@ -146,7 +148,7 @@ public sealed class LocalEventJournalReader
     {
         if (!snapshot.Available) throw new InvalidOperationException("Event history is unavailable.");
         var result = new StringBuilder("星海舰桥本地事件日志\n仅包含应用已经识别的标准化事件，不包含完整 Game.log 原文。\n\n");
-        foreach (var e in snapshot.Entries.OrderBy(e => e.OccurredAt))
+        foreach (var e in snapshot.Entries.Select(LocalGameEventPresentation.WithoutPointNumbers).OrderBy(e => e.OccurredAt))
         {
             result.Append(e.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss zzz"))
                 .Append("  [").Append(e.Category).Append("] ").Append(e.Title);

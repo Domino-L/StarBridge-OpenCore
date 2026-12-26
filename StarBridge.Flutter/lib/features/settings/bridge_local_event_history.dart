@@ -1,6 +1,17 @@
 import '../../platform/bridge/bridge_client_session.dart';
 import 'local_event_history.dart';
 
+bool _validReason(Map<dynamic, dynamic> row) {
+  if (row.length == 6) return true;
+  final code = row['reasonCode'];
+  return row.length == 8 &&
+      (row['eventType'] == 'ServerLeft' || row['eventType'] == 'GameStopped') &&
+      code is int &&
+      code > 0 &&
+      code <= 2147483647 &&
+      const {'inactive', 'menu', 'requested', 'unknown'}.contains(row['reasonKind']);
+}
+
 final class BridgeLocalEventHistory implements LocalHistoryPort {
   BridgeLocalEventHistory(this.session);
   final BridgeClientSession session;
@@ -56,7 +67,7 @@ final class BridgeLocalEventHistory implements LocalHistoryPort {
       final entries = rows
           .map((raw) {
             if (raw is! Map ||
-                raw.length != 6 ||
+                !_validReason(raw) ||
                 !_text(raw['id'], 128) ||
                 !_text(raw['title'], 180) ||
                 !_text(raw['detail'], 500, empty: true) ||
@@ -78,6 +89,8 @@ final class BridgeLocalEventHistory implements LocalHistoryPort {
               eventType: raw['eventType'] as String,
               title: raw['title'] as String,
               detail: raw['detail'] as String,
+              reasonCode: raw['reasonCode'] as int?,
+              reasonKind: raw['reasonKind'] as String?,
             );
           })
           .toList(growable: false);

@@ -154,7 +154,7 @@ internal static partial class ContractAchievementTests
                 time: clock, startTimer: false, contractStore: store, confirmed: (_, _, _) => reads++);
             await runtime.TickAsync();
             Require(calls.SequenceEqual([first, unrelated]), "completion order and independent contracts");
-            foreach (var delay in new[] { 4, 8, 16, 30, 30 })
+            foreach (var delay in new[] { 4, 8, 16, 30, 30, 30 })
             {
                 var before = reads;
                 clock.Now = clock.Now.AddSeconds(delay - 1);
@@ -164,9 +164,9 @@ internal static partial class ContractAchievementTests
                 await runtime.TickAsync();
                 if (calls.Contains(second)) break;
             }
-            Require(calls.Last() == second && calls.Count(o => o == first) == (failUntil == 1 ? 2 : 6) &&
-                Read(store).Runs.Single(r => r.MissionId == first.MissionId).Confirmed == (failUntil == 1),
-                "release after acknowledgement or six failures");
+            Require(calls.Last() == second && calls.Count(o => o == first) == failUntil + 1 &&
+                Read(store).Runs.Single(r => r.MissionId == first.MissionId).Confirmed,
+                "release only after acknowledgement, even after six failures");
         }
     }
 }

@@ -1,7 +1,11 @@
 /// Copy for the setup additions: startup/close choice, past play-time
 /// import and the finish-page summary. Looked up by [OnboardingCopy].
 const onboardingSetupWords = <String, (String, String, String)>{
-  'setupStep': ('第 {step} 步，共 2 步', '第 {step} 步，共 2 步', 'Step {step} of 2'),
+  'setupStep': (
+    '第 {step} 步，共 {total} 步',
+    '第 {step} 步，共 {total} 步',
+    'Step {step} of {total}',
+  ),
   'setupLogBody': (
     '选择游戏日志以读取当前游戏状态。你也可以稍后在账号与识别中设置。',
     '選擇遊戲日誌以讀取目前的遊戲狀態。你也可以稍後在帳號與識別中設定。',
@@ -40,10 +44,71 @@ const onboardingSetupWords = <String, (String, String, String)>{
     '還沒在遊戲日誌裡找到你的遊戲身分。請啟動遊戲並登入，然後重試。',
     'Your game identity is not in the game log yet. Start the game and sign in, then retry.',
   ),
+  'signInGameNotRunning': (
+    '没检测到游戏在运行。请启动游戏并登录到主菜单，然后重试。',
+    '沒偵測到遊戲正在執行。請啟動遊戲並登入到主選單，然後重試。',
+    'No running game detected. Start the game, sign in and reach the main menu, then retry.',
+  ),
+  'signInGameProcessUnreadable': (
+    '游戏正在运行，但星海舰桥读不到它的进程信息。如果游戏是以管理员身份运行的，请用同样的方式启动星海舰桥，或不用管理员启动游戏，然后重试。',
+    '遊戲正在執行，但星海艦橋讀不到它的處理程序資訊。如果遊戲是以系統管理員身分執行的，請用同樣的方式啟動星海艦橋，或以一般權限啟動遊戲，然後重試。',
+    'The game is running, but StarBridge can’t read its process information. If you ran the game as administrator, run StarBridge the same way or restart the game without administrator rights, then retry.',
+  ),
+  'signInGameOtherFolder': (
+    '正在运行的游戏不在你所选的日志文件夹里。请在上一步选择正在运行的那个版本（如 LIVE），然后重试。',
+    '正在執行的遊戲不在你所選的日誌資料夾裡。請回到上一步選擇正在執行的版本（如 LIVE），然後重試。',
+    'The running game uses a different log folder. Go back one step, select the version you’re running (such as LIVE), then retry.',
+  ),
+  'signInGameNotReady': (
+    '游戏已在运行，但日志里还没有这次登录的身份。请等进入主菜单后重试；还不行就关掉游戏再启动一次。',
+    '遊戲已在執行，但日誌裡還沒有這次登入的身分。請等進入主選單後重試；還是不行就關閉遊戲再啟動一次。',
+    'The game is running, but the log doesn’t show your identity for this session yet. Retry once you reach the main menu. If that doesn’t work, restart the game.',
+  ),
+  'signInLogChanging': (
+    '游戏正在写入日志，暂时没读完。等几秒再点重新检查。',
+    '遊戲正在寫入日誌，暫時還沒讀完。請等幾秒再點「重新檢查」。',
+    'The game is writing to the log. Wait a few seconds, then check again.',
+  ),
+  'signInLogTooLarge': (
+    '游戏日志太大或读取超时。关掉游戏重新启动后再试。',
+    '遊戲日誌太大或讀取逾時。請關閉遊戲，重新啟動後再試。',
+    'The game log is too large or took too long to read. Restart the game and try again.',
+  ),
+  'signInLogUnreadableScan': (
+    '星海舰桥读不了这份游戏日志（被占用或没有权限）。检查文件夹权限后重试。',
+    '星海艦橋無法讀取這份遊戲日誌（檔案被占用或沒有權限）。請檢查資料夾權限後重試。',
+    'StarBridge can’t read the game log. The file may be in use or access may be restricted. Check the folder permissions and try again.',
+  ),
+  'signInMultipleGameAccounts': (
+    '这台电脑的游戏日志里有多个游戏账号。请先退出游戏，用要绑定的那个账号登录一次再重试。',
+    '這台電腦的遊戲日誌裡有多個遊戲帳號。請先退出遊戲，再用要綁定的帳號上線一次後重試。',
+    'The logs on this computer show multiple game accounts. Quit the game, sign in with the account you want to link, then try again.',
+  ),
+  'signInLogNoIdentity': (
+    '日志里还没有游戏身份。请登录游戏并进入主菜单，然后重试。',
+    '日誌裡還沒有遊戲身分。請先上線並進入遊戲主選單，然後重試。',
+    'The log doesn’t show your game identity yet. Sign in to the game and reach the main menu, then try again.',
+  ),
   'signInVerifyRequired': (
-    '账号的游戏身份尚未通过验证。到 SCM 检查验证状态后重试。',
-    '帳號的遊戲身分尚未通過驗證。到 SCM 檢查驗證狀態後重試。',
-    'The account’s game identity is not verified. Check its verification status in SCM and retry.',
+    '这个 SCM 账号还没有绑定游戏身份。完成游戏身份验证后会自动继续登录。',
+    '這個 SCM 帳號還沒有綁定遊戲身分。完成遊戲身分驗證後會自動繼續登入。',
+    'This SCM account has no game identity yet. Verify it and sign-in continues automatically.',
+  ),
+  'signInReverifyRequired': (
+    '这个 SCM 账号的游戏身份需要重新验证，可能是改过游戏名。验证后会自动继续登录。',
+    '這個 SCM 帳號的遊戲身分需要重新驗證，可能是改過遊戲名稱。驗證後會自動繼續登入。',
+    'This SCM account’s game identity needs to be verified again, possibly after a name change. Sign-in continues automatically afterwards.',
+  ),
+  'signInVerifyPending': (
+    '游戏身份验证已提交，正在等 SCM 确认。请稍后重试。',
+    '遊戲身分驗證已提交，正在等 SCM 確認。請稍後重試。',
+    'The game identity verification is waiting for SCM to confirm it. Try again later.',
+  ),
+  'signInVerifyAction': ('验证游戏身份', '驗證遊戲身分', 'Verify game identity'),
+  'signInVerifyUnavailable': (
+    '暂时打不开身份验证，请重新检查后再试。',
+    '暫時無法開啟身分驗證，請重新檢查後再試。',
+    'Identity verification can’t be opened right now. Check again and retry.',
   ),
   'signInReauthorize': (
     '账号授权已失效。请重新登录后重试。',

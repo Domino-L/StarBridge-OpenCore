@@ -67,7 +67,7 @@ class AccountIdentityButton extends StatelessWidget {
         message: [
           name,
           if (id != null && id.isNotEmpty) '@$id',
-          manualPresenceText(context, presence.snapshot.selfKey),
+          manualPresenceText(context, ownShownPresenceKey(presence)),
           ?issueLabel,
         ].join(' · '),
         child: LayoutBuilder(
@@ -160,12 +160,12 @@ class AccountIdentityButton extends StatelessWidget {
                               if (inline) const SizedBox(width: 7),
                               if (inline)
                                 Flexible(
-                                  child: ManualPresenceBadge(
+                                  child: ManualPresenceBadge.topBar(
                                     controller: presence,
                                   ),
                                 )
                               else
-                                ManualPresenceBadge(controller: presence),
+                                ManualPresenceBadge.topBar(controller: presence),
                             ],
                           ),
                         ),

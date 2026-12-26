@@ -87,6 +87,10 @@ abstract final class StarBridgeIconSet {
           semantic: StarBridgeIconSemantic.profile,
           family: StarBridgeIconFamily.identity,
         ),
+        StarBridgeIconSemantic.squadLeader => const StarBridgeIconGlyph(
+          semantic: StarBridgeIconSemantic.squadLeader,
+          family: StarBridgeIconFamily.identity,
+        ),
         StarBridgeIconSemantic.achievement => const StarBridgeIconGlyph(
           semantic: StarBridgeIconSemantic.achievement,
           family: StarBridgeIconFamily.identity,
@@ -242,6 +246,10 @@ abstract final class StarBridgeIconSet {
         ),
         StarBridgeIconSemantic.pending => const StarBridgeIconGlyph(
           semantic: StarBridgeIconSemantic.pending,
+          family: StarBridgeIconFamily.system,
+        ),
+        StarBridgeIconSemantic.check => const StarBridgeIconGlyph(
+          semantic: StarBridgeIconSemantic.check,
           family: StarBridgeIconFamily.system,
         ),
         StarBridgeIconSemantic.inventory => const StarBridgeIconGlyph(

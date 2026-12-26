@@ -40,8 +40,8 @@ class AchievementHallPoints extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final accent = tokens.colors.accent;
     final palette = AchievementHallPalette(light: !tokens.isDark);
+    final accent = palette.pointsInk(tokens.colors.accent);
     final ink = locked ? palette.mutedPoints(accent) : accent;
     return Row(
       mainAxisSize: MainAxisSize.min,

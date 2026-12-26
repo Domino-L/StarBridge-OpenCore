@@ -353,7 +353,12 @@ class _SpaceRoomDialogState extends State<_SpaceRoomDialog> {
       if (_current()) {
         setState(() {
           _submitting = false;
-          _error = 'spaces.error.${socialSpaceError(failure, write: true)}';
+          final reason = socialSpaceError(
+            failure,
+            write: true,
+            admission: existing == null ? RoomAdmission.create : null,
+          );
+          _error = 'spaces.error.$reason';
         });
       }
       return;

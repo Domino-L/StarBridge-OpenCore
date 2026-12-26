@@ -90,6 +90,8 @@ class MenuToolbarCompactEditor extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         MenuCompactCard(
+          framed: false,
+          showTitle: false,
           title: t('title'),
           hint: strings.text('menu.allTools.compactHint'),
           children: [
@@ -193,8 +195,10 @@ class MenuToolbarCompactEditor extends StatelessWidget {
             ),
           ],
         ),
-        if (onHangarWidget != null && hangarWidgetShown != null)
+        if (onHangarWidget != null && hangarWidgetShown != null) ...[
+          const Divider(height: 24),
           MenuCompactCard(
+            framed: false,
             title: t('widgets'),
             hint: t('widgetsHint'),
             children: [
@@ -209,6 +213,7 @@ class MenuToolbarCompactEditor extends StatelessWidget {
               ),
             ],
           ),
+        ],
       ],
     );
   }
@@ -293,13 +298,12 @@ class _ToolRow extends StatelessWidget {
       onWillAcceptWithDetails: (details) => details.data != id,
       onAcceptWithDetails: (details) => onDropBefore(details.data, id),
       builder: (context, candidates, _) => DecoratedBox(
+        // D1040 甲: the drop target lights up as a whole row.
         decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(
-              color: candidates.isEmpty ? Colors.transparent : ink.blue,
-              width: 2,
-            ),
-          ),
+          color: candidates.isEmpty
+              ? Colors.transparent
+              : ink.blue.withValues(alpha: .18),
+          borderRadius: BorderRadius.circular(BridgeRadius.control),
         ),
         child: row,
       ),

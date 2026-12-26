@@ -1085,17 +1085,19 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             var key = OverlayMemberPagingTracker.KeyOf(player);
             Members.Add(new OverlayMemberRow(
                 FormatMemberName(player, _rosterDisplaySettings.MemberNameMode),
-                player.RealtimeStateUnknown ? zh ? "未知" : "Unknown" : player.SharedPresenceText,
+                player.SelfInvisible ? zh ? "隐身" : "Invisible"
+                    : player.RealtimeStateUnknown ? zh ? "未知" : "Unknown" : player.SharedPresenceText,
                 player.SharedShipDisplayText,
                 LocalizeMemberLocation(player, _rosterLanguage),
-                online ? StatusPalette.SuccessBrush : StatusPalette.DisabledBrush,
+                online && !player.SelfInvisible ? StatusPalette.SuccessBrush : StatusPalette.DisabledBrush,
                 player.SharedLocationToolTip)
             {
                 Key = key,
-                Presence = player.RealtimeStateUnknown ? null : player.SharedPresence,
+                Presence = player.SelfInvisible ? PlayerPresenceKind.Offline : player.RealtimeStateUnknown ? null : player.SharedPresence,
                 Group = index < projection.Groups.Count ? projection.Groups[index] : null,
                 CueStartedAtUtc = _memberPaging.CueStartedAt(key, now),
                 IsSelf = player.IsSelf,
+                SelfInvisible = player.SelfInvisible,
             });
         }
 
@@ -2366,7 +2368,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         Func<IReadOnlyList<PlayerRow>, OverlayEventDetail>? currentDetail = null,
         bool isDeviceLocal = false,
         bool negative = false,
-        int nameLength = 0)
+        int nameLength = 0, string? contractMarkup = null)
     {
         QueueOrShowEventNotification(new PendingOverlayEventNotification(
             title,
@@ -2378,7 +2380,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             MergeKey: null,
             OverlayLocationMergePhase.None,
             DateTimeOffset.Now, isCurrent, currentDetail,
-            isDeviceLocal, negative, NameLength: nameLength));
+            isDeviceLocal, negative, NameLength: nameLength, ContractMarkup: contractMarkup));
     }
 
     private void QueueMergeableLocationEventNotification(
@@ -2409,11 +2411,11 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         Func<bool>? isCurrent = null,
         Func<IReadOnlyList<PlayerRow>, string>? currentDetail = null,
         bool isDeviceLocal = false,
-        string? displayName = null)
+        string? displayName = null, string? contractMarkup = null)
     {
         // Existing shared activity puts its callsign in the title, including on refresh.
         QueueGameEventNotification(eventType, title, new OverlayEventDetail(detail, displayName), important, positive, isCurrent,
-            currentDetail is null ? null : players => new OverlayEventDetail(currentDetail(players), displayName), isDeviceLocal);
+            currentDetail is null ? null : players => new OverlayEventDetail(currentDetail(players), displayName), isDeviceLocal, contractMarkup);
     }
 
     /// <summary>
@@ -2518,7 +2520,8 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
             expiresAt,
             notification.EventType)
         {
-            NameLength = current?.NameLength ?? notification.NameLength
+            NameLength = current?.NameLength ?? notification.NameLength,
+            ContractMarkup = notification.ContractMarkup
         };
         row.ConfigureMerge(notification.MergeKey, notification.MergePhase, notification.CreatedAt);
         row.CurrentDetail = notification.CurrentDetail;
@@ -2918,7 +2921,7 @@ public sealed partial class OverlayViewModel : System.ComponentModel.INotifyProp
         Func<IReadOnlyList<PlayerRow>, OverlayEventDetail>? CurrentDetail = null,
         bool IsDeviceLocal = false,
         bool Negative = false,
-        int NameLength = 0);
+        int NameLength = 0, string? ContractMarkup = null);
 
     // ShownKey/Receipt mark an announcement; it counts as shown only once it reaches the slot.
     private sealed record PendingCommunicationEvent(string Title, string Detail, OverlayAppearanceActivity AppearanceActivity,
@@ -3554,6 +3557,7 @@ public sealed record OverlayMemberRow(
     internal DateTimeOffset? CueStartedAtUtc { get; init; }
     /// <summary>The local player's own row (the visor draws the local health on it).</summary>
     internal bool IsSelf { get; init; }
+    internal bool SelfInvisible { get; init; }
 }
 
 internal enum OverlayLocationMergePhase
@@ -3634,6 +3638,7 @@ public sealed class OverlayEventNotificationRow : System.ComponentModel.INotifyP
 
     public string Detail => _detail;
 
+    internal string? ContractMarkup { get; init; }
     internal int NameLength { get; set; }
     internal Func<IReadOnlyList<PlayerRow>, OverlayEventDetail>? CurrentDetail { get; set; }
 

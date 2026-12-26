@@ -43,7 +43,7 @@ public sealed record AchievementCelebration(string AchievementId, DateTimeOffset
     public void MarkPresented() => CompleteReceipt();
     public void MarkSuppressed() => CompleteReceipt();
     private void CompleteReceipt() { try { Presented?.Invoke(); } catch { /* The receipt stays pending on storage failure. */ } }
-    public bool CanPresent => HangarAchievementPolicy.Known(AchievementId) || JourneyAchievementPolicy.IsAward(AchievementId) || ContractAchievementPolicy.IsAward(AchievementId) ||
+    public bool CanPresent => HangarAchievementPolicy.Known(AchievementId) || JourneyAchievementPolicy.IsAward(AchievementId) || CollectionAchievementPolicy.IsAward(AchievementId) || ContractAchievementPolicy.IsAward(AchievementId) ||
         AchievementId == ScmAchievementPresentation.SummaryId && SummaryCount is >= 1 and <= 4096 ||
         ScmAchievementPresentation.ValidId(AchievementId) && DisplayName is { Length: > 0 and <= 160 } &&
         !string.IsNullOrWhiteSpace(DisplayName) && !DisplayName.Any(c => char.IsControl(c) && c is not ('\n' or '\t'));
@@ -225,7 +225,7 @@ internal sealed class AchievementCelebrationDelivery(
             var captured = owner();
             if (_disposed || captured.Context is not { IsComplete: true } || captured.Generation != generation ||
                 at.Offset != TimeSpan.Zero || !new AchievementCelebration(id, at, generation, () => true, rank, name, image) { SummaryCount = summary?.Count ?? 0 }.CanPresent ||
-                (ScmAchievementPresentation.ValidId(id) || id == ScmAchievementPresentation.SummaryId || id == FirstEntryAchievementPolicy.Id || JourneyAchievementPolicy.IsAward(id) || ContractAchievementPolicy.IsAward(id) ? rank != 0 : rank is < 1 or > 5) ||
+                (ScmAchievementPresentation.ValidId(id) || id == ScmAchievementPresentation.SummaryId || id == FirstEntryAchievementPolicy.Id || JourneyAchievementPolicy.IsAward(id) || CollectionAchievementPolicy.IsAward(id) || ContractAchievementPolicy.IsAward(id) ? rank != 0 : rank is < 1 or > 5) ||
                 _receipts.Contains((generation, id, rank, at)) ||
                 (summary ?? (receipt is null ? [] : [receipt])).Any(r => _queued.Contains((generation, r)))) return;
             bool Current() => !_disposed && owner() == captured;

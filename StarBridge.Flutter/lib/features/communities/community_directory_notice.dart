@@ -1,3 +1,5 @@
+import '../../shared/relay_services.dart';
+
 import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
@@ -45,7 +47,9 @@ class CommunityDirectoryNotice extends StatelessWidget {
                 StarBridgeActionButton(
                   kind: StarBridgeActionKind.quiet,
                   controlKey: const Key('community-directory-retained-retry'),
-                  onActivate: model.busy ? null : (_) => model.refresh(),
+                  onActivate: RelayService.organizations.blocked || model.busy
+                      ? null
+                      : (_) => model.refresh(),
                   child: Text(t('retry')),
                 ),
             ],

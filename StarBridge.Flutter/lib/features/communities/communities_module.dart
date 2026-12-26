@@ -1,7 +1,8 @@
+import '../../shared/relay_services.dart';
 import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 
+import '../common/sanction.dart';
 import 'communities_port.dart';
 import 'community_workspace_session.dart';
 import 'community_workspace_port.dart';
@@ -15,12 +16,9 @@ import 'community_directory_read_owner.dart';
 import 'community_retired_actions.dart';
 import '../../shared/downloadable_image_cache.dart';
 import '../../shared/remote_image_disk_cache.dart';
-
 import 'communities_activity_entry.dart';
-
 export 'community_directory_models.dart';
 export 'communities_port.dart';
-
 final class CommunitiesModule extends ChangeNotifier
     with CommunitiesActivityEntry
     implements DownloadableImageCache {
@@ -58,12 +56,10 @@ final class CommunitiesModule extends ChangeNotifier
   void beginImageMaintenance() {
     if (!_closed) _images.beginImageMaintenance();
   }
-
   @override
   void endImageMaintenance() {
     if (!_closed) _images.endImageMaintenance();
   }
-
   void _invalidateAccount() {
     _directoryReads.retireAll();
     _epoch++;
@@ -97,11 +93,11 @@ final class CommunitiesModule extends ChangeNotifier
     _reading = null;
     writing = false;
     _selectionRevision++;
+    commandSanction = null;
     message = null;
     error = 'identityUnavailable';
     notifyListeners();
   }
-
   void _renewCachedSelection(CommunityCachedSelectionChange change) {
     if (_closed) return;
     final prepareDirectory = _reading != null || directory != null;
@@ -146,7 +142,6 @@ final class CommunitiesModule extends ChangeNotifier
       if (prepareDirectory) unawaited(refresh(silent: true, force: true));
     }
   }
-
   Future<void> _restoreCachedPage(int epoch, Future<void> first) async {
     final imageEpoch = _images.epoch;
     final page = await prepareCachedCommunityPage(
@@ -179,10 +174,8 @@ final class CommunitiesModule extends ChangeNotifier
     _reading = null;
     notifyListeners();
   }
-
   final void Function(String code, String name)? onOrganizationRenamed;
   final void Function(String code)? onWorkspaceFocused;
-
   /// Apply only an authorized, confirmed name; never reset access or page state.
   void applyOrganizationName(String key, String code, String name) {
     if (_closed || name.isEmpty) return;
@@ -190,11 +183,9 @@ final class CommunitiesModule extends ChangeNotifier
     notifyListeners();
     onOrganizationRenamed?.call(code, name);
   }
-
   late final chatAttention = CommunityChatAttention(port);
   void _pruneSidebarPresence(List<CommunityCard> rows, Object? next) =>
       workspaceSession.reads.sidebarPresence.retainListed(rows, next);
-
   late final workspaceSession = CommunityWorkspaceSession(
     activityImageCache: activityImageCache,
     now: _now,
@@ -223,6 +214,8 @@ final class CommunitiesModule extends ChangeNotifier
   String? _lastOrganizationKey;
   @override
   Future<void> refreshJoined({bool next = false}) {
+    if (RelayService.organizations.blocked &&
+        (joinedLoaded || joinedError != null || next)) { return Future.value(); }
     if (_closed ||
         const {
           'onlinePaused',
@@ -241,7 +234,6 @@ final class CommunitiesModule extends ChangeNotifier
     );
     return reading;
   }
-
   Future<void> _readJoined({bool next = false}) async {
     if (_closed || joinedBusy) return;
     _directoryReads.retireJoined();
@@ -319,7 +311,6 @@ final class CommunitiesModule extends ChangeNotifier
       }
     }
   }
-
   void _joinedFailed(String code) {
     chatAttention.clear();
     joinedError = code;
@@ -337,7 +328,6 @@ final class CommunitiesModule extends ChangeNotifier
     }
     joinedNext = null;
   }
-
   late final StreamSubscription<void> _subscription;
   StreamSubscription<CommunityCachedLogo>? _cachedPresentation;
   StreamSubscription<CommunityCachedSelectionChange>? _cachedSelection;
@@ -353,22 +343,20 @@ final class CommunitiesModule extends ChangeNotifier
   int? get directoryReadEpoch => _reading == null ? null : _epoch;
   final _retiredActions = CommunityRetiredActions();
   bool canExecute(CommunityCard card) =>
+      !RelayService.organizations.blocked &&
       !_closed &&
       !writing &&
       !card.displayOnly &&
       !_retiredActions.contains(card.targetRef);
-
   ({String view, String query, String? after, String? filters})? _reading;
   int _selectionRevision = 0;
   bool get busy => writing || _reading != null;
   String view = 'mine', query = '';
   final primaryNavigationSelected = ValueNotifier<bool>(true);
   Future<bool> Function()? confirmWorkspaceLeave;
-
   @override
   Future<bool> confirmLeave() async =>
       await confirmWorkspaceLeave?.call() ?? true;
-
   Future<void> openDiscovery() async {
     final revision = accountRevision;
     if (!await confirmLeave()) return;
@@ -384,7 +372,6 @@ final class CommunitiesModule extends ChangeNotifier
     }
     unawaited(refresh(newView: 'discover'));
   }
-
   bool joinedDirectoryRequested = false; // Page skips its 发现 default once.
   Future<bool> openJoinedDirectory() async {
     final revision = accountRevision;
@@ -400,7 +387,6 @@ final class CommunitiesModule extends ChangeNotifier
     notifyListeners();
     return true;
   }
-
   /// Intent-based warming never opens an organization or discards its editor.
   Future<void> prefetch() async {
     if (_closed || writing || selected != null) return;
@@ -410,7 +396,6 @@ final class CommunitiesModule extends ChangeNotifier
       reuseFresh: true,
     );
   }
-
   /// Warm one known workspace, not every joined organization or its media.
   /// Without a remembered selection, a sole membership is unambiguous.
   Future<void> prefetchWorkspace() async {
@@ -437,7 +422,6 @@ final class CommunitiesModule extends ChangeNotifier
       candidate.organizationRef!,
     );
   }
-
   /// Continue the session's idle queue across admitted organizations, using
   /// the same bounded controllers that foreground navigation obtains.
   Future<bool> prepareNextWorkspace(String culture) async {
@@ -456,14 +440,12 @@ final class CommunitiesModule extends ChangeNotifier
       current: () => !_closed && revision == accountRevision,
     );
   }
-
   @override
   (String, int, ActivityOpening?)? activityDestination;
   @override
   bool get activityEntryClosed => _closed;
   @override
   int get activitySelectionRevision => _selectionRevision;
-
   Future<void> openJoined(
     CommunityCard card, {
     Future<bool> Function()? activate,
@@ -471,7 +453,6 @@ final class CommunitiesModule extends ChangeNotifier
   }) => openJoinedEntry(card, activate: activate, current: current);
   Future<void> openActivity(String code, {ActivityOpening? opening}) =>
       openActivityEntry(code, opening: opening);
-
   Future<void> refreshCurrentMembership() async {
     final key = selected?.key;
     final revision = accountRevision;
@@ -498,7 +479,6 @@ final class CommunitiesModule extends ChangeNotifier
     workspaceSession.clear();
     await refresh(newView: 'discover');
   }
-
   @override
   void notifyListeners() {
     primaryNavigationSelected.value =
@@ -506,8 +486,8 @@ final class CommunitiesModule extends ChangeNotifier
         !const {'owner', 'member'}.contains(selected!.relationship);
     super.notifyListeners();
   }
-
   String? error, message, _after;
+  Sanction? commandSanction;
   final List<String?> _pages = [];
   CommunityDirectory? get directory => _directoryReads.directory;
   set directory(CommunityDirectory? value) => _directoryReads.directory = value;
@@ -526,6 +506,8 @@ final class CommunitiesModule extends ChangeNotifier
   }) async {
     if (writing || _closed) return;
     final sameQuery = newView == null && newQuery == null && newFilters == null;
+    if (RelayService.organizations.blocked && (directory != null || silent ||
+        error != null || newQuery != null || newFilters != null)) { return; }
     final request = (
       view: newView ?? view,
       query: (newQuery ?? (newView != null ? '' : query)).trim(),
@@ -682,7 +664,6 @@ final class CommunitiesModule extends ChangeNotifier
       }
     }
   }
-
   @override
   void open(CommunityCard? card) {
     if (card?.displayOnly == true) return;
@@ -701,20 +682,17 @@ final class CommunitiesModule extends ChangeNotifier
       notifyListeners();
     }
   }
-
   Future<void> next() async {
     if (busy || directory?.next == null) return;
     _pages.add(_after);
     _after = directory!.next;
     await refresh();
   }
-
   Future<void> previous() async {
     if (busy || _pages.isEmpty) return;
     _after = _pages.removeLast();
     await refresh();
   }
-
   Future<void> execute(CommunityCard card, String action) async {
     if (!canExecute(card) || !card.actions.contains(action)) return;
     if (action == 'leave') {
@@ -737,24 +715,22 @@ final class CommunitiesModule extends ChangeNotifier
     _joinedRead = null;
     joinedBusy = false;
     error = null;
+    commandSanction = null;
     message = null;
     notifyListeners();
-    String status;
-    try {
-      status = await port.execute(action, card.targetRef);
-    } catch (_) {
-      status = 'unknown';
-    }
+    final (status, restriction) = await executeCommunityCommand(port, action, card.targetRef);
     if (_closed || epoch != _epoch) return;
     writing = false;
     selected = null;
     if (action == 'leave' && status == 'accepted') {
       joined = List.unmodifiable(joined.where((row) => row.key != card.key));
     }
+    commandSanction = restriction;
     message = switch (status) {
       'accepted' => 'done.$action',
       'unknown' => 'outcomeUnknown',
       'identityRequired' || 'identityAmbiguous' => status,
+      'ownerTransferRequired' when action == 'leave' => status,
       _ => 'refreshRequired',
     };
     // Do not replay a write after uncertainty. A fresh directory supplies new action targets.
@@ -775,13 +751,11 @@ final class CommunitiesModule extends ChangeNotifier
       }
     }
   }
-
   /// The entries the port offers changed without new data (for example the
   /// account was confirmed SCM-only); pages redraw them without a read.
   void entriesChanged() {
     if (!_closed) notifyListeners();
   }
-
   @override
   void dispose() {
     _closed = true;

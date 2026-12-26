@@ -71,6 +71,8 @@ OfficialFleetMemberDirectoryProjection _projection({
   ),
 );
 
+OfficialFleetMemberDirectoryProjection crewWithAwayMembers() => _projection();
+
 Future<void> _pump(
   WidgetTester tester,
   WidgetBuilder builder, {
@@ -226,11 +228,13 @@ void main() {
   });
 
   for (final (locale, split, away, group) in [
-    (const Locale('zh', 'CN'), '游戏中 1 · 在线 1 · 暂离 2', '暂离', '暂离 · 2'),
-    (const Locale('zh', 'TW'), '遊戲中 1 · 在線 1 · 暫離 2', '暫離', '暫離 · 2'),
-    (const Locale('en'), 'In game 1 · online 1 · away 2', 'Away', 'Away · 2'),
+    (const Locale('zh', 'CN'), '游戏中 1 · 在线 3', '暂离', '暂离 · 2'),
+    (const Locale('zh', 'TW'), '遊戲中 1 · 在線 3', '暫離', '暫離 · 2'),
+    (const Locale('en'), 'In game 1 · online 3', 'Away', 'Away · 2'),
   ]) {
-    testWidgets('member preview separates away in $locale', (tester) async {
+    testWidgets('member preview counts away as online in $locale', (
+      tester,
+    ) async {
       await _pump(
         tester,
         (context) => SizedBox(

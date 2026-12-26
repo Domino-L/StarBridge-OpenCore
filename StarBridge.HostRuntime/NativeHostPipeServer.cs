@@ -30,7 +30,12 @@ public sealed class NativeHostPipeServer(
         throw new ArgumentNullException(nameof(dispatcher));
     private int _disposed;
 
-    public async Task RunAsync(CancellationToken cancellationToken = default)
+    public Task RunAsync(CancellationToken cancellationToken = default) =>
+        RunAsync(_listener.AcceptAsync, cancellationToken);
+
+    internal async Task RunAsync(
+        Func<CancellationToken, Task<IBridgeConnection>> acceptAsync,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         while (!cancellationToken.IsCancellationRequested)
@@ -38,7 +43,7 @@ public sealed class NativeHostPipeServer(
             IBridgeConnection? connection = null;
             try
             {
-                connection = await _listener.AcceptAsync(cancellationToken).ConfigureAwait(false);
+                connection = await acceptAsync(cancellationToken).ConfigureAwait(false);
                 await ServeConnectionAsync(connection, _dispatcher, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -200,6 +205,11 @@ public sealed class NativeHostPipeServer(
                 }
             }
         }
+        catch (OperationCanceledException) when (
+            connectionLifetime.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            // Queue overflow cancels the active read. Retire only this connection.
+        }
         finally
         {
             dispatcher.EventReady -= QueueEvent;
@@ -220,6 +230,12 @@ public sealed class NativeHostPipeServer(
             catch (OperationCanceledException)
             {
                 // Expected when the client disconnects or the Host exits.
+            }
+            finally
+            {
+                // All requests for this pipe have drained, including any late visibility request.
+                if (dispatcher is CompositeBridgeDispatcher composite) { composite.DisconnectTelemetry(); composite.ClientDisconnected(); }
+                else if (dispatcher is Telemetry.TelemetryBridgeDispatcher telemetry) telemetry.Disconnect();
             }
         }
     }

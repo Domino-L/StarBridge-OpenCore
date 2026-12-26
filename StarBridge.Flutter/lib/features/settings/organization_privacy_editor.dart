@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'community_join_offer.dart';
 import 'community_sharing.dart';
 import 'local_privacy_controller.dart';
 import 'local_privacy_port.dart';
@@ -27,7 +28,9 @@ class OrganizationPrivacyEditor extends ChangeNotifier {
   int _epoch = -1;
   int _sequence = 0;
   bool _reading = false, writing = false;
-  final _fillAttempted = <String>{};
+
+  /// After a choice of his was saved here.
+  void Function(CommunitySharingTarget)? onChosen;
   String? error;
   int get fields => _fields ?? 0;
   Future<void> get settled => privacyQueueFor(controller).settled;
@@ -37,11 +40,15 @@ class OrganizationPrivacyEditor extends ChangeNotifier {
       controller.canEdit &&
       !controller.communityTargetsFailed &&
       controller.savedSettings?.publicationEnabled != false;
-  List<CommunitySharingScope> get scopes => fillNewOrganizations(
-    controller.communityTargets?.communities ?? [],
-    controller.savedSettings?.communities ?? [],
-    fields,
-  );
+
+  /// The organizations he has chosen for. Any other shares nothing, and a new
+  /// default does not reach it.
+  List<CommunitySharingScope> get scopes => [
+    for (final target
+        in controller.communityTargets?.communities ??
+            const <CommunitySharingTarget>[])
+      ?controller.savedSettings?.communities?.where(target.matches).firstOrNull,
+  ];
 
   void _changed() {
     if (_epoch != controller.scopeEpoch) {
@@ -49,7 +56,6 @@ class OrganizationPrivacyEditor extends ChangeNotifier {
       _fields = null;
       _reading = false;
       error = null;
-      _fillAttempted.clear();
       privacyQueueFor(controller).retire();
     }
     if (!ready &&
@@ -59,23 +65,6 @@ class OrganizationPrivacyEditor extends ChangeNotifier {
         !controller.communityTargetsFailed) {
       _reading = true;
       unawaited(_load(_epoch));
-    }
-    // Binding the first draft also notifies us. Filling from that draft
-    // would start a save before the caller can set its first explicit choice.
-    if (canEdit && controller.savedSettings?.communities != null && !writing) {
-      final missing =
-          (controller.communityTargets?.communities ??
-                  <CommunitySharingTarget>[])
-              .where(
-                (t) =>
-                    !(controller.savedSettings?.communities?.any(t.matches) ??
-                        false),
-              )
-              .where((t) => _fillAttempted.add('${t.code}\n${t.joinedAt}'))
-              .toList();
-      if (missing.isNotEmpty) {
-        change('new-memberships', () => setSelection(missing, fields));
-      }
     }
   }
 
@@ -113,7 +102,8 @@ class OrganizationPrivacyEditor extends ChangeNotifier {
       (controller.savedSettings?.communities ?? [])
           .where(target.matches)
           .firstOrNull ??
-      target.choice(fields: fields);
+      controller.joinOffer(target)?.copyWith(retireGroups: true) ??
+      target.choice();
 
   /// The parent privacy page must not submit these same edits a second time.
   Future<bool> save(CommunitySharingScope scope) async {
@@ -126,12 +116,25 @@ class OrganizationPrivacyEditor extends ChangeNotifier {
     }
     writing = true;
     try {
+      if (!scopes.any((row) => row.code == scope.code)) {
+        final epoch = controller.scopeEpoch;
+        final first = await controller.withCurrentLimits(scope);
+        if (first == null || epoch != controller.scopeEpoch) return false;
+        scope = first;
+      }
       if (controller.draft?.communities == null) {
-        controller.enableCommunityChoices();
+        controller.openCommunityChoices();
       }
       if (!controller.editCommunity(scope)) return false;
       final ok = await controller.saveOrganization(scope.code);
-      if (!ok) controller.discardOrganization(scope.code);
+      if (!ok) {
+        controller.discardOrganization(scope.code);
+      } else if (controller.communityTargets?.communities
+              .where((target) => target.matches(scope))
+              .firstOrNull
+          case final target?) {
+        onChosen?.call(target);
+      }
       return ok;
     } finally {
       writing = false;

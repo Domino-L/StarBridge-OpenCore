@@ -11,6 +11,8 @@
     <ProjectReference Include="..\StarBridge.Core\StarBridge.Core.csproj" />
     <Compile Include="../StarBridge.Server/FleetProfileUpdatePolicy.cs" Link="FleetProfileUpdatePolicy.cs" Condition="Exists('../StarBridge.Server/FleetProfileUpdatePolicy.cs')" />
     <Compile Include="../shared/community-queries/CommunityImageUpload.cs" Link="CommunityImageUpload.cs" />
+    <Compile Include="../shared/test-fixtures/FatalCollisionFixtures.cs" Link="FatalCollisionFixtures.cs" />
+    <Compile Include="../shared/test-fixtures/FirstDeathFixtures.cs" Link="FirstDeathFixtures.cs" />
     <Compile Include="../shared/test-fixtures/CommunityImageFixtures.cs" Link="CommunityImageFixtures.cs" />
     <ProjectReference Include="..\StarBridge.NativeBridge\StarBridge.NativeBridge.csproj" />
     <Compile Include="../StarBridge.Desktop/OverlayCompositionViewport.cs" Link="DesktopGeometry/OverlayCompositionViewport.cs"

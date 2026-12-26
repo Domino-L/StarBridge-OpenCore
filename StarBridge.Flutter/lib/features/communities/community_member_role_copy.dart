@@ -43,6 +43,7 @@ const communityMemberRoleCopy = <String, (String, String, String)>{
   'assignRole': ('更改身份', '變更身分', 'Change role'),
   'baseMember': ('基础成员', '基礎成員', 'Base member'),
   'currentRole': ('当前身份', '目前身分', 'Current role'),
+  'reapplyChoice': ('重新应用上次选择', '重新套用上次選擇', 'Reapply previous selection'),
   'chooseRole': ('选择新身份', '選擇新身分', 'Choose a role'),
   'assignmentHelp': (
     '保存后，新身份权限立即生效，并写入操作记录。',

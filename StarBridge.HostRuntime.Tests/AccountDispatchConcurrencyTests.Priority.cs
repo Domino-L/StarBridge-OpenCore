@@ -38,6 +38,42 @@ internal static partial class AccountDispatchConcurrencyTests
         Check(probe.MediaStarted == 3, "Every queued media read eventually runs.");
     }
 
+    // A portrait batch is one more background read: it overlaps other reads and
+    // never holds the page behind it.
+    private static async Task MemberAvatarBatchesShareTheReadLane()
+    {
+        var (host, probe) = Create();
+        using var dispatcher = new AccountBridgeDispatcher(host);
+        var batches = Enumerable.Range(0, 2)
+            .Select(_ => dispatcher.DispatchAsync(Request(AccountBridgeRequestNames.ReadCommunityMemberAvatars))).ToArray();
+        try
+        {
+            await Until(() => probe.MediaStarted == 2);
+            var friends = dispatcher.DispatchAsync(Request(AccountBridgeRequestNames.ReadFriends));
+            Check(await Task.WhenAny(friends, Task.Delay(1000)) == friends && (await friends).Response.Status == "ok",
+                "A page read overlaps running portrait batches.");
+        }
+        finally { probe.MediaRelease.TrySetResult(new { schemaVersion = 1 }); }
+        foreach (var batch in batches)
+            Check((await batch.WaitAsync(TimeSpan.FromSeconds(2))).Response.Status == "ok", "Both batches complete.");
+
+        var (scmHost, scm) = Create();
+        scm.ConcurrentReads = false;
+        using var scmDispatcher = new AccountBridgeDispatcher(scmHost);
+        var slow = scmDispatcher.DispatchAsync(Request(AccountBridgeRequestNames.ReadCommunities));
+        await Until(() => scm.Reads == 1);
+        var queued = scmDispatcher.DispatchAsync(Request(AccountBridgeRequestNames.ReadCommunityMemberAvatars));
+        await Task.Delay(20);
+        var foreground = scmDispatcher.DispatchAsync(Request(AccountBridgeRequestNames.ReadFriends));
+        await Task.Delay(20);
+        scm.ReadRelease.TrySetResult(new { schemaVersion = 1 });
+        await slow;
+        var passed = await Task.WhenAny(foreground, Task.Delay(1000)) == foreground;
+        scm.MediaRelease.TrySetResult(new { schemaVersion = 1 });
+        Check(passed && (await queued.WaitAsync(TimeSpan.FromSeconds(2))).Response.Status == "ok",
+            "A queued portrait batch lets page reads pass and still completes.");
+    }
+
     internal interface IProjectingHost : IAccountBridgeHost, IAccountBridgeCurrentProjection { }
 
     public class ProjectingProbe : Probe

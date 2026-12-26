@@ -306,11 +306,18 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
     final t = context.tokens;
     final row = c.openConversation;
     if (c.openRef == null || row == null) {
-      return Center(
-        child: Text(
-          chatText(context, '选择一个会话'),
-          style: TextStyle(color: t.colors.textSecondary),
-        ),
+      // The list already says what is wrong; a second card here only repeats it.
+      if (c.conversations.isEmpty || c.recovering || c.failed) {
+        return Center(
+          child: Text(
+            chatText(context, '选择一个会话'),
+            style: TextStyle(color: t.colors.textSecondary),
+          ),
+        );
+      }
+      return StarBridgePageState.empty(
+        title: chatText(context, '选择一个会话'),
+        body: chatText(context, '交易里和对方的对话会列在左边。'),
       );
     }
     final name = '${row['name'] ?? ''}';
@@ -550,6 +557,7 @@ class _TradeChatState extends State<MarketplaceTradeChatView> {
                         padding: const EdgeInsets.only(bottom: 10),
                         child: TradeChatBubble(
                           message,
+                          peerRef: c.openRef,
                           viewport: _viewport,
                           contextMenu: widget.contextMenu,
                           openOrder: c.openOrderDetail == null

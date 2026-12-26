@@ -14,6 +14,22 @@ internal static class LocalIdentityDiscoveryTests
         var cases = new (string Name, Action Test)[] {
             ("current and allowed history scope only", Scope),
             ("unique identity and no latest-account guessing", Identity),
+            ("continuous diagnostic growth preserves baseline", Growing),
+            ("unterminated archived second identity", ArchiveIdentityTail),
+            ("late live identity", () => LateAppend(Line("Other-Pilot", "200"))),
+            ("late live partial marker", () => LateAppend("nickname")),
+            ("late live invalid record", () => LateAppend("nickname=broken playerGEID=0\n")),
+            ("late live diagnostics", () => LateAppend("heartbeat\r\nordinary tail", diagnostics: true)),
+            ("late live append exceeds budget", () => LateAppend(new string('x', 1024 * 1024 + 1))),
+            ("late completion across snapshot boundary", () => LateAppend("Pilot\" playerGEID=200\n", Partial)),
+            ("late identity with marker-free suffix", LateIdentityAcrossCursor),
+            ("ordinary append after newline", () => LateAppend("heartbeat\n", diagnostics: true)),
+            ("append budget includes snapshot tail", () => LateAppend(new string('\n', 1024 * 1024), "x")),
+            ("no delimiter within live lookback", () => LateAppend("\n", new string('x', 64 * 1024))),
+            ("no delimiter from file head", NoDelimiterFromFileHead),
+            ("complete conflict before partial nickname", ConflictBeforeTail),
+            ("history confirmation after diagnostics", () => ConfirmAppend(false)),
+            ("history confirmation after repeated identity", () => ConfirmAppend(true)),
             ("incomplete, damaged and encoding evidence", Incomplete),
             ("file count, byte and line bounds", Limits),
             ("cancellation and cooperative deadline", Interrupted),
@@ -22,7 +38,13 @@ internal static class LocalIdentityDiscoveryTests
             ("unreadable member invalidates the whole scope", Unreadable),
             ("absent current log and exact baseline receipt", AbsentCurrent)
         };
-        foreach (var test in cases) { test.Test(); Console.WriteLine("PASS first-use discovery: " + test.Name); }
+        var failures = new List<Exception>();
+        foreach (var test in cases)
+        {
+            try { test.Test(); Console.WriteLine("PASS first-use discovery: " + test.Name); }
+            catch (Exception error) { failures.Add(new InvalidOperationException(test.Name, error)); }
+        }
+        if (failures.Count > 0) throw new AggregateException(failures);
     }
 
     private static void Scope()
@@ -81,14 +103,113 @@ internal static class LocalIdentityDiscoveryTests
             "A stable receipt describes the exact scanned current file, not a post-scan cursor.");
     }
 
+    private const string Partial = "<2026-01-01T11:59:30Z> nickname=\"Other-";
+
+    private static void Growing()
+    {
+        using var f = new Fixture();
+        var prefix = Encoding.UTF8.GetBytes(Line() + "diagnostic ");
+        File.WriteAllBytes(f.GameLog, prefix);
+        var writes = 0;
+        f.Clock.OnRead = () => f.Clock.OnTick = () =>
+        {
+            writes++;
+            File.AppendAllText(f.GameLog, "heartbeat\n");
+        };
+        var scan = f.Scan();
+        f.Clock.OnTick = null;
+        Require(writes > 1 && scan is { State: "candidate", Handle: "Pilot-Example", ScopeChecked: true } &&
+            scan.Baseline?.Cursor == prefix.Length &&
+            scan.Baseline.PrefixHash == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(prefix)),
+            "Only complete snapshot records count, with the exact original baseline. Got " + scan.State);
+    }
+
+    private static void ArchiveIdentityTail()
+    {
+        using var f = new Fixture();
+        File.WriteAllText(f.GameLog, Line());
+        f.Write("tail.log", Line("Other-Pilot", "200").TrimEnd());
+        Require(f.Scan() is { State: "incomplete", ScopeChecked: false, Handle: null },
+            "An archived second identity without a terminator must block the first candidate.");
+    }
+
+    private static void LateIdentityAcrossCursor()
+    {
+        // Keep both markers before L so reading only the suffix sees ordinary digits.
+        var second = Line("Other-Pilot", "200");
+        LateAppend(second[^3..], second[..^3]);
+    }
+
+    private static void LateAppend(string addition, string tail = "", bool diagnostics = false)
+    {
+        using var f = new Fixture();
+        File.WriteAllText(f.GameLog, Line() + tail);
+        var before = f.Scan();
+        Require(before.State == "candidate", "The snapshot alone identifies one candidate.");
+        var scanner = new LocalIdentityDiscovery(f.Clock, () => File.AppendAllText(f.GameLog, addition));
+        var result = scanner.Scan(f.GameLog, f.Version);
+        Require(diagnostics
+            ? result is { State: "candidate", Handle: "Pilot-Example" } &&
+                result.ScopeStamp == before.ScopeStamp && result.Baseline == before.Baseline
+            : result is { State: "changed", ScopeChecked: false, Handle: null, Baseline: null },
+            "Unexpected late append result: " + result.State);
+        if (tail == Partial) Require(f.Scan().State == "conflict", "Rescan sees both complete identities.");
+    }
+
+    private static void NoDelimiterFromFileHead()
+    {
+        using var f = new Fixture();
+        f.Write("old.log", Line());
+        File.WriteAllText(f.GameLog, "ordinary tail");
+        Require(f.Scan().State == "candidate", "The archive supplies a candidate before append.");
+
+        var scanner = new LocalIdentityDiscovery(f.Clock, () => File.AppendAllText(f.GameLog, "heartbeat\n"));
+        Require(scanner.Scan(f.GameLog, f.Version) is
+            { State: "changed", ScopeChecked: false, Handle: null, Baseline: null },
+            "An append cannot establish a delimiter before the snapshot boundary.");
+    }
+
+    private static void ConflictBeforeTail()
+    {
+        using var f = new Fixture();
+        File.WriteAllText(f.GameLog, Line() + Line("Other-Pilot", "200") + Partial);
+        Require(f.Scan() is { State: "conflict", ScopeChecked: true, Handle: null }, "Tail cannot hide conflict.");
+        File.WriteAllText(f.GameLog, Line().TrimEnd());
+        Require(f.Scan() is { State: "missing", Handle: null }, "No candidate without a terminator.");
+    }
+
+    private static void ConfirmAppend(bool identity)
+    {
+        using var f = new Fixture();
+        File.WriteAllText(f.GameLog, Line());
+        var store = new LocalFirstUseStore(Path.Combine(f.Root, "device"), f.Clock);
+        var owner = new LocalLogEvidenceOwner(store, () => new("notRunning"), f.Clock);
+        var candidate = owner.Select(store.Read().Revision, f.GameLog, f.Version);
+        Require(candidate.Origin == "history", "Use the historical commit guard.");
+        var before = f.Scan();
+        File.AppendAllText(f.GameLog, identity ? Line() : "heartbeat\n");
+        var after = f.Scan();
+        Require(after.State == "candidate" && (before.ScopeStamp != after.ScopeStamp) == identity,
+            "Only the repeated identity changes the stamp.");
+        try { owner.Confirm(candidate.SourceKey!, candidate.EvidenceKey!); }
+        catch (LocalFirstUseException e) when (identity && e.Code == "firstUse.context_changed")
+        {
+            Require(store.Read().Profiles.Count == 0, "Stale evidence must not commit.");
+            return;
+        }
+        Require(!identity && store.Read().Profiles.Count == 1, "Only diagnostics permit confirmation.");
+    }
+
     private static void Incomplete()
     {
         using var fixture = new Fixture();
         File.WriteAllText(fixture.GameLog, Line() + "ordinary unfinished tail");
-        Require(fixture.Scan() is { State: "incomplete", ScopeChecked: false, Handle: null }, "Tail cannot borrow a preceding candidate.");
-        fixture.Write("tail.log", Line().TrimEnd());
+        Require(fixture.Scan() is { State: "candidate", Handle: "Pilot-Example" }, "Ignore ordinary tail.");
+        fixture.Write("tail.log", "unfinished PLAYERgeid");
         File.WriteAllText(fixture.GameLog, Line());
-        Require(fixture.Scan().State == "incomplete", "Archives require completed lines too.");
+        Require(fixture.Scan().State == "incomplete", "An archived identity marker blocks confirmation.");
+        fixture.Write("tail.log", "ordinary unfinished tail");
+        Require(fixture.Scan().State == "candidate", "An ordinary archive tail is harmless.");
         fixture.Write("tail.log", "<2026-02-30T11:59:00Z> nickname=\"Pilot-Example\" playerGEID=100\n");
         Require(fixture.Scan().State == "conflict", "Damaged identity is uncertainty, not absence.");
         fixture.Write("tail.log", Line(secondsAgo: -1));
@@ -152,8 +273,13 @@ internal static class LocalIdentityDiscoveryTests
         Require(first.ScopeStamp == fixture.Scan().ScopeStamp, "Stable bytes, names and stamps preserve the receipt.");
         fixture.Write("new.log", Line());
         Require(first.ScopeStamp != fixture.Scan().ScopeStamp, "Scope additions change the evidence generation.");
-        fixture.Clock.OnRead = () => File.AppendAllText(fixture.GameLog, "new event\n");
-        Require(fixture.Scan() is { State: "changed", ScopeChecked: false, Handle: null }, "Writes after capture invalidate the whole scan.");
+        fixture.Clock.OnRead = () => File.AppendAllText(Path.Combine(fixture.Backups, "new.log"), "new event\n");
+        Require(fixture.Scan().State == "changed", "Archive growth invalidates the whole scan.");
+        fixture.Clock.OnRead = () => File.WriteAllText(fixture.GameLog, "");
+        Require(fixture.Scan().State == "changed", "Truncation invalidates the snapshot.");
+        File.WriteAllText(fixture.GameLog, Line());
+        fixture.Clock.OnRead = () => File.SetCreationTimeUtc(fixture.GameLog, Now.UtcDateTime.AddYears(-2));
+        Require(fixture.Scan().State == "changed", "Changed creation time invalidates the pinned identity.");
         fixture.Clock.OnRead = () => fixture.Write("late.log", Line());
         Require(fixture.Scan().State == "changed", "Late archive additions invalidate a previously enumerated scope.");
         fixture.Clock.OnRead = () => {

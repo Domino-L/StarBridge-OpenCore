@@ -2,7 +2,6 @@ import 'package:flutter/widgets.dart';
 
 import '../../features/common/own_profile_card.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
-import '../localization/app_strings.dart';
 import '../shell/chrome/presence_label.dart';
 import 'app_composition.dart';
 
@@ -16,7 +15,6 @@ Widget composeOwnProfileCard(AppComposition composition, Widget child) {
   return OwnProfileCardScope(
     changes: Listenable.merge([account, chrome, profile, ?manual]),
     read: (context) {
-      final strings = AppStrings.of(context);
       final projection = chrome.value;
       final offline = manual?.isOffline ?? false;
       if (!projection.accountSignedIn && !offline) return null;
@@ -25,7 +23,7 @@ Widget composeOwnProfileCard(AppComposition composition, Widget child) {
         wallpaperId: profile.value.wallpaperId,
         avatarImageData: projection.accountAvatarImageData,
         presenceKey: ownPresenceKey(projection, manual, offline: offline),
-        status: ownStatusLine(strings, projection, offline: offline),
+        status: ownStatusText(context, projection, manual, offline: offline),
         statusTone: switch (projection.accountIssue) {
           null => null,
           final issue => connectionIssueColor(context.tokens, issue),

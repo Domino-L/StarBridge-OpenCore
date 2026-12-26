@@ -71,6 +71,8 @@ final class OfficialFleetMember {
     required this.ship,
     required this.location,
     required this.starBridgeConnected,
+    this.officialFleetRoleEditable,
+    this.officialFleetRoleEditReason,
     this.avatarUrl,
     this.identityState,
     this.avatarImageData,
@@ -91,6 +93,8 @@ final class OfficialFleetMember {
   final String memberRef;
   final String callsign;
   final String gameId;
+  final bool? officialFleetRoleEditable;
+  final String? officialFleetRoleEditReason;
   final String? avatarUrl;
   // null identifies an older Host's SCM-only projection, not confirmed linkage.
   final OfficialFleetMemberIdentityState? identityState;
@@ -122,6 +126,8 @@ final class OfficialFleetMember {
           memberRef: memberRef,
           callsign: callsign,
           gameId: gameId,
+          officialFleetRoleEditable: officialFleetRoleEditable,
+          officialFleetRoleEditReason: officialFleetRoleEditReason,
           officialRankName: officialRankName,
           officialRankValue: officialRankValue,
           presence: value,
@@ -229,6 +235,8 @@ final class OfficialFleetMember {
     memberRef: memberRef,
     callsign: callsign,
     gameId: gameId,
+    officialFleetRoleEditable: officialFleetRoleEditable,
+    officialFleetRoleEditReason: officialFleetRoleEditReason,
     officialRankName: officialRankName,
     officialRankValue: officialRankValue,
     presence: expired && !clearIdentity
@@ -461,8 +469,12 @@ final class OfficialFleetMemberDirectoryProjection {
        members = members == null ? value.members : List.unmodifiable(members),
        connectedMembers = failureKey == null ? value.connectedMembers : null,
        totalCount = value.totalCount,
-       onlineCount = clearRuntimeCounts || failureKey != null ? null : value.onlineCount,
-       inGameCount = clearRuntimeCounts || failureKey != null ? null : value.inGameCount,
+       onlineCount = clearRuntimeCounts || failureKey != null
+           ? null
+           : value.onlineCount,
+       inGameCount = clearRuntimeCounts || failureKey != null
+           ? null
+           : value.inGameCount,
        totalPages = value.totalPages,
        coverage = value.coverage,
        runtimeCapabilities = value.runtimeCapabilities,
@@ -519,7 +531,9 @@ final class OfficialFleetMemberDirectoryProjection {
   bool get hasExpiredPresence =>
       uniqueRuntimeMembers.any((member) => member.presenceExpired);
 
-  int? get visibleOnlineCount => connectedMembers != null ? onlineCount : hasCompletePage && !hasExpiredPresence
+  int? get visibleOnlineCount => connectedMembers != null
+      ? onlineCount
+      : hasCompletePage && !hasExpiredPresence
       ? uniqueRuntimeMembers
             .where(
               (m) =>
@@ -529,7 +543,9 @@ final class OfficialFleetMemberDirectoryProjection {
             )
             .length
       : null;
-  int? get visibleInGameCount => connectedMembers != null ? inGameCount : hasCompletePage && !hasExpiredPresence
+  int? get visibleInGameCount => connectedMembers != null
+      ? inGameCount
+      : hasCompletePage && !hasExpiredPresence
       ? uniqueRuntimeMembers
             .where(
               (m) => m.publicPresence == OfficialFleetMemberPresence.inGame,

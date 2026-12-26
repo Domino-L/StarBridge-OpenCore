@@ -23,24 +23,19 @@ class BridgePlate extends StatelessWidget {
   final bool framed;
   final EdgeInsetsGeometry padding;
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: framed ? MenuBridgeColors.of(context).panel : Colors.transparent,
-      border: framed
-          ? Border(
-              top: BorderSide(
-                color: MenuBridgeColors.of(context).blue,
-                width: .8,
-              ),
-              bottom: BorderSide(
-                color: MenuBridgeColors.of(context).line,
-                width: .6,
-              ),
-            )
-          : null,
-    ),
-    child: Padding(padding: padding, child: child),
-  );
+  Widget build(BuildContext context) {
+    final ink = MenuBridgeColors.of(context);
+    // D1040 甲: a plate is a step of tone with round corners, no edge rule;
+    // strong outlines (system or menu setting) still draw a whole ring.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: framed ? ink.panel : Colors.transparent,
+        borderRadius: framed ? BorderRadius.circular(BridgeRadius.plate) : null,
+        border: framed && ink.highContrast ? Border.all(color: ink.line) : null,
+      ),
+      child: Padding(padding: padding, child: child),
+    );
+  }
 }
 
 /// Menu-only desktop control: explicit focus/hover, no Material ink or pill.
@@ -96,7 +91,7 @@ class _BridgeMenuActionState extends State<BridgeMenuAction> {
 
   @override
   Widget build(BuildContext context) =>
-      StarBridgeInteractionRegion(child: Builder(builder: _face));
+      StarBridgeInteractionRegion(child: Builder(builder: _build));
 
   /// The suite pressable sets the click hand itself; a nearer region wins.
   Widget _cursor(Widget child) =>
@@ -104,10 +99,35 @@ class _BridgeMenuActionState extends State<BridgeMenuAction> {
       ? child
       : MouseRegion(cursor: widget.cursor!, child: child);
 
-  Color _mark(MenuBridgeColors ink) =>
-      widget.dimmed ? ink.blue.withValues(alpha: .45) : ink.blue;
+  /// D1052 通透: state is a fill, never a line on one edge. Selected is a
+  /// light blue tone, hover a light lift, keyboard focus a whole round ring.
+  BoxDecoration _face(
+    MenuBridgeColors ink, {
+    required bool hovered,
+    required bool focused,
+  }) {
+    return BoxDecoration(
+      color: widget.selected
+          ? ink.selectedFill.withValues(
+              alpha: ink.selectedFill.a * (widget.dimmed ? .4 : 1),
+            )
+          : hovered || focused
+          ? ink.hover
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(BridgeRadius.control),
+    );
+  }
 
-  Widget _face(BuildContext context) {
+  /// The keyboard focus ring, painted over the face so focusing never
+  /// changes the control's size.
+  BoxDecoration? _ring(MenuBridgeColors ink, bool focused) => focused
+      ? BoxDecoration(
+          borderRadius: BorderRadius.circular(BridgeRadius.control),
+          border: Border.all(color: ink.blue),
+        )
+      : null;
+
+  Widget _build(BuildContext context) {
     final ink = MenuBridgeColors.of(context);
     final data = InteractionScope.of(context);
     if (data.suite != InteractionSuite.standard) {
@@ -118,26 +138,17 @@ class _BridgeMenuActionState extends State<BridgeMenuAction> {
         semanticLabel: widget.label,
         semanticSelected: widget.selected,
         excludeChildSemantics: true,
-        baseRadius: 0,
+        baseRadius: BridgeRadius.control,
         onActivate: widget.onPressed == null ? null : _activate,
         builder: (context, visual) => _cursor(
           Container(
             padding: widget.padding,
-            decoration: BoxDecoration(
-              color: visual.hover > 0 || visual.focused
-                  ? ink.selected.withValues(alpha: .22)
-                  : Colors.transparent,
-              border: Border(
-                top: BorderSide(
-                  color: visual.hover > 0 || visual.focused || widget.selected
-                      ? _mark(ink)
-                      : Colors.transparent,
-                ),
-                bottom: BorderSide(
-                  color: visual.focused ? ink.blue : Colors.transparent,
-                ),
-              ),
+            decoration: _face(
+              ink,
+              hovered: visual.hover > 0,
+              focused: visual.focused,
             ),
+            foregroundDecoration: _ring(ink, visual.focused),
             child: widget.child,
           ),
         ),
@@ -146,7 +157,6 @@ class _BridgeMenuActionState extends State<BridgeMenuAction> {
           ? IgnorePointer(child: ExcludeFocus(child: action))
           : action;
     }
-    final highlighted = hovered || focused || widget.selected;
     return Semantics(
       button: true,
       enabled: widget.onPressed != null,
@@ -192,19 +202,8 @@ class _BridgeMenuActionState extends State<BridgeMenuAction> {
             child: ExcludeSemantics(
               child: Container(
                 padding: widget.padding,
-                decoration: BoxDecoration(
-                  color: hovered || focused
-                      ? ink.selected.withValues(alpha: .22)
-                      : Colors.transparent,
-                  border: Border(
-                    top: BorderSide(
-                      color: highlighted ? _mark(ink) : Colors.transparent,
-                    ),
-                    bottom: BorderSide(
-                      color: focused ? ink.blue : Colors.transparent,
-                    ),
-                  ),
-                ),
+                decoration: _face(ink, hovered: hovered, focused: focused),
+                foregroundDecoration: _ring(ink, focused),
                 child: widget.child,
               ),
             ),

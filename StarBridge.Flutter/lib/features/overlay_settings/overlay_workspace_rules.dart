@@ -179,6 +179,11 @@ bool overlayWorkspaceFieldVisible(
       }.contains(field)) {
     return false;
   }
+  // 夜影's own switch is only listed with 夜影 (user 12-21, D1789:
+  // "只有选到夜影时才显示这个设置"); the saved value stays.
+  if (field == 'visorModuleAtmosphere') {
+    return overlayWorkspaceShownSkin(settings) == 'NightShadow';
+  }
   if (field == 'requestedSkin') return false;
   // Kept in the schema for older hosts and saved presets (archive B); no current
   // appearance has bloom, so it is never shown.
@@ -244,12 +249,6 @@ String? overlayWorkspaceFieldDisabledReason(
     return overlayWorkspaceShownSkin(settings) == 'Verdict'
         ? '${prefix}verdictFixedPalette'
         : '${prefix}fixedPalette';
-  }
-  // 0.7.4 夜影's own switches: dimmed, not hidden, under another look
-  // (effects spec 9; user 11-22 "1可以").
-  if (field == 'visorModuleAtmosphere' &&
-      overlayWorkspaceShownSkin(settings) != 'NightShadow') {
-    return '${prefix}nightShadowOnly';
   }
   if (field.startsWith('crosshair') && settings['showCrosshair'] != true) {
     return '${prefix}crosshair';

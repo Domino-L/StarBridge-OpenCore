@@ -8,6 +8,9 @@ enum GameIdentityOutcome {
   reauthorizationRequired,
   unavailable,
   outcomeUnknown,
+
+  /// The game log names another identity than the one being verified.
+  identityChanged,
 }
 
 final class GameIdentityResult {

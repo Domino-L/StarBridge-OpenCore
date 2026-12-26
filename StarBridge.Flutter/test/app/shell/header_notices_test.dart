@@ -154,6 +154,13 @@ void main() {
     auto('idle');
     await tester.pump();
     expect(_update, findsNothing);
+    // Automatic updates off: the Host still names a newer release.
+    auto('disabled', '0.7.4.3');
+    await tester.pump();
+    expect(_update, findsOneWidget);
+    auto('disabled');
+    await tester.pump();
+    expect(_update, findsNothing);
     source.checked(_check('0.7.4.3'));
     auto('disabled');
     await tester.pump();
@@ -177,6 +184,60 @@ void main() {
     await tester.pump();
     expect(_update, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('a release that was taken back goes out, a failed check does not', () {
+    final source = ApplicationUpdateAvailability();
+    addTearDown(source.dispose);
+    void auto(
+      String state, [
+      String? version,
+      bool testChannel = false,
+      bool? installable,
+    ]) => source.automatic({
+      'schemaVersion': 1,
+      'state': state,
+      'version': version,
+      'testChannel': testChannel,
+      'manualInstallable': installable ?? version != null,
+    });
+
+    // Found by hand, named by the Host, then paused or blocked.
+    auto('disabled');
+    auto('disabled', '0.7.4.3');
+    source.checked(_check('0.7.4.3'));
+    expect(source.value, '0.7.4.3');
+    auto('disabled');
+    expect(source.value, isNull);
+    // An older find does not come back after a newer one was taken back.
+    source.checked(_check('0.7.4.3'));
+    auto('disabled', '0.7.4.4');
+    auto('disabled');
+    expect(source.value, isNull);
+    // Automatic updates on: the manual result stands until it is taken back,
+    // also when the Host shows nothing but an idle scheduler.
+    auto('idle', null, false, true);
+    source.checked(_check('0.7.4.3'));
+    auto('checking', null, false, true);
+    auto('failed', null, false, true);
+    expect(source.value, '0.7.4.3');
+    auto('idle', null, false, false);
+    expect(source.value, isNull);
+    auto('disabled');
+    expect(source.value, isNull);
+    // A paused release goes out as well.
+    auto('notifyOnly', '0.7.4.3');
+    auto('paused', '0.7.4.3');
+    expect(source.value, isNull);
+    auto('pausedForGame');
+    expect(source.value, isNull);
+    source.checked(_check('0.7.4.3'));
+    // Another channel starts over, in either state.
+    auto('disabled', null, true);
+    expect(source.value, isNull);
+    source.checked(_check('0.7.4.3'));
+    auto('idle');
+    expect(source.value, isNull);
   });
 
   testWidgets(

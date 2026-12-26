@@ -41,7 +41,7 @@ internal sealed partial class LegacyPasswordLoginClient : IDisposable
         _baseUri = baseUri;
         _store = store;
         _sessionStore = sessionStore;
-        _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
+        _http = new HttpClient(new RelayServicePolicy.Guard(handler ?? new HttpClientHandler { AllowAutoRedirect = false }, unavailableAsNetworkError: true)) { Timeout = TimeSpan.FromSeconds(20) };
         Support.RelayClientVersion.Apply(_http);
     }
 
@@ -166,7 +166,10 @@ internal sealed partial class LegacyPasswordLoginClient : IDisposable
                 affiliation = affiliation with { Kind = "community",
                     LogoImageData = await ReadAffiliationLogoAsync(credential, affiliation.FleetCode, token) };
             token.ThrowIfCancellationRequested();
-            return profile with { Content = PersonalProfileContractPolicy.Normalize(profile.Content), FleetAffiliation = affiliation };
+            var content = PersonalProfileContractPolicy.Normalize(profile.Content);
+            // The relay does not filter bought showcases by the owner's switches; a visitor gets none from it.
+            if (publicId is not null) content = content with { AchievementShowcaseExtras = null };
+            return profile with { Content = content, FleetAffiliation = affiliation };
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidDataException or OperationCanceledException)

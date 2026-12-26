@@ -13,33 +13,32 @@ export 'official_fleet_self_presence.dart';
 export 'official_fleet_members_module_api.dart';
 import 'official_fleet_members_module_api.dart';
 
+import 'official_fleet_members_visibility_helpers.dart';
+export 'official_fleet_members_visibility_helpers.dart';
 OfficialFleetMembersModule createOfficialFleetMembersModule(
   OfficialFleetMembersPort port, {
   DateTime Function()? now,
 }) => _DefaultOfficialFleetMembersModule(port, now ?? DateTime.now);
 
-/// Pauses timers without discarding the retained member query or snapshot.
-void setFleetMembersVisible(OfficialFleetMembersModule module, bool visible) {
-  if (module is! _DefaultOfficialFleetMembersModule || module._visible == visible) return;
-  module._visible = visible;
-  module._clearRetry();
-  if (visible && module._retryVisible && module._retryableFailure) {
-    unawaited(module.refresh(silent: true));
-  }
-  module._scheduleRealtimeExpiry();
-}
-
-/// Members and chat own retries independently of fleet retention.
-void setOfficialFleetMembersRetryVisible(OfficialFleetMembersModule module, bool visible) {
-  if (module is! _DefaultOfficialFleetMembersModule || module._retryVisible == visible) return;
-  module._retryVisible = visible;
-  module._clearRetry();
-  if (visible && module._visible && module._retryableFailure) {
-    unawaited(module.refresh(silent: true));
-  }
-}
 final class _DefaultOfficialFleetMembersModule
-    implements OfficialFleetMembersModule {
+    implements OfficialFleetMembersModule, FleetMemberSurface {
+  @override
+  OfficialFleetMembersSummaryPort? get managementSummary =>
+      _port is OfficialFleetMembersSummaryPort ? _port as OfficialFleetMembersSummaryPort : null;
+  @override
+  void updateVisibility(bool visible, {required bool retryOnly}) {
+    if ((retryOnly ? _retryVisible : _visible) == visible) return;
+    if (retryOnly) {
+      _retryVisible = visible;
+    } else {
+      _visible = visible;
+    }
+    _clearRetry();
+    if (_visible && _retryVisible && _retryableFailure) {
+      unawaited(refresh(silent: true));
+    }
+    if (!retryOnly) _scheduleRealtimeExpiry();
+  }
   _DefaultOfficialFleetMembersModule(this._port, this._now) {
     _subscription = _port.invalidations.listen((_) {
       if (!_disposed && _visible && _query != null) {

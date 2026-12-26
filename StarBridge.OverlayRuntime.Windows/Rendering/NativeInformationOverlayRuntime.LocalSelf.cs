@@ -61,6 +61,15 @@ public sealed partial class NativeInformationOverlayRuntime
         }).ToArray() };
     }
 
+    /// <summary>Local display only: the own row says invisible while the confirmed mode is invisible.</summary>
+    internal static OverlaySceneSnapshot MarkSelfInvisible(OverlaySceneSnapshot scene, bool invisible) =>
+        !invisible || !scene.Players.Any(row => row.IsSelf) ? scene : scene with
+        {
+            Players = scene.Players.Select(row => row.IsSelf ? row with { SelfInvisible = true } : row).ToArray()
+        };
+
+    private bool SelfInvisible => CurrentSourceFrame?.Account?.SelfInvisible == true;
+
     private PlayerPresenceKind? ReadLocalDisplayPresence()
     {
         if (ReadLocalSource() is { } frame)

@@ -94,6 +94,11 @@ final class FakeRecordsPort implements LocalRecordsPort {
   bool persistNotice = true;
   int notices = 0;
   bool running = false;
+  String? refused;
+
+  /// These actions throw while the import keeps running.
+  final failing = <LocalRecordsImportAction>{};
+  String? lastFinished;
   final writes = <bool>[];
   final imports = <LocalRecordsImportAction>[];
   final summaryRanges = <DateTimeRangeSelection?>[];
@@ -142,8 +147,15 @@ final class FakeRecordsPort implements LocalRecordsPort {
   @override
   Future<LocalRecordsImport> import(LocalRecordsImportAction action) async {
     imports.add(action);
-    if (action == LocalRecordsImportAction.start) running = true;
+    if (failing.contains(action)) throw StateError('Import read failed');
+    if (action == LocalRecordsImportAction.start) running = refused == null;
     if (action == LocalRecordsImportAction.cancel) running = false;
-    return LocalRecordsImport(running: running, filesDone: 12, filesTotal: 40);
+    if (refused != null) return LocalRecordsImport(running: false, refused: refused);
+    return LocalRecordsImport(
+      running: running,
+      filesDone: 12,
+      filesTotal: 40,
+      lastFinished: running ? null : lastFinished,
+    );
   }
 }

@@ -25,6 +25,7 @@ internal sealed class OfficialFleetConnectedWatcher : IDisposable
     private long _demandVersion;
     private long _polledDemandVersion;
     private long? _version;
+    private long? _pendingSeen;
     // 404 (HK has no r54 yet): quiet until the viewer, the fleet or the set of
     // consumers changes (a new consumer after none); then one more try.
     private volatile bool _unsupported;
@@ -149,19 +150,35 @@ internal sealed class OfficialFleetConnectedWatcher : IDisposable
         try
         {
             if (!DemandCurrent(demand, call.Token)) return TimeSpan.Zero;
-            if (_version is { } after)
+            if (_pendingSeen is null && _version is { } after)
             {
                 var activity = await _transport.WaitActivityAsync(who, source!, after,
-                    OfficialFleetConnectedContract.MaximumWaitSeconds, call.Token).ConfigureAwait(false);
+                    OfficialFleetConnectedContract.MaximumWaitSeconds, call.Token, reason =>
+                    {
+                        // Retain the comparison baseline only, not a readable stale list.
+                        _available = false;
+                        if (!DemandCurrent(demand, call.Token) || _disposed || !_enabled() ||
+                            _viewer() != who || _source(who) != source)
+                        {
+                            call.Cancel();
+                            call.Token.ThrowIfCancellationRequested();
+                        }
+                        Record("retry=1 reason=" + reason);
+                    }).ConfigureAwait(false);
                 if (!DemandCurrent(demand, call.Token)) return TimeSpan.Zero;
                 if (activity.Status != OfficialFleetConnectedStatus.Accepted) return Failed(activity);
+                // As before RTLONGPOLL: an accepted wait makes the current list readable again
+                // (a silent reopen only hid it while the retry was in flight).
                 _available = true;
                 // Same version: nothing changed, no list read. A short pause keeps a
                 // server that answers early from turning the wait into a busy loop.
                 if (activity.Version == after) { _failures = 0; return SameVersionPause; }
-                return await ReadListAsync(who, source!, activity.Version, demand, call.Token).ConfigureAwait(false);
+                // Another reader can advance the server cursor while we back off.
+                // Keep the list due even if this read throws or returns no list.
+                _pendingSeen = activity.Version;
+                if (!DemandCurrent(demand, call.Token)) return TimeSpan.Zero;
             }
-            return await ReadListAsync(who, source!, 0, demand, call.Token).ConfigureAwait(false);
+            return await ReadListAsync(who, source!, _pendingSeen ?? 0, demand, call.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (OperationCanceledException) when (call.IsCancellationRequested) { return TimeSpan.Zero; }
@@ -170,7 +187,11 @@ internal sealed class OfficialFleetConnectedWatcher : IDisposable
             Record("code=watch-failed type=" + error.GetType().Name);
             return Failed(new(OfficialFleetConnectedStatus.Failed));
         }
-        finally { Interlocked.CompareExchange(ref _inFlight, null, call); }
+        finally
+        {
+            Interlocked.CompareExchange(ref _inFlight, null, call);
+            if (_disposed) _pendingSeen = null;
+        }
     }
 
     private bool DemandCurrent(long demand, CancellationToken token) =>
@@ -186,6 +207,7 @@ internal sealed class OfficialFleetConnectedWatcher : IDisposable
         _version = Math.Max(list.Version, seen);
         _available = true;
         Publish(new(viewer.Owner, viewer.Generation, source, list.Version, list.Members));
+        _pendingSeen = null;
         return TimeSpan.Zero;
     }
 
@@ -237,6 +259,7 @@ internal sealed class OfficialFleetConnectedWatcher : IDisposable
 
     private void Clear()
     {
+        _pendingSeen = null;
         _available = false;
         if (Interlocked.Exchange(ref _snapshot, null) is null) return;
         Deliver(null);

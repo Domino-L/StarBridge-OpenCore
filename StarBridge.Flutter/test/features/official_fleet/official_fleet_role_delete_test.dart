@@ -41,7 +41,6 @@ void main() {
           OfficialFleetRoleSettings(
             port: port,
             source: source,
-            viewerIsLeader: true,
             onAuthorityRead: () async {},
             onWritePending: pending.add,
           ),
@@ -272,7 +271,6 @@ void main() {
       OfficialFleetRoleSettings(
         port: port,
         source: source,
-        viewerIsLeader: true,
         onAuthorityRead: () async {},
       ),
     );

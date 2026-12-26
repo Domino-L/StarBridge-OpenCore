@@ -9,7 +9,6 @@ import 'package:starbridge_flutter/features/points_shop/points_shop_page.dart';
 import 'package:starbridge_flutter/features/points_shop/points_shop_presentation.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import '../../_support/solid_png.dart';
 import '../../design_system/interaction/interaction_batch3i_test.dart'
     show scopedApp;
 import '../friends/social_layout_test.dart' show size;
@@ -225,13 +224,6 @@ class _Balance implements PointsBalanceSource {
       ValueNotifier<PointsBalanceState>(const PointsBalanceKnown(8450));
 }
 
-TestArtBundle shopArtBundle({AssetBundle? source}) => TestArtBundle(const {
-  'assets/profile-wallpapers/formation-flight.jpg',
-  'assets/profile-wallpapers/sc-4k-exterior-3.jpg',
-  'assets/overlay-appearances/Visor.png',
-  'assets/points-shop/visor-hero-opening.png',
-}, source: source);
-
 typedef CapacityHarness = ({PointsShopController shop, PointsShopFocus focus});
 
 Future<CapacityHarness> mountCapacity(
@@ -270,7 +262,7 @@ Future<CapacityHarness> mountCapacity(
 
   await tester.pumpWidget(
     DefaultAssetBundle(
-      bundle: shopArtBundle(source: PrivateMediaBundle(present: false)),
+      bundle: PrivateMediaBundle(present: false),
       child: scopedApp(
         Scaffold(
           body: PointsScope(

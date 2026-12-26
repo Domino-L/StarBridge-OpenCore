@@ -186,6 +186,46 @@ class _CheckingHost {
 }
 
 void main() {
+  for (final (locale, domestic, overseas, switched, restored) in [
+    (const Locale('zh', 'CN'),
+      '自动（国内）',
+      '自动（海外）',
+      '海外线路连不上，已自动改用国内线路。',
+      '国内线路也连不上，已自动切回海外线路，下次启动会重新检测。',
+    ),
+    (const Locale('zh', 'TW'),
+      '自動（國內）',
+      '自動（海外）',
+      '海外線路連不上，已自動改用國內線路。',
+      '國內線路也連不上，已自動切回海外線路，下次啟動會重新偵測。',
+    ),
+    (const Locale('en'),
+      'Automatic (Mainland China)',
+      'Automatic (Overseas)',
+      'The overseas route failed. Automatically switched to the mainland China route.',
+      'The mainland China route also failed. Switched back to the overseas route and will check again next time.',
+    ),
+  ]) {
+    testWidgets('automatic route and recovery copy $locale', (tester) async {
+      for (final (route, reason, label, detail) in [
+        (ScmRouteActive.domestic, ScmRouteReason.runtimeDomestic, domestic, switched),
+        (ScmRouteActive.overseas, ScmRouteReason.runtimeOverseas, overseas, restored),
+      ]) {
+        final port = _FakeRoute(_status(route, reason: reason));
+        await tester.pumpWidget(_app(ScmRouteSettings(port: port), locale: locale));
+        await tester.pumpAndSettle();
+        expect(find.text(label), findsOneWidget);
+        expect(find.text(detail), findsOneWidget);
+        if (reason == ScmRouteReason.runtimeDomestic) {
+          expect(
+            find.textContaining(RegExp(r'下次启动|下次啟動|next (time|start|launch)', caseSensitive: false)),
+            findsNothing,
+          );
+        }
+      }
+    });
+  }
+
   for (final (locale, text) in [
     (const Locale('zh', 'CN'), '正在检查线路…'),
     (const Locale('zh', 'TW'), '正在檢查線路…'),
@@ -269,7 +309,7 @@ void main() {
           );
           expect(
             tester.widget<Text>(current).data,
-            scmRouteCopy(tester.element(current), 'overseasRoute'),
+            scmRouteCopy(tester.element(current), 'autoOverseas'),
           );
           expect(resolved, roots.last);
           expect(host.reads, 4);
@@ -317,7 +357,7 @@ void main() {
         expect(find.byKey(const Key('settings-scm-route-retry')), findsNothing);
         expect(
           tester.widget<Text>(current).data,
-          scmRouteCopy(settings, 'overseasRoute'),
+          scmRouteCopy(settings, 'autoOverseas'),
         );
         expect(find.text(checking), findsNothing);
 
@@ -452,7 +492,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('登录后可用'), findsNothing);
-    expect(find.text('海外线'), findsOneWidget);
+    expect(find.text('自动（海外）'), findsOneWidget);
     await tester.tap(find.text('国内'));
     await tester.pumpAndSettle();
     expect(mode, 'domestic');
@@ -543,14 +583,14 @@ void main() {
     tester,
   ) async {
     final cases = <(ScmRouteStatus, String, String?)>[
-      (_status(ScmRouteActive.domestic), '国内线', null),
-      (_status(ScmRouteActive.overseas), '海外线', null),
+      (_status(ScmRouteActive.domestic), '自动（国内）', null),
+      (_status(ScmRouteActive.overseas), '自动（海外）', null),
       (
         _status(
           ScmRouteActive.overseas,
           reason: ScmRouteReason.domesticUnavailable,
         ),
-        '海外线',
+        '自动（海外）',
         '国内线暂时不可用，已自动换回海外线。',
       ),
       (
@@ -558,7 +598,7 @@ void main() {
           ScmRouteActive.overseas,
           reason: ScmRouteReason.domesticLoginFailed,
         ),
-        '海外线',
+        '自动（海外）',
         '上次在国内线上登录没成功，这次先用海外线。',
       ),
       (
@@ -680,7 +720,7 @@ void main() {
       tester
           .widget<Text>(find.byKey(const Key('settings-scm-route-active')))
           .data,
-      '海外线',
+      '自动（海外）',
     );
   });
 
@@ -706,7 +746,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('SCM route'), findsOneWidget);
-    expect(find.text('Overseas route'), findsOneWidget);
+    expect(find.text('Automatic (Overseas)'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -35,6 +35,7 @@ Widget _managementFrame(
 
 Widget communityWorkspaceManagement(
   BuildContext context, {
+  required Widget members,
   required CommunityWorkspacePort port,
   required CommunityWorkspace workspace,
   required CommunityWorkspaceController model,
@@ -60,6 +61,7 @@ Widget communityWorkspaceManagement(
       (port as CommunityDisbandPort).disbandAvailable;
   final management = CommunitySettingsWorkspace(
     key: settingsKey,
+    members: members,
     requestedTab: requestedTab,
     port: port,
     workspace: workspace,

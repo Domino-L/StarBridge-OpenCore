@@ -60,10 +60,12 @@ public sealed record AchievementSnapshot(int SchemaVersion, Dictionary<string, D
             p.Key.Length is < 1 or > 64 || p.Key.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-')) ||
             p.Value <= DateTimeOffset.UnixEpoch || p.Value > DateTimeOffset.UtcNow.AddMinutes(5)))
             throw new InvalidDataException("Invalid achievement response.");
-        if (Progress is not null && (Progress.Count > 7 || Progress.Any(p =>
+        if (Progress is not null && (Progress.Count > 8 || Progress.Any(p =>
             (!Core.Achievements.HangarAchievementPolicy.Ids.Contains(p.Key) && p.Key != Core.Achievements.JourneyAchievementPolicy.StantonId &&
+                p.Key != Core.Achievements.CollectionAchievementPolicy.GunsId &&
                 !Core.Achievements.ContractAchievementPolicy.HasProgress(p.Key)) ||
             p.Value is < 0 or > 10000 || p.Key == Core.Achievements.JourneyAchievementPolicy.StantonId && p.Value > 4 ||
+            p.Key == Core.Achievements.CollectionAchievementPolicy.GunsId && p.Value > Core.Achievements.CollectionAchievementPolicy.Target ||
             p.Key == "hangar-paths" && p.Value > 6))) throw new InvalidDataException("Invalid achievement progress.");
         foreach (var id in Core.Achievements.HangarAchievementPolicy.Ids)
         {
@@ -100,15 +102,28 @@ public sealed record HangarAchievementReceipt(int SchemaVersion, Dictionary<stri
 }
 internal interface IAchievementRemote
 {
-    Task<TsgSwiftLeaderboard> ReadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token) => throw new NotSupportedException();
-    Task<LeaderboardConsent> ReadLeaderboardConsentAsync(BridgeAccountContext owner, long generation, CancellationToken token) => throw new NotSupportedException();
-    Task<LeaderboardConsent> WriteLeaderboardConsentAsync(BridgeAccountContext owner, long generation, bool optIn, CancellationToken token) => throw new NotSupportedException();
+    Task<SquadLeaderboard> ReadSquadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token, SwiftTrack track = SwiftTrack.Tsg);
+    Task<TsgSwiftLeaderboard> ReadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token, SwiftTrack track = SwiftTrack.Tsg) => throw new NotSupportedException();
+    Task<LeaderboardConsent> ReadLeaderboardConsentAsync(BridgeAccountContext owner, long generation, CancellationToken token, SwiftTrack track = SwiftTrack.Tsg) => throw new NotSupportedException();
+    Task<LeaderboardConsent> WriteLeaderboardConsentAsync(BridgeAccountContext owner, long generation, bool optIn, CancellationToken token, SwiftTrack track = SwiftTrack.Tsg) => throw new NotSupportedException();
     Task<AchievementRarity?> ReadRarityAsync(BridgeAccountContext owner, long generation, CancellationToken token) =>
         Task.FromResult<AchievementRarity?>(null);
     Task<ContractAchievementReceipt> ObserveContractAsync(BridgeAccountContext owner, long generation,
         ContractObservation observation, CancellationToken token) => throw new NotSupportedException();
     Task<AchievementSnapshot> ReadAchievementsAsync(BridgeAccountContext owner, long generation, CancellationToken token);
     Task<AchievementReceipt> ObserveFirstEntryAsync(BridgeAccountContext owner, long generation, FirstEntryObservation observation, CancellationToken token);
+    Task<AchievementReceipt> ObserveCrashAsync(BridgeAccountContext owner, long generation,
+        CrashObservation observation, CancellationToken token) => throw new NotSupportedException();
+    Task<AchievementReceipt> ObserveCollectionAsync(BridgeAccountContext owner, long generation,
+        CollectionObservation observation, CancellationToken token) => throw new NotSupportedException();
+    Task<AchievementReceipt> ObserveEscapeAsync(BridgeAccountContext owner, long generation,
+        EscapeObservation observation, CancellationToken token) => throw new NotSupportedException();
+    Task<AchievementReceipt> ObserveFirstDeathAsync(BridgeAccountContext owner, long generation,
+        FirstDeathObservation observation, CancellationToken token) => throw new NotSupportedException();
+    Task<AchievementReceipt> ObserveLastDrinkAsync(BridgeAccountContext owner, long generation,
+        LastDrinkObservation observation, CancellationToken token, Func<bool>? allowed = null) => throw new NotSupportedException();
+    Task<CollectionItemsReceipt> ObserveCollectionItemsAsync(BridgeAccountContext owner, long generation,
+        CollectionItemsObservation observation, CancellationToken token) => throw new NotSupportedException();
     Task<CityAchievementReceipt> ObserveCityAsync(BridgeAccountContext owner, long generation,
         CityObservation observation, CancellationToken token) => throw new NotSupportedException();
     Task<HangarAchievementReceipt> ObserveHangarAsync(BridgeAccountContext owner, long generation,

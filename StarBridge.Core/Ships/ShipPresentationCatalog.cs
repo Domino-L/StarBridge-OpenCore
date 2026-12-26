@@ -13,7 +13,8 @@ public sealed record ShipPresentation(string? ChineseName, string? TraditionalCh
 public sealed class ShipPresentationCatalog
 {
     private sealed record Row(string English, string Chinese, string? CombatSize, string? Category,
-        string? SizeClass, string? DeliveryStatus, decimal? PriceUsd, string? ImageKey, string? IconKey, string? Manufacturer);
+        string? SizeClass, string? DeliveryStatus, decimal? PriceUsd, string? ImageKey, string? IconKey, string? Manufacturer,
+        bool IsVehicle);
     private readonly ShipNameIndex _names;
     private readonly ShipDisplayReviewCatalog _review;
     private readonly Dictionary<string, Row?> _rows = new(StringComparer.Ordinal);
@@ -68,7 +69,8 @@ public sealed class ShipPresentationCatalog
             var row = new Row(en, zh, combatSize, category, physicalSize, delivery, priceUsd,
                 imageMatch.Success ? imageMatch.Groups[1].Value.ToLowerInvariant() : null,
                 ShipCatalogIconKey.Resolve(Cell(role), Cell(tags), physicalSize),
-                Cell(manufacturer) is { Length: > 0 and <= 128 } maker && !maker.Any(char.IsControl) ? maker : null);
+                Cell(manufacturer) is { Length: > 0 and <= 128 } maker && !maker.Any(char.IsControl) ? maker : null,
+                ShipCatalogIconKey.IsVehicle(Cell(role), Cell(tags)));
             Add(_rows, Key(en), row);
             Add(_rows, Key(zh), row);
             Add(_byCatalogId, "catalog-" + Key(en).ToLowerInvariant(), row);
@@ -77,6 +79,9 @@ public sealed class ShipPresentationCatalog
             if (name?.RuntimeId is { } runtimeId) Add(_byCode, runtimeId, row);
         }
     }
+
+    // Only unambiguous runtime IDs qualify. Missing artwork or size says nothing about vehicle type.
+    public bool IsKnownNonShip(string runtimeId) => _byCode.GetValueOrDefault(runtimeId)?.IsVehicle == true;
 
     public ShipPresentation Find(string original)
     {

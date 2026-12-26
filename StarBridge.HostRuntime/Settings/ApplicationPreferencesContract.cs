@@ -79,7 +79,12 @@ internal sealed record ApplicationPreferencesSnapshot(
     bool ReadOwnHealth = false,
     // "游戏在后台时也读取": a sub-switch of ReadOwnHealth, off by default (11-13 user: "默认关"); only used while ReadOwnHealth is on.
     bool ReadOwnHealthInBackground = false,
-    bool ShowOrganizationPresence = true)
+    bool ShowOrganizationPresence = true,
+    bool AchievementsByTelemetry = true,
+    bool InGameHint = true,
+    bool HomeTelemetryNoticeDismissed = false,
+    // Remembered so the achievements page can answer while the game is closed (D1647).
+    bool GameTelemetryKnownOn = false)
 {
     // New installs start on the new default, so there is nothing to migrate.
     internal static ApplicationPreferencesSnapshot Default { get; } = new(

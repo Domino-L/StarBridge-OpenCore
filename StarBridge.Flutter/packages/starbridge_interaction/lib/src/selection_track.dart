@@ -65,10 +65,14 @@ class SuiteSelectionTrack extends StatefulWidget {
     required this.onChanged,
     this.layoutBuilder,
     this.changeSource,
+    this.adaptiveDirection,
     super.key,
   });
 
   final TrackStyle style;
+
+  /// Optional orientation for numbered single-choice segments.
+  final Axis? adaptiveDirection;
   final List<TrackItem> items;
   final int selected;
   final void Function(int index, InteractionSource source) onChanged;
@@ -428,7 +432,9 @@ class SuiteSelectionTrackState extends State<SuiteSelectionTrack>
   @override
   Widget build(BuildContext context) {
     final data = InteractionScope.of(context);
-    final vertical = widget.style == TrackStyle.navigation;
+    final vertical =
+        widget.style == TrackStyle.navigation ||
+        widget.adaptiveDirection == Axis.vertical;
     final items = widget.layoutBuilder != null
         ? <Widget>[]
         : [
@@ -612,6 +618,8 @@ class SuiteSelectionTrackState extends State<SuiteSelectionTrack>
             ],
             if (widget.style == TrackStyle.navigation)
               Expanded(child: label)
+            else if (widget.adaptiveDirection == Axis.vertical)
+              Flexible(child: label)
             else
               label,
           ],
@@ -628,9 +636,16 @@ class SuiteSelectionTrackState extends State<SuiteSelectionTrack>
     return KeyedSubtree(
       key: _keys[i],
       child: Semantics(
+        container: widget.adaptiveDirection != null,
         button: true,
         enabled: item.enabled,
         selected: selected,
+        inMutuallyExclusiveGroup: widget.adaptiveDirection == null
+            ? null
+            : true,
+        value: widget.adaptiveDirection == null
+            ? null
+            : '${i + 1} / ${widget.items.length}',
         focusable: item.enabled,
         focused: _focus[i].hasFocus,
         label: item.label,

@@ -69,6 +69,9 @@ internal sealed partial class PrivacyRelayWriter
         try { settings = settings.ValidatedCopy(); }
         catch (ArgumentException)
         { throw new AccountBridgeHostException("events.invalid_request"); }
+        // Moved communities can no longer be shared with or checked. They must not keep the
+        // room choice from being saved, above all not from being closed.
+        if (RelayServicePolicy.Current.Migrated(Updates.RelayFeature.Organizations)) settings = settings with { Communities = [] };
         ensureCurrent();
         token.ThrowIfCancellationRequested();
         var expanding = FinalEventPublication(settings, publicationEnabled);

@@ -27,6 +27,13 @@ internal static partial class WallpaperDownloadTests
     {
         Func<Task>[] cases =
         [
+            OwnedBackfillFiltersMixedPack,
+            DisabledBlocksAllAutomaticImages,
+            ClearPersistsAndPreservesUnrelatedFiles,
+            RedemptionReopensObservedLedger,
+            LogoutFencesTransfersBeforeObservation,
+            SwitchCancelsOnlyOldAutomaticRequests,
+            SwitchPreservesSharedRequests,
             ManifestRefreshPublishesThroughComposite,
             ManifestSubscribersAreIsolated,
             SignedManifestAndRollback,
@@ -39,6 +46,7 @@ internal static partial class WallpaperDownloadTests
             VisitorQuotaPinAndWithdrawal,
             CurrentOriginalStaysDuringUpdate,
             DiskFullStopsAndRetryResumes,
+            RemovedOriginalNeedsProof,
             BundledTransitionAndVisitorPrivacy,
             TamperedBundledCopyDoesNotBecomeLocal,
             DeferredDeleteYieldsToNewPin,
@@ -467,6 +475,33 @@ internal static partial class WallpaperDownloadTests
         Equal(2, Volatile.Read(ref requests), "manual retry resumes stopped queue");
     }
 
+    private static async Task RemovedOriginalNeedsProof()
+    {
+        using var fixture = new Fixture();
+        const string id = "sc-21";
+        const string visitor = "sc-38";
+        Directory.CreateDirectory(Path.Combine(fixture.Assets, "thumbs"));
+        File.WriteAllBytes(Path.Combine(fixture.Assets, id + ".jpg"), Original);
+        File.WriteAllBytes(Path.Combine(fixture.Assets, "thumbs", id + ".jpg"), Original);
+        var image = Image(id);
+        await using (var service = fixture.Service())
+        {
+            service.ObserveCurrent(id);
+            Equal("unknown", service.Status(id).State, "upgrade residual is not a trusted original");
+            service.Accept(fixture.Signed(1, Pack("p1", image, Image(visitor))));
+            var pending = service.Status(id);
+            Check(pending.LocalPath is null && pending.ThumbnailPath is not null &&
+                pending.State == "downloading", "current queues after proof and uses verified thumbnail");
+            service.ObserveVisitor(visitor);
+            Equal("downloading", service.Status(visitor, true).State, "never installed visitor queues");
+            Throws<InvalidOperationException>(() => service.DeletePack("p1"));
+        }
+        Directory.CreateDirectory(Path.Combine(fixture.Root, "p1"));
+        File.WriteAllBytes(Path.Combine(fixture.Root, "p1", image.FileName), Original);
+        await using var restored = fixture.Service();
+        Check(restored.Status(id).ReadyForUse, "signed cache works without bundled original");
+    }
+
     private static async Task BundledTransitionAndVisitorPrivacy()
     {
         using var fixture = new Fixture();
@@ -628,6 +663,122 @@ internal static partial class WallpaperDownloadTests
         Equal(path, noCurrentProof.Status(image.Id).LocalPath, "local original is usable after refreshing the baseline");
     }
 
+    private static WallpaperUnlocks Owner(WallpaperDownloads service)
+    {
+        var tracker = new WallpaperUnlocks(service);
+        tracker.SelectOwner((new BridgeAccountContext("integration", "scm", "fixture-a"), 1));
+        tracker.Observe([new("w93", "2026-11-23T12:34:56Z"), new("w94", "2026-11-23T12:34:56Z")]);
+        tracker.QueuePending();
+        return tracker;
+    }
+
+    private static async Task OwnedBackfillFiltersMixedPack()
+    {
+        using var fixture = new Fixture();
+        await using var service = fixture.Service();
+        var tracker = Owner(service);
+        var ready = Image("w94");
+        Directory.CreateDirectory(Path.Combine(fixture.Root, "mixed"));
+        File.WriteAllBytes(Path.Combine(fixture.Root, "mixed", ready.FileName), Original);
+        service.Accept(fixture.Signed(1, Pack("mixed", ready, Image("w93"), Image("w95"), Image("w54"))));
+        tracker.QueuePending();
+        Equal("local", service.Status("w94").State, "existing original stays local");
+        Equal("downloading", service.Status("w93").State, "late manifest backfills owned");
+        Equal("downloading", service.Status("w54").State, "public image");
+        service.DownloadPack("mixed", true, 1, new HashSet<string> { "w95" });
+        Equal("thumbnailOnly", service.Status("w95").State, "candidate cannot grant ownership");
+    }
+
+    private static async Task DisabledBlocksAllAutomaticImages()
+    {
+        using var fixture = new Fixture();
+        await using var service = fixture.Service();
+        service.SetSettings(new("jp", false));
+        var pack = Pack("mixed", Image("w93"), Image("w54"), Image("sc-4k-exterior-3"));
+        service.Accept(fixture.Signed(1, pack));
+        Owner(service);
+        service.DownloadPack("mixed", true, 1);
+        foreach (var image in pack.Images)
+            Equal("thumbnailOnly", service.Status(image.Id).State, "disabled " + image.Id);
+    }
+
+    private static async Task ClearPersistsAndPreservesUnrelatedFiles()
+    {
+        using var fixture = new Fixture();
+        var image = Image("w93");
+        var directory = Path.Combine(fixture.Root, "mixed");
+        var path = Path.Combine(directory, image.FileName);
+        string[] unrelated = ["user.jpg", "mine.part", "mine.import", "w93-deadbeef.jpg.part", "other.jpg.import"];
+        await using (var service = fixture.Service())
+        {
+            service.Accept(fixture.Signed(1, Pack("mixed", image, Image("w54"))));
+            Directory.CreateDirectory(directory);
+            foreach (var name in unrelated) File.WriteAllBytes(Path.Combine(directory, name), Original);
+            foreach (var suffix in new[] { "", ".part", ".import" }) File.WriteAllBytes(path + suffix, Original);
+            var tracker = Owner(service);
+            service.DeletePack("mixed");
+            tracker.QueuePending();
+            Check(!File.Exists(path) && !File.Exists(path + ".part") && !File.Exists(path + ".import"), "owned paths deleted");
+            Check(unrelated.All(name => File.Exists(Path.Combine(directory, name))), "unrelated files preserved");
+        }
+        await using var reopened = fixture.Service();
+        Owner(reopened);
+        reopened.DownloadPack("mixed", true, 1);
+        Equal("thumbnailOnly", reopened.Status("w93").State, "clear survives restart");
+        Equal("thumbnailOnly", reopened.Status("w54").State, "public image also suppressed");
+        reopened.DownloadPack("mixed", false);
+        Equal("downloading", reopened.Status("w93").State, "manual request restores pack");
+    }
+
+    private static async Task SwitchPreservesSharedRequests()
+    {
+        using var fixture = new Fixture();
+        await using var service = fixture.Service();
+        service.Accept(fixture.Signed(1, Pack("mixed", Image("w93"), Image("w94"), Image("w54"))));
+        var tracker = Owner(service);
+        service.ObserveCurrent("w93");
+        service.ObserveVisitor("w94");
+        tracker.SelectOwner(null);
+        Equal("downloading", service.Status("w93").State, "current request preserved");
+        Equal("downloading", service.Status("w94").State, "visitor request preserved");
+        Equal("downloading", service.Status("w54").State, "public request preserved");
+        service.SetSettings(new("jp", false));
+        Equal("thumbnailOnly", service.Status("w54").State, "disabling retires public auto job");
+        Equal("downloading", service.Status("w93").State, "current request survives disabling");
+    }
+
+    private static async Task SwitchCancelsOnlyOldAutomaticRequests()
+    {
+        using var fixture = new Fixture();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith(Image("w93").FileName, StringComparison.Ordinal))
+            {
+                started.TrySetResult();
+                using var registration = token.Register(() => cancelled.TrySetResult());
+                await Task.Delay(Timeout, token);
+            }
+            return Bytes(Original);
+        }));
+        await using var service = fixture.Service(http);
+        service.SetSettings(new("jp", true));
+        service.Accept(fixture.Signed(1, Pack("mixed", Image("w93"), Image("w94"), Image("w54"))));
+        var tracker = Owner(service);
+        service.Start();
+        await started.Task.WaitAsync(Timeout);
+        tracker.SelectOwner((new BridgeAccountContext("integration", "scm", "fixture-b"), 2));
+        await cancelled.Task.WaitAsync(Timeout);
+        service.DownloadPack("mixed", true, 1);
+        Equal("thumbnailOnly", service.Status("w93").State, "running old request removed");
+        Equal("thumbnailOnly", service.Status("w94").State, "queued old request removed");
+        await CelebrationTestClock.Until(() => service.Status("w54").ReadyForUse);
+        tracker.Observe([new("w94", "2026-11-23T12:34:56Z")]);
+        tracker.QueuePending();
+        await CelebrationTestClock.Until(() => service.Status("w94").ReadyForUse);
+    }
+
     private static void UnsafePathsAreRejected()
     {
         using var fixture = new Fixture();
@@ -658,6 +809,7 @@ internal static partial class WallpaperDownloadTests
         finally { Directory.Delete(link); }
 
         Directory.CreateDirectory(link);
+        storage.Trust(new WallpaperManifest(1, [Pack("a--b", image)]));
         var linkedFile = Path.Combine(link, image.FileName);
         File.CreateSymbolicLink(linkedFile, external);
         try
@@ -689,11 +841,12 @@ internal static partial class WallpaperDownloadTests
 
         internal WallpaperDownloads Service(HttpClient? http = null, TimeProvider? clock = null, Func<bool>? game = null,
             long visitorLimit = WallpaperStorage.VisitorLimit, Func<string, long?>? free = null, bool remoteConfigured = false,
-            DeviceNetworkAdmission? publicNetwork = null, Action<string, string, int>? log = null)
+            DeviceNetworkAdmission? publicNetwork = null, Action<string, string, int>? log = null,
+            Func<long>? currentGeneration = null)
         {
             clock ??= TimeProvider.System;
             return new(new(Root, Assets, clock, visitorLimit), new(http ?? _offline, http is null ? [] : Routes, clock, IgnoreRoutes),
-                Keys, clock, game ?? (() => false), log ?? IgnoreImages, free ?? (_ => null), remoteConfigured, publicNetwork);
+                Keys, clock, game ?? (() => false), log ?? IgnoreImages, free ?? (_ => null), remoteConfigured, publicNetwork, currentGeneration);
         }
         internal Task TrackTransfer(CancellationTokenSource cancellation, Task download)
         {

@@ -6,23 +6,23 @@ import 'package:flutter/material.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
 
+import '../../features/settings/community_join_hangar_choice.dart';
+import '../../features/settings/community_join_offer.dart';
 import '../../features/settings/community_sharing.dart';
 import '../../features/communities/community_hangar_sharing_port.dart';
 import '../../features/settings/community_sharing_dialog.dart';
 import '../../features/settings/event_sharing_controller.dart';
-import '../../features/settings/event_save_settlement.dart';
 import '../../features/settings/event_scope_editor.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../features/settings/local_privacy_controller.dart';
 import 'community_join_pending_store.dart';
-import 'community_sharing_defaults.dart';
+import 'community_join_confirm.dart';
+import 'community_sharing_explicit_save.dart';
 import 'community_sharing_recovery.dart';
-import 'community_event_retry_settlement.dart';
 import 'startup_prompt_queue.dart';
 
 /// Membership discovery also observes admissions completed on another client.
-/// Existing memberships require confirmation. A newly observed membership may
-/// use the defaults only while the saved, account-bound grant is active.
+/// Every membership requires confirmation. Nothing is shared by itself.
 final class CommunitySharingFlow {
   CommunitySharingFlow({
     required this.privacy,
@@ -42,6 +42,7 @@ final class CommunitySharingFlow {
            : null {
     privacy.addListener(_changed);
     privacy.requestCommunityConfirmation = _review;
+    privacy.organizationPrivacy.onChosen = _recovery.forgetScope;
     _events?.addListener(_changed);
     if (_events != null) {
       eventExplicitSave[eventSession!] = _recovery.saveExplicitEvents;
@@ -61,7 +62,6 @@ final class CommunitySharingFlow {
   final CommunityJoinPendingStore? pendingStore;
   final EventSharingController? _events;
   final BridgeClientSession? _session;
-  final _observingSince = DateTime.now().toUtc();
   final _deferred = <(String, String)>{};
   String? _owner;
   late final _recovery = CommunitySharingRecovery(
@@ -79,7 +79,7 @@ final class CommunitySharingFlow {
     promptMembership: () =>
         _promptTarget == null ? null : communityJoinMembership(_promptTarget!),
     onChanged: _changed,
-    defaultAllowed: _defaultAllowed,
+    asksEvents: _session != null,
   );
   final Object _key = Object();
   late final Timer _timer;
@@ -223,7 +223,6 @@ final class CommunitySharingFlow {
       return;
     }
     final epoch = privacy.scopeEpoch;
-    final previous = privacy.communityTargets;
     _discovering = true;
     try {
       await privacy.refreshCommunityTargets();
@@ -232,18 +231,7 @@ final class CommunitySharingFlow {
       if (_disposed || epoch != privacy.scopeEpoch) return;
       if (owner == null || !_acceptOwner(owner)) return;
       _recovery.prunePending();
-      final observed = await privacy.refreshPublicationForDefault();
-      if (observed && epoch == privacy.scopeEpoch && _canDefault) {
-        if (previous != null) {
-          final known = previous.communities
-              .map(communityJoinMembership)
-              .toSet();
-          await _applyNewDefaults(known);
-        }
-        if (epoch == privacy.scopeEpoch) {
-          await _fillMissingEventChoices(owner);
-        }
-      }
+      unawaited(_recovery.resumeRefusals(owner));
     } finally {
       _discovering = false;
       _syncDiscoveryScope();
@@ -254,154 +242,6 @@ final class CommunitySharingFlow {
         unawaited(_poll());
       }
     }
-  }
-
-  bool get _canDefault => canApplyCommunitySharingDefaults(
-    privacy,
-    ready: ready,
-    disposed: _disposed,
-  );
-
-  bool _defaultAllowed(CommunitySharingTarget target) =>
-      _canDefault && allowsCommunitySharingDefault(privacy, target);
-
-  Future<void> _fillMissingEventChoices(String owner) async {
-    final events = _events;
-    if (events == null || !_canDefault || privacy.dirty || _showing) return;
-    // A saved positive scope is required before filling a separate event row.
-    bool confirmed(CommunitySharingTarget target) => privacy
-        .savedSettings!
-        .communities!
-        .any((scope) => target.matches(scope) && scope.fields != 0);
-    final targets = privacy.communityTargets!.communities
-        .where(confirmed)
-        .toList();
-    if (targets.isEmpty) return;
-    await events.refresh();
-    for (final target in targets) {
-      if (_owner != owner || !_canDefault || privacy.dirty || !events.canEdit) {
-        return;
-      }
-      final membership = communityJoinMembership(target);
-      if (_deferred.contains(membership) ||
-          _recovery.pendingChoice(membership) != null ||
-          _recovery.hasRetry(membership) ||
-          events.hasCommunityChoice(target) ||
-          !confirmed(target)) {
-        continue;
-      }
-      const choice = EventSharingChoice(
-        enabled: true,
-        selectedTypes: EventSharingChoice.allTypes,
-      );
-      final basis = await _newDefaultEventBasis(owner, target, choice);
-      if (basis == null) continue;
-      _recovery.rememberPending(
-        owner,
-        target,
-        const PendingJoinChoice(events: choice, automatic: true),
-        eventBasis: basis, eventBasisCaptured: true,
-      );
-      await _recovery.saveEvents(owner, target, choice, automatic: true);
-    }
-  }
-
-  Future<void> _applyNewDefaults(Set<(String, String)> known) async {
-    final owner = await _readOwner();
-    if (owner == null || _disposed || !_acceptOwner(owner) || !_canDefault) {
-      return;
-    }
-    final targets = privacy.unconfirmedCommunities
-        .where(
-          (target) =>
-              !known.contains(communityJoinMembership(target)) &&
-              DateTime.parse(target.joinedAt).isAfter(_observingSince),
-        )
-        .toList();
-    for (final target in targets) {
-      if (!_canDefault ||
-          !await _recovery.check(owner, target) ||
-          !_canDefault) {
-        return;
-      }
-      final membership = communityJoinMembership(target);
-      if (_deferred.contains(membership) ||
-          _recovery.pendingChoice(membership) != null ||
-          _recovery.hasRetry(membership) ||
-          privacy.savedSettings!.communities!.any(target.matches)) {
-        continue;
-      }
-
-      const defaults = EventSharingChoice(
-        enabled: true,
-        selectedTypes: EventSharingChoice.allTypes,
-      );
-      final events = _events != null ? defaults : null;
-      final hangar = hangarSharing?.hangarSharingAvailable == true
-          ? true
-          : null;
-      final basis = events == null ? null :
-          await _newDefaultEventBasis(owner, target, events);
-      if (events != null && basis == null) continue;
-      _recovery.rememberPending(
-        owner,
-        target,
-        PendingJoinChoice(events: events, hangar: hangar, automatic: true),
-        eventBasis: basis, eventBasisCaptured: true,
-      );
-      final scope = target.choice(fields: 15);
-      final epoch = privacy.scopeEpoch;
-      final scopeSaved = await _recovery.saveScope(
-        owner,
-        target,
-        scope,
-        automatic: true,
-      );
-      bool hasCurrentPositiveScope() =>
-          !_disposed &&
-          _owner == owner &&
-          privacy.scopeEpoch == epoch &&
-          _recovery.hasMembership(target) &&
-          privacy.savedSettings?.communities?.any(
-                (scope) => target.matches(scope) && scope.fields != 0,
-              ) ==
-              true;
-
-      if (!scopeSaved || !hasCurrentPositiveScope()) continue;
-      if (events != null) {
-        await _recovery.saveEvents(owner, target, events, automatic: true);
-      }
-      if (hangar != null && hasCurrentPositiveScope()) {
-        await _recovery.saveHangar(owner, target, hangar, automatic: true);
-      }
-      if (hasCurrentPositiveScope()) {
-        privacy.recordCommunityDefaultsApplied(target.name);
-      }
-    }
-  }
-
-  Future<EventSaveBasis?> _newDefaultEventBasis(String owner,
-      CommunitySharingTarget target, EventSharingChoice choice) async {
-    final events = _events;
-    if (events == null) return null;
-    final epoch = privacy.scopeEpoch;
-    final generation = _session?.activeGeneration;
-    // Only new automatic intent gets fresh authority. Existing pending entries
-    // were skipped above and keep their original (possibly null) basis.
-    // The event directory may lag the privacy directory by one read; retry
-    // once, otherwise the next membership change starts discovery again.
-    for (var attempt = 0; attempt < 2; attempt++) {
-      await events.refresh();
-      if (_disposed || _owner != owner || privacy.scopeEpoch != epoch ||
-          _session?.activeGeneration != generation ||
-          !_defaultAllowed(target) || privacy.dirty ||
-          !_recovery.hasMembership(target)) {
-        return null;
-      }
-      final basis = capturePendingEventBasis(events, target, choice);
-      if (basis != null) return basis;
-    }
-    return null;
   }
 
   void _changed() {
@@ -429,6 +269,7 @@ final class CommunitySharingFlow {
         ready() &&
         pendingStore != null &&
         _recovery.restorePending &&
+        !_recovery.book.unwritten &&
         privacy.savedSettings != null &&
         privacy.communityTargets != null &&
         !privacy.communityTargetsFailed) {
@@ -436,6 +277,7 @@ final class CommunitySharingFlow {
     }
     privacy.communitySharingUnsaved.value =
         !privacy.communityTargetsFailed && _unsaved.isNotEmpty;
+    privacy.showNotStopped(_recovery.notStopped);
     if (!_eligible || _showing || _restoring || _pending.isEmpty) {
       return;
     }
@@ -465,7 +307,8 @@ final class CommunitySharingFlow {
       restored = !_recovery.restorePending;
     } finally {
       _restoring = false;
-      if (restored) _changed();
+      // Asked all the same while the file cannot be read; that is tried again.
+      if (restored || _recovery.book.unwritten) _changed();
     }
   }
 
@@ -493,6 +336,8 @@ final class CommunitySharingFlow {
     if (navigator == null) return;
     _showing = true;
     try {
+      // Something else may have saved since.
+      await privacy.refresh(silently: true);
       await privacy.refreshCommunityTargets();
       if (!_eligible || !navigator.mounted) {
         return;
@@ -506,6 +351,9 @@ final class CommunitySharingFlow {
       final target = choices.first;
       final membership = communityJoinMembership(target);
       await _events?.refresh();
+      final row = savedScope(privacy, target);
+      final asksFirst = row == null && !privacy.joinsUnticked(target);
+      final hangarOn = await sharesHangarWith(hangarSharing, target);
       if (!await _recovery.check(owner, target) ||
           !_eligible ||
           !navigator.mounted ||
@@ -530,16 +378,27 @@ final class CommunitySharingFlow {
           (recovery == null ||
               recovery.hangar != null &&
                   (scopePending != null || recovery.isPositive('hangar')));
-      final savedScope = privacy.savedSettings?.communities
-          ?.where(target.matches)
-          .firstOrNull;
-      var eventBasis = recovery != null
-          ? _recovery.eventBasisFor(membership)
-          : capturePendingEventBasis(
-              _events,
-              target,
-              EventSharingChoice.unconfirmed,
-            );
+      final earlier = row == null ? privacy.joinOffer(target) : null;
+      // In it for some time, and never asked: only what is on is ticked.
+      final before =
+          asksFirst &&
+          privacy.joinedBefore(
+            target,
+            activity: activityChoice(_events, target)?.effectiveTypes.sign == 1,
+            hangar: hangarOn,
+          );
+      final blank = before || row == null && !asksFirst;
+      final locked = scopePending == null && (row?.fields ?? 0) != 0;
+      final confirm = JoinConfirm(
+        _recovery,
+        owner,
+        target,
+        open: () => !_disposed && identical(_promptTarget, target),
+        offersHangar: showHangar,
+        offersEvents: showEvents,
+        hangar: hangarOn,
+        events: activityChoice(_events, target),
+      );
       await showStarBridgeDialog<void>(
         navigator.context,
         source: InteractionSource.programmatic,
@@ -547,13 +406,18 @@ final class CommunitySharingFlow {
         barrierDismissible: false,
         builder: (_) => CommunitySharingDialog(
           target: target,
-          legacyTransition: privacy.draft?.communities == null,
           sharingEnabled: privacy.draft?.publicationEnabled == true,
-          automaticRetry: true,
-          initialFields: scopePending ?? savedScope?.fields ?? 15,
-          scopeAlreadySaved:
-              scopePending == null && (savedScope?.fields ?? 0) != 0,
-          initialHangar: recovery?.hangar ?? true,
+          shown: () => confirm.draw(locked: locked),
+          onConfirm: confirm.press,
+          offersHangar: showHangar,
+          offersEvents: showEvents,
+          retries: (lane) => _recovery.refuses(membership, lane),
+          suggested: !blank && recovery == null && row == null,
+          limited: earlier != null,
+          initialFields:
+              recovery?.scopeFields ?? row?.fields ?? (blank ? 0 : 15),
+          initialHangar:
+              recovery?.hangar ?? (before ? hangarOn == true : !blank),
           initialEvents:
               recovery?.events ??
               (_events != null &&
@@ -574,49 +438,10 @@ final class CommunitySharingFlow {
                           .code,
                     )
                   : const EventSharingChoice(
-                      enabled: true,
+                      enabled: false,
                       selectedTypes: EventSharingChoice.allTypes,
                     )),
           onDefer: () => _deferred.add(communityJoinMembership(target)),
-          onChoicesConfirmed: (events, hangar) {
-            final pending = _recovery.pendingChoice(membership);
-            _recovery.rememberPending(
-              owner,
-              target,
-              PendingJoinChoice(
-                scopeFields: pending?.scopeFields,
-                events: events ?? pending?.events,
-                hangar: hangar ?? pending?.hangar,
-                eventRevision: events == null ? pending?.eventRevision : null,
-                hangarVersion: hangar == null ? pending?.hangarVersion : null,
-              ),
-              eventBasis: events == null ? null : eventBasis,
-              eventBasisCaptured: events != null,
-            );
-          },
-          onSaveEvents: showEvents
-              ? (choice) {
-                  eventSettlementNotices[_session!] = null;
-                  return _recovery.saveEvents(owner, target, choice);
-                }
-              : null,
-          eventConflictReadback: () {
-            if (eventSettlementNotices[_session!] != true ||
-                _events?.canEdit != true) {
-              return null;
-            }
-            // The dialog presents this authoritative value before a new consent.
-            eventBasis = capturePendingEventBasis(
-              _events,
-              target,
-              EventSharingChoice.unconfirmed,
-            );
-            return _events!.choice(target.code);
-          },
-          onSaveHangar: showHangar
-              ? (share) => _recovery.saveHangar(owner, target, share)
-              : null,
-          onSave: (scope) => _recovery.saveScope(owner, target, scope),
         ),
       );
     } finally {
@@ -642,6 +467,7 @@ final class CommunitySharingFlow {
 
   void dispose() {
     _disposed = true;
+    privacy.organizationPrivacy.onChosen = null;
     if (_session != null &&
         eventExplicitSave[_session] == _recovery.saveExplicitEvents) {
       eventExplicitSave[_session] = null;
@@ -657,6 +483,7 @@ final class CommunitySharingFlow {
     if (privacy.requestCommunityConfirmation == _review) {
       privacy.requestCommunityConfirmation = null;
       privacy.communitySharingUnsaved.value = false;
+      privacy.showNotStopped((shared: const [], unknown: const []));
     }
     _membershipRefresh?.cancel();
     membershipChanges?.removeListener(_membershipChanged);

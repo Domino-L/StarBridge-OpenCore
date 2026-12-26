@@ -1,3 +1,4 @@
+import '../../shared/relay_services.dart';
 import '../../shared/visible_surface.dart';
 import 'community_initial_read_wait.dart';
 import 'community_activity_section.dart';
@@ -32,6 +33,7 @@ import 'community_workspace_copy.dart';
 import 'community_workspace_port.dart';
 import 'community_settings_workspace.dart';
 import 'community_visible_refresh.dart';
+import 'community_workspace_visibility.dart';
 import 'community_ownership_exit_port.dart';
 import 'community_ownership_exit_dialog.dart';
 import 'community_disband_port.dart';
@@ -94,6 +96,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
     with
         VisibleSurface<CommunityWorkspaceView>,
         CommunityVisibleRefresh<CommunityWorkspaceView>,
+        CommunityWorkspaceVisibility<CommunityWorkspaceView>,
         CommunitySectionSelection {
   @override
   late CommunityWorkspaceController model;
@@ -156,7 +159,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
 
   @override
   Future<void> refreshVisibleCommunity() async {
-    if (_refreshingMembership || _leaving) return;
+    if (RelayService.organizations.blocked || _refreshingMembership || _leaving) return;
     // Reuse the existing account-scoped page and media; never rebind the
     // directory or ask about drafts for a background metadata read.
     if (model.error == 'identityUnavailable' || model.error == 'notAllowed') {
@@ -186,7 +189,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
   );
 
   Future<void> _refreshWorkspaceWithOrigin() async {
-    if (_refreshingMembership || _leaving) return;
+    if (RelayService.organizations.blocked || _refreshingMembership || _leaving) return;
     final previous = model;
     final previousTarget = widget.targetRef;
     final source = captureStarBridgeActivationSource();
@@ -266,6 +269,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
       _readActivity.source = InteractionSource.programmatic;
     }
     model.addListener(_changed);
+    presentWorkspace(model);
     unawaited(model.enter(widget.targetRef));
     // A retained failure can need reference renewal before any listener fires.
     if (model.error == 'refreshRequired') _changed();
@@ -356,6 +360,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
 
   @override
   void dispose() {
+    presentWorkspace(null);
     _sectionPreparation?.cancel();
     _retireMemberRoutes();
     _dismissDetails();
@@ -413,7 +418,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
     final current = model;
     final port = widget.port;
     final target = model.targetRef;
-    if (_leaving ||
+    if (RelayService.organizations.blocked || _leaving ||
         port is! CommunityOwnershipExitPort ||
         !(port as CommunityOwnershipExitPort).ownershipExitAvailable ||
         current.workspace?.access['isOwner'] != true) {
@@ -455,7 +460,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
     final current = model;
     final port = widget.port;
     final target = model.targetRef;
-    if (_leaving ||
+    if (RelayService.organizations.blocked || _leaving ||
         port is! CommunityDisbandPort ||
         !(port as CommunityDisbandPort).disbandAvailable ||
         current.workspace?.access['isOwner'] != true) {
@@ -601,7 +606,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
               StarBridgeActionButton(
                 kind: StarBridgeActionKind.quiet,
                 controlKey: const Key('community-workspace-retry'),
-                onActivate: (_) => _refreshWorkspace(),
+                onActivate: RelayService.organizations.blocked ? null : (_) => _refreshWorkspace(),
                 child: Text(t('refresh')),
               ),
           ],
@@ -627,7 +632,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
       workspace: workspace,
       copy: _copy,
     );
-    final members = CommunityWorkspaceMembers(
+    final memberViews = CommunityWorkspaceMembers(
       context: context,
       currentModel: () => model,
       isMounted: () => mounted,
@@ -642,17 +647,18 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
         _readActivity,
         t('loading'),
       ),
-    ).build();
+    );
     final manageView = communityWorkspaceManagement(
       context,
       port: widget.port,
       workspace: workspace,
       model: model,
       settingsKey: _settingsKey,
+      members: memberViews.management(),
       requestedTab: settingsRequest,
       contextInvalidations: _assignmentInvalidations.stream,
       onNameConfirmed: widget.onNameConfirmed,
-      busy: _leaving,
+      busy: _leaving || RelayService.organizations.blocked,
       onMembers: () => selectWorkspaceSection('members'),
       onRefresh: _refreshWorkspace,
       progress: _refreshProgress(),
@@ -690,7 +696,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
                 StarBridgeActionButton(
                   kind: StarBridgeActionKind.quiet,
                   controlKey: const Key('community-workspace-refresh-error'),
-                  onActivate: model.busy ? null : (_) => model.load(),
+                  onActivate: RelayService.organizations.blocked || model.busy ? null : (_) => model.load(),
                   child: Text(t('refresh')),
                 ),
               ],
@@ -747,7 +753,7 @@ class CommunityWorkspaceViewState extends State<CommunityWorkspaceView>
                 model: model,
                 opening: sectionOpening ?? widget.opening,
               ),
-            'members': (_) => members,
+            'members': (_) => memberViews.build(),
           },
         ),
       );

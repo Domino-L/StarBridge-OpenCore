@@ -45,6 +45,7 @@ final class BridgeFirstUseGameIdentity implements GameIdentityVerificationPort {
       GameIdentityOutcome.alreadyVerified,
       GameIdentityOutcome.reauthorizationRequired,
       GameIdentityOutcome.unavailable,
+      GameIdentityOutcome.identityChanged,
     },
   );
 
@@ -61,6 +62,7 @@ final class BridgeFirstUseGameIdentity implements GameIdentityVerificationPort {
       GameIdentityOutcome.alreadyVerified,
       GameIdentityOutcome.reauthorizationRequired,
       GameIdentityOutcome.unavailable,
+      GameIdentityOutcome.identityChanged,
       GameIdentityOutcome.outcomeUnknown,
     },
     // A lost response may follow a committed write.

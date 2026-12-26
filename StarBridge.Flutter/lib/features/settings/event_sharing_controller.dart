@@ -238,8 +238,8 @@ final class EventSharingController extends ChangeNotifier {
         'schemaVersion': 1,
       }, epoch);
       final settings = validate(result);
-      final directory = CommunitySharingTargets.fromJson(
-        await _request('privacy.communityTargets', const {
+      final directory = await readEventTargets(
+        _request('privacy.communityTargets', const {
           'schemaVersion': 1,
         }, epoch),
       );

@@ -51,6 +51,7 @@ internal static class AchievementCelebrationAudioTests
                 (AchievementQuality.Steel, "achievement.unlock.steel"),
                 (AchievementQuality.Cyan, "achievement.unlock.cyan"),
                 (AchievementQuality.Gold, "achievement.unlock.gold"),
+                (AchievementQuality.Red, "achievement.unlock.gold"),
                 (null, "achievement.unlock.steel")
             })
             {

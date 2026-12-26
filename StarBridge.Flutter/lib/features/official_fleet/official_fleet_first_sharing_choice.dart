@@ -103,6 +103,14 @@ class _OfficialFleetFirstSharingChoiceState
     final scope = owner.officialScope;
     // Still reading: [_settled] evaluates again once the read settles.
     if (owner.officialScopeReading) return false;
+    // Until he answers the first question, or while it is not known whether he
+    // has, nothing is chosen for him; nor while his answer is being confirmed.
+    // Tried again once it is.
+    final asked = owner.publicationView.firstUseRequired;
+    if (owner.publicationSupported &&
+        (asked == true || asked == null && !owner.hasSaved)) {
+      return false;
+    }
     _tried = _context;
     if (!owner.officialRuntimePrivacySupported ||
         owner.status != LocalPrivacyStatus.ready ||

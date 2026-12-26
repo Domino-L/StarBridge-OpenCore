@@ -1,3 +1,5 @@
+import '../../features/tools/blueprint_records_port.dart';
+
 import 'dart:async';
 
 import '../../features/tools/tools_feature.dart';
@@ -41,6 +43,9 @@ Iterable<FeatureDescriptor> composeToolsFeatures({
         recentSession.dispose();
       }
     },
+    createBlueprintRecords: session == null
+        ? null
+        : () => openBlueprintRecords(session, connectionMode),
     createMissionRecords: session == null
         ? null
         : () => openMissionRecords(session, connectionMode),

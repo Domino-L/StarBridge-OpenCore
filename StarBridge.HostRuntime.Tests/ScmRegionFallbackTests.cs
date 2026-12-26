@@ -123,9 +123,11 @@ internal static class ScmRegionFallbackTests
 
     private static void CheckDiagnostic(string line, ScmRegionRoute route, string? failure)
     {
-        var expected = $"source={route.Source} apiHost={route.ApiBaseUri.Host} resourceHost={route.ResourceBaseUri.Host} wsHost={route.EffectiveWebSocketBaseUri.Host}";
+        var rule = route.Source is "environment" or "fallback-domestic" ? "not-mainland" : route.Source;
+        var expected = $"source={route.Source} rule={rule} apiHost={route.ApiBaseUri.Host} resourceHost={route.ResourceBaseUri.Host} wsHost={route.EffectiveWebSocketBaseUri.Host}";
         if (route.Source == "region-api") expected += " isCN=true";
         if (failure is not null) expected += $" failure={failure}";
+        expected += $" {route.NetworkPath.Fields}";
         Check(line == expected, route.Source + " single diagnostic without response data or redirect target");
     }
 

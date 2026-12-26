@@ -21,11 +21,15 @@ void expectFlatMenuSurfaces(WidgetTester tester) {
       .map((box) => box.decoration)
       .whereType<BoxDecoration>()
       .toList();
-  expect(surfaces.any((surface) => surface.color == BridgeInk.panel), isTrue);
+  // D1052 通透: the dock strip is a see-through tone, never a gradient.
+  expect(
+    surfaces.any((surface) => surface.color == BridgeInk.dockFill),
+    isTrue,
+  );
   for (final surface in surfaces) {
     expect(surface.gradient, isNull);
   }
-  expect(BridgeInk.panel.a, inExclusiveRange(.5, 1));
+  expect(BridgeInk.dockFill.a, inExclusiveRange(.5, 1));
 }
 
 void main() {

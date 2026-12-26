@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using StarBridge.Core.Events;
+using StarBridge.Core.Parsing;
 using StarBridge.HostRuntime.Achievements;
 using StarBridge.NativeBridge;
 
@@ -56,7 +57,7 @@ public sealed class LocalContractHistory(string dataRoot, Func<DateTimeOffset>? 
             // Historical evidence supplies display metadata only, never an event or a start time.
             if (evidence.Type == FleetEventType.ContractAccepted)
             {
-                _names[key] = Acceptance(data.Text);
+                _names[key] = Acceptance(data);
                 if (_names.Count > 8192) _names.Remove(_names.Keys.First());
             }
             if (!live || expectedRevision is { } revision && revision != _clearRevision) return;
@@ -262,9 +263,12 @@ public sealed class LocalContractHistory(string dataRoot, Func<DateTimeOffset>? 
     }
     public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
 
-    private static (string Name, string Issuer) Acceptance(string? text)
+    private static (string Name, string Issuer) Acceptance(ContractLogEvidence data)
     {
-        var value = Clean(text, 500);
+        // A coloured [Blueprint] is a game marker, not the issuer; the plain text no longer tells them apart.
+        var value = Clean(data.TextMarkup is null ? data.Text : string.Concat(GameTextMarkup.Runs(data.TextMarkup)
+            .Where(run => run.Emphasis is null || !(run.Text.StartsWith('[') && run.Text.EndsWith(']')))
+            .Select(run => run.Text)), 500);
         var markup = value.IndexOf('<');
         if (markup >= 0) value = value[..markup].TrimEnd();
         var open = value.IndexOf('[');

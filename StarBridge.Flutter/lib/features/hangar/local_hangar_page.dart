@@ -1,3 +1,4 @@
+import '../../shared/relay_service_banner.dart';
 import '../../shared/guide/guide_empty_state.dart';
 import '../../shared/guide/guide_scope.dart';
 
@@ -786,7 +787,7 @@ class _LocalHangarPageState extends State<LocalHangarPage> {
           ? LoadingContentStatus.empty
           : LoadingContentStatus.data,
       items: ships.length,
-      child: GuideSignal(id: 'hangar', when: saved, child: content),
+      child: GuideSignal(id: 'hangar', when: saved, child: ServicePage(const [RelayService.shipImages],child:content)),
     );
   }
 }

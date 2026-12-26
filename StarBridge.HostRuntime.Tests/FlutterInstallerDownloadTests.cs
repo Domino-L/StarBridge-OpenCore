@@ -124,6 +124,7 @@ internal static class FlutterInstallerDownloadTests
             File.WriteAllText(orphanState, "{}");
             var registrationFails = true;
             var publisherFails = false;
+            var publisherExpires = false;
 
             async Task<string> Stage(string version, Action<FlutterUpdateProgress>? progress, CancellationToken token,
                 FlutterUpdatePreparationDiagnostics? diagnostics)
@@ -132,7 +133,8 @@ internal static class FlutterInstallerDownloadTests
                 if (registrationFails) throw new IOException(privateMessage);
                 var workspace = FlutterInstalledUpdateInstallation.CreatePreparationWorkspace(installRoot, diagnostics: diagnostics);
                 try {
-                    using var artifact = await source.DownloadAsync(workspace, version, (_, _, _) => publisherFails
+                    using var artifact = await source.DownloadAsync(workspace, version, (_, _, _) => publisherExpires
+                        ? throw new TaskCanceledException(privateMessage) : publisherFails
                         ? throw new InvalidDataException(privateMessage) : Task.CompletedTask, progress, token, diagnostics);
                     return artifact.Path;
                 }
@@ -149,15 +151,18 @@ internal static class FlutterInstallerDownloadTests
             var log = Path.Combine(root, "scm-auth-diagnostics.log");
             var count = 0;
             async Task Check(string step, string type, int? status = null, CancellationToken cancellation = default,
-                BridgeEnvelope? input = null)
+                BridgeEnvelope? input = null, bool cancelledByLimit = false)
             {
                 var result = (await dispatcher.DispatchAsync(input ?? request, cancellation)).Response;
-                Require(result.Status == (cancellation.IsCancellationRequested ? "cancelled" : "error") &&
-                    (cancellation.IsCancellationRequested || result.Error?.Code == "applicationUpdates.unavailable"), "Prepare response changed.");
+                var cancelled = cancelledByLimit || cancellation.IsCancellationRequested;
+                Require(result.Status == (cancelled ? "cancelled" : "error") &&
+                    (cancelled || result.Error?.Code == "applicationUpdates.unavailable"), "Prepare response changed.");
                 var lines = File.ReadAllLines(log);
                 var expected = $" step=applicationUpdates.prepare.{step} outcome=failed exceptionType={type}";
                 if (status is not null) expected += $" status={status}";
-                Require(lines.Length == ++count && lines[^1].EndsWith(expected, StringComparison.Ordinal),
+                var last = System.Text.RegularExpressions.Regex.Replace(lines[^1], " at=[a-z]+ elapsedMs=[0-9]+$", "");
+                Require((last != lines[^1]) == (step == "cancelled"), "Only a cancelled preparation names where it stopped.");
+                Require(lines.Length == ++count && last.EndsWith(expected, StringComparison.Ordinal),
                     "Prepare did not emit exactly one diagnostic with the expected step, type and status.");
                 Require(lines.All(line => !line.Contains(localPath) && !line.Contains(url) &&
                     !line.Contains(tokenMarker) && !line.Contains(requestId)), "Prepare logged private request data.");
@@ -183,8 +188,35 @@ internal static class FlutterInstallerDownloadTests
             await Check("publisher", nameof(InvalidDataException));
             publisherFails = false;
             await Check("cancelled", nameof(OperationCanceledException), cancellation: new CancellationToken(true));
+            // An expired inner limit is no user cancellation, but reaches the log as one: the step tells them apart.
+            publisherExpires = true;
+            await Check("cancelled", nameof(TaskCanceledException), cancelledByLimit: true);
+            Require(File.ReadAllLines(log)[^1].Contains(" at=publisher elapsedMs=", StringComparison.Ordinal),
+                "An expired limit did not name its step.");
+            publisherExpires = false;
             Require((await dispatcher.DispatchAsync(request)).Response.Status == "ok" &&
                 File.ReadAllLines(log).Length == count, "Successful preparation wrote a failure diagnostic.");
+            if (OperatingSystem.IsWindows())
+            {
+                var unsigned = Path.Combine(root, "private-name.exe");
+                File.WriteAllText(unsigned, "inert fixture, never executed");
+                async Task Expire(bool installed, CancellationToken token, int added)
+                {
+                    try
+                    {
+                        await FlutterInstallerPublisherVerifier.VerifyCoreAsync(unsigned, "0.7.1", installed, token, TimeSpan.FromMilliseconds(1));
+                        throw new Exception("An expired verification passed.");
+                    }
+                    catch (OperationCanceledException) { }
+                    var lines = File.ReadAllLines(log);
+                    Require(lines.Length == (count += added) && !lines[^1].Contains("private-name"), "Unexpected verification diagnostic.");
+                    if (added == 1) Require(lines[^1].Contains("step=publisher-verify outcome=timeout elapsedMs=", StringComparison.Ordinal),
+                        "An expired verification was not recorded.");
+                }
+                await Expire(false, CancellationToken.None, 1);
+                await Expire(false, new CancellationToken(true), 0); // The caller's own cancellation is not a timeout.
+                await Expire(true, CancellationToken.None, 0);
+            }
         }
         finally {
             HostDataRoot.UsePreparedRoot(priorRoot);

@@ -129,6 +129,8 @@ internal static class AchievementRarityRecordTests
         public async Task<AchievementRarity?> ReadRarityAsync(BridgeAccountContext o, long g, CancellationToken t)
         { RarityReads++; if (Error is not null) throw Error; return Held is null ? Rarity : await Held.Task.WaitAsync(t); }
         public Task<AchievementSnapshot> ReadAchievementsAsync(BridgeAccountContext o, long g, CancellationToken t) => Task.FromResult(new AchievementSnapshot(1, []));
+        public Task<SquadLeaderboard> ReadSquadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token,
+            SwiftTrack track = SwiftTrack.Tsg) => throw new NotSupportedException();
         public Task<AchievementReceipt> ObserveFirstEntryAsync(BridgeAccountContext o, long g, FirstEntryObservation e, CancellationToken t) => throw new NotSupportedException();
         public Task<ContractAchievementReceipt> ObserveContractAsync(BridgeAccountContext o, long g, ContractObservation e, CancellationToken t) => Task.FromResult(Response);
     }
@@ -207,6 +209,10 @@ internal static class AchievementRarityRecordTests
             "a confirmed later run can establish a local best without reconstructing other award records");
         store.Confirm(Owner, Observation, Receipt, () => true);
         var original = store.ReadLines(Owner, Snapshot);
+        var finished = store.ReadCompletions(Owner, Snapshot);
+        Require(RecordedAwards.All(id => finished[id] == Facts.CompletedAt), "journal date source: the day each held award's contract was finished");
+        Require(store.ReadCompletions(Owner, new(1, new(Snapshot.EarnedAt) { [swift] = Start.AddDays(40) })).ContainsKey(swift) == false,
+            "an award re-earned at another time does not borrow the old run's date");
         var subsequent = Receipt with { NewlyEarned = [] };
         var sequence = 0;
         void Complete(int minutes, bool complete = true, string? contract = null, bool arrival = true,

@@ -17,11 +17,13 @@ class MenuDisplayEditor extends StatelessWidget {
     required this.onChanged,
     this.enabled = true,
     this.showTitle = true,
+    this.rowDivider,
     this.widgets = const MenuDesktopWidgets(),
     this.onWidgetsChanged,
   });
   final MenuDisplayPreferences value;
   final bool showTitle;
+  final Widget? rowDivider;
   final MenuDesktopWidgets widgets;
   final bool enabled;
   final ValueChanged<MenuDesktopWidgets>? onWidgetsChanged;
@@ -92,6 +94,7 @@ class MenuDisplayEditor extends StatelessWidget {
           OverlaySettingsHelp(text('textScaleHint')),
           flag('reduceMotion', value.reduceMotion),
           OverlaySettingsHelp(text('reduceMotionHint')),
+          ?rowDivider,
           flag('highContrast', value.highContrast),
           OverlaySettingsHelp(text('highContrastHint')),
           const SizedBox(height: 12),
@@ -123,6 +126,7 @@ class MenuDisplayEditor extends StatelessWidget {
           const SizedBox(height: 12),
           Text(text('time'), style: Theme.of(context).textTheme.titleSmall),
           flag('showClock', value.showClock),
+          ?rowDivider,
           flag('showDate', value.showDate),
           StarBridgeSelectField<String>(
             key: ValueKey('menu-display-format'),
@@ -153,10 +157,15 @@ class MenuDisplayEditor extends StatelessWidget {
           const SizedBox(height: 16),
           Text(text('context'), style: Theme.of(context).textTheme.titleSmall),
           flag('showContext', value.showContext),
+          ?rowDivider,
           flag('showScene', value.showScene, active: value.showContext),
+          ?rowDivider,
           flag('showMembers', value.showMembers, active: value.showContext),
+          ?rowDivider,
           flag('showShip', value.showShip, active: value.showContext),
+          ?rowDivider,
           flag('showLocation', value.showLocation, active: value.showContext),
+          ?rowDivider,
           flag('showServer', value.showServer, active: value.showContext),
           const SizedBox(height: 16),
           Text(text('privacy'), style: Theme.of(context).textTheme.titleSmall),

@@ -107,7 +107,11 @@ class _OfficialFleetRallyNoticeSurfaceState
           child: RepaintBoundary(
             child: CustomPaint(
               painter: _RallyNoticePainter(
-                palette: widget.palette,
+                surface: widget.palette.surface,
+                line: widget.palette.line,
+                lineWidth: widget.palette.lineWidth,
+                glow: widget.palette.glow,
+                glowOpacity: widget.palette.glowOpacity,
                 opening: _opening,
                 sweep: _sweep,
                 motion: !_reduceMotion,
@@ -124,18 +128,37 @@ class _OfficialFleetRallyNoticeSurfaceState
   );
 }
 
+Widget rallyBand({
+  required Color surface,
+  required Color line,
+  required double lineWidth,
+  required Widget child,
+}) => CustomPaint(
+  painter: _RallyNoticePainter(
+    surface: surface,
+    line: line,
+    lineWidth: lineWidth,
+  ),
+  child: child,
+);
+
 class _RallyNoticePainter extends CustomPainter {
   _RallyNoticePainter({
-    required this.palette,
-    required this.opening,
-    required this.sweep,
-    required this.motion,
-    required this.periodMs,
-    required this.lagMs,
-    required Listenable repaint,
-  }) : super(repaint: repaint);
-
-  final RallyNoticePalette palette;
+    required this.surface,
+    required this.line,
+    required this.lineWidth,
+    this.glow,
+    this.glowOpacity = 0,
+    this.opening = const AlwaysStoppedAnimation<double>(1),
+    this.sweep = const AlwaysStoppedAnimation<double>(0),
+    this.motion = false,
+    this.periodMs = 0,
+    this.lagMs = 0,
+    super.repaint,
+  });
+  final Color surface, line;
+  final Color? glow;
+  final double lineWidth, glowOpacity;
   final Animation<double> opening, sweep;
   final bool motion;
   final int periodMs, lagMs;
@@ -158,12 +181,12 @@ class _RallyNoticePainter extends CustomPainter {
         height: size.height,
       ),
     );
-    _drawFade(canvas, rect, palette.surface, .18, opacity);
-    final lineWidth = palette.lineWidth;
+    _drawFade(canvas, rect, surface, .18, opacity);
+
     final top = Rect.fromLTWH(0, 0, size.width, lineWidth);
     final bottom = top.shift(Offset(0, size.height - lineWidth));
-    _drawFade(canvas, top, palette.line, .28, opacity);
-    _drawFade(canvas, bottom, palette.line, .28, opacity);
+    _drawFade(canvas, top, line, .28, opacity);
+    _drawFade(canvas, bottom, line, .28, opacity);
     if (motion && opening.value == 1) {
       final elapsed = sweep.value * periodMs;
       _drawSweep(canvas, bottom, elapsed);
@@ -204,9 +227,10 @@ class _RallyNoticePainter extends CustomPainter {
         edge.center.dy,
       ),
       width: width,
-      height: palette.lineWidth + 1,
+      height: lineWidth + 1,
     );
-    final glow = palette.glow;
+    final glow = this.glow;
+    if (glow == null) return;
     final clear = glow.withValues(alpha: 0);
     canvas.drawRect(
       rect,
@@ -214,7 +238,7 @@ class _RallyNoticePainter extends CustomPainter {
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4)
         ..shader = ui.Gradient.linear(rect.centerLeft, rect.centerRight, [
           clear,
-          glow.withValues(alpha: opacity * palette.glowOpacity),
+          glow.withValues(alpha: opacity * glowOpacity),
           clear,
         ]),
     );
@@ -223,7 +247,11 @@ class _RallyNoticePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_RallyNoticePainter oldDelegate) =>
-      palette != oldDelegate.palette ||
+      surface != oldDelegate.surface ||
+      line != oldDelegate.line ||
+      lineWidth != oldDelegate.lineWidth ||
+      glow != oldDelegate.glow ||
+      glowOpacity != oldDelegate.glowOpacity ||
       motion != oldDelegate.motion ||
       periodMs != oldDelegate.periodMs ||
       lagMs != oldDelegate.lagMs;

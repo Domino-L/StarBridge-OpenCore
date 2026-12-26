@@ -23,6 +23,7 @@ internal static class OverlayVisorAppearanceEntryTests
     private sealed class Ledger(IReadOnlySet<string>? owned) : IOverlayAppearanceOwnershipSource
     {
         public IReadOnlySet<string>? OwnedItemIds => owned;
+        public bool Pending => owned is null;
     }
 
     private static void WithFree(bool free, IReadOnlySet<string>? owned, Action check)

@@ -23,12 +23,20 @@ final class KeyBindingEntry {
 
 @immutable
 final class KeyBindingAction {
-  const KeyBindingAction(this.name, this.bindings, {this.localizedName});
+  const KeyBindingAction(
+    this.name,
+    this.bindings, {
+    this.localizedName,
+    this.defaultBindings,
+  });
   final String name;
 
   /// From the localization file the player installed, when there is one.
   final String? localizedName;
   final List<KeyBindingEntry> bindings;
+
+  /// Replaced devices only. Null when the action or its defaults are unknown.
+  final List<KeyBindingEntry>? defaultBindings;
   bool get customized => bindings.any((binding) => binding.customized);
 }
 
@@ -269,14 +277,21 @@ final class BridgeKeyBindings implements KeyBindingsPort {
     final action = _object(value);
     final name = action['name'], bindings = action['bindings'];
     final localized = action['localizedName'];
+    final defaults = action['defaultBindings'];
+    if (defaults != null && defaults is! List) _bad();
     if (name is! String ||
         bindings is! List ||
         (localized != null && localized is! String)) {
       _bad();
     }
-    return KeyBindingAction(name, [
-      for (final binding in bindings) _binding(binding),
-    ], localizedName: localized as String?);
+    return KeyBindingAction(
+      name,
+      [for (final binding in bindings) _binding(binding)],
+      localizedName: localized as String?,
+      defaultBindings: defaults is List
+          ? [for (final binding in defaults) _binding(binding)]
+          : null,
+    );
   }
 
   static KeyBindingEntry _binding(Object? value) {

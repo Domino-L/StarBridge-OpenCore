@@ -197,13 +197,27 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('community-section-manage')));
       await tester.pumpAndSettle();
-      expect(find.text('操作记录'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('settings-nav-logs')));
+      expect(find.text('成员管理'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('settings-nav-memberManagement')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('member-mgmt-tab-audit')));
       await tester.pumpAndSettle();
       expect(find.text('1–20 / 26 条'), findsOneWidget);
-      await tester.tap(find.text('下一页'));
+      expect(find.text('操作记录'), findsOneWidget);
+      final list = find.byKey(const Key('audit-list'));
+      await tester.scrollUntilVisible(
+        find.text('加载更多'),
+        180,
+        scrollable: find
+            .descendant(of: list, matching: find.byType(Scrollable))
+            .first,
+      );
       await tester.pumpAndSettle();
-      expect(find.text('21–26 / 26 条'), findsOneWidget);
+      await tester.tap(find.text('加载更多'));
+      await tester.pumpAndSettle();
+      expect(find.text('1–26 / 26 条'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

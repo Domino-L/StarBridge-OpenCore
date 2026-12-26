@@ -3,15 +3,17 @@ namespace StarBridge.Core.Ships;
 /// <summary>Exact local catalog presentation, not server classification or scheduling policy.</summary>
 public static class ShipCatalogIconKey
 {
+    internal static bool IsVehicle(string role, string tags) =>
+        tags.Split(',', ';', '|', ' ').Any(p => p.Trim().ToLowerInvariant() is "vehicle" or "ground") ||
+        role.Split('/', 2)[0].Trim().ToLowerInvariant() is "ground" or "vehicle";
+
     public static string? Resolve(string role, string tags, string? size)
     {
         if (size is not ("small" or "medium" or "large" or "capital")) return null;
-        var parts = role.Split('/').Select(p => p.Trim().ToLowerInvariant()).ToArray();
-        var markers = tags.Split(',', ';', '|', ' ').Select(p => p.Trim().ToLowerInvariant());
         // A ground vehicle must never acquire a spacecraft silhouette.
-        if (markers.Any(p => p is "vehicle" or "ground") ||
-            parts.Any(p => p.Contains("ground", StringComparison.Ordinal) ||
-                           p.Contains("vehicle", StringComparison.Ordinal))) return null;
+        if (IsVehicle(role, tags) || role.Contains("ground", StringComparison.OrdinalIgnoreCase) ||
+            role.Contains("vehicle", StringComparison.OrdinalIgnoreCase)) return null;
+        var parts = role.Split('/').Select(p => p.Trim().ToLowerInvariant()).ToArray();
         var category = parts[0] switch
         {
             "combat" => "combat",

@@ -635,13 +635,10 @@ class _MenuImageToolState extends State<MenuImageTool>
                       color: imageOnly
                           ? Colors.transparent
                           : MenuBridgeColors.of(context).ground,
-                      border: imageOnly
+                      // D1040 甲: a rounded well, no rule on top.
+                      borderRadius: imageOnly
                           ? null
-                          : Border(
-                              top: BorderSide(
-                                color: MenuBridgeColors.of(context).divider,
-                              ),
-                            ),
+                          : BorderRadius.circular(BridgeRadius.plate),
                     ),
                     child: Stack(
                       fit: StackFit.expand,

@@ -60,6 +60,7 @@ internal sealed class PrivacyPublicationPair : IDisposable
     }
     internal PrivacyPublicationStatus OrdinaryStatus => _ordinary.Status;
     internal PrivacyPublicationStatus OfficialStatus => _official.Status;
+    internal bool OfficialClearPending => _official.ClearPending;
     internal PrivacyPublicationStatus Status => Combine(_ordinary.Status, _official.Status);
 
     // The store already holds admission when it invokes this reader. A stop
@@ -172,6 +173,7 @@ internal sealed class PrivacyPublicationPair : IDisposable
             // owner/transition; both lanes must see it, never a later transition.
             var first = await _ordinary.PrepareVisibilityAsync(owner, generation, change, token).ConfigureAwait(false);
             var second = await _official.PrepareVisibilityAsync(owner, generation, _ => Task.CompletedTask, token).ConfigureAwait(false);
+            if (RelayServicePolicy.Current.Blocked(Updates.RelayFeature.Presence)) return first && second;
             await TickAsync().ConfigureAwait(false);
             bool Acknowledged(PrivacyPublicationStatus s) => s.State is "applied" or "withdrawn" or "inactive" || s.State == "identityRequired" && s.AppliedAt is not null;
             return first && second && Acknowledged(_ordinary.Status) && Acknowledged(_official.Status);

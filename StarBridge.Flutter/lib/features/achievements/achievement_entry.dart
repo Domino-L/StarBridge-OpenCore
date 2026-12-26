@@ -361,9 +361,14 @@ class AchievementProgress extends StatelessWidget {
           when showStations && names.isNotEmpty) ...[
         const SizedBox(height: 4),
         Text(
-          AppStrings.of(context)
+          presentation.strings
               .text('achievements.stationsVisited')
-              .replaceAll('{names}', names.join('、')),
+              .replaceAll(
+                '{names}',
+                names.join(
+                  presentation.strings.text('achievements.stationsSeparator'),
+                ),
+              ),
           key: const Key('achievement-reached-stations'),
           style: TextStyle(
             fontSize: 12,

@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'community_creation_port.dart';
+import 'community_profile_rules.dart';
 
 /// Owns one account-scoped creation draft. It does not own the shared port.
 /// Unknown writes stay locked; a UI may refresh the directory, never auto-resubmit.
@@ -106,6 +107,13 @@ final class CommunityCreationController extends ChangeNotifier {
 
   Future<void> submit() async {
     if (locked || _draft == null) return;
+    final name = _draft!['name'] as String;
+    final code = CommunityCode(_draft!['code'] as String).normalized;
+    if (!communityProfileTextFits('name', name) || code == null) {
+      error = 'invalidDraft';
+      notifyListeners();
+      return;
+    }
     final epoch = ++_epoch;
     // A new intent exists only on an explicit submit, never on a transport retry.
     final random = Random.secure();
@@ -115,8 +123,8 @@ final class CommunityCreationController extends ChangeNotifier {
     ).join();
     final payload = Map<String, Object?>.unmodifiable({
       ..._draft!,
-      'name': (_draft!['name'] as String).trim(),
-      'code': (_draft!['code'] as String).trim().toUpperCase(),
+      'name': communityIdentityTrim(name),
+      'code': code,
       'activeFrom': (_draft!['activeFrom'] as String).trim(),
       'activeTo': (_draft!['activeTo'] as String).trim(),
     });

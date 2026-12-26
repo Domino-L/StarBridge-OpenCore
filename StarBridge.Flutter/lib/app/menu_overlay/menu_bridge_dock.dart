@@ -6,6 +6,7 @@ import 'menu_bridge_style.dart';
 import 'menu_chrome_hint.dart';
 import 'menu_native_popup.dart';
 import 'menu_dock_capacity.dart';
+import 'menu_dock_label.dart';
 import 'tools/menu_tools.dart';
 import 'tools/menu_tool_descriptor.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
@@ -13,6 +14,9 @@ import '../../platform/window/menu_toolbar_preferences.dart';
 import '../localization/app_strings.dart';
 import '../shell/widgets/attention_badge.dart';
 import '../../platform/window/menu_attention.dart';
+
+double _labelWidth(double cellWidth, EdgeInsets padding) =>
+    cellWidth - padding.horizontal;
 
 /// One brand-bearing rail. Open and foreground are independent window states.
 class BridgePreviewDock extends StatelessWidget {
@@ -72,6 +76,16 @@ class BridgePreviewDock extends StatelessWidget {
         : '$title · ${strings.text('menu.toolbar.attention').replaceAll('{count}', '${count(panel)}')}';
   }
 
+  String _dockTitle(BuildContext context, MenuToolDescriptor tool) {
+    final strings = AppStrings.of(context);
+    if (preferences.density == 'compact') {
+      final key = tool.shortTitleKey;
+      final short = strings.text(key);
+      if (short != key && short.isNotEmpty) return short;
+    }
+    return strings.text(tool.titleKey);
+  }
+
   MenuToolCapabilities get _capabilities => MenuToolCapabilities(
     features: featuresEnabled,
     localTools: localToolsEnabled,
@@ -94,6 +108,38 @@ class BridgePreviewDock extends StatelessWidget {
   );
 
   Widget _build(BuildContext context, MenuDockLayout layout) {
+    final cellWidth = menuDockCellWidth(preferences.density);
+    final padding = EdgeInsets.symmetric(
+      vertical: preferences.density == 'compact' ? 10 : 16,
+      horizontal: 4,
+    );
+    final allTitle = AppStrings.of(context).text('menu.allTools.title');
+    final labels = <String, DockLabelMetrics>{};
+    DockLabelMetrics? allLabel;
+    var lines = 1;
+    if (preferences.labels != 'iconsOnly') {
+      final width = _labelWidth(cellWidth, padding);
+      final baseStyle = DefaultTextStyle.of(context).style;
+      final direction = Directionality.of(context);
+      final scaler = MediaQuery.textScalerOf(context);
+      final locale = Localizations.maybeLocaleOf(context);
+      DockLabelMetrics measure(String title) => MenuDockLabel.measure(
+        title,
+        width: width,
+        baseStyle: baseStyle,
+        direction: direction,
+        scaler: scaler,
+        locale: locale,
+      );
+
+      allLabel = measure(allTitle);
+      lines = allLabel.lines;
+      for (final (panel, tool, _) in layout.shown) {
+        final metrics = measure(_dockTitle(context, tool));
+        labels[panel] = metrics;
+        if (metrics.lines > lines) lines = metrics.lines;
+      }
+    }
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -121,11 +167,11 @@ class BridgePreviewDock extends StatelessWidget {
           const SizedBox(height: 8),
           _anchor(
             DecoratedBox(
+              // D1040 甲: a rounded strip with a soft edge, no base rule.
               decoration: BoxDecoration(
-                color: BridgeInk.panel,
-                border: Border(
-                  bottom: BorderSide(color: MenuBridgeColors.of(context).line),
-                ),
+                color: BridgeInk.dockFill,
+                borderRadius: BorderRadius.circular(BridgeRadius.window),
+                border: Border.all(color: MenuBridgeColors.of(context).edge),
               ),
               child: KeyedSubtree(
                 key: const ValueKey('menu-visual-dock'),
@@ -134,7 +180,7 @@ class BridgePreviewDock extends StatelessWidget {
                   children: [
                     for (final (panel, tool, canOpen) in layout.shown) ...[
                       SizedBox(
-                        width: menuDockCellWidth(preferences.density),
+                        width: cellWidth,
                         child: MenuNativePopup(
                           identity: recoveryIdentities[panel] ?? panel,
                           contextMenu: true,
@@ -174,25 +220,20 @@ class BridgePreviewDock extends StatelessWidget {
                                     onRecover != null,
                                 child: Builder(
                                   builder: (context) => DecoratedBox(
+                                    // A cell that cannot open still shows
+                                    // keyboard focus: a whole round ring.
                                     decoration: BoxDecoration(
-                                      border: Border(
-                                        top: BorderSide(
-                                          color:
-                                              !canOpen &&
-                                                  Focus.of(context).hasFocus
-                                              ? MenuBridgeColors.of(context)
-                                                    .blue
-                                              : Colors.transparent,
-                                        ),
-                                        bottom: BorderSide(
-                                          color:
-                                              !canOpen &&
-                                                  Focus.of(context).hasFocus
-                                              ? MenuBridgeColors.of(context)
-                                                    .blue
-                                              : Colors.transparent,
-                                        ),
+                                      borderRadius: BorderRadius.circular(
+                                        BridgeRadius.control,
                                       ),
+                                      border:
+                                          !canOpen && Focus.of(context).hasFocus
+                                          ? Border.all(
+                                              color: MenuBridgeColors.of(
+                                                context,
+                                              ).blue,
+                                            )
+                                          : null,
                                     ),
                                     child: GestureDetector(
                                       excludeFromSemantics: true,
@@ -211,13 +252,7 @@ class BridgePreviewDock extends StatelessWidget {
                                           onPressed: canOpen
                                               ? () => onToggle(panel)
                                               : null,
-                                          padding: EdgeInsets.symmetric(
-                                            vertical:
-                                                preferences.density == 'compact'
-                                                ? 10
-                                                : 16,
-                                            horizontal: 4,
-                                          ),
+                                          padding: padding,
                                           child: Column(
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
@@ -234,20 +269,11 @@ class BridgePreviewDock extends StatelessWidget {
                                                       : BridgeInk.text,
                                                 ),
                                               ),
-                                              if (preferences.labels !=
-                                                  'iconsOnly') ...[
+                                              if (labels[panel] case final m?) ...[
                                                 const SizedBox(height: 9),
-                                                Text(
-                                                  AppStrings.of(context)
-                                                      .text(tool.titleKey),
-                                                  maxLines: 2,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  textAlign: TextAlign.center,
-                                                  style: const TextStyle(
-                                                    fontSize: 14,
-                                                    letterSpacing: .5,
-                                                  ),
+                                                MenuDockLabel(
+                                                  m,
+                                                  lines: lines,
                                                 ),
                                               ],
                                               const SizedBox(height: 5),
@@ -255,12 +281,17 @@ class BridgePreviewDock extends StatelessWidget {
                                                 key: ValueKey(
                                                   'menu-open-${tool.icon.name}',
                                                 ),
-                                                width: 16,
-                                                height: 2,
-                                                color:
-                                                    openPanels.contains(panel)
-                                                    ? BridgeInk.blue
-                                                    : Colors.transparent,
+                                                // D1040 甲: an open window
+                                                // is a small dot, not a bar.
+                                                width: 4,
+                                                height: 4,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color:
+                                                      openPanels.contains(panel)
+                                                      ? BridgeInk.blue
+                                                      : Colors.transparent,
+                                                ),
                                               ),
                                             ],
                                           ),
@@ -274,9 +305,11 @@ class BridgePreviewDock extends StatelessWidget {
                       ),
                     ],
                     _AllToolsCell(
-                      width: menuDockCellWidth(preferences.density),
-                      compact: preferences.density == 'compact',
-                      iconsOnly: preferences.labels == 'iconsOnly',
+                      width: cellWidth,
+                      padding: padding,
+                      title: allTitle,
+                      metrics: allLabel,
+                      lines: lines,
                       open: allToolsOpen,
                       more: layout.overflow.length,
                       onPressed: onAllTools,
@@ -360,21 +393,26 @@ class _DockContextFocusState extends State<_DockContextFocus> {
 class _AllToolsCell extends StatelessWidget {
   const _AllToolsCell({
     required this.width,
-    required this.compact,
-    required this.iconsOnly,
+    required this.padding,
+    required this.title,
+    required this.metrics,
+    required this.lines,
     required this.open,
     required this.more,
     required this.onPressed,
   });
   final double width;
-  final bool compact, iconsOnly, open;
+  final EdgeInsets padding;
+  final String title;
+  final DockLabelMetrics? metrics;
+  final int lines;
+  final bool open;
   final int more;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
-    final title = strings.text('menu.allTools.title');
     final label = more == 0
         ? title
         : '$title · ${strings.text('menu.allTools.more').replaceAll('{count}', '$more')}';
@@ -389,10 +427,7 @@ class _AllToolsCell extends StatelessWidget {
           label: label,
           selected: open,
           onPressed: onPressed,
-          padding: EdgeInsets.symmetric(
-            vertical: compact ? 10 : 16,
-            horizontal: 4,
-          ),
+          padding: padding,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -410,7 +445,10 @@ class _AllToolsCell extends StatelessWidget {
                       start: 20,
                       child: DecoratedBox(
                         key: const ValueKey('menu-all-tools-more'),
-                        decoration: BoxDecoration(color: ink.amber),
+                        decoration: BoxDecoration(
+                          color: ink.amber,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 4),
                           child: Text(
@@ -426,17 +464,12 @@ class _AllToolsCell extends StatelessWidget {
                     ),
                 ],
               ),
-              if (!iconsOnly) ...[
+              if (metrics case final labelMetrics?) ...[
                 const SizedBox(height: 9),
-                Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 14, letterSpacing: .5),
-                ),
+                MenuDockLabel(labelMetrics, lines: lines),
               ],
-              const SizedBox(height: 7),
+              // Same height as a tool cell's gap plus its open dot.
+              const SizedBox(height: 9),
             ],
           ),
         ),

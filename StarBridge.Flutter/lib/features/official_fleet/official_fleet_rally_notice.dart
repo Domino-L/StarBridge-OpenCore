@@ -4,13 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../app/localization/quote_title.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
-import '../../design_system/styles/rally_notice_palette.dart';
 import '../../platform/host/desktop_notification_port.dart';
 import '../../app/global_quiet/global_quiet_source.dart';
 import 'official_fleet_rally.dart';
 import 'official_fleet_rally_compose.dart';
-import 'official_fleet_rally_notice_surface.dart';
+import 'official_fleet_rally_frame.dart';
 
 /// The shell notice for members on any page, plus one desktop notification
 /// per rally (the Host decides whether it may show, e.g. not over a game).
@@ -101,7 +101,7 @@ class _OfficialFleetRallyNoticeState extends State<OfficialFleetRallyNotice> {
     unawaited(
       desktop.show(
         officialFleetRallyTitle(strings, widget.controller.fleetName, rally),
-        '「${rally.text}」 · '
+        '${quoteTitle(strings.locale, rally.text)} · '
         '${rallyCount(strings, 'officialFleet.rally.left', rally.minutesLeft(widget.controller.now()))}',
       ),
     );
@@ -118,122 +118,64 @@ class _OfficialFleetRallyNoticeState extends State<OfficialFleetRallyNotice> {
       _scheduleTick(rally, controller.now());
       if (rally == null) return const SizedBox.shrink();
       final strings = AppStrings.of(context);
-      final palette = RallyNoticePalette.of(context);
-      final text = Theme.of(context).textTheme;
       final minutes = rally.minutesLeft(controller.now());
-      final messageStyle = text.bodyLarge?.copyWith(
-        color: palette.ink,
-        fontSize: 21,
-      );
-      final buttonText = text.labelLarge?.copyWith(fontSize: 18);
-      Text label(String k) => Text(
-        strings.text('officialFleet.rally.$k'),
-        style: const TextStyle(fontSize: 18), // suites ignore nativeStyle
-      );
-      const buttonShape = RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(8)),
-      );
+      String label(String k) => strings.text('officialFleet.rally.$k');
       return Semantics(
         key: const ValueKey('official-fleet-rally-notice'),
         container: true,
         liveRegion: true,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1380),
-          child: OfficialFleetRallyNoticeSurface(
-            key: ValueKey(rally.rallyId),
-            palette: palette,
-            urgent: minutes <= 5,
-            child: SizedBox(
-              width: double.infinity,
-              height: 64,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  spacing: 12,
-                  children: [
-                    Flexible(
-                      flex: 2,
-                      child: Text(
-                        officialFleetRallyTitle(
-                          strings,
-                          controller.fleetName,
-                          rally,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.titleLarge?.copyWith(
-                          color: palette.title,
-                          fontSize: 21,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    Flexible(
-                      flex: 3,
-                      child: Text(
-                        '「${rally.text}」',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: messageStyle,
-                      ),
-                    ),
-                    Text(
-                      '· ${rallyCount(strings, 'officialFleet.rally.left', minutes)}',
-                      style: messageStyle,
-                    ),
-                    StarBridgeActionButton(
-                      kind: StarBridgeActionKind.primary,
-                      controlKey: const ValueKey(
-                        'official-fleet-rally-notice-coming',
-                      ),
-                      nativeStyle: FilledButton.styleFrom(
-                        backgroundColor: palette.primary,
-                        foregroundColor: palette.onPrimary,
-                        textStyle: buttonText,
-                        shape: buttonShape,
-                      ),
-                      onActivate: controller.busy
-                          ? null
-                          : (_) => controller.respond(
-                              OfficialFleetRallyAnswer.coming,
-                            ),
-                      child: label('coming'),
-                    ),
-                    StarBridgeActionButton(
-                      kind: StarBridgeActionKind.secondary,
-                      controlKey: const ValueKey(
-                        'official-fleet-rally-notice-cannot',
-                      ),
-                      nativeStyle: OutlinedButton.styleFrom(
-                        foregroundColor: palette.ink,
-                        backgroundColor: palette.secondary,
-                        side: BorderSide(color: palette.outline),
-                        textStyle: buttonText,
-                        shape: buttonShape,
-                      ),
-                      onActivate: controller.busy
-                          ? null
-                          : (_) => controller.respond(
-                              OfficialFleetRallyAnswer.cannot,
-                            ),
-                      child: label('cannot'),
-                    ),
-                    StarBridgeActionButton(
-                      kind: StarBridgeActionKind.quiet,
-                      controlKey: const ValueKey(
-                        'official-fleet-rally-notice-later',
-                      ),
-                      nativeStyle: TextButton.styleFrom(
-                        foregroundColor: palette.ink,
-                        textStyle: buttonText,
-                      ),
-                      onActivate: (_) => controller.dismiss(),
-                      child: label('later'),
-                    ),
-                  ],
-                ),
+          child: SizedBox(
+            width: double.infinity,
+            child: RallyFrame(
+              key: ValueKey(rally.rallyId),
+              tone: RallyTone.alert,
+              urgent: minutes <= 5,
+              title: officialFleetRallyTitle(
+                strings,
+                controller.fleetName,
+                rally,
               ),
+              event: quoteTitle(strings.locale, rally.text),
+              details: [
+                '· ${rallyCount(strings, 'officialFleet.rally.left', minutes)}',
+              ],
+              actions: [
+                rallyAction(
+                  context,
+                  kind: StarBridgeActionKind.primary,
+                  controlKey: const ValueKey(
+                    'official-fleet-rally-notice-coming',
+                  ),
+                  onActivate: controller.busy
+                      ? null
+                      : (_) =>
+                            controller.respond(OfficialFleetRallyAnswer.coming),
+                  label: label('coming'),
+                ),
+                rallyAction(
+                  context,
+                  kind: StarBridgeActionKind.secondary,
+                  controlKey: const ValueKey(
+                    'official-fleet-rally-notice-cannot',
+                  ),
+                  onActivate: controller.busy
+                      ? null
+                      : (_) =>
+                            controller.respond(OfficialFleetRallyAnswer.cannot),
+                  label: label('cannot'),
+                ),
+                rallyAction(
+                  context,
+                  kind: StarBridgeActionKind.quiet,
+                  controlKey: const ValueKey(
+                    'official-fleet-rally-notice-later',
+                  ),
+                  onActivate: (_) => controller.dismiss(),
+                  label: label('later'),
+                ),
+              ],
             ),
           ),
         ),

@@ -21,6 +21,11 @@ abstract final class ChatBubblePalette {
   static const _nightRed = Color(0xFFFF2032);
   static const _nightDeepRed = Color(0xFF8E0A16);
   static const _nightDarkRed = Color(0xFF5C040E);
+  static const nightshadeRed = _nightRed;
+  static const nightshadeBladeMid = Color(0xFFAD0C20);
+  static const nightshadeBladeDark = Color(0xFF610514);
+  static const nightshadeBladeGlint = Color(0xFFFFC2C8);
+  static const nightshadeRivet = Color(0xFF420311);
   static final nightshadeFlow = Color.lerp(
     _nightRed,
     const Color(0xFFFFFFFF),
@@ -65,6 +70,8 @@ abstract final class ChatBubblePalette {
     gradientEnd: null,
   );
   static const verdictMetalHighlight = _verdictWhite;
+  // D1370: hot core of the red seam inside the Verdict spine.
+  static const verdictSeamGlint = Color(0xFFFFC2C8);
 
   // FlagshipVisorYellow / FlagshipVisorNeon, D275 reference (11-26).
   static const _signalCyan = Color(0xFF1EE8FF);

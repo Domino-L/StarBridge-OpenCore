@@ -1,7 +1,5 @@
 import 'dart:async';
-
 import 'package:flutter/foundation.dart';
-
 import '../../platform/bridge/bridge_client_session.dart';
 import 'bridge_local_privacy.dart';
 import 'local_privacy_port.dart';
@@ -15,14 +13,12 @@ import 'local_privacy_official_edits.dart';
 import 'local_privacy_community_edits.dart';
 import 'local_privacy_community_members.dart';
 import 'privacy_publication_monitor.dart';
-
 import 'local_privacy_read_helpers.dart';
 import 'coalesced_read.dart';
 import 'local_privacy_save.dart';
 import 'organization_privacy_editor.dart';
 
 enum LocalPrivacyStatus { initial, loading, ready, unavailable, signedOut }
-
 enum CommunityTargetsFailure { none, serviceUnavailable, retryable }
 
 /// Owns one account's draft; invalidation discards it before any new read starts.
@@ -161,7 +157,6 @@ final class LocalPrivacyController extends ChangeNotifier
   @override
   bool get savedPublicationEnabled =>
       _snapshot?.settings?.publicationEnabled == true;
-
   /// Receipts confirm saved publication only; drafts never activate grants.
   bool get savedCommunityChoicesPending => hasPendingCommunityChoices(
     _snapshot?.settings,
@@ -275,20 +270,20 @@ final class LocalPrivacyController extends ChangeNotifier
 
   void _stopPublicationMonitoring() => _publicationMonitor.stop();
 
-  Future<void> refresh({bool silently = false}) async {
+  Future<bool> refresh({bool silently = false}) async {
     if (_disposed ||
         saving ||
         publicationBusy ||
         _publicationReading ||
         _settingsReading) {
-      return;
+      return false;
     }
     if (silently &&
         (status != LocalPrivacyStatus.ready ||
             dirty ||
             _targets.active ||
             _communityMembers.isReading)) {
-      return;
+      return false;
     }
     var epoch = silently ? _epoch : ++_epoch;
     final originalDraft = draft;
@@ -311,7 +306,7 @@ final class LocalPrivacyController extends ChangeNotifier
     }
     try {
       final result = await _port.read();
-      if (!_current(epoch)) return;
+      if (!_current(epoch)) return false;
       // Same-revision renewal keeps an open confirmation.
       if (silently && result.revision != _snapshot?.revision) epoch = ++_epoch;
       errorKey = null;
@@ -332,7 +327,7 @@ final class LocalPrivacyController extends ChangeNotifier
       status = LocalPrivacyStatus.ready;
       hasReadOnce = true;
     } catch (error) {
-      if (!_current(epoch)) return;
+      if (!_current(epoch)) return false;
       if (isLocalPrivacyAccountError(error)) {
         status = LocalPrivacyStatus.signedOut;
         draft = null;
@@ -352,11 +347,11 @@ final class LocalPrivacyController extends ChangeNotifier
       if (!completed.isCompleted) completed.complete();
     }
     notifyListeners();
-    if (status == LocalPrivacyStatus.ready) {
-      await refreshPublication();
-      await refreshCommunityTargets();
-      await refreshOfficialRuntimePrivacy();
-    }
+    if (status != LocalPrivacyStatus.ready) return false;
+    await refreshPublication();
+    final directory = await refreshCommunityTargets();
+    await refreshOfficialRuntimePrivacy();
+    return directory && !needsReload;
   }
 
   Future<bool> refreshCommunityTargets() async {
@@ -540,6 +535,7 @@ final class LocalPrivacyController extends ChangeNotifier
     bool keepDraft = false,
     ({int revision, Future<bool> Function() membershipCurrent})?
     defaultAuthority,
+    bool Function()? beforeWrite,
     VoidCallback? onLocalCommitted,
   }) => _save(
     refreshStatus: refreshStatus,
@@ -548,6 +544,7 @@ final class LocalPrivacyController extends ChangeNotifier
     onlyCommunity: onlyCommunity,
     keepDraft: keepDraft,
     defaultAuthority: defaultAuthority,
+    beforeWrite: beforeWrite,
     onLocalCommitted: onLocalCommitted,
   );
 
@@ -561,6 +558,7 @@ final class LocalPrivacyController extends ChangeNotifier
     bool firstOfficialDefault = false,
     ({int revision, Future<bool> Function() membershipCurrent})?
     defaultAuthority,
+    bool Function()? beforeWrite,
     VoidCallback? onLocalCommitted,
   }) async {
     if (!canSave || draft == null) return false;
@@ -573,7 +571,7 @@ final class LocalPrivacyController extends ChangeNotifier
       keptSaved,
       onlyCommunity: onlyCommunity,
       explicitEditsOnly: explicitEditsOnly,
-      bindCommunityChoices: bindCommunityChoices,
+      leaveUnanswered: leaveCommunitiesUnanswered,
     );
     if (submitted == null) {
       errorKey = 'privacy.local.readFailed';
@@ -626,6 +624,7 @@ final class LocalPrivacyController extends ChangeNotifier
           return false;
         }
       }
+      if (beforeWrite?.call() == false) return false;
       if (saveOrdinary) {
         final port = _port;
         final LocalPrivacySnapshot result;
@@ -679,6 +678,7 @@ final class LocalPrivacyController extends ChangeNotifier
               fields: submittedFields!,
               cancelSavedScope: cancelOfficial,
               audience: audience,
+              ownChoice: !firstOfficialDefault,
             );
         if (!currentSave()) return false;
         committedOfficial = true;

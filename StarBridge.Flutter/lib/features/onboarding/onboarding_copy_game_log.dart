@@ -1,4 +1,5 @@
 import 'onboarding_copy.dart';
+import 'onboarding_copy_recovery.dart';
 
 /// Game log failure copy (CX-074-GAMELOG-STEP). Looked up by [OnboardingCopy].
 const onboardingGameLogWords = <String, (String, String, String)>{
@@ -88,10 +89,25 @@ String onboardingFailureText(
 }) {
   if (code == null) return copy.text('error');
   final safeCode = _reasonCode.hasMatch(code) ? code : 'firstUse.unavailable';
+  if (safeCode == 'account.scm_unreachable') {
+    final code = copy.text('errorCode').replaceAll('{code}', safeCode);
+    return '${scmUnreachableText(copy)}${alwaysShowCode ? code : ''}';
+  }
   final message = switch (safeCode) {
     'firstUse.identity_mismatch' => 'signInIdentityMismatch',
     'firstUse.evidence_required' => 'signInEvidenceRequired',
+    'firstUse.game_not_running' => 'signInGameNotRunning',
+    'firstUse.game_process_unreadable' => 'signInGameProcessUnreadable',
+    'firstUse.game_other_folder' => 'signInGameOtherFolder',
+    'firstUse.game_not_ready' => 'signInGameNotReady',
+    'firstUse.log_changing' => 'signInLogChanging',
+    'firstUse.log_too_large' => 'signInLogTooLarge',
+    'firstUse.log_unreadable_scan' => 'signInLogUnreadableScan',
+    'firstUse.multiple_game_accounts' => 'signInMultipleGameAccounts',
+    'firstUse.log_no_identity' => 'signInLogNoIdentity',
     'firstUse.verification_required' => 'signInVerifyRequired',
+    'firstUse.reverification_required' => 'signInReverifyRequired',
+    'firstUse.verification_pending' => 'signInVerifyPending',
     'firstUse.reauthorization_required' => 'signInReauthorize',
     'firstUse.identity_unavailable' => 'signInCheckUnavailable',
     'firstUse.account_unreachable' => 'signInAccountUnreachable',
@@ -117,12 +133,20 @@ String onboardingFailureText(
   };
   // This text already names its code; never append it twice.
   if (safeCode == 'firstUse.invalid_state') return copy.text(message);
+  // These name their own next step; the copied diagnostics carry the reason.
+  if (_plainReasons.contains(safeCode)) return copy.text(message);
   return alwaysShowCode ||
           message == 'error' && safeCode.startsWith('firstUse.') ||
           message.startsWith('signIn')
       ? onboardingFailureWithCode(copy, safeCode, message)
       : copy.text(message);
 }
+
+const _plainReasons = {
+  'firstUse.verification_required',
+  'firstUse.reverification_required',
+  'firstUse.verification_pending',
+};
 
 final _reasonCode = RegExp(
   r'^(?:firstUse|bridge|account)\.[a-z_]{1,48}$|^logSearch\.changed$',

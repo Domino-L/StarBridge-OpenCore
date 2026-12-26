@@ -13,6 +13,24 @@ internal sealed class AchievementOutbox(string root)
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { PropertyNameCaseInsensitive = false, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, MaxDepth = 8 };
     private sealed record Saved(int SchemaVersion, string OwnerHash, FirstEntryObservation? Pending, string Integrity);
+    private readonly string _prompts = Path.Combine(Path.GetFullPath(root), "leaderboard-prompts-v1");
+
+    // Exclusive creation also prevents two concurrent clients from asking twice.
+    internal bool ClaimPrompt(BridgeAccountContext owner, SwiftTrack track)
+    {
+        var hash = Hash(JsonSerializer.SerializeToUtf8Bytes(new[] { owner.Environment, owner.Authority, owner.Subject, track.Id() }));
+        Check(_prompts, true);
+        Directory.CreateDirectory(_prompts);
+        var path = Path.Combine(_prompts, hash + ".asked");
+        if (Check(path, false)) return false;
+        try
+        {
+            using var marker = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            return true;
+        }
+        catch (IOException) when (File.Exists(path)) { return false; }
+    }
+
     internal Lease Open(BridgeAccountContext owner)
     {
         if (!owner.IsComplete || new[] { owner.Environment, owner.Authority, owner.Subject }

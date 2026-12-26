@@ -1,4 +1,3 @@
-
 import 'menu_overlay_text.dart';
 import 'menu_overlay_locale.dart';
 import '../../features/communities/communities_module.dart';
@@ -8,7 +7,6 @@ import '../../features/communities/community_invite_copy.dart';
 import '../../features/communities/community_invitation_send_controller.dart';
 import '../../features/communities/community_invitation_send_port.dart';
 import '../../features/communities/community_invitation_send_copy.dart';
-import '../../features/settings/local_privacy_port.dart';
 import '../../features/direct_messages/direct_messages_module.dart';
 import 'menu_feature_session.dart';
 
@@ -19,10 +17,8 @@ final class MenuCommsInvitations extends MenuFeatureSession {
     this.port,
     void Function(Map<String, Object?>) publish, {
     super.locale,
-    this.createPrivacy,
   }) : super(publish, port.invalidations);
   final CommunitiesPort port;
-  final LocalPrivacyPort Function()? createPrivacy;
   CommunityAdmissionController? _admission;
   CommunityInvitationSendController? _sender;
   Conversation? _recipient;
@@ -39,10 +35,7 @@ final class MenuCommsInvitations extends MenuFeatureSession {
     closeFlow();
     if (!supportsRead) return;
     _code = code;
-    _admission = CommunityAdmissionController(
-      port as CommunityInvitePort,
-      createPrivacy?.call(),
-    );
+    _admission = CommunityAdmissionController(port as CommunityInvitePort);
     show(true);
   }
 
@@ -256,7 +249,7 @@ final class MenuCommsInvitations extends MenuFeatureSession {
     final preview = model.preview;
     final actions = <Map<String, Object?>>[];
     final rows = <Map<String, Object?>>[];
-    if (model.outcome == null && !model.sharing) {
+    if (model.outcome == null) {
       actions.add(
         button(
           MenuOverlayText('menu.overlay.comms.verifyInvite'),
@@ -289,142 +282,27 @@ final class MenuCommsInvitations extends MenuFeatureSession {
                 ? 'membershipConflict'
                 : 'direct',
           ),
+          if (!preview.alreadyMember && !preview.membershipConflict) ...[
+            '\n',
+            // He is asked in the main window, not in the game.
+            MenuOverlayText('menu.overlay.comms.sharingLater'),
+          ],
         ]),
       });
       if (!preview.alreadyMember &&
           !preview.membershipConflict &&
-          !model.expired &&
-          model.outcome == null) {
-        if (!model.sharing) {
-          actions.add(
-            button(
-              MenuOverlayText('menu.overlay.comms.reviewSharing'),
-              (_) => model.reviewSharing(),
-              role: 'reviewSharing',
-            ),
-          );
-        }
-        final draft = model.draft;
-        if (model.sharing && draft != null) {
-          void toggle(
-            Object label,
-            bool enabled,
-            void Function() change, {
-            String role = 'toggleSharing',
-          }) {
-            rows.add({
-              'title': label,
-              'detail': enabled
-                  ? MenuOverlayText('menu.overlay.comms.enabled')
-                  : MenuOverlayText('menu.overlay.comms.disabled'),
-              'buttons': [
-                button(
-                  enabled
-                      ? MenuOverlayText('menu.overlay.comms.disable')
-                      : MenuOverlayText('menu.overlay.comms.enable'),
-                  (_) async {
-                    change();
-                  },
-                  role: role,
-                ),
-              ],
-            });
-          }
-
-          rows.add({
-            'title': MenuOverlayText('menu.overlay.comms.sharingBeforeJoin'),
-            'detail': MenuOverlayJoin([
-              inviteText('scopeWarning'),
-              inviteText('publicationWarning'),
-            ], '\n'),
-          });
-          toggle(
-            MenuOverlayText('menu.overlay.comms.liveSharing'),
-            draft.publicationEnabled,
-            () => model.edit(
-              draft.copyWith(publicationEnabled: !draft.publicationEnabled),
-            ),
-            role: 'togglePublication',
-          );
-          if (draft.publicationEnabled) {
-            toggle(
-              MenuOverlayText('menu.overlay.comms.allMembers'),
-              draft.fleetAllMembersCanView,
-              () => model.edit(
-                draft.copyWith(
-                  fleetAllMembersCanView: !draft.fleetAllMembersCanView,
-                ),
-              ),
-            );
-            if (!draft.fleetAllMembersCanView) {
-              toggle(
-                MenuOverlayText('menu.overlay.comms.admins'),
-                draft.fleetAdministratorsCanView,
-                () => model.edit(
-                  draft.copyWith(
-                    fleetAdministratorsCanView:
-                        !draft.fleetAdministratorsCanView,
-                  ),
-                ),
-              );
-            }
-            for (final entry in {
-              1: MenuOverlayText('menu.overlay.comms.onlineStatus'),
-              2: MenuOverlayText('menu.display.shipLabel'),
-              4: MenuOverlayText('menu.overlay.comms.currentLocation'),
-              8: MenuOverlayText('menu.overlay.comms.serverInfo'),
-              16: MenuOverlayText('menu.overlay.comms.events'),
-              32: MenuOverlayText('menu.overlay.comms.hangar'),
-            }.entries) {
-              toggle(
-                entry.value,
-                draft.fleetFields & entry.key != 0,
-                () => model.edit(
-                  draft.copyWith(fleetFields: draft.fleetFields ^ entry.key),
-                ),
-              );
-            }
-          }
-          rows.add({
-            'title': MenuOverlayText('menu.overlay.comms.groups'),
-            'detail': MenuOverlayText('menu.overlay.comms.keepGroups', {
-              'count': draft.fleetVisibilityGroupIds.length,
+          model.canJoin) {
+        actions.add(
+          button(
+            MenuOverlayText('menu.overlay.comms.join'),
+            (_) => model.join(),
+            confirm: MenuOverlayText('menu.overlay.comms.joinConfirm', {
+              'name': preview.name,
             }),
-          });
-          actions.add(
-            button(
-              model.acknowledged
-                  ? MenuOverlayText('menu.overlay.comms.unacknowledge')
-                  : MenuOverlayText('menu.overlay.comms.acknowledge'),
-              (_) async {
-                model.acknowledge(!model.acknowledged);
-              },
-              role: 'acknowledgeSharing',
-            ),
-          );
-          if (model.canJoin) {
-            actions.add(
-              button(
-                MenuOverlayText('menu.overlay.comms.saveJoin'),
-                (_) => model.join(),
-                confirm: MenuOverlayText('menu.overlay.comms.saveJoinConfirm', {
-                  'name': preview.name,
-                }),
-                role: 'joinOrganization',
-              ),
-            );
-          }
-        }
+            role: 'joinOrganization',
+          ),
+        );
       }
-    }
-    if (model.error == 'privacySaveFailed' ||
-        model.error == 'privacyUnavailable') {
-      actions.add(
-        button(
-          MenuOverlayText('menu.overlay.comms.reloadSharing'),
-          (_) => model.reviewSharing(),
-        ),
-      );
     }
     return {
       'title': MenuOverlayText('menu.overlay.comms.organizationInvite'),
@@ -433,7 +311,6 @@ final class MenuCommsInvitations extends MenuFeatureSession {
       'notice': MenuOverlayJoin([
         if (model.expired) inviteText('inviteInvalid'),
         if (model.error != null) inviteText(model.error!),
-        if (model.savedChoices) inviteText('savedChoices'),
         if (model.outcome?.status == 'accepted')
           MenuOverlayText('menu.overlay.comms.joinedOrganization'),
         if (model.outcome?.status == 'unknown') inviteText('outcomeUnknown'),

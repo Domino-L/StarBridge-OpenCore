@@ -14,8 +14,8 @@ const simplifiedSyncPrivacyStrings = <String, String>{
   'settings.privacy.autoEnabled.title': '状态共享已开启',
   'settings.privacy.autoEnabled.body':
       '好友和组织成员现在能看到你的在线状态和游戏动态。隐身时照旧显示离线。不想共享可以随时在设置里关闭。',
-  'settings.privacy.recentlyPlayed.scmOnly': '这个 SCM 账号还没有关联旧账号，暂时设置不了“最近一起玩”。其他设置不受影响。有旧账号的，可以到 设置 › 账号与识别 › {accountCard}。',
-  'settings.privacy.events.scmOnly': '这个 SCM 账号还没有关联旧账号，暂时用不了事件共享。这里的其他共享设置不受影响。有旧账号的，可以到 设置 › 账号与识别 › {accountCard}。',
+  'settings.privacy.recentlyPlayed.scmOnly': '这个 SCM 账号还没有关联旧账号，暂时设置不了“最近一起玩”。其他设置不受影响。有旧账号的，可以到 设置 › 账号与识别。',
+  'settings.privacy.events.scmOnly': '这个 SCM 账号还没有关联旧账号，暂时用不了事件共享。这里的其他共享设置不受影响。有旧账号的，可以到 设置 › 账号与识别。',
   'settings.privacy.page.save': '保存更改',
   'settings.privacy.page.noUnsavedChanges': '没有未保存的更改',
   'settings.privacy.page.conflict': '部分设置有更新，请查看对应卡片。',
@@ -227,8 +227,8 @@ const traditionalSyncPrivacyStrings = <String, String>{
   'settings.privacy.autoEnabled.title': '狀態共享已開啟',
   'settings.privacy.autoEnabled.body':
       '好友和組織成員現在能看到你的線上狀態和遊戲動態。隱身時照舊顯示離線。不想共享可以隨時在設定裡關閉。',
-  'settings.privacy.recentlyPlayed.scmOnly': '這個 SCM 帳號還沒有關聯舊帳號，暫時設定不了「最近一起玩」。其他設定不受影響。有舊帳號的，可以到 設定 › 帳號與識別 › {accountCard}。',
-  'settings.privacy.events.scmOnly': '這個 SCM 帳號還沒有關聯舊帳號，暫時用不了事件共享。這裡的其他共享設定不受影響。有舊帳號的，可以到 設定 › 帳號與識別 › {accountCard}。',
+  'settings.privacy.recentlyPlayed.scmOnly': '這個 SCM 帳號還沒有關聯舊帳號，暫時設定不了「最近一起玩」。其他設定不受影響。有舊帳號的，可以到 設定 › 帳號與識別。',
+  'settings.privacy.events.scmOnly': '這個 SCM 帳號還沒有關聯舊帳號，暫時用不了事件共享。這裡的其他共享設定不受影響。有舊帳號的，可以到 設定 › 帳號與識別。',
   'settings.privacy.page.save': '儲存變更',
   'settings.privacy.page.noUnsavedChanges': '沒有未儲存的變更',
   'settings.privacy.page.conflict': '部分設定有更新，請查看對應卡片。',
@@ -438,8 +438,8 @@ const englishSyncPrivacyStrings = <String, String>{
   'settings.privacy.defaultsNotice.settings': 'Go to Settings › Sync & Privacy',
   'settings.privacy.autoEnabled.title': 'Status sharing is on',
   'settings.privacy.autoEnabled.body': 'Friends and organization members can now see your online status and game activity. Invisible still shows you as offline. You can turn sharing off in Settings at any time.',
-  'settings.privacy.recentlyPlayed.scmOnly': "This SCM account isn't linked to an old account yet, so Recent Players can't be set for now. Other settings are unaffected. If you have an old account, go to Settings › Account & identity › {accountCard}.",
-  'settings.privacy.events.scmOnly': "This SCM account isn't linked to an old account yet, so event sharing isn't available for now. Other sharing settings here are unaffected. If you have an old account, go to Settings › Account & identity › {accountCard}.",
+  'settings.privacy.recentlyPlayed.scmOnly': "This SCM account isn't linked to an old account yet, so Recent Players can't be set for now. Other settings are unaffected. If you have an old account, go to Settings › Account & identity.",
+  'settings.privacy.events.scmOnly': "This SCM account isn't linked to an old account yet, so event sharing isn't available for now. Other sharing settings here are unaffected. If you have an old account, go to Settings › Account & identity.",
   'settings.privacy.page.save': 'Save changes',
   'settings.privacy.page.noUnsavedChanges': 'No unsaved changes',
   'settings.privacy.page.conflict':

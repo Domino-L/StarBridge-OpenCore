@@ -92,10 +92,10 @@ internal sealed partial class ScmAccountBridgeHost : IOfficialFleetConnectedTran
     }
 
     async Task<OfficialFleetConnectedResult> IOfficialFleetConnectedTransport.WaitActivityAsync(OfficialFleetConnectedTarget target,
-        string sourceRef, long after, int waitSeconds, CancellationToken token)
+        string sourceRef, long after, int waitSeconds, CancellationToken token, Action<string> reopening)
     {
         var session = RequireConnectedOwner(target);
-        var result = await _oauth.WaitOfficialFleetConnectedActivityAsync(session, sourceRef, after, waitSeconds, token).ConfigureAwait(false);
+        var result = await _oauth.WaitOfficialFleetConnectedActivityAsync(session, sourceRef, after, waitSeconds, token, reopening).ConfigureAwait(false);
         AdoptConnectedSession(target, session, result.ActiveSession);
         return result.Result;
     }

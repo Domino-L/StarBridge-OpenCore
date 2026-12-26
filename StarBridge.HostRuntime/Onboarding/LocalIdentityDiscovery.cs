@@ -17,9 +17,10 @@ internal sealed record LocalIdentityDiscoveryResult(string State, bool ScopeChec
 /// is historical, including records inside Game.log; it is never a new-session receipt.
 /// A later owner must re-scan/revalidate before explicit confirmation.
 /// </summary>
-internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
+internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null, Action? afterVerification = null)
 {
     private const int MaximumArchives = 512;
+    private const int MaximumAppendBytes = 1024 * 1024;
     private const long MaximumFileBytes = 64L * 1024 * 1024;
     private const long MaximumTotalBytes = 256L * 1024 * 1024;
     private static readonly TimeSpan TimeBudget = TimeSpan.FromSeconds(15);
@@ -77,7 +78,8 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
                     if (stamp.Length > MaximumTotalBytes - total)
                         throw new DiscoveryFailure("archiveLimit");
                     total += stamp.Length;
-                    files.Add(new(name, new FileStream(handle, FileAccess.Read, 16 * 1024), stamp));
+                    files.Add(new(name, new FileStream(handle, FileAccess.Read, 16 * 1024), stamp,
+                        name.Equals(path, StringComparison.OrdinalIgnoreCase)));
                 }
                 catch { handle.Dispose(); throw; }
             }
@@ -87,12 +89,16 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
             if (!includeArchives) generation.AppendData("selected-file-only\n"u8);
             var candidates = new Dictionary<(string Handle, string Id), LocalGameIdentityRecord>();
             var invalid = false;
-            var tail = false;
             var now = _clock.GetUtcNow();
+            var liveTailBytes = 0;
             foreach (var file in files)
             {
                 Check();
                 using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                // Confirmation must survive ordinary Game.log appends. Bind the live file identity
+                // and complete valid or invalid identity lines in order. An ordinary SystemQuit is unrelated.
+                // The baseline and the second pass still cover all L bytes, including a partial tail.
+                using var evidence = file.IsLive ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256) : null;
                 var used = 0;
                 var first = true;
                 var afterCr = false;
@@ -115,6 +121,11 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
                             var bytes = buffers.Line.AsSpan(0, used);
                             if (first && bytes.StartsWith("\uFEFF"u8)) bytes = bytes[3..];
                             var state = ParseLine(bytes, now, includeArchives, out var record);
+                            if (evidence is not null && state != LocalGameIdentityLineState.Unrelated)
+                            {
+                                evidence.AppendData(buffers.Line.AsSpan(0, used));
+                                evidence.AppendData("\n"u8);
+                            }
                             invalid |= state == LocalGameIdentityLineState.Invalid;
                             if (record is not null)
                             {
@@ -136,14 +147,18 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
                         }
                     }
                 }
-                // Even an ordinary unfinished tail may later become identity evidence.
-                tail |= used != 0;
+                if (file.IsLive) liveTailBytes = used;
+                else if (used > 0 && HasIdentityTail(buffers.Line.AsSpan(0, used), now))
+                    throw new DiscoveryFailure("incomplete");
                 file.Verify();
-                var header = Utf8.GetBytes(file.Path + "\n" + file.Stamp);
+                var stamp = file.Stamp;
+                var header = Utf8.GetBytes(file.IsLive
+                    ? $"live:{stamp.Volume:X8}{stamp.IndexHigh:X8}{stamp.IndexLow:X8}{stamp.Created:X16}"
+                    : file.Path + "\n" + stamp);
                 try { generation.AppendData(header); }
                 finally { CryptographicOperations.ZeroMemory(header); }
                 var hash = digest.GetHashAndReset();
-                generation.AppendData(hash);
+                generation.AppendData(evidence?.GetHashAndReset() ?? hash);
                 file.ContentHash = hash;
             }
             Check();
@@ -178,9 +193,10 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
                 !names.SequenceEqual(ListScope(path, backups, backupGuard is not null, Check), StringComparer.OrdinalIgnoreCase))
                 throw new DiscoveryFailure("changed");
             Check();
-            if (tail) return new("incomplete");
             var scopeStamp = Convert.ToHexString(generation.GetHashAndReset());
-            var live = files.SingleOrDefault(f => f.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+            var live = files.SingleOrDefault(f => f.IsLive);
+            afterVerification?.Invoke();
+            if (live is not null) CheckAppend(live, liveTailBytes, buffers, now, Check);
             var baseline = live is null ? new LocalGameEvidenceBaseline(now, null, 0, null, null, null) :
                 new(now, PersistentIdentity(live.Stream.SafeFileHandle), live.Stamp.Length,
                     Convert.ToHexString(live.ContentHash!), null, null);
@@ -199,6 +215,62 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
         finally { foreach (var file in files) file.Dispose(); }
     }
 
+    private static void CheckAppend(OpenedLog live, int tailBytes, ScanBuffers buffers,
+        DateTimeOffset now, Action check)
+    {
+        // Freeze one end offset so continuous diagnostic writes cannot prolong this scan.
+        // Rejoin the original partial line in case a marker or record straddles L.
+        var end = live.Verify();
+        var growth = end - live.Stamp.Length;
+        if (growth == 0) return;
+        // The first pass resets used after either CR or LF. Reuse that count instead
+        // of searching backwards. A partial line needs a preceding delimiter
+        // within the lookback, even when the lookback reaches the file head.
+        var start = live.Stamp.Length - tailBytes;
+        if (tailBytes > 0 && (start <= 0 || tailBytes == buffers.Line.Length))
+            throw new DiscoveryFailure("changed");
+        var remaining = end - start;
+        if (remaining > MaximumAppendBytes) throw new DiscoveryFailure("changed");
+        live.Stream.Position = start;
+        var used = 0;
+        while (remaining > 0)
+        {
+            check();
+            var read = live.Stream.Read(buffers.Block, 0, (int)Math.Min(remaining, buffers.Block.Length));
+            if (read == 0) throw new DiscoveryFailure("changed");
+            remaining -= read;
+            for (var i = 0; i < read; i++)
+            {
+                var value = buffers.Block[i];
+                if (value is (byte)'\r' or (byte)'\n')
+                {
+                    if (used > 0 && ParseLine(buffers.Line.AsSpan(0, used), now, includeArchives: false,
+                            out _) != LocalGameIdentityLineState.Unrelated)
+                        throw new DiscoveryFailure("changed");
+                    used = 0;
+                    continue;
+                }
+                if (used == buffers.Line.Length) throw new DiscoveryFailure("changed");
+                buffers.Line[used++] = value;
+            }
+        }
+        if (used > 0 && HasIdentityTail(buffers.Line.AsSpan(0, used), now))
+            throw new DiscoveryFailure("changed");
+        check();
+        if (live.Verify() < end) throw new DiscoveryFailure("changed");
+    }
+
+    private static bool HasIdentityTail(ReadOnlySpan<byte> bytes, DateTimeOffset now)
+    {
+        // An unfinished line can also end inside a UTF-8 character.
+        return HasIdentityMarker(Encoding.Latin1.GetString(bytes)) ||
+            ParseLine(bytes, now, includeArchives: false, out _) != LocalGameIdentityLineState.Unrelated;
+    }
+
+    private static bool HasIdentityMarker(string markers) =>
+        markers.Contains("nickname", StringComparison.OrdinalIgnoreCase) ||
+        markers.Contains("playerGEID", StringComparison.OrdinalIgnoreCase);
+
     private static LocalGameIdentityLineState ParseLine(ReadOnlySpan<byte> bytes, DateTimeOffset now,
         bool includeArchives, out LocalGameIdentityRecord? record)
     {
@@ -209,8 +281,7 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
             // conservatively but never parse a decoded replacement as identity.
             record = null;
             var markers = Encoding.Latin1.GetString(bytes);
-            return markers.Contains("nickname", StringComparison.OrdinalIgnoreCase) ||
-                   markers.Contains("playerGEID", StringComparison.OrdinalIgnoreCase) ||
+            return HasIdentityMarker(markers) ||
                    markers.Contains("SystemQuit", StringComparison.OrdinalIgnoreCase)
                 ? LocalGameIdentityLineState.Invalid : LocalGameIdentityLineState.Unrelated;
         }
@@ -261,15 +332,21 @@ internal sealed class LocalIdentityDiscovery(TimeProvider? timeProvider = null)
         return files.Order(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private sealed class OpenedLog(string path, FileStream stream, FileStamp stamp) : IDisposable
+    private sealed class OpenedLog(string path, FileStream stream, FileStamp stamp, bool isLive) : IDisposable
     {
         internal string Path { get; } = path;
         internal FileStream Stream { get; } = stream;
         internal FileStamp Stamp { get; } = stamp;
+        internal bool IsLive { get; } = isLive;
         internal byte[]? ContentHash { get; set; }
-        internal void Verify()
+        internal long Verify()
         {
-            if (Describe(Stream.SafeFileHandle, Path) != Stamp) throw new DiscoveryFailure("changed");
+            var current = Describe(Stream.SafeFileHandle, Path);
+            if (IsLive ? current.Length < Stamp.Length || current.Volume != Stamp.Volume ||
+                current.IndexHigh != Stamp.IndexHigh || current.IndexLow != Stamp.IndexLow ||
+                current.Created != Stamp.Created : current != Stamp)
+                throw new DiscoveryFailure("changed");
+            return current.Length;
         }
         public void Dispose()
         {

@@ -6,6 +6,7 @@ import 'package:starbridge_flutter/design_system/styles/future_restraint_style.d
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_catalog.dart';
+import 'package:starbridge_flutter/features/achievements/achievement_checklist_data.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_collection_port.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_entry.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_presentation.dart';
@@ -34,7 +35,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         locale: locale,
-        supportedLocales: AppStrings.supportedLocales,
+        supportedLocales: [locale, ...AppStrings.supportedLocales],
         localizationsDelegates: const [
           AppStringsDelegate(),
           GlobalMaterialLocalizations.delegate,
@@ -63,10 +64,40 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  final stations = achievementChecklists['journey-pyro-all']!
+      .expand((group) => group.items)
+      .toList();
+  test('each Pyro marker has exactly one checklist entry', () {
+    expect(stations, hasLength(11));
+    expect(
+      stations.map((item) => item.$1),
+      unorderedEquals(pyroStationMarkers),
+    );
+  });
+  for (final (id, name) in stations) {
+    for (final (locale, expected) in [
+      (const Locale('zh', 'CN'), '到过：${name.$1}'),
+      (const Locale('zh', 'TW'), '到過：${name.$2}'),
+      (
+        const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+        '到過：${name.$2}',
+      ),
+      (const Locale('en'), 'Visited: ${name.$3}'),
+    ]) {
+      testWidgets('$id in ${locale.toLanguageTag()}', (tester) async {
+        await pump(tester, locale, [id]);
+        final label = tester.widget<Text>(
+          find.byKey(const Key('achievement-reached-stations')),
+        );
+        expect(label.data, expected);
+      });
+    }
+  }
+
   for (final (locale, visited) in [
     (const Locale('zh', 'CN'), '到过：死局空间站、星光服务站'),
-    (const Locale('zh', 'TW'), '到過：死局空间站、星光服务站'),
-    (const Locale('en'), 'Visited: 死局空间站、星光服务站'),
+    (const Locale('zh', 'TW'), '到過：死局空間站、星光服務站'),
+    (const Locale('en'), 'Visited: Checkmate, Starlight Service Station'),
   ]) {
     testWidgets('reached stations list in ${locale.toLanguageTag()}', (
       tester,

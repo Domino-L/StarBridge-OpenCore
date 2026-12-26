@@ -59,7 +59,7 @@ internal sealed partial class FriendsReader : IDisposable
     /// <summary>Local gateway lifecycle codes (see RealtimeGatewayJournal).</summary>
     internal Action<string, string>? RealtimeDiagnostic
     {
-        init { if (RealtimeClient is { } client) client.Diagnostic = value; }
+        init { _activityDiagnostic = value; if (RealtimeClient is { } client) client.Diagnostic = value; }
     }
     internal FriendsReader(Uri origin, HttpMessageHandler? handler = null, bool realtime = false,
         Func<Uri, CancellationToken, Task<byte[]?>>? rsiAvatarDownload = null)
@@ -69,10 +69,10 @@ internal sealed partial class FriendsReader : IDisposable
             throw new ArgumentException("A trusted Relay origin is required.", nameof(origin));
         _origin = origin;
         _rsiAvatarDownload = rsiAvatarDownload ?? RsiAvatarImage.DownloadAsync;
-        _http = new(handler ?? new HttpClientHandler {
+        _http = new(new RelayServicePolicy.Guard(handler ?? new HttpClientHandler {
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        }) { Timeout = TimeSpan.FromSeconds(12) };
+        })) { Timeout = TimeSpan.FromSeconds(12) };
         Support.RelayClientVersion.Apply(_http);
         if (realtime) RealtimeClient = new StarBridge.HostRuntime.Realtime.RelayRealtimeClient(origin, handler);
     }

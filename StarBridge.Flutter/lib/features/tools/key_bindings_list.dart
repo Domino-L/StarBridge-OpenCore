@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../design_system/icons/icon_semantic.dart';
+import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_checkbox_tile.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import 'key_bindings_detail.dart';
 import 'key_bindings_index.dart';
-import 'key_bindings_labels.dart';
 import 'key_bindings_port.dart';
 import 'key_bindings_split.dart' show KeyBindingsMeasured;
 
@@ -14,6 +16,11 @@ import 'key_bindings_split.dart' show KeyBindingsMeasured;
 /// searchable list that follows the device and situation on screen.
 final class KeyBindingsLower extends StatelessWidget {
   const KeyBindingsLower({
+    required this.preview,
+    required this.selected,
+    required this.shortcuts,
+    required this.folded,
+    required this.toggle,
     required this.index,
     required this.snapshot,
     required this.query,
@@ -25,20 +32,16 @@ final class KeyBindingsLower extends StatelessWidget {
     required this.onSearch,
     required this.onOnlyChanged,
     required this.onOpen,
-    required this.width,
+
     required this.listHeight,
     required this.helpOpen,
     required this.onHelp,
     this.mouse,
     this.instance,
-    this.chrome = 56,
+
     this.onToolbarHeight,
     super.key,
   });
-
-  /// The bar above the rows with the gap under it: the notes beside the list are as
-  /// tall as the bar and the rows together.
-  final double chrome;
 
   /// The bar's measured height, for the page to share the window by (review
   /// CX-KEYBIND-SPLIT-073-R1 P2).
@@ -59,8 +62,11 @@ final class KeyBindingsLower extends StatelessWidget {
   final TextEditingController search;
   final VoidCallback onSearch;
   final ValueChanged<bool> onOnlyChanged;
-  final ValueChanged<KeyBindingRef> onOpen;
-  final double width;
+  final Widget? preview;
+  final KeyBindingAction? selected;
+  final Set<String> shortcuts, folded;
+  final ValueChanged<String> toggle;
+  final void Function(KeyBindingAction, KeyBindingRef?) onOpen;
 
   /// The list's height; null folds it away and leaves the search line.
   final double? listHeight;
@@ -117,30 +123,7 @@ final class KeyBindingsLower extends StatelessWidget {
         ],
       ],
     );
-    final list = _list(context, strings, t, secondary);
-    if (!helpOpen || listHeight == null) return list;
-    if (width < 820) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          help,
-          SizedBox(height: tokens.space.md),
-          list,
-        ],
-      );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 320,
-          height: listHeight! + chrome,
-          child: SingleChildScrollView(child: help),
-        ),
-        SizedBox(width: tokens.space.lg),
-        Expanded(child: list),
-      ],
-    );
+    return _list(context, strings, t, secondary, help);
   }
 
   Widget _list(
@@ -148,11 +131,13 @@ final class KeyBindingsLower extends StatelessWidget {
     AppStrings strings,
     String Function(String) t,
     TextStyle secondary,
+    Widget help,
   ) {
     final tokens = context.tokens;
     final index = this.index;
     final rows = <Widget>[];
     var count = 0;
+    Widget? detail;
     for (final map in index?.snapshot.maps ?? const <KeyBindingMap>[]) {
       if (query.isEmpty && !KeyBindingsIndex.inScene(map.name, scene)) {
         continue;
@@ -187,29 +172,69 @@ final class KeyBindingsLower extends StatelessWidget {
             ? entries.where((e) => !e.cleared && e.device == device).firstOrNull
             : null;
         count++;
+        final selection = BindingSelection(
+          map,
+          action,
+          name ?? t('noName'),
+          entries,
+        );
+        final active = selected == action;
+        if (active) {
+          detail = KeyBindingDetail(
+            key: ObjectKey(action),
+            selection: selection,
+            index: index,
+            shortcuts: shortcuts,
+          );
+        }
         row.add(
-          _ListRow(
-            action: action,
-            name: name,
-            entries: entries,
-            // Only a keyboard key opens; mouse, pad and stick rows are on the drawing.
-            onTap: opens == null
-                ? null
-                : () => onOpen(KeyBindingRef(map, action, opens, name)),
+          KeyBindingRow(
+            selection: selection,
+            active: active,
+            onTap: () => onOpen(
+              action,
+              opens == null ? null : KeyBindingRef(map, action, opens, name),
+            ),
           ),
         );
       }
       if (row.isEmpty) continue;
+      final closed = query.isEmpty && folded.contains(map.name);
       rows.add(
-        Padding(
-          padding: const EdgeInsets.only(top: 10, bottom: 3),
-          child: Text(
-            index.mapNames[map.name] ?? map.name,
-            style: secondary.copyWith(fontSize: 12),
+        InkWell(
+          key: Key('key-group-${map.name}'),
+          onTap: query.isEmpty ? () => toggle(map.name) : null,
+          child: Container(
+            height: 28,
+            color: tokens.surfaces.panel.fill,
+            child: Row(
+              children: [
+                StarBridgeIcon(
+                  closed
+                      ? StarBridgeIconSemantic.forward
+                      : StarBridgeIconSemantic.menuDown,
+                  size: 17,
+                  color: tokens.colors.textSecondary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    index.mapNames[map.name] ?? map.name,
+                    style: secondary.copyWith(fontSize: 12),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: Text('${row.length}', style: secondary),
+                ),
+              ],
+            ),
           ),
         ),
       );
-      rows.addAll(row);
+      if (!closed) rows.addAll(row);
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -259,117 +284,108 @@ final class KeyBindingsLower extends StatelessWidget {
             ],
           ),
         ),
-        if (listHeight case final listHeight?) ...[
+        if (listHeight case final height?) ...[
           SizedBox(height: tokens.space.xs),
-          if (rows.isEmpty && index != null && !blocked)
-            Padding(
-              key: const Key('key-bindings-no-match'),
-              padding: EdgeInsets.all(tokens.space.md),
-              child: Text(
-                t(index.hasDefaults ? 'noMatch' : 'noMatchChanged'),
-                style: secondary,
-              ),
-            )
-          else
-            // Built as it scrolls: an official list has hundreds of rows.
-            SizedBox(
-              height: listHeight,
-              // The rows' ink needs a Material above the shell's opaque page ground.
-              child: Material(
-                type: MaterialType.transparency,
-                child: ListView.builder(
-                  key: const Key('key-bindings-list'),
-                  itemCount: rows.length,
-                  itemBuilder: (_, index) => rows[index],
-                ),
-              ),
-            ),
-        ],
-      ],
-    );
-  }
-}
-
-final class _ListRow extends StatelessWidget {
-  const _ListRow({
-    required this.action,
-    required this.name,
-    required this.entries,
-    required this.onTap,
-  });
-  final KeyBindingAction action;
-  final String? name;
-  final List<KeyBindingEntry> entries;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStrings.of(context);
-    String t(String key) => strings.text('keyBindings.$key');
-    final tokens = context.tokens;
-    return InkWell(
-      key: Key('key-binding-${action.name}'),
-      onTap: onTap,
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: tokens.space.sm,
-          vertical: tokens.space.xs,
-        ),
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(color: tokens.surfaces.panel.border),
-          ),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(name ?? t('noName')),
-                  Text(
-                    action.name,
-                    style: TextStyle(
-                      color: tokens.colors.textSecondary,
-                      fontSize: 11.5,
+          SizedBox(
+            height: height,
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                final compact = bounds.maxWidth < 760;
+                final list = Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        height: 28,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  t('detail.action'),
+                                  style: secondary,
+                                ),
+                              ),
+                              Text(t('detail.current'), style: secondary),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: rows.isEmpty && index != null && !blocked
+                            ? Center(
+                                key: const Key('key-bindings-no-match'),
+                                child: Text(
+                                  t(
+                                    index.hasDefaults
+                                        ? 'noMatch'
+                                        : 'noMatchChanged',
+                                  ),
+                                  style: secondary,
+                                ),
+                              )
+                            : ListView.builder(
+                                primary: false,
+                                padding: EdgeInsets.zero,
+                                key: const Key('key-bindings-list'),
+                                itemCount: rows.length,
+                                itemBuilder: (_, i) => rows[i],
+                              ),
+                      ),
+                    ],
+                  ),
+                );
+                final inspector = DecoratedBox(
+                  key: const Key('key-bindings-detail'),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: tokens.surfaces.panel.border),
+                    borderRadius: BorderRadius.circular(6),
+                    color: tokens.surfaces.panel.fill,
+                  ),
+                  child: SingleChildScrollView(
+                    primary: false,
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (preview != null) Center(child: preview),
+                        if (helpOpen) ...[help, const Divider()],
+                        if (detail != null)
+                          detail
+                        else
+                          Text(t('detail.choose'), style: secondary),
+                      ],
                     ),
                   ),
-                ],
-              ),
-            ),
-            SizedBox(width: tokens.space.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (entries.isEmpty)
-                    Text(
-                      t('unbound'),
-                      style: TextStyle(color: tokens.colors.textSecondary),
+                );
+                if (compact) {
+                  return Column(
+                    children: [
+                      Expanded(child: list),
+                      if (helpOpen || detail != null)
+                        Expanded(child: inspector),
+                    ],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: preview == null
+                          ? (bounds.maxWidth * .52).clamp(360.0, 640.0)
+                          : bounds.maxWidth * .41,
+                      child: list,
                     ),
-                  for (final entry in entries)
-                    Text(
-                      entry.customized
-                          ? t('changed').replaceFirst(
-                              '{0}',
-                              keyBindingLabel(strings, entry),
-                            )
-                          : keyBindingLabel(strings, entry),
-                      textAlign: TextAlign.end,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: entry.customized
-                            ? tokens.colors.warning
-                            : tokens.colors.textPrimary,
-                      ),
-                    ),
-                ],
-              ),
+                    const SizedBox(width: 16),
+                    Expanded(child: inspector),
+                  ],
+                );
+              },
             ),
-          ],
-        ),
-      ),
+          ),
+        ],
+      ],
     );
   }
 }

@@ -108,7 +108,8 @@ internal sealed partial class CommunityClient
                 if (!response.IsSuccessStatusCode) return (default, response.StatusCode switch
                 {
                     HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.Conflict => new("rejected", "refreshRequired"),
-                    HttpStatusCode.Forbidden => new("rejected", "notAllowed"), HttpStatusCode.Unauthorized => new("rejected", "identityUnavailable"),
+                    HttpStatusCode.Forbidden => await CommunityRelayRefusal.AdmissionForbiddenAsync(response, deadline.Token),
+                    HttpStatusCode.Unauthorized => new("rejected", "identityUnavailable"),
                     _ => new("unknown", "outcomeUnknown")
                 });
                 using var document = await ReadBoundedJsonAsync(response, 8 * 1024 * 1024, deadline.Token);

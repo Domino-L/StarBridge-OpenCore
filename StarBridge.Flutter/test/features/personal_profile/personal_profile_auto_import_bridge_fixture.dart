@@ -19,6 +19,7 @@ class AutoImportPageConnection extends LocalProfileConnection {
   int style = 1;
   String wallpaper = 'none';
   Map<String, Object?>? firstBackgroundReset;
+  String pageName = 'Fixture';
   String pageAbout = 'Previous page';
   String? eligibleGroup = 'introduction';
   String? rejectedGroup, lossyField, explicitFavorite, readback, sourceVersion;
@@ -26,6 +27,9 @@ class AutoImportPageConnection extends LocalProfileConnection {
   bool unconfirmed = false;
   bool versioned = true;
   bool loseCommitReceipt = false;
+
+  /// A change another device makes right after this device's write.
+  void Function()? afterWrite;
   int staleReadsRemaining = 0;
   final pageFields = <String, Object?>{};
   final groupOrigins = <String, String>{};
@@ -236,6 +240,19 @@ class AutoImportPageConnection extends LocalProfileConnection {
         'skilledRoles',
         'participationInterests',
         'supportCapabilities',
+        'mainRole',
+      ]) {
+        if (content.containsKey(field)) pageFields[field] = content[field];
+      }
+    }
+    if (groups.contains('schedule')) {
+      for (final field in const [
+        'showOnlineTime',
+        'onlineTimeStart',
+        'onlineTimeEnd',
+        'activityRhythm',
+        'availabilityTimeZoneId',
+        'availabilityWindows',
       ]) {
         if (content.containsKey(field)) pageFields[field] = content[field];
       }
@@ -244,9 +261,31 @@ class AutoImportPageConnection extends LocalProfileConnection {
       favoriteCodes = (content['favoriteShipCodes'] as List).cast<String>();
     }
     if (groups.contains('layout')) {
+      // The Host refuses a longer list, and a server that does not hold the
+      // per-module 4th ships must not be sent any.
+      for (final list in const ['modules', 'showcases']) {
+        final entries = (content[list] as List? ?? const []).cast<Map>();
+        expect(entries.length, lessThanOrEqualTo(64), reason: list);
+        expect(
+          entries.map((entry) => entry['id']).toSet(),
+          hasLength(entries.length),
+          reason: list,
+        );
+      }
+      if (content.containsKey('favoriteShowcaseExtras')) {
+        expect(pageFields['favoriteShowcaseExtras'], isA<Map>());
+      }
       modules = content['modules'] as List?;
       showcases = content['showcases'] as List?;
       explicitFavorite = null;
+      for (final field in const [
+        'achievementShowcase',
+        'achievementShowcaseExtras',
+        'favoriteShowcaseExtra',
+        'favoriteShowcaseExtras',
+      ]) {
+        if (content.containsKey(field)) pageFields[field] = content[field];
+      }
     }
     for (final group in groups.cast<String>()) {
       groupOrigins.remove(group);
@@ -254,6 +293,7 @@ class AutoImportPageConnection extends LocalProfileConnection {
     if (groups.contains(eligibleGroup)) eligibleGroup = null;
     additionalEligible.removeAll(groups.cast<String>());
     pageRevision++;
+    afterWrite?.call();
     _reply(
       request,
       _page(),
@@ -272,7 +312,7 @@ class AutoImportPageConnection extends LocalProfileConnection {
       if (pageReads == 1 && firstBackgroundReset != null)
         'backgroundReset': firstBackgroundReset,
       'visibility': 'public',
-      'identity': {'callSign': 'Fixture', 'gameHandle': 'Fixture'},
+      'identity': {'callSign': pageName, 'gameHandle': pageName},
       if (versioned)
         'presentation': {
           'schemaVersion': 1,

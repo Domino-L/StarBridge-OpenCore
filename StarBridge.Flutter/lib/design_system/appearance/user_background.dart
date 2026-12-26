@@ -17,9 +17,9 @@ final class UserBackgroundImage {
        assert(coreBlur >= 0 && coreBlur <= maxCoreBlur),
        assert(extraDim >= 0 && extraDim <= maxExtraDim);
 
-  static const defaultFrameBlur = 6.0;
+  static const defaultFrameBlur = 0.0;
   static const maxFrameBlur = 12.0;
-  static const defaultCoreBlur = 6.0;
+  static const defaultCoreBlur = 0.0;
   static const maxCoreBlur = 20.0;
   static const maxExtraDim = .3;
 

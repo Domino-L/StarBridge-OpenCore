@@ -67,6 +67,7 @@ final class ApplicationUpdateAvailability extends ValueNotifier<String?> {
 
   String? _checkedVersion;
   bool _busy = false;
+  bool? _testChannel;
 
   void checked(ApplicationUpdateStatus status) {
     if (status.state == 'available') {
@@ -85,18 +86,30 @@ final class ApplicationUpdateAvailability extends ValueNotifier<String?> {
     final state = snapshot['state'];
     final version = snapshot['version'];
     if (state is! String) return;
+    final testChannel = snapshot['testChannel'];
+    if (testChannel is bool) {
+      if (_testChannel != null && _testChannel != testChannel) {
+        _checkedVersion = null;
+      }
+      _testChannel = testChannel;
+    }
+    // The Host knows every manual result before it arrives here, and takes it
+    // back in any state when the release cannot be installed any more.
+    if (snapshot['manualInstallable'] == false) _checkedVersion = null;
     if (state == 'downloading' || state == 'installing') {
       _busy = true;
       value = null;
       return;
     }
-    if (state == 'installed' || state == 'up-to-date') {
+    if (state == 'installed' || state == 'up-to-date' || state == 'paused') {
       _checkedVersion = null;
     }
-    // The scheduler's idle/disabled state says nothing about a manual check.
+    // An idle scheduler says nothing about a manual check. With automatic
+    // updates off it still names a newer release, without fetching it.
     // A ready package is waiting for exit, not currently being installed.
     final offered = const {
       'notifyOnly',
+      'disabled',
       'ready',
       'available',
       'pausedForGame',

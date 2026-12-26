@@ -40,13 +40,13 @@ internal sealed partial class AccountBridgeDispatcher
             return Result(response);
         }
         catch (AccountBridgeHostException error)
-        { return Result(BridgeEnvelope.ErrorResponse(request, new(error.Code, "Account operation failed.", error.Retryable))); }
+        { return Result(BridgeEnvelope.ErrorResponse(request, HostFailure(request, error))); }
         catch (BridgeProtocolException error)
         { return Result(BridgeEnvelope.ErrorResponse(request, new(error.Code, "Bridge request was rejected."))); }
         catch (OperationCanceledException)
         { return Result(BridgeEnvelope.CancelledResponse(request)); }
-        catch (Auth.ScmRefreshTemporarilyUnavailableException)
-        { return Result(BridgeEnvelope.ErrorResponse(request, new(AccountBridgeStableErrors.CredentialTemporarilyUnavailable, "Session is temporarily unavailable.", true))); }
+        catch (Exception error) when (TemporaryFailure(error) is not null)
+        { return Result(BridgeEnvelope.ErrorResponse(request, TemporaryFailure(error)!)); }
         catch (Exception)
         { return Result(BridgeEnvelope.ErrorResponse(request, new(BridgeErrorCodes.HostError, "Account operation failed."))); }
     }
@@ -138,7 +138,7 @@ internal sealed partial class AccountBridgeDispatcher
             return new(response, []);
         }
         catch (AccountBridgeHostException error) {
-            var response = BridgeEnvelope.ErrorResponse(request, new(error.Code, "Account operation failed.", error.Retryable));
+            var response = BridgeEnvelope.ErrorResponse(request, HostFailure(request, error));
             var details = ActivityBridgeErrors.ReadDetails(error);
             if (details is { OperationId: not null } or { RetryAfterSeconds: not null } or { PermissionsReadBack: not null })
                 response = response with { Payload = JsonSerializer.SerializeToElement(new
@@ -152,7 +152,7 @@ internal sealed partial class AccountBridgeDispatcher
             return new(BridgeEnvelope.ErrorResponse(request, new(error.Code, "Bridge request was rejected.")), []);
         }
         catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request), []); }
-        catch (Auth.ScmRefreshTemporarilyUnavailableException) { return new(BridgeEnvelope.ErrorResponse(request, new(AccountBridgeStableErrors.CredentialTemporarilyUnavailable, "Session is temporarily unavailable.", true)), []); }
+        catch (Exception error) when (TemporaryFailure(error) is not null) { return new(BridgeEnvelope.ErrorResponse(request, TemporaryFailure(error)!), []); }
         catch (Exception) { return new(BridgeEnvelope.ErrorResponse(request, new(BridgeErrorCodes.HostError, "Account operation failed.")), []); }
     }
 

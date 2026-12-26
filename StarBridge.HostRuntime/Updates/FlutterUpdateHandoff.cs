@@ -10,8 +10,8 @@ namespace StarBridge.HostRuntime.Updates;
 /// Installed-product handoff is separately gated by the Host release configuration.</summary>
 internal static class FlutterUpdateHandoff
 {
-    private const string PipeVariable = "STARBRIDGE_UPDATE_HANDOFF_PIPE";
-    private const string NonceVariable = "STARBRIDGE_UPDATE_HANDOFF_NONCE";
+    internal const string PipeVariable = "STARBRIDGE_UPDATE_HANDOFF_PIPE";
+    internal const string NonceVariable = "STARBRIDGE_UPDATE_HANDOFF_NONCE";
     private const string Prefix = "starbridge-update-handoff-";
     internal static bool HasContext => HasHandoffContext(Environment.GetEnvironmentVariable(PipeVariable),
         Environment.GetEnvironmentVariable(NonceVariable));

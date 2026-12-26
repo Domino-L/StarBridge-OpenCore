@@ -15,6 +15,8 @@ import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_catalog.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_collection_port.dart';
 import 'package:starbridge_flutter/features/achievements/achievements_page.dart';
+import 'package:starbridge_flutter/features/achievements/swift_leaderboard.dart';
+import 'package:starbridge_flutter/features/game_log/game_telemetry_port.dart';
 import 'package:starbridge_flutter/features/onboarding/connection_mode_port.dart';
 
 export 'achievement_hall_test_helpers.dart';
@@ -83,11 +85,13 @@ Widget achievementPageTestApp({
   required ValueListenable<AccountProjection> account,
   AchievementCollectionPort port = const UnavailableAchievementCollection(),
   AchievementCollectionPort? scmPort,
+  SwiftLeaderboardController? leaderboard,
   List<AchievementDefinition>? catalog,
   Locale locale = const Locale('zh', 'CN'),
   AppearanceMode appearance = AppearanceMode.dark,
   double textScale = 1,
   ConnectionModeControl? mode,
+  GameTelemetryPort? telemetry,
 }) => RepaintBoundary(
   key: const Key('achievement-capture'),
   child: MaterialApp(
@@ -116,8 +120,10 @@ Widget achievementPageTestApp({
         account: account,
         port: port,
         scmPort: scmPort,
+        leaderboard: leaderboard,
         catalog: catalog ?? _compactCatalog,
         mode: mode,
+        telemetry: telemetry,
       ),
     ),
   ),

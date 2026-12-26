@@ -20,12 +20,10 @@ import 'package:starbridge_flutter/features/communities/community_invite_port.da
 import 'package:starbridge_flutter/features/communities/community_invitation_outbox_dialog.dart';
 import 'package:starbridge_flutter/features/communities/community_invitation_send_port.dart';
 import 'package:flutter/services.dart';
-import 'package:starbridge_flutter/features/settings/local_privacy_settings.dart';
 
 import 'interaction_batch3ae_test.dart' show mount, action;
-import 'interaction_batch3af_test.dart' show activate;
 import '../../features/communities/community_admission_test.dart'
-    show AdmissionInvites, AdmissionPrivacy;
+    show AdmissionInvites;
 import '../../features/communities/community_directory_preview_test.dart'
     show recruiting, ordinary;
 import '../../features/communities/community_image_test_support.dart'
@@ -54,22 +52,6 @@ class Invites extends AdmissionInvites {
     }
     calls.add('accept');
     return holdAccept?.future ?? Future.value(result);
-  }
-}
-
-class Privacy extends AdmissionPrivacy {
-  Privacy(super.calls);
-  final sources = <(String, InteractionSource)>[];
-  @override
-  Future<LocalPrivacySnapshot> read() {
-    sources.add(('privacy-read', currentStarBridgeActivationSource));
-    return super.read();
-  }
-
-  @override
-  Future<LocalPrivacySnapshot> save(LocalPrivacySettings settings) {
-    sources.add(('privacy-save', currentStarBridgeActivationSource));
-    return super.save(settings);
   }
 }
 
@@ -160,27 +142,13 @@ CommunityInvitationOperation record(String phase) =>
       DateTime.utc(2026, 10, 1),
       1,
     );
-Finder acknowledge() => find.byWidgetPredicate(
-  (w) =>
-      w is StarBridgeCheckboxTile &&
-      w.controlKey == const Key('community-admission-acknowledge'),
-);
-Finder field(int bit) => find.byWidgetPredicate(
-  (w) =>
-      w is StarBridgeSwitch && w.controlKey == ValueKey('admission-field-$bit'),
-);
 Future<void> verify(WidgetTester t, String source) async {
   await t.enterText(find.byKey(const Key('community-admission-code')), 'code');
   await action(t, const Key('community-admission-verify'), source);
-  await action(t, const Key('community-admission-join-review'), source);
 }
 
-Widget page(Directory port, CommunitiesModule module, Privacy privacy) =>
-    CommunitiesPage(
-      createPort: () => port,
-      module: module,
-      createAdmissionPrivacy: () => privacy,
-    );
+Widget page(Directory port, CommunitiesModule module) =>
+    CommunitiesPage(createPort: () => port, module: module);
 void expectRoute(WidgetTester t, Finder child, String source) {
   final route = ModalRoute.of(t.element(child))! as StarBridgeDialogRoute;
   expect(route.instant, source != 'pointer');
@@ -196,12 +164,10 @@ void main() {
           final semantics = t.ensureSemantics();
           final port = Directory();
           final owner = CommunitiesModule(port);
-          final privacy = Privacy(port.invites.calls);
           addTearDown(owner.dispose);
           addTearDown(port.disposeFixtures);
-          addTearDown(privacy.events.close);
           try {
-            await mount(t, page(port, owner, privacy), suite);
+            await mount(t, page(port, owner), suite);
             if (source == 'keyboard') {
               final root = find.byKey(
                 const ValueKey('community-card-open-org-a'),
@@ -260,56 +226,35 @@ void main() {
         },
       );
       testWidgets(
-        'admission source consent six independent fields and save before accept $suite $source',
+        'admission source asks nothing about sharing and accepts once $suite $source',
         (t) async {
           final semantics = t.ensureSemantics();
           final port = Directory();
-          final module = CommunitiesModule(port),
-              privacy = Privacy(port.invites.calls);
-          privacy.snapshot = LocalPrivacySnapshot(
-            revision: 4,
-            settings: LocalPrivacySettings(
-              publicationEnabled: true,
-              fleetFields: 0,
-              fleetAdministratorsCanView: true,
-              fleetAllMembersCanView: false,
-              fleetVisibilityGroupIds: ['keep-group'],
-              roomFields: 5,
-              roomAllMembersCanView: false,
-            ),
-          );
+          final module = CommunitiesModule(port);
           addTearDown(module.dispose);
           addTearDown(port.disposeFixtures);
-          addTearDown(privacy.events.close);
           try {
-            await mount(t, page(port, module, privacy), suite);
+            await mount(t, page(port, module), suite);
             await action(t, const Key('community-admission-open'), source);
             expectRoute(t, find.byType(CommunityInviteDialog), source);
             await verify(t, source);
-            expect(port.invites.calls, ['read']);
-            final join = find.byWidgetPredicate(
-              (w) =>
-                  w is StarBridgeActionButton &&
-                  w.controlKey == const Key('community-admission-join-review'),
-            );
-            expect(t.widget<StarBridgeActionButton>(join).onActivate, isNull);
-            await activate(t, acknowledge(), source);
-            for (final bit in [1, 2, 4, 8, 16, 32]) {
-              await activate(t, field(bit), source);
-            }
+            expect(port.invites.calls, isEmpty);
             expect(
-              t.widget<StarBridgeCheckboxTile>(acknowledge()).value,
-              false,
+              find.descendant(
+                of: find.byType(CommunityInviteDialog),
+                matching: find.byWidgetPredicate(
+                  (w) => w is StarBridgeSwitch || w is StarBridgeCheckboxTile,
+                ),
+              ),
+              findsNothing,
             );
-            expect(t.widget<StarBridgeActionButton>(join).onActivate, isNull);
-            await activate(t, acknowledge(), source);
             await action(
               t,
               const Key('community-admission-join-review'),
               source,
             );
             await settleCommunityImages(t);
-            expect(port.invites.calls, ['read', 'save', 'accept']);
+            expect(port.invites.calls, ['accept']);
             expect(
               port.invites.acceptedRequests.single.$1,
               matches(RegExp(r'^[a-f0-9]{32}$')),
@@ -318,15 +263,7 @@ void main() {
               port.invites.acceptedRequests.single.$2,
               port.invites.value.previewRef,
             );
-            expect(privacy.snapshot.settings!.fleetFields, 63);
-            expect(privacy.snapshot.settings!.roomFields, 5);
-            expect(privacy.snapshot.settings!.roomAllMembersCanView, false);
-            expect(privacy.snapshot.settings!.fleetVisibilityGroupIds, [
-              'keep-group',
-            ]);
-            expect(privacy.snapshot.settings!.fleetAdministratorsCanView, true);
-            expect(privacy.closed, true);
-            for (final value in [...port.invites.sources, ...privacy.sources]) {
+            for (final value in port.invites.sources) {
               expect(
                 value.$2,
                 source == 'pointer'
@@ -347,14 +284,12 @@ void main() {
         (t) async {
           final semantics = t.ensureSemantics();
           final port = Directory();
-          final owner = CommunitiesModule(port),
-              privacy = Privacy(port.invites.calls);
+          final owner = CommunitiesModule(port);
           addTearDown(owner.dispose);
           addTearDown(port.disposeFixtures);
-          addTearDown(privacy.events.close);
           port.outbox.items = [record('sending')];
           try {
-            await mount(t, page(port, owner, privacy), suite);
+            await mount(t, page(port, owner), suite);
             await action(t, const Key('community-outbox-open'), source);
             expectRoute(
               t,
@@ -421,34 +356,30 @@ void main() {
     }
     for (final status in ['unknown', 'rejected']) {
       testWidgets(
-        'admission $status keeps confirmed privacy without repeated accept $suite',
+        'admission $status is not accepted again $suite',
         (t) async {
           final invites = Invites()
             ..result = CommunityInviteOutcome(
               status,
               error: status == 'unknown' ? 'outcomeUnknown' : 'inviteInvalid',
             );
-          final privacy = Privacy(invites.calls);
           addTearDown(invites.events.close);
-          addTearDown(privacy.events.close);
           await mount(
             t,
-            CommunityInviteDialog(port: invites, privacy: privacy),
+            CommunityInviteDialog(port: invites),
             suite,
           );
           await verify(t, 'keyboard');
-          await activate(t, acknowledge(), 'keyboard');
           await action(
             t,
             const Key('community-admission-join-review'),
             'keyboard',
           );
-          expect(invites.calls, ['read', 'save', 'accept']);
+          expect(invites.calls, ['accept']);
           expect(
             find.byKey(const Key('community-admission-join-review')),
             findsNothing,
           );
-          expect(privacy.snapshot.revision, 1);
           if (status == 'unknown') {
             expect(
               t
@@ -460,64 +391,21 @@ void main() {
             );
           }
           await t.pumpWidget(const SizedBox());
-          expect(privacy.closed, true);
         },
       );
     }
-    testWidgets(
-      'admission failed privacy does not accept and reload retains field draft $suite',
-      (t) async {
-        final invites = Invites(), privacy = Privacy([])..failSave = true;
-        addTearDown(invites.events.close);
-        addTearDown(privacy.events.close);
-        await mount(
-          t,
-          CommunityInviteDialog(port: invites, privacy: privacy),
-          suite,
-        );
-        await verify(t, 'keyboard');
-        await activate(t, field(32), 'keyboard');
-        await activate(t, acknowledge(), 'keyboard');
-        await action(
-          t,
-          const Key('community-admission-join-review'),
-          'keyboard',
-        );
-        expect(invites.calls, isEmpty);
-        expect(privacy.calls, ['read', 'save']);
-        expect(t.widget<StarBridgeSwitch>(field(32)).value, true);
-        privacy.failSave = false;
-        await action(
-          t,
-          const Key('community-admission-reload-privacy'),
-          'keyboard',
-        );
-        expect(t.widget<StarBridgeSwitch>(field(32)).value, true);
-        expect(t.widget<StarBridgeCheckboxTile>(acknowledge()).value, false);
-        await activate(t, acknowledge(), 'keyboard');
-        await action(
-          t,
-          const Key('community-admission-join-review'),
-          'keyboard',
-        );
-        expect(invites.calls, ['accept']);
-        await t.pumpWidget(const SizedBox());
-      },
-    );
     for (final state in ['already', 'conflict', 'expired']) {
-      testWidgets('admission $state never exposes consent write $suite', (
+      testWidgets('admission $state cannot be accepted $suite', (
         t,
       ) async {
         final invites = Invites()
           ..already = state == 'already'
           ..conflict = state == 'conflict'
           ..expiry = state == 'expired' ? DateTime.utc(2020) : null;
-        final privacy = Privacy(invites.calls);
         addTearDown(invites.events.close);
-        addTearDown(privacy.events.close);
         await mount(
           t,
-          CommunityInviteDialog(port: invites, privacy: privacy),
+          CommunityInviteDialog(port: invites),
           suite,
         );
         await t.enterText(
@@ -544,12 +432,10 @@ void main() {
         'directory parent departure retires $child owned dialog $suite',
         (t) async {
           final port = Directory();
-          final owner = CommunitiesModule(port),
-              privacy = Privacy(port.invites.calls);
+          final owner = CommunitiesModule(port);
           addTearDown(owner.dispose);
           addTearDown(port.disposeFixtures);
-          addTearDown(privacy.events.close);
-          final live = await mount(t, page(port, owner, privacy), suite);
+          final live = await mount(t, page(port, owner), suite);
           final key = switch (child) {
             'filters' => const Key('community-directory-filters'),
             'details' => const ValueKey('community-card-open-org-a'),
@@ -565,33 +451,29 @@ void main() {
           expect(find.byType(CommunityInvitationOutboxDialog), findsNothing);
           expect(port.writes, isEmpty);
           expect(port.invites.calls, isEmpty);
-          if (child == 'admission') expect(privacy.closed, true);
           expect(t.takeException(), isNull);
           await t.pumpWidget(const SizedBox());
         },
       );
     }
     testWidgets(
-      'pending local privacy and late answer after account loss cannot accept $suite',
+      'a late answer after account loss closes the dialog $suite',
       (t) async {
         final port = Directory();
         final module = CommunitiesModule(port),
-            privacy = Privacy(port.invites.calls)
-              ..holdSave = Completer<LocalPrivacySnapshot>();
+            answer = port.invites.holdAccept = Completer();
         addTearDown(module.dispose);
         addTearDown(port.disposeFixtures);
-        addTearDown(privacy.events.close);
-        final live = await mount(t, page(port, module, privacy), suite);
+        final live = await mount(t, page(port, module), suite);
         await action(t, const Key('community-admission-open'), 'pointer');
         await verify(t, 'keyboard');
-        await activate(t, acknowledge(), 'keyboard');
         await action(
           t,
           const Key('community-admission-join-review'),
           'keyboard',
           settle: false,
         );
-        expect(port.invites.calls, ['read', 'save']);
+        expect(port.invites.calls, ['accept']);
         live.change(() {
           live.reduce = true;
           live.light = true;
@@ -600,15 +482,9 @@ void main() {
         await t.pump();
         port.invites.events.add(null);
         await settleCommunityImages(t);
-        privacy.holdSave!.complete(
-          LocalPrivacySnapshot(
-            revision: 1,
-            settings: LocalPrivacySettings.editorDefaults,
-          ),
-        );
+        answer.complete(port.invites.result);
         await settleCommunityImages(t);
-        expect(port.invites.calls, ['read', 'save']);
-        expect(privacy.closed, true);
+        expect(port.invites.calls, ['accept']);
         expect(find.byType(CommunityInviteDialog), findsNothing);
         await t.pumpWidget(const SizedBox());
       },
@@ -617,12 +493,10 @@ void main() {
       'directory search pagination explicit refresh and live filter route retain query $suite',
       (t) async {
         final port = Directory()..paginated = true;
-        final module = CommunitiesModule(port),
-            privacy = Privacy(port.invites.calls);
+        final module = CommunitiesModule(port);
         addTearDown(module.dispose);
         addTearDown(port.disposeFixtures);
-        addTearDown(privacy.events.close);
-        final live = await mount(t, page(port, module, privacy), suite);
+        final live = await mount(t, page(port, module), suite);
         final search = find.descendant(
           of: find.byType(CommunitiesPage),
           matching: find.byType(TextField),
@@ -665,12 +539,10 @@ void main() {
       (t) async {
         final port = Directory();
         final owner = CommunitiesModule(port),
-            privacy = Privacy(port.invites.calls),
             capture = GlobalKey();
         addTearDown(owner.dispose);
         addTearDown(port.disposeFixtures);
-        addTearDown(privacy.events.close);
-        await mount(t, page(port, owner, privacy), suite, capture: capture);
+        await mount(t, page(port, owner), suite, capture: capture);
         await action(t, const ValueKey('community-card-open-org-a'), 'pointer');
         final label = find.byKey(
           const ValueKey('community-details-description'),

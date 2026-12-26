@@ -15,8 +15,8 @@ internal static class DiagnosticConnectionProbe
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, work?.Token ?? CancellationToken.None);
             deadline.CancelAfter(TimeSpan.FromSeconds(6));
             cancellationToken = deadline.Token;
-            using var handler = transport ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(6) };
+            var handler = transport ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+            using var client = new HttpClient(new RelayServicePolicy.Guard(handler, unavailableAsNetworkError: true)) { Timeout = TimeSpan.FromSeconds(6) };
             RelayClientVersion.Apply(client);
             using var response = await client.GetAsync(new Uri(origin.AbsoluteUri.TrimEnd('/') + "/health"),
                 HttpCompletionOption.ResponseHeadersRead, cancellationToken);

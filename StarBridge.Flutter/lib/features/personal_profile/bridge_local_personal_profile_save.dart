@@ -14,6 +14,7 @@ import 'personal_profile_models.dart';
 import 'personal_profile_presentation.dart';
 import 'personal_profile_showcases.dart';
 import 'profile_showcase_extensions.dart';
+import 'profile_achievement_uniqueness.dart';
 
 /// SCM writers merge into the raw local content. Editor defaults and
 /// projected server values cannot reconstruct an untouched local group.
@@ -365,6 +366,7 @@ final class LocalProfileSaveBaseline {
         return confirmProfileEditConflict;
       }
 
+      normalizeAchievementFields(content);
       final encoded = jsonEncode(content);
       if (_pending?.content != encoded) {
         _pending = (content: encoded, id: _localOperationId());
@@ -473,6 +475,7 @@ final class LocalProfileSaveBaseline {
           modules: true,
         ),
     };
+    normalizeAchievementFields(content);
     final encoded = jsonEncode(content);
     if (_pending?.content != encoded) {
       _pending = (content: encoded, id: _localOperationId());

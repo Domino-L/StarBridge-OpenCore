@@ -12,6 +12,10 @@ public sealed partial class RegexLogEventParser : ILogEventParser
     private static readonly TimeSpan RespawnRebindWindow = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan DownedSequenceWindow = TimeSpan.FromMinutes(10);
     private static readonly Regex TimestampPattern = new(@"^<(?<timestamp>[^>]+)>", Options);
+    // In 5.0 this dead-state update names the actor ejected from a destroyed vehicle.
+    private static readonly Regex ActorStateDeadPattern = new(
+        @"<\[ActorState\] Dead>\s+\[ACTOR STATE\]\[CSCActorControlStateDead::PrePhysicsUpdate\]\s+Actor '(?<player>[^'\s][^']*)' \[\d+\] ejected from zone '[^']+' \[\d+\] to zone '[^']+' \[\d+\] due to previous zone being in a destroyed vehicle with detached interior\.",
+        Options);
     private static readonly Regex PlayerRebindPattern = new(
         @"<Recv (?<action>Unbind|Bind) Batch (?:Add|End) Player>.*?playerGEID=(?<playerId>\d+).*?entityId=(?<entityId>\d+),\s*className=""Player"".*?parentEntityId=(?<parent>\d+)",
         Options);
@@ -31,7 +35,11 @@ public sealed partial class RegexLogEventParser : ILogEventParser
         new(FleetEventType.PlayerExitedShip, new Regex(@"<SHUDEvent_OnNotification>\s+Added notification ""[^""]*(?:left|退出|离开)[^""]*(?:channel|频道)\s+'(?<ship>[^:\r\n]+?)\s+:\s+(?<player>[^'\r\n]+)'", Options), PlayerIsShipOwner: true),
         new(FleetEventType.PlayerOnline, new Regex(@"nickname=""(?<player>[^""]+)""\s+playerGEID\s*=?\s*""?(?<playerId>\d+)?", Options)),
         new(FleetEventType.PlayerOffline, new Regex(@"PLAYER_OFFLINE\s+player=""?(?<player>[^""\s]+)""?", Options)),
-        new(FleetEventType.PlayerLocationChanged, new Regex(@"<RequestLocationInventory>\s+Player\[(?<player>[^\]]+)\]\s+requested inventory for Location\[(?<location>[A-Za-z0-9_-]+)\]", Options), LocationEvidenceScore: 95, LocationEvidence: "Location inventory context"),
+        // 5.0 may append a space and parenthesized hub name inside Location[]. Keep following tags separate.
+        new(FleetEventType.PlayerLocationChanged, new Regex(@"<RequestLocationInventory>\s+Player\[(?<player>[^\]]+)\]\s+requested inventory for Location\[(?<location>[A-Za-z0-9_-][A-Za-z0-9_() -]*)\]", Options), LocationEvidenceScore: 95, LocationEvidence: "Location inventory context"),
+        // The star map is local. Drive aborts carry a numeric Vehicle, unlike the map action.
+        new(FleetEventType.PlayerNavigationCancelled, new Regex(@"<CMapDisplayStarMap::CancelQuantumRoute>", Options)),
+        new(FleetEventType.PlayerNavigationCancelled, new Regex(@"<QT (?:Abort Reason (?:Engage Toggle|Prep Failed)|Abort Retry Sent|Replica Abort In Flight)>[^\r\n]*?Drive:\s*\d+\s+Vehicle:\s*(?<shipId>\d+)(?=\s|$)", Options)),
         new(FleetEventType.PlayerNavigationTargetChanged, new Regex(@"<Player Selected Quantum Target - Local>.*?\|\s*(?:NOT AUTH|AUTH)\s*\|\s*(?<ship>[A-Za-z0-9_]+)_(?<shipId>\d+)\[\d+\]\|.*?Player has selected point (?<target>[A-Za-z0-9_-]+) as their destination", Options)),
         new(FleetEventType.PlayerNavigationTargetChanged, new Regex(@"<Calculate Route>.*?\|\s*(?:NOT AUTH|AUTH)\s*\|\s*(?<ship>[A-Za-z0-9_]+)_(?<shipId>\d+)\[\d+\]\|.*?Projected Start Location is (?<location>.+?) for route to destination (?<target>[A-Za-z0-9_-]+)", Options)),
         new(FleetEventType.PlayerNavigationTargetChanged, new Regex(@"<Calculate Route>.*?\|\s*(?:NOT AUTH|AUTH)\s*\|\s*(?<ship>[A-Za-z0-9_]+)_(?<shipId>\d+)\[\d+\]\|.*?route to destination (?<target>[A-Za-z0-9_-]+)", Options)),
@@ -51,6 +59,13 @@ public sealed partial class RegexLogEventParser : ILogEventParser
         new(FleetEventType.PlayerShipControlSignal, new Regex(@"<Calculate Route>.*?\|\s*(?:NOT AUTH|AUTH)\s*\|\s*(?<ship>[A-Za-z0-9_]+)_(?<shipId>\d+)\[\d+\]\|CSCItemNavigation::CalculateRoute", Options)),
     ];
 
+    private static readonly Regex CollisionVehicle = new(
+        @"\bfor vehicle (?<vehicle>(?<ship>[A-Za-z0-9_]+)_(?<id>[0-9]+)) \[(?<fields>[^\[\]\r\n]*)\]",
+        RegexOptions.CultureInvariant);
+    public string? LastCollisionRejection { get; private set; }
+    private static readonly Regex PilotField = new(
+        @"(?:^|[\s,;|(\[])PlayerPilot:[ \t]*(?<value>[^\s,;|)\]]*)", RegexOptions.CultureInvariant);
+
     private readonly RespawnTracker _respawn = new();
     private string? _localPlayer;
     private string? _localPlayerId;
@@ -62,14 +77,45 @@ public sealed partial class RegexLogEventParser : ILogEventParser
             return null;
         }
 
+        if (line.Contains("<MED BED HEAL>", StringComparison.Ordinal)) return ParseInjuryEvidence(line);
+        if (line.Contains("<SHUDEvent_OnNotification>", StringComparison.Ordinal) &&
+            (line.Contains("Injury", StringComparison.Ordinal) || line.Contains("伤势") || line.Contains("傷勢")) &&
+            ParseInjuryEvidence(line) is { } injury) return injury;
+
+        const string marker = "<FatalCollision>";
+        var collision = line.IndexOf(marker, StringComparison.Ordinal);
+        if (collision >= 0)
+        {
+            var start = collision + marker.Length;
+            LastCollisionRejection = "invalid-vehicle-or-brackets";
+            if (line.Contains('\r') || line.Contains('\n')) return null;
+            var vehicle = CollisionVehicle.Match(line, start);
+            if (!vehicle.Success || vehicle.Index != line.IndexOf("for vehicle ", start, StringComparison.Ordinal) ||
+                vehicle.NextMatch().Success) return null;
+            var fields = vehicle.Groups["fields"];
+            var pilot = PilotField.Match(line, start);
+            LastCollisionRejection = "invalid-player-pilot";
+            if (!pilot.Success || pilot.Groups["value"].Value != "1" || pilot.NextMatch().Success ||
+                pilot.Index < fields.Index - 1 || pilot.Index + pilot.Length > fields.Index + fields.Length) return null;
+            LastCollisionRejection = null;
+            return new(FleetEventType.FatalCollision, "LocalPlayer", Ship: vehicle.Groups["ship"].Value,
+                ShipInstanceId: vehicle.Groups["id"].Value, Timestamp: ParseTimestamp(line))
+                { Vehicle = vehicle.Groups["vehicle"].Value };
+        }
+
         // Contract rules require an actual log timestamp and precede generic HUD rules.
         if (TryParseContract(line) is { } contract) return contract;
         var timestamp = ParseTimestamp(line) ?? DateTimeOffset.Now;
         var trackedStatusEvent = TrackRespawnEvidence(line, timestamp);
         if (trackedStatusEvent is not null)
         {
-            return trackedStatusEvent;
+            // The first thing held after a revival is still an item in hand.
+            return ParseHandItem(line) is { } held ? trackedStatusEvent with { Harvested = held.Harvested } : trackedStatusEvent;
         }
+
+        // A hand attachment can confirm revival even without full collection fields.
+        if (line.Contains("<AttachmentReceived>", StringComparison.Ordinal)) return ParsePickup(line) ?? ParseHandItem(line);
+        if (ParseItemMove(line) is { } moved) return moved;
 
         var oneShotStatusEvent = TryParseOneShotStatusEvent(line, timestamp);
         if (oneShotStatusEvent is not null)
@@ -88,18 +134,19 @@ public sealed partial class RegexLogEventParser : ILogEventParser
             var player = Value(match, "player");
             var ship = Value(match, "ship");
             var shipInstanceId = Value(match, "shipId");
+            var rawVehicle = shipInstanceId is null || ship is null ? null : $"{ship}_{shipInstanceId}";
             var location = Value(match, "location");
             var navigationTarget = Value(match, "target") ?? location;
             string? shipOwner = null;
 
             if (ship is not null)
             {
-                ship = NormalizeShipName(ship);
+                ship = NormalizeShipName(rule.PlayerIsShipOwner ? GameTextMarkup.Strip(ship) : ship);
             }
 
             if (rule.PlayerIsShipOwner)
             {
-                shipOwner = player;
+                shipOwner = player is null ? null : GameTextMarkup.Strip(player);
                 player = "LocalPlayer";
             }
 
@@ -142,7 +189,7 @@ public sealed partial class RegexLogEventParser : ILogEventParser
                 ShipInstanceId: shipInstanceId,
                 NavigationTarget: rule.Type == FleetEventType.PlayerNavigationTargetChanged ? navigationTarget : null,
                 LocationEvidenceScore: GetLocationEvidenceScore(rule, location),
-                LocationEvidence: GetLocationEvidence(rule, location));
+                LocationEvidence: GetLocationEvidence(rule, location)) { Vehicle = rawVehicle };
         }
 
         return null;
@@ -230,6 +277,20 @@ public sealed partial class RegexLogEventParser : ILogEventParser
             timestamp - _respawn.CorpseEvidenceAt.Value > RespawnRebindWindow)
         {
             _respawn.ClearCorpseEvidence();
+        }
+
+        if (_respawn.DeathAt is null &&
+            !string.IsNullOrWhiteSpace(_localPlayer) &&
+            ActorStateDeadPattern.Match(line) is { Success: true } actorStateDead &&
+            IsLocalPlayerName(Value(actorStateDead, "player")))
+        {
+            _respawn.ConfirmDeath(timestamp);
+            return new FleetEvent(
+                FleetEventType.PlayerDied,
+                "LocalPlayer",
+                Timestamp: timestamp,
+                SourceLine: line,
+                PlayerId: _localPlayerId);
         }
 
         if (_respawn.DeathAt is null && IsCorpseRecoveryRootEvidence(line))
@@ -446,7 +507,7 @@ public sealed partial class RegexLogEventParser : ILogEventParser
             : raw;
     }
 
-    private static DateTimeOffset? ParseTimestamp(string line)
+    public static DateTimeOffset? ParseTimestamp(string line)
     {
         var match = TimestampPattern.Match(line);
         if (!match.Success)

@@ -462,6 +462,7 @@ internal sealed partial class OverlayCompositionHudWindow
     private OverlayVisorScene BuildVisorScene(OverlayCompositionFrameState state, (OverlayVisorVitals Vitals, float Health) local, bool editorPreview = false)
     {
         var facts = state.OverviewFacts;
+        var quantum = OverlayQuantumTravelFacts.From(state.QuantumTravelState);
         // only members: the classic list's own lines ("另有 N 人", "暂无可显示成员") carry no member key and stay out of the
         // visor, which has its count and page lines (11-14)
         var rows = state.MemberRows.Where(row => row.Key is not null).ToArray();
@@ -487,6 +488,7 @@ internal sealed partial class OverlayCompositionHudWindow
                 {
                     OverlayVisorMemberState.AppOnly => VisorText("应用在线", "應用在線", "APP ONLINE"),
                     OverlayVisorMemberState.Away => VisorText("离开", "離開", "AWAY"),
+                    _ when row.SelfInvisible => VisorText("隐身", "隱身", "INVISIBLE"),
                     OverlayVisorMemberState.Offline => VisorText("离线", "離線", "OFFLINE"),
                     OverlayVisorMemberState.Unknown => VisorText("未知", "未知", "UNKNOWN"),
                     _ => "",
@@ -498,7 +500,7 @@ internal sealed partial class OverlayCompositionHudWindow
                 row.IsSelf ? local.Health : 0);
         }).ToArray();
         var total = facts?.Total ?? rows.Length;
-        var youAt = string.Join(" · ", new[] { facts?.OwnPlace, facts?.OwnShard?.Label }.Where(part => !string.IsNullOrWhiteSpace(part)));
+        var youAt = facts?.OwnShard?.Label ?? "";
         var paging = state.MemberPaging;
         // 11-07 ("2放"): the existing line counts apply to the visor
         var eventsCount = OverlayDisplaySettings.NormalizeEventNotificationMaxVisibleCount(_settings.EventNotificationMaxVisibleCount);
@@ -518,13 +520,13 @@ internal sealed partial class OverlayCompositionHudWindow
                     _visorEventLeaveFrom[key] = from = _visorEventReveal.TryGetValue(key, out var got) ? got : 1;
                 return new OverlayVisorEvent(row.Title, row.Detail, row.Timestamp, 1, 1,
                     MathF.Max(OverlayVisorDraw.LeavingStarted, Math.Clamp(row.MotionProgress, 0, 1)), from, EventTone(row.EventType, row.Negative),
-                    NameLength: row.NameLength);
+                    NameLength: row.NameLength).WithContract(row.ContractMarkup, row.EventType);
             }
             var reveal = row.IsEntering ? Math.Clamp(row.MotionProgress, 0, 1) : 1;
             _visorEventReveal[key] = reveal;
             // the opening is the line from the edge, not a fade: full strength while it opens (and while it leaves)
             return new OverlayVisorEvent(row.Title, row.Detail, row.Timestamp, reveal, row.IsEntering ? 1 : Math.Clamp(row.Opacity, 0, 1),
-                Tone: EventTone(row.EventType, row.Negative), NameLength: row.NameLength);
+                Tone: EventTone(row.EventType, row.Negative), NameLength: row.NameLength).WithContract(row.ContractMarkup, row.EventType);
         }).ToArray();
         // forget the events that are gone
         var present = eventRows.Select(row => row.Source ?? (row.Title, row.Detail, row.Timestamp)).ToHashSet();
@@ -564,7 +566,8 @@ internal sealed partial class OverlayCompositionHudWindow
             NoticeBody: state.FleetNotice,
             NoticeTimer: state.NoticeTimerLabel,
             NoticeHint: state.NoticeMeta ?? "",
-            NoticeIsRally: state.NoticeAccent,
+            // a top-100 notice takes the rally band's shape in every look (D1478 round 4)
+            NoticeIsRally: state.NoticeAccent || state.NoticeRankPlace > 0,
             DirectMessage: null,
             TeamCalm: (float)CalmFactor(state.MembersRect),
             EventsCalm: (float)CalmFactor(state.EventRect),
@@ -585,6 +588,8 @@ internal sealed partial class OverlayCompositionHudWindow
             ModuleMotion = VisorModuleMotion,
             ModuleFrameRateOff = state.AnimationFrameRate == OverlayAnimationFrameRate.Off,
             NoticeExpiresAt = state.NoticeExpiresAt,
+            RankPlace = state.ShowNotice ? state.NoticeRankPlace : 0,
+            Language = _language,
             PageIndex = paging.PageIndex,
             PageCount = paging.PageCount,
             OfficialFleetSameServerSummary = state.OfficialFleetSameServerSummary,
@@ -611,6 +616,9 @@ internal sealed partial class OverlayCompositionHudWindow
             ChatCount = chatCount,
             // their places are kept by their settings, so the members never move when events or chat come and go
             EventsPlaced = _settings.ShowEventNotifications,
+            Quantum = quantum,
+            QuantumText = OverlayQuantumTravelText.Mark(quantum, _language),
+            TelemetryHint = quantum is null && state.TelemetryHintAllowed ? OverlayQuantumTravelText.TelemetryOff(_language) : null,
             TeamCount = _viewModel.MembersLocalOnly ? "" : VisorText($"共 {total} 人", $"共 {total} 人", $"{total} TOTAL"),
             ModuleOpacity = new Dictionary<string, OverlayVisorModuleOpacity>
             {

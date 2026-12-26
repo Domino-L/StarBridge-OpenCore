@@ -66,6 +66,7 @@ class BridgeManualPresence extends ValueNotifier<ManualPresenceSnapshot> {
         confirmedMode: value.confirmedMode,
         canChange: value.canChange,
         automaticKey: next.automaticKey,
+        networkTakeover: value.networkTakeover,
         hasRealtimeAuthority: value.hasRealtimeAuthority,
         realtimeStatus: value.realtimeStatus,
       );
@@ -125,6 +126,7 @@ class BridgeManualPresence extends ValueNotifier<ManualPresenceSnapshot> {
         confirmedMode: value.confirmedMode,
         canChange: value.canChange,
         automaticKey: value.automaticKey,
+        networkTakeover: value.networkTakeover,
         hasRealtimeAuthority: value.hasRealtimeAuthority,
       );
       final recoverable =
@@ -151,13 +153,7 @@ class BridgeManualPresence extends ValueNotifier<ManualPresenceSnapshot> {
     _realtimeEpoch++;
     _resetRecovery();
     _refreshQueued = _pending != null;
-    value = ManualPresenceSnapshot(
-      scope: value.scope,
-      confirmedMode: value.confirmedMode,
-      canChange: value.canChange,
-      automaticKey: value.automaticKey,
-      hasRealtimeAuthority: value.hasRealtimeAuthority,
-    );
+    // Keep the last self status until the replacement read succeeds or fails.
     unawaited(refresh());
   }
 
@@ -212,6 +208,8 @@ class BridgeManualPresence extends ValueNotifier<ManualPresenceSnapshot> {
       }
       final body = response.payload;
       final hasRealtime = body.containsKey('realtimeStatus');
+      final hasHint = body.containsKey('networkTakeover');
+      final hint = body['networkTakeover'];
       final realtimeStatus = body['realtimeStatus'];
       final revision = body['revision'];
       final state = body['state'];
@@ -225,7 +223,8 @@ class BridgeManualPresence extends ValueNotifier<ManualPresenceSnapshot> {
       if (returned?.environment != scope.account?.environment ||
           returned?.authority != scope.account?.authority ||
           returned?.subject != scope.account?.subject ||
-          body.length != (hasRealtime ? 5 : 4) ||
+          body.length != 4 + (hasRealtime ? 1 : 0) + (hasHint ? 1 : 0) ||
+          hasHint && (!hasRealtime || hint is! bool) ||
           realtimeStatus != null &&
               (realtimeStatus is! int ||
                   realtimeStatus < 0 ||
@@ -246,6 +245,7 @@ class BridgeManualPresence extends ValueNotifier<ManualPresenceSnapshot> {
         canChange: true,
         automaticKey: _account.value.automaticKey,
         hasRealtimeAuthority: hasRealtime,
+        networkTakeover: hint == true,
         realtimeStatus: realtimeStatus as int?,
       );
     } finally {

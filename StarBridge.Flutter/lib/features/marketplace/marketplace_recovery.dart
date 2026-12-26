@@ -25,7 +25,7 @@ bool marketplaceNeedsLogin(String? code) => const {
 /// `OAuthPkceClient.Trades`/`Listings`, or the port's offline guard).
 const marketplacePreflightFailures = {
   'marketplace.reauthorize_required', 'marketplace.invalid_request',
-  'marketplace.offline',
+  'marketplace.offline', 'marketplace.quality_unknown',
 };
 
 const marketplaceRecoveryCopy = <String, List<String>>{

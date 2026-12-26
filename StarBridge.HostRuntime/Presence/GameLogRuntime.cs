@@ -85,6 +85,47 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
     private PublishedIdentityCheck? _publishedIdentityCheck;
     private PublishedSession? _publishedSession;
     internal event Action? PublicationChanged;
+    internal event Action<Achievements.CrashEvidence>? FatalCollision;
+    private string? _crashPilot;
+    internal event Action<Achievements.EscapeEvidence>? NarrowEscape;
+    private string? _escapeHandle;
+    internal event Action<Achievements.CollectionEvidence>? CollectionPickup;
+    private readonly HashSet<(string Handle, string? Gun)> _pickups = [];
+    internal event Action<Achievements.CollectionItemEvidence>? ItemCollected;
+    private readonly HashSet<(string Handle, string Item)> _harvested = [];
+    internal event Action<Achievements.FirstDeathEvidence>? FirstDeath;
+    private string? _firstDeathHandle;
+    internal Achievements.LastDrinkDetector? LastDrinkDetector { get; init; }
+    internal event Action<Achievements.LastDrinkEvidence>? LastDrink;
+    private string? _lastDrinkHandle;
+    private bool _lastDrinkPending;
+
+    internal void NoteLastDrinkQualified()
+    {
+        lock (_sync)
+        {
+            if (!_disposed && _lastDrinkHandle is not null && LastDrinkDetector?.Qualified is not null)
+                _lastDrinkPending = true;
+        }
+    }
+
+    // Unlike a single log event, the drink must survive ordinary identified samples.
+    private void ResetLastDrink()
+    {
+        _lastDrinkPending = false;
+        _lastDrinkHandle = null;
+        LastDrinkDetector?.Reset();
+    }
+
+    private void ClearAchievementEvidence()
+    {
+        _crashPilot = null;
+        _escapeHandle = null;
+        _pickups.Clear();
+        _harvested.Clear();
+        _firstDeathHandle = null;
+        _cityArrivals.Clear();
+    }
     internal event Action<Achievements.CityArrivalEvidence>? CityArrival;
     private readonly List<(string Handle, string City, string Evidence)> _cityArrivals = [];
     private sealed record PublicationState(Published? Identity, PublishedSession? Session, PublishedIdentityCheck? Check);
@@ -113,8 +154,37 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
         _recordingAllowed = recordingAllowed ?? (() => true);
         _probe = probe ?? SharedGameProcesses.PresenceSession; _time = time ?? TimeProvider.System;
         _locator = locator ?? new();
-        _journal = journal is null ? null : new(journal);
+        _journal = journal is null ? null : new(journal, _time);
         _session = new(_journal) { ContractCollaboration = new(_time) };
+        _session.FatalCollision += handle =>
+        {
+            if (handle.Equals(_verifiedHandle(), StringComparison.OrdinalIgnoreCase)) _crashPilot = handle;
+        };
+        _session.NarrowEscape += handle =>
+        {
+            if (handle.Equals(_verifiedHandle(), StringComparison.OrdinalIgnoreCase)) _escapeHandle = handle;
+        };
+        _session.Pickup += (handle, gun) =>
+        {
+            if (handle.Equals(_verifiedHandle(), StringComparison.OrdinalIgnoreCase)) _pickups.Add((handle, gun));
+        };
+        _session.Harvested += (handle, item) =>
+        {
+            if (handle.Equals(_verifiedHandle(), StringComparison.OrdinalIgnoreCase)) _harvested.Add((handle, item));
+        };
+        _session.DrinkInHand += (item, at) =>
+        {
+            var handle = _verifiedHandle();
+            if (handle is null || !_session.MatchesLocalHandle(handle) || !AccountSlotCurrent()) return;
+            if (_lastDrinkHandle is not null && !_lastDrinkHandle.Equals(handle, StringComparison.OrdinalIgnoreCase))
+                ResetLastDrink();
+            _lastDrinkHandle = handle;
+            LastDrinkDetector?.Pickup(item, at);
+        };
+        _session.FirstDeath += handle =>
+        {
+            if (handle.Equals(_verifiedHandle(), StringComparison.OrdinalIgnoreCase)) _firstDeathHandle = handle;
+        };
         _session.CityArrived += AddCityArrival;
         _reader = new(_session, _journal);
         _reader.PresenceInvalidated += InvalidateLivePresence;
@@ -127,7 +197,9 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
                 !published.Handle.Equals(handle, StringComparison.OrdinalIgnoreCase))
                 InvalidateLivePresence("handle");
         }
-        _reader.SourceReset += _cityArrivals.Clear;
+        _reader.SourceReset += ClearAchievementEvidence;
+        _reader.SourceReset += ResetLastDrink;
+        _reader.SourceReset += _blueprints.Clear;
         _reader.SourceReset += () => DiscardContractEvents("source_reset");
         _reader.ContractReadInterrupted += ContractReadInterrupted;
         _session.ContractFault += ContractReadFault;
@@ -138,6 +210,18 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
             TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(500));
         if (startTimer) _timer.Start();
     }
+    private readonly List<(string Handle, BlueprintReceipt Receipt)> _blueprints = [];
+    private Support.LocalBlueprintRecords? _blueprintRecords;
+    internal void ConfigureBlueprintRecords(Support.LocalBlueprintRecords records)
+    {
+        lock (_sync)
+        {
+            if (_blueprintRecords is null)
+                _session.BlueprintReceived += (handle, receipt) => _blueprints.Add((handle, receipt));
+            _blueprintRecords = records;
+        }
+    }
+
     private void AddCityArrival(string handle, string city, string evidence)
     {
         var expected = _verifiedHandle();
@@ -241,7 +325,9 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
     private static void RecordLivePresence(string state, string reason) =>
         Support.IdentityGateJournal.Changed("gamelog-live-presence", $"state={state} reason={reason}");
 
-    public void Suspend()
+    public void Suspend() => SuspendCore(null);
+
+    private void SuspendCore(PendingAttach? pending)
     {
         Volatile.Write(ref _recentPublished, null);
         InvalidateLivePresence("slot");
@@ -249,6 +335,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
         Volatile.Write(ref _publishedSession, null);
         lock (_sync)
         {
+            _pendingAttach = pending;
             _identityMismatchDuringOutage = false;
             _ownerOutage = null;
             _lastOutageIdentityLine = -1;
@@ -326,7 +413,12 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
         _samplingStage = "resolve";
         if (AccountSlotBlocked) return false;
         var owner = _current();
-        if (_owner != owner) { Suspend(); _owner = owner; }
+        CheckHeldSlot(owner);
+        if (_owner != owner)
+        {
+            SuspendCore(_pendingAttach?.Generation == owner.Generation ? _pendingAttach : null);
+            _owner = owner;
+        }
         if (owner.Context is null) return false;
         try { _lease?.ValidateOwner(); }
         catch
@@ -356,7 +448,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
             if (_disposed || !sampling.IsCurrent) return;
             if (_localSlot?.BlocksAccountSlot == true)
             {
-                if (!_usingLocalSlot) Suspend();
+                if (!_usingLocalSlot) { CheckHeldSlot(default); Suspend(); }
                 _usingLocalSlot = true;
                 _localSlot.Sample();
                 return;
@@ -379,7 +471,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
             // so a persistent storage fault stays visible instead of being masked by cache.
             InvalidateSettingsCache();
             BreakContractReading();
-            _cityArrivals.Clear();
+            ClearAchievementEvidence();
             _journal?.Reset();
             _error = sampleError is Privacy.LocalPrivacyOwnerUnavailableException ? "ownerPending" : "storage";
             _observation = new("unknown");
@@ -392,6 +484,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
     }
     private void Observe(CancellationToken token = default, bool rediscover = false)
     {
+        _blueprints.Clear();
         _samplingStage = "observe";
         _contractReadToken = token;
         _contractReadFaulted = false;
@@ -407,6 +500,8 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
         var confirmedThisSample = false;
         _contractHistoryFaultsAtSample = _contractTracker?.HistoryFaults ?? 0;
         GameLogIdentityObservation? recent = null;
+        var pending = _pendingAttach;
+        _pendingAttach = null;
         if (!settings.Enabled || _stopped)
         {
             BreakContractReading();
@@ -417,7 +512,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
             var process = _probe();
             if (token.IsCancellationRequested || !AccountSlotCurrent())
             {
-                InvalidateLivePresence("slot"); BreakContractReading(); _cityArrivals.Clear();
+                InvalidateLivePresence("slot"); BreakContractReading(); ClearAchievementEvidence();
                 NotifyPublicationChanged(); return;
             }
             var now = _time.GetUtcNow();
@@ -460,7 +555,11 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
             }
             else {
                 _checkingUnknownProcess = checkUnknown;
-                try { _observation = _reader.ReadCurrent(path, readProcess, now); }
+                try
+                {
+                    _observation = _reader.ReadCurrent(path, readProcess, now, requireCompleteLines: false,
+                        attach: !checkUnknown && settings.Channel == "LIVE" ? pending?.Point : null);
+                }
                 finally { _checkingUnknownProcess = false; }
                 mayHold = (process.State == "running" || checkUnknown) &&
                     _observation.State is ("reading" or "identified") && !_reader.IdentityInvalidated;
@@ -500,14 +599,22 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
                     () => !token.IsCancellationRequested && AccountSlotCurrent());
         }
         PublishIdentityCheck();
-        _journal?.Complete(() => !token.IsCancellationRequested && !_disposed && _recordingAllowed() &&
+        // Resolve a silent channel timeout while ServerLeft can still join this read's batch.
+        if (_error is null && _observation.State == "identified")
+            _session.ExpirePendingDisconnect(_observedAt);
+        bool MayRecord() => !token.IsCancellationRequested && !_disposed && _recordingAllowed() &&
             AccountSlotCurrent() && _owner.Context is not null &&
             _settings?.Enabled == true && !_stopped && _error is null &&
-            expected is not null && string.Equals(expected, _verifiedHandle(), StringComparison.OrdinalIgnoreCase) &&
+            expected is not null && string.Equals(expected, _verifiedHandle(), StringComparison.OrdinalIgnoreCase);
+        if (_observation.State is not ("reading" or "identified" or "waiting")) _journal?.ExpireEnd();
+        _journal?.Complete(() => MayRecord() &&
             (_observation.State == "reading" ||
              (_observation.State == "identified" && _observation.Handle is not null &&
               _observation.Handle.Equals(expected, StringComparison.OrdinalIgnoreCase))),
-            incomplete: _observation.State == "reading");
+            incomplete: _observation.State == "reading",
+            cleanQuit: () => MayRecord() && _observation.State == "waiting" &&
+                _reader.CleanlyEndedContractHandle is { } ended &&
+                ended.Equals(expected, StringComparison.OrdinalIgnoreCase));
         var session = _error is null && _observation.State == "identified" &&
             _observation.Handle is not null && expected is not null &&
             _observation.Handle.Equals(expected, StringComparison.OrdinalIgnoreCase) &&
@@ -553,6 +660,103 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
             confirmedThisSample && identity.At == _observedAt && expected is not null &&
             identity.Handle.Equals(expected, StringComparison.OrdinalIgnoreCase))
         {
+            if (_crashPilot is { } pilot && pilot.Equals(expected, StringComparison.OrdinalIgnoreCase) &&
+                !token.IsCancellationRequested && AccountSlotCurrent())
+            {
+                _crashPilot = null;
+                try
+                {
+                    FatalCollision?.Invoke(new(_owner.Context, _owner.Generation,
+                        new(1, Achievements.FirstEntryObservation.HashHandle(identity.Handle), "player-pilot")));
+                }
+                catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
+                {
+                    Support.IdentityGateJournal.Event("fatal-collision", $"code=deliver exception={Support.IdentityGateJournal.Type(error)}");
+                }
+            }
+            if (_escapeHandle is { } patient && patient.Equals(expected, StringComparison.OrdinalIgnoreCase) &&
+                !token.IsCancellationRequested && AccountSlotCurrent())
+            {
+                _escapeHandle = null;
+                try
+                {
+                    NarrowEscape?.Invoke(new(_owner.Context, _owner.Generation,
+                        new(1, Achievements.FirstEntryObservation.HashHandle(identity.Handle), "medbed-t1x3")));
+                }
+                catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
+                {
+                    Support.IdentityGateJournal.Event("narrow-escape", $"code=deliver exception={Support.IdentityGateJournal.Type(error)}");
+                }
+            }
+            foreach (var (handle, gun) in _pickups)
+            {
+                if (!handle.Equals(expected, StringComparison.OrdinalIgnoreCase) ||
+                    token.IsCancellationRequested || !AccountSlotCurrent()) continue;
+                try
+                {
+                    CollectionPickup?.Invoke(new(_owner.Context, _owner.Generation,
+                        Achievements.FirstEntryObservation.HashHandle(identity.Handle), gun));
+                }
+                catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
+                {
+                    Support.IdentityGateJournal.Event("collection", $"code=deliver exception={Support.IdentityGateJournal.Type(error)}");
+                }
+            }
+            _pickups.Clear();
+            foreach (var (handle, item) in _harvested)
+            {
+                if (!handle.Equals(expected, StringComparison.OrdinalIgnoreCase) ||
+                    token.IsCancellationRequested || !AccountSlotCurrent()) continue;
+                try
+                {
+                    ItemCollected?.Invoke(new(_owner.Context, _owner.Generation,
+                        Achievements.FirstEntryObservation.HashHandle(identity.Handle), item));
+                }
+                catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
+                {
+                    Support.IdentityGateJournal.Event("collection-items", $"code=deliver exception={Support.IdentityGateJournal.Type(error)}");
+                }
+            }
+            _harvested.Clear();
+            if (_firstDeathHandle is { } deceased && deceased.Equals(expected, StringComparison.OrdinalIgnoreCase) &&
+                !token.IsCancellationRequested && AccountSlotCurrent())
+            {
+                _firstDeathHandle = null;
+                try
+                {
+                    FirstDeath?.Invoke(new(_owner.Context, _owner.Generation,
+                        new(1, Achievements.FirstEntryObservation.HashHandle(identity.Handle), "player-died")));
+                }
+                catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
+                {
+                    Support.IdentityGateJournal.Event("first-death", $"code=deliver exception={Support.IdentityGateJournal.Type(error)}");
+                }
+            }
+            if (_lastDrinkPending && string.Equals(_lastDrinkHandle, expected, StringComparison.OrdinalIgnoreCase) &&
+                !token.IsCancellationRequested && AccountSlotCurrent())
+            {
+                _lastDrinkPending = false;
+                try
+                {
+                    LastDrink?.Invoke(new(_owner.Context, _owner.Generation,
+                        new(1, Achievements.FirstEntryObservation.HashHandle(identity.Handle), "drink-then-liftoff")));
+                }
+                catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
+                {
+                    Support.IdentityGateJournal.Event("last-drink", $"code=deliver exception={Support.IdentityGateJournal.Type(error)}");
+                }
+            }
+            if (_blueprints.Count > 0 && settings.Channel == "LIVE" && !_reader.IdentityInvalidated && _recordingAllowed())
+            {
+                var owner = _owner;
+                bool Current() => !token.IsCancellationRequested && !_disposed && !AccountSlotBlocked &&
+                    _current() == owner && _recordingAllowed() &&
+                    expected.Equals(_verifiedHandle(), StringComparison.OrdinalIgnoreCase);
+                _blueprintRecords?.Observe(owner.Context!, _blueprints
+                    .Where(b => b.Handle.Equals(expected, StringComparison.OrdinalIgnoreCase))
+                    .Select(b => b.Receipt).ToArray(), Current);
+                _blueprints.Clear();
+            }
             // City achievements are a downstream consumer, like contracts: a fault there
             // (for example an unreadable outbox) drops these arrivals and never turns
             // the whole recognition into a storage error or replays every sample.
@@ -574,11 +778,19 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
                 }
             if (cityFaulted) _cityArrivals.Clear();
         }
+        if (!string.Equals(_crashPilot, expected, StringComparison.OrdinalIgnoreCase)) _crashPilot = null;
+        _pickups.RemoveWhere(item => !item.Handle.Equals(expected, StringComparison.OrdinalIgnoreCase));
+        _harvested.RemoveWhere(item => !item.Handle.Equals(expected, StringComparison.OrdinalIgnoreCase));
+        if (!string.Equals(_escapeHandle, expected, StringComparison.OrdinalIgnoreCase)) _escapeHandle = null;
+        if (!string.Equals(_firstDeathHandle, expected, StringComparison.OrdinalIgnoreCase)) _firstDeathHandle = null;
+        if (_lastDrinkHandle is not null && (!_lastDrinkHandle.Equals(expected, StringComparison.OrdinalIgnoreCase) ||
+            _reader.IdentityInvalidated || _identityMismatchDuringOutage || !AccountSlotCurrent()))
+            ResetLastDrink();
         // A bounded read may consume live events before it can verify the whole identity.
         // Only the same account/source may carry them forward; Reset/Suspend clear them.
         if (_observation.State != "reading" || _reader.IdentityInvalidated || _error is not null ||
             token.IsCancellationRequested || !AccountSlotCurrent() || expected is null)
-            _cityArrivals.Clear();
+            ClearAchievementEvidence();
         else
             _cityArrivals.RemoveAll(candidate => !candidate.Handle.Equals(expected, StringComparison.OrdinalIgnoreCase));
         NotifyPublicationChanged();
@@ -612,6 +824,9 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
         if (_continuity is null) return false;
         var state = _continuity();
         var now = _time.GetUtcNow();
+        if (_pendingAttach is { } pending &&
+            (pending.Authentication != state.Authentication || pending.Generation != state.Generation))
+            _pendingAttach = null;
         if (state.OwnerAvailable)
         {
             if (_ownerOutage is { RecoveredAt: null } active)
@@ -627,11 +842,16 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
         }
         var check = Volatile.Read(ref _publishedIdentityCheck);
         var owner = _current();
+        CheckHeldSlot(state.Authentication == null || state.Generation != owner.Generation ||
+            check != null && check.Authentication != state.Authentication ? default : owner);
         if (check is null || state.Authentication is null || check.Authentication != state.Authentication ||
             check.Owner.Generation != state.Generation || owner.Generation != state.Generation ||
             owner.Context is not null && owner.Context != check.Owner.Context)
         {
-            Suspend();
+            var stopped = _stopped;
+            SuspendCore(_pendingAttach);
+            _stopped = stopped;
+            if (check is null && state.Generation == owner.Generation) CapturePendingAttach(state);
             _error = "ownerPending";
             Support.IdentityGateJournal.Changed("gamelog-owner", "code=owner-pending");
             return true;
@@ -648,7 +868,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
             outage = outage with { RecoveredAt = null };
         _ownerOutage = outage;
         BreakContractReading();
-        _cityArrivals.Clear(); _journal?.Reset();
+        ClearAchievementEvidence(); _journal?.Reset();
         Volatile.Write(ref _recentPublished, null);
         Volatile.Write(ref _publishedSession, null);
         // Fence the retained snapshot before log IO so the getter observes the
@@ -674,6 +894,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
                     InvalidateLivePresence("handle");
                     if (!_identityMismatchDuringOutage) Interlocked.Increment(ref _identityRejectionVersion);
                     _identityMismatchDuringOutage = true;
+                    RejectHeld("handle");
                     Interlocked.CompareExchange(ref _publishedIdentityCheck,
                         check with { State = LocalIdentityCheckState.Mismatch }, check);
                 }
@@ -756,6 +977,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
                 {
                     if (request.Name == "gameLog.stop")
                     {
+                        _pendingAttach = null;
                         _stopped = true;
                         InvalidateLivePresence("stopped");
                         NotifyPublicationChanged();
@@ -858,7 +1080,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
                     session = SessionPayload(localSession, match == "match" && _observation.State == "identified")
                 }), []);
             }
-            catch (OperationCanceledException) { BreakContractReading(); _cityArrivals.Clear(); return Error(request, "cancelled"); }
+            catch (OperationCanceledException) { BreakContractReading(); ClearAchievementEvidence(); return Error(request, "cancelled"); }
             catch (Exception e) when (_samplingStage == "request" && e is (JsonException or InvalidOperationException or KeyNotFoundException or FormatException))
             { return Error(request, "invalid"); }
             catch (Exception commandError)
@@ -866,7 +1088,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
                 Support.IdentityGateJournal.Event("gamelog-command", DescribeStorageError(commandError));
                 InvalidateSettingsCache();
                 BreakContractReading();
-                _cityArrivals.Clear();
+                ClearAchievementEvidence();
                 _error = commandError is Privacy.LocalPrivacyOwnerUnavailableException ? "ownerPending" : "storage";
                 _observation = new("unknown");
                 Volatile.Write(ref _recentPublished, null);
@@ -912,6 +1134,7 @@ public sealed partial class GameLogRuntime : IDisposable, IAsyncDisposable
     {
         var drained = _accountWork.Close();
         await drained.ConfigureAwait(false);
+        lock (_sync) CheckHeldSlot(default);
         Suspend();
     }
 }

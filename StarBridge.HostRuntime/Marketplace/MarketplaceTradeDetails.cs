@@ -39,14 +39,14 @@ internal static class MarketplaceTradeDetails
                 .Select(item =>
                 {
                     var fields = new Dictionary<string, object?>();
-                    foreach (var field in new[] { "itemId", "itemName", "thumbnailUrl", "quantity", "unitPrice", "qualityData" })
+                    foreach (var field in new[] { "itemId", "itemName", "thumbnailUrl", "quantity", "unitPrice" })
                         if (item.TryGetProperty(field, out var value)) fields[field] = value.Clone();
+                    MarketplaceQuality.Copy(item, fields);
                     return fields;
                 }).ToArray();
             if (key == "itemDetails" && MarketplaceTradePolicy.Number(row, "displayType") == 1 &&
-                items.GetArrayLength() > 0 && items[0].ValueKind == JsonValueKind.Object &&
-                items[0].TryGetProperty("qualityData", out var quality))
-                result["qualityData"] = quality.Clone();
+                items.GetArrayLength() > 0 && items[0].ValueKind == JsonValueKind.Object)
+                MarketplaceQuality.Copy(items[0], result);
         }
     }
 

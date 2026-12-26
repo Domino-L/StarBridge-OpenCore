@@ -57,6 +57,7 @@ internal sealed partial class ScmAccountBridgeHost
         {
             RequireOwner(token);
             var scope = FriendScope(context, generation);
+            var tradeOwner = OAuthPkceClient.ChatOwner(RequireSession(context));
             var authors = new Dictionary<string, long>(StringComparer.Ordinal);
             var spaceAuthors = new Dictionary<string, CoreSpaceBubbleTarget>(StringComparer.Ordinal);
             foreach (var reference in refs.Distinct(StringComparer.Ordinal))
@@ -64,7 +65,8 @@ internal sealed partial class ScmAccountBridgeHost
                 if (!OthersChatBubbles.IsAuthorReference(reference)) continue;
                 if (ResolveCoreSpaceBubbleAuthor(context, generation, reference) is { } target)
                     spaceAuthors.Add(reference, target);
-                else if (_oauth.TryCorePeerId(scope, reference) is { } author)
+                else if ((_oauth.TryCorePeerId(scope, reference) ??
+                    _oauth.TryTradeBubblePeerId(tradeOwner, reference)) is { } author)
                     authors.Add(reference, author);
             }
             await CheckSpaceAuthorsAsync().ConfigureAwait(false);

@@ -1,4 +1,5 @@
-import '../../design_system/icons/standard_icon.dart';
+import '../common/user_focus_read_trigger.dart';
+import '../common/chat_receipt_scope.dart';
 
 import 'dart:async';
 
@@ -12,8 +13,9 @@ import '../../shared/trade_chat_slot.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../design_system/components/starbridge_page_state.dart';
+import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
-import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog_owner.dart';
@@ -22,7 +24,6 @@ import 'package:flutter/rendering.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
-import 'direct_message_conversation_tag.dart';
 import 'direct_conversation_target.dart';
 import 'direct_messages_module.dart';
 import 'direct_message_directory.dart';
@@ -31,18 +32,13 @@ import 'message_groups_view.dart';
 import '../social_spaces/message_groups.dart';
 import 'direct_message_read_retry.dart';
 import 'direct_message_identity_notice.dart';
-import 'chat_avatar.dart';
-import '../common/user_avatar_menu.dart';
 import '../common/user_interaction.dart';
-import '../common/social_identity_text.dart';
 import '../common/chat_reconnect_recovery.dart';
 import 'chat_connection_notice.dart';
-import 'direct_message_history_list.dart';
-import 'direct_message_composer.dart';
 import 'direct_message_reply.dart';
 import 'communication_time_formatter.dart';
 import '../common/social_read_activity.dart';
-import '../communities/community_invitation_send_copy.dart';
+import 'direct_messages_page_history.dart';
 
 class DirectMessagesPage extends StatefulWidget {
   const DirectMessagesPage({
@@ -109,12 +105,49 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
     }
   }
 
+  (String, int, bool)? _pendingFocus;
+
+  void _focusRead(String ref) {
+    if (!_receiveVisible() ||
+        module.selected?.ref != ref ||
+        (module.selected?.unread ?? 0) <= 0) {
+      return;
+    }
+    final through = module.messages.where((m) => m.incoming).lastOrNull?.sequence;
+    if (through == null) return;
+    _pendingFocus = (ref, through, ChatReceiptScope.allows(context));
+    _drainFocus();
+  }
+
+  // A smaller viewport receipt may still be in flight at pointer down.
+  bool _drainFocus() {
+    final pending = _pendingFocus;
+    if (pending == null) return false;
+    if (!_receiveVisible() || module.selected?.ref != pending.$1 ||
+        (module.selected?.unread ?? 0) <= 0) {
+      _pendingFocus = null;
+      return false;
+    }
+    if (module.receiptBusy) return true;
+    _pendingFocus = null;
+    unawaited(module.markVisibleRead(
+      pending.$2,
+      userFocus: true,
+      localOnly: !pending.$3 || !ChatReceiptScope.allows(context),
+    ));
+    return true;
+  }
+
   void _scheduleRead() {
     if (!mounted || _readScheduled) return;
     _readScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _readScheduled = false;
-      if (!_receiveVisible()) return;
+      if (_drainFocus() ||
+          !_receiveVisible() ||
+          !ChatReceiptScope.allows(context)) {
+        return;
+      }
       var through = 0;
       for (final message in module.messages.where((m) => m.incoming)) {
         final element = _messageKeys[message.id]?.currentContext;
@@ -141,6 +174,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _pendingFocus = null;
     _syncRetryVisibility();
     if (state == AppLifecycleState.resumed) {
       _receiveLease.wake();
@@ -200,6 +234,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
       memory?.blockers[this] = () =>
           _searchController.text.isNotEmpty || _reply.replying != null;
     }
+    if (!_receiveVisible()) _pendingFocus = null;
     _accountAccess.bind(context);
     final requests = TradeChatSlot.maybeOf(context)?.requests;
     if (!identical(requests, _tradeRequests)) {
@@ -550,7 +585,7 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
       null => null,
     },
   );
-  Widget directory() {
+  DirectMessageDirectory directory() {
     final groups = MessageGroupsScope.maybeOf(context);
     return DirectMessageDirectory(
       module: module,
@@ -570,231 +605,80 @@ class _DirectMessagesPageState extends State<DirectMessagesPage>
             ),
     );
   }
-  Widget history({bool narrow = false}) {
+
+  Widget _buildHistory({required bool narrow}) {
     final groups = MessageGroupsScope.maybeOf(context);
     if (groups != null && groups.selected != null) {
       return messageGroupConversation(groups, narrow: narrow);
     }
     final target = module.selected;
-    if (target == null) return Center(child: Text(t('select')));
+    if (target == null) {
+      // The list already shows a state card; a second one here only repeats it.
+      if (!directory().hasRows) {
+        return Center(
+          child: Text(
+            t('select'),
+            style: TextStyle(color: context.tokens.colors.textSecondary),
+          ),
+        );
+      }
+      return StarBridgePageState.empty(
+        title: t('select'),
+        body: t('selectBody'),
+        icon: StarBridgeIconSemantic.messages,
+      );
+    }
     if (_viewportRef != target.ref) {
       _viewportRef = target.ref;
       _messageKeys.clear();
     }
     _scheduleRead();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              if (narrow)
-                StarBridgeIconAction(
-                  controlKey: const ValueKey('chat-back-list'),
-                  label: t('backList'),
-                  onActivate: (source) => unawaited(
-                    runStarBridgeActivation<void>(source, () async {
-                      if (await leaveDraft()) module.back();
-                    }),
-                  ),
-                  icon: const StandardIcon(
-                    StandardIconSemantic.arrowBack,
-                    size: 18,
-                  ),
-                ),
-              ChatAvatar(
-                onViewProfile: widget.openProfile == null
-                    ? null
-                    : () => widget.openProfile!(target),
-                label: target.name,
-                listPresenceKey: switch (conversationPresence(
-                  target.state,
-                  target.presence,
-                )) {
-                  final presence? => 'presence.$presence',
-                  _ => null,
-                },
-                source: target.avatar,
-                size: 30,
-                target: UserTarget(
-                  'conversation',
-                  target.ref,
-                  query: target.gameId,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // D554/D565: the name opens the same profile as the
-                    // avatar beside it.
-                    UserAvatarMenu(
-                      key: const ValueKey('direct-header-name-link'),
-                      name: target.name,
-                      listPresenceKey: switch (conversationPresence(
-                        target.state,
-                        target.presence,
-                      )) {
-                        final presence? => 'presence.$presence',
-                        _ => null,
-                      },
-                      onViewProfile: widget.openProfile == null
-                          ? null
-                          : () => widget.openProfile!(target),
-                      target: UserTarget(
-                        'conversation',
-                        target.ref,
-                        query: target.gameId,
-                      ),
-                      child: SocialIdentityText(
-                        callsign: target.name,
-                        gameId: target.gameId,
-                        callsignStyle: Theme.of(context).textTheme.titleMedium,
-                        gameIdColor: context.tokens.colors.textSecondary,
-                      ),
-                    ),
-                    if (conversationPresence(target.state, target.presence)
-                        case final presence?)
-                      directMessagePresenceLabel(
-                        context,
-                        presence,
-                        lastOnlineDays: target.lastOnlineDays,
-                      )
-                    else if (target.state == 'friend' &&
-                        target.lastOnlineDays != null)
-                      directMessageLastOnlineLabel(
-                        context,
-                        target.lastOnlineDays!,
-                      ),
-                    if (directConversationTag(module.state) case final tag?)
-                      Text(
-                        t(tag),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                  ],
-                ),
-              ),
-              StarBridgeIconAction(
-                controlKey: const ValueKey('chat-refresh-history'),
-                label: t(module.hasNewer ? 'moreNew' : 'refreshMessages'),
-                onActivate: module.busy || module.authorizationExpired
-                    ? null
-                    : (_) => module.load(newer: true),
-                icon: const StandardIcon(
-                  StandardIconSemantic.refresh,
-                  size: 18,
-                ),
-              ),
-              StarBridgeIconAction(
-                controlKey: const ValueKey('chat-latest'),
-                label: t('latest'),
-                onActivate: module.busy || module.authorizationExpired
-                    ? null
-                    : (_) {
-                        if (scroll.hasClients) scroll.jumpTo(0);
-                        unawaited(module.load());
-                      },
-                icon: const StandardIcon(
-                  StandardIconSemantic.arrowDownward,
-                  size: 18,
-                ),
-              ),
-            ],
-          ),
-          if (!const {'friend', 'accepted', 'trade'}.contains(module.state))
-            Text(
-              t('state.${module.state}'),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          if (!module.supportsSending)
-            Text(t('readOnly'), style: Theme.of(context).textTheme.bodySmall),
-          if (module.error == null && module.historySyncError != null)
-            Semantics(
-              key: const ValueKey('chat-history-sync-failed'),
-              liveRegion: true,
-              child: Text(
-                t(
-                  module.historySyncError == 'limit'
-                      ? 'error.limit'
-                      : 'historySyncFailed',
-                ),
-                style: TextStyle(color: context.tokens.colors.warning),
-              ),
-            ),
-          const Divider(height: 16),
-          ChatReconnectLine(_connection),
-          Expanded(
-            child: DirectMessageHistoryList(
-              module: module,
-              target: target,
-              scroll: scroll,
-              messageKeys: _messageKeys,
-              time: time,
-              openProfile: widget.openProfile == null
-                  ? null
-                  : () => widget.openProfile!(target),
-              body: (message) => DirectMessageBody(
-                message: message,
-                peer: target.name,
-                openingInvite: _openingInvite,
-                onOpenInvitation: widget.openCommunityInvite == null
-                    ? null
-                    : (code) => unawaited(openInvitation(code)),
-                onReply:
-                    _reply.available &&
-                        (!module.supportsTradeContext ||
-                            module.canSend ||
-                            message.tradeContext != null)
-                    ? () => _reply.start(message)
-                    : null,
-                onOpenReply: _reply.openFor(context, message, _messageKeys),
-                highlighted: _reply.highlighted == message.id,
-                onViewProfile: widget.openProfile == null
-                    ? null
-                    : () => widget.openProfile!(target),
-              ),
-            ),
-          ),
-          DirectMessageComposer(
-            module,
-            reply: DirectMessageReplyStrip(_reply, peer: target.name),
-            onSend: () => unawaited(send()),
-            connection: _connection,
-          ),
-          if (widget.sendCommunityInvite != null &&
-              !module.supportsTradeContext &&
-              (widget.communityInviteAvailable?.value ?? true))
-            Align(
-              alignment: Alignment.centerLeft,
-              child: StarBridgeActionButton(
-                controlKey: const ValueKey('chat-send-organization-invitation'),
-                kind: StarBridgeActionKind.quiet,
-                onActivate: _openingInvite || !module.canSend || module.busy
-                    ? null
-                    : (source) => unawaited(
-                        runStarBridgeActivation<void>(source, () async {
-                          setState(() => _openingInvite = true);
-                          try {
-                            await widget.sendCommunityInvite!(context, module);
-                          } finally {
-                            if (mounted) setState(() => _openingInvite = false);
-                          }
-                        }),
-                      ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const StandardIcon(StandardIconSemantic.groupAdd),
-                    const SizedBox(width: 8),
-                    Text(invitationSendText(context, 'sendTitle')),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
+    return buildDirectMessageHistory(
+      context,
+      narrow: narrow,
+      module: module,
+      target: target,
+      scroll: scroll,
+      messageKeys: _messageKeys,
+      connection: _connection,
+      reply: _reply,
+      openingInvite: _openingInvite,
+      t: t,
+      time: time,
+      leaveDraft: leaveDraft,
+      send: send,
+      openProfile: widget.openProfile == null
+          ? null
+          : () => widget.openProfile!(target),
+      openInvitation: widget.openCommunityInvite == null ? null : openInvitation,
+      sendInvitation: widget.sendCommunityInvite == null ||
+              module.supportsTradeContext ||
+              !(widget.communityInviteAvailable?.value ?? true)
+          ? null
+          : () async {
+              _setOpeningInvite(true);
+              try {
+                await widget.sendCommunityInvite!(context, module);
+              } finally {
+                if (mounted) _setOpeningInvite(false);
+              }
+            },
+    );
+  }
+
+  void _setOpeningInvite(bool value) => setState(() => _openingInvite = value);
+
+  Widget history({bool narrow = false}) {
+    final ref = module.selected?.ref;
+    final child = _buildHistory(narrow: narrow);
+    if (ref == null || MessageGroupsScope.maybeOf(context)?.selected != null) {
+      _pendingFocus = null;
+      return child;
+    }
+    if (_pendingFocus?.$1 != ref) _pendingFocus = null;
+    return UserFocusReadScope(
+      onUserFocus: () => _focusRead(ref),
+      child: child,
     );
   }
 }

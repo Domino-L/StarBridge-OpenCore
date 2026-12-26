@@ -20,7 +20,8 @@ public sealed partial class NativeInformationOverlayRuntime : ILocalGameOverlayE
             return TryQueueLocalGameEvent(notice, workspace.Settings, window.IsVisible, workspace.Language,
                 _localEventDelivery, (type, title, detail, important, positive, current, deviceLocal) =>
                     window.QueueGameEventNotification(type, title, detail, important, positive, current, isDeviceLocal: deviceLocal,
-                        displayName: type == OverlayEventNotificationTypes.DeathAndRespawn ? notice.DisplayPlayer?.Trim() : null));
+                        displayName: type == OverlayEventNotificationTypes.DeathAndRespawn ? notice.DisplayPlayer?.Trim() : null,
+                    contractMarkup: notice.ContractMarkup));
         }, DispatcherPriority.Send, cancellation);
         return await operation.Task.WaitAsync(cancellation).ConfigureAwait(false);
     }

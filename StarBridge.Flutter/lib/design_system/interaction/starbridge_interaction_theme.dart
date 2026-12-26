@@ -81,9 +81,9 @@ InteractionData resolveStarBridgeInteraction(BuildContext context) {
       textDisabled: colors?.textDisabled ?? theme.disabledColor,
       focusRing: colors?.focusRing ?? scheme.primary,
       success: colors?.success ?? scheme.tertiary,
-      onSuccess: colors?.onAccent ?? scheme.onTertiary,
+      onSuccess: colors?.onSemantic ?? scheme.onTertiary,
       danger: colors?.danger ?? scheme.error,
-      onDanger: colors?.onAccent ?? scheme.onError,
+      onDanger: colors?.onSemantic ?? scheme.onError,
       warning: colors?.warning ?? scheme.secondary,
     ),
   );

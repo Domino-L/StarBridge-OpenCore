@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../platform/window/menu_display_preferences.dart';
 import 'menu_bridge_style.dart';
 import 'menu_clock.dart';
+import 'menu_backdrop_text.dart';
 import '../localization/app_strings.dart';
 
 class MenuBridgeHeader extends StatelessWidget {
@@ -113,7 +114,8 @@ class MenuBridgeHeader extends StatelessWidget {
           ),
           StarBridgeTooltip(
             message: hudGraphicsUnsupported
-                ? AppStrings.of(context).text('menu.hudQuick.graphicsUnsupported')
+                ? AppStrings.of(context)
+                      .text('menu.hudQuick.graphicsUnsupported')
                 : hudLabel,
             child: BridgeMenuAction(
               label: hudLabel,
@@ -154,16 +156,18 @@ class MenuBridgeHeader extends StatelessWidget {
               Expanded(
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: MenuClock(
-                    preferences: display,
-                    presenceKey: presenceKey,
-                    system24Hour: system24Hour,
-                    desktopWidget: desktopWidget,
+                  child: MenuBackdropText(
+                    child: MenuClock(
+                      preferences: display,
+                      presenceKey: presenceKey,
+                      system24Hour: system24Hour,
+                      desktopWidget: desktopWidget,
+                    ),
                   ),
                 ),
               ),
             const SizedBox(width: 24),
-            Expanded(child: actions),
+            Expanded(child: MenuBackdropText(child: actions)),
           ],
         );
       }
@@ -175,15 +179,17 @@ class MenuBridgeHeader extends StatelessWidget {
               display.showDate ||
               display.showPresence ||
               desktopWidget != null)
-            MenuClock(
-              preferences: display,
-              presenceKey: presenceKey,
-              system24Hour: system24Hour,
-              desktopWidget: desktopWidget,
+            MenuBackdropText(
+              child: MenuClock(
+                preferences: display,
+                presenceKey: presenceKey,
+                system24Hour: system24Hour,
+                desktopWidget: desktopWidget,
+              ),
             )
           else
             const SizedBox.shrink(),
-          Flexible(child: actions),
+          Flexible(child: MenuBackdropText(child: actions)),
         ],
       );
     },

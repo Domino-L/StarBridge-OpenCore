@@ -58,11 +58,18 @@ internal sealed partial class ScmAccountBridgeHost
         lock (_realtimeGate)
         {
             RequirePresenceOwner(owner, generation);
+            if (confirmed == PlayerPresenceVisibilityMode.Invisible)
+            {
+                CancelSelfGrace();
+                if (_accountRealtime?.Reticketing == true) _accountRealtime.Stop();
+                _friends?.RealtimeClient?.StopReticket();
+            }
+            else _accountRealtime?.Start(active);
             // Any observation or disconnect during PUT takes precedence
             // over the receipt; fail closed.
             if (_realtimeObservationVersion == versionBefore)
             {
-                SetRealtimeObservation(new(generation, result.Status.SignInStatus, DateTimeOffset.UtcNow.AddSeconds(30)));
+                SetRealtimeObservation(new(generation, result.Status.SignInStatus, RealtimeClock.GetUtcNow().AddSeconds(30)));
                 // Latch the accepted receipt before realtime can replace or clear it.
                 _ = _publicationVisibility?.ReadPublicationSnapshot(wakePublication: false, captureForPublication: false);
             }

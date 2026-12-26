@@ -18,7 +18,112 @@ import 'package:starbridge_flutter/features/settings/local_event_presentation.da
 
 import 'event_log_0742_fixtures.dart';
 
+void _serverJoinedCases() {
+  const us = 'US / pub_use1b_13165946_410';
+  const eu = 'EU / pub_euw1b_13165946_040';
+  LocalHistoryEntry joined(String detail) => eventRow(
+    'server',
+    '已连接游戏服务器',
+    type: 'ServerJoined',
+    detail: detail,
+    id: detail,
+  );
+
+  for (final (locale, american, european, australian, asian, unknown) in [
+    (const Locale('zh', 'CN'), '美服', '欧服', '澳服', '亚服', '区服未知'),
+    (const Locale('zh', 'TW'), '美服', '歐服', '澳服', '亞服', '區服未知'),
+    (
+      const Locale('en', 'US'),
+      'US',
+      'Europe',
+      'Australia',
+      'Asia',
+      'Unknown region',
+    ),
+  ]) {
+    final strings = AppStrings.resolve(locale);
+    test('ServerJoined detail $locale', () {
+      for (final (raw, expected) in [
+        (us, '$american #410'),
+        (eu, '$european #040'),
+        ('AU / pub_apse2a_123_011', '$australian #011'),
+        ('ASIA / pub_apne1a_123_005', '$asian #005'),
+        ('pub_usw2b_123_004', '$american #004'),
+        ('pub_apse4a_123_001', '$australian #001'),
+        ('pub_apse1a_123_002', '$asian #002'),
+        ('XX / pub_xx1b_123_410', unknown),
+        ('服务器已连接', unknown),
+        ('', unknown),
+        ('US / pub_use1b_123_invalid', american),
+        ('pub_euw1b_123_invalid', european),
+        ('pub_euw1b_123', european),
+      ]) {
+        final text = eventDetailText(joined(raw), strings);
+        expect(text, expected, reason: raw);
+        expect(text, isNot(contains('未命名')));
+        expect(text, isNot(contains('pub_')));
+        if (locale.languageCode == 'zh') expect(text, isNot(contains('US')));
+      }
+    });
+  }
+
+  testWidgets(
+    'collapsed server row shows shard numbers and retains both raw details',
+    (tester) async {
+      final controller = LocalHistoryController(
+        EventSamplePort(rows: [joined(us), joined(eu)], total: 2),
+      );
+      try {
+        await tester.pumpWidget(
+          eventLogApp(
+            SingleChildScrollView(
+              child: LocalEventHistoryDialog(
+                controller: controller,
+                embedded: true,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(_selectable('已连接游戏服务器 ×2'), findsOneWidget);
+        expect(_selectable('美服 #410\n欧服 #040'), findsOneWidget);
+        final hint = tester.widget<StarBridgeTooltip>(
+          find.ancestor(
+            of: _selectable('美服 #410\n欧服 #040'),
+            matching: find.byType(StarBridgeTooltip),
+          ),
+        );
+        expect(hint.message, '已连接游戏服务器\n$us\n$eu');
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+      }
+    },
+  );
+
+  test('only joined server details bypass location normalization', () {
+    final strings = AppStrings.resolve(const Locale('zh', 'CN'));
+    final location = eventRow(
+      'location',
+      '位置更新',
+      type: 'PlayerLocationChanged',
+      detail: 'Location_Example_42',
+    );
+    expect(eventDetailText(location, strings), '未命名地点');
+    final left = eventRow(
+      'server',
+      '已断开连接',
+      type: 'ServerLeft',
+      detail: '服务器标识已清空',
+    );
+    expect(eventDetailText(left, strings), '服务器标识已清空');
+    final group = collapseEventRows([joined(us), joined(eu)]).single;
+    expect(eventDetailText(group.$1, strings), '美服 #410\n欧服 #040');
+  });
+}
+
 void main() {
+  _serverJoinedCases();
   _sharingDetailCases();
   const cn = Locale('zh', 'CN'), tw = Locale('zh', 'TW'), en = Locale('en');
   for (final (raw, locale, expected) in [

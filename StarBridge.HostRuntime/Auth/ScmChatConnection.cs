@@ -9,6 +9,7 @@ namespace StarBridge.HostRuntime.Auth;
 /// <summary>One text WebSocket; the fixture replaces it in tests.</summary>
 internal interface IScmChatTransport : IAsyncDisposable
 {
+    WebSocketCloseStatus? ReceivedCloseStatus => null;
     Task ConnectAsync(Uri endpoint, CancellationToken token);
     Task SendAsync(string text, CancellationToken token);
     /// <summary>The next text frame, or null when the server closed.</summary>
@@ -20,6 +21,7 @@ internal sealed class ClientWebSocketChatTransport : IScmChatTransport
     // No Origin header: SCM only checks Origin when a browser sends one.
     private readonly ClientWebSocket _socket = new();
     internal System.Net.HttpStatusCode HttpStatusCode => _socket.HttpStatusCode;
+    public WebSocketCloseStatus? ReceivedCloseStatus { get; private set; }
     private readonly bool _realtime;
     private readonly bool _hall;
     private readonly HttpMessageInvoker? _hallInvoker;
@@ -27,6 +29,7 @@ internal sealed class ClientWebSocketChatTransport : IScmChatTransport
         _realtime = realtime;
         _hall = hall;
         if (realtime || hall) ScmSessionProbeDiagnostics.Configure(_socket);
+        if (realtime) _socket.Options.CollectHttpResponseDetails = true;
         if (hall)
         {
             _hallInvoker = hallInvoker;
@@ -64,7 +67,11 @@ internal sealed class ClientWebSocketChatTransport : IScmChatTransport
         while (true)
         {
             var result = await _socket.ReceiveAsync(buffer, token);
-            if (result.MessageType == WebSocketMessageType.Close) return null;
+            if (result.MessageType == WebSocketMessageType.Close)
+            {
+                ReceivedCloseStatus = result.CloseStatus;
+                return null;
+            }
             if (_hall && (result.MessageType != WebSocketMessageType.Text || message.Length + result.Count > 65536))
                 discarded = true;
             if (_realtime && message.Length + result.Count > 65536) discarded = true;
@@ -215,6 +222,8 @@ internal sealed class ScmChatConnection : IAsyncDisposable
         "marketplace.own_listing" or "marketplace.listing_limit" or
         "marketplace.listing_same_item_limit" or "marketplace.listing_manifest_limit" or
         "marketplace.listing_item_invalid" or "marketplace.listing_invalid" or
+        "marketplace.listing_not_tradable" or "marketplace.listing_quality_invalid" or
+        "marketplace.listing_quality_warehouse" or "marketplace.listing_quality_locked" or
         "marketplace.listing_has_ongoing" or "marketplace.listing_cannot_publish" or
         "marketplace.listing_quantity_below_ongoing" or "marketplace.checklist_invalid" or
         "marketplace.template_limit" or "marketplace.template_system" or "marketplace.not_owner";

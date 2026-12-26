@@ -15,9 +15,11 @@ class MenuRestoreEditor extends StatelessWidget {
     required this.onChanged,
     this.enabled = true,
     this.showTitle = true,
+    this.rowDivider,
   });
   final MenuRestorePreferences value;
   final bool showTitle;
+  final Widget? rowDivider;
   final bool enabled;
   final ValueChanged<MenuRestorePreferences> onChanged;
   @override
@@ -40,6 +42,7 @@ class MenuRestoreEditor extends StatelessWidget {
                 ? null
                 : (v) => onChanged(value.change(inSession: v)),
           ),
+          ?rowDivider,
           StarBridgeSwitch.tile(
             key: const Key('menu-restore-restart'),
             label: text('restart'),
@@ -50,6 +53,7 @@ class MenuRestoreEditor extends StatelessWidget {
                 ? null
                 : (v) => onChanged(value.change(afterRestart: v)),
           ),
+          ?rowDivider,
           StarBridgeSwitch.tile(
             key: const Key('menu-restore-last-focus'),
             label: text('focus'),

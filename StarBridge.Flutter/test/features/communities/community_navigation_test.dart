@@ -105,7 +105,9 @@ void main() {
       expect(tester.widget<ShellNavigationItem>(primary).selected, isFalse);
       await tester.tap(find.byKey(const ValueKey('community-section-manage')));
       await tester.pumpAndSettle();
-      expect(find.text('操作记录'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('settings-nav-memberManagement')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('member-mgmt-tab-audit')), findsOneWidget);
       expect(find.byKey(const ValueKey('disband-community')), findsNothing);
       await tester.tap(find.byKey(const ValueKey('settings-nav-danger')));
       await tester.pumpAndSettle();

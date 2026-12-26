@@ -21,7 +21,8 @@ internal sealed partial class ScmAccountBridgeHost
         DateTimeOffset CreatedAt, long? ReplyToId, bool IsSelf, string? SenderName,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SenderRef,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProfileRef,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SenderUtcOffsetMinutes);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SenderUtcOffsetMinutes,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Retracted);
     private sealed record SpaceHistoryView(long ConversationId, long Generation, SpaceMessageView[] Messages,
         long LatestSequence, long LastReadSequence);
     private sealed record SpaceRequestView(long Id, string Kind, string State, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
@@ -267,7 +268,7 @@ internal sealed partial class ScmAccountBridgeHost
     private static SpaceMessageView ProjectMessage(CoreSpaceMessage message, long actor, string? bubble, string? profile) =>
         new(message.Id, message.Sequence, message.ClientMessageId, message.Body, message.CreatedAt,
             message.ReplyToId, message.SenderId == actor, message.SenderName, bubble, profile,
-            message.SenderUtcOffsetMinutes);
+            message.SenderUtcOffsetMinutes, message.Retracted);
 
     private static SpaceRequestView ProjectRequest(CoreSpaceRequest request) =>
         new(request.Id, request.Kind, request.State, request.CreatedAt, request.ExpiresAt);

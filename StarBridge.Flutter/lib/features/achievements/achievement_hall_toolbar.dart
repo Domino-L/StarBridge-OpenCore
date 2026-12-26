@@ -16,7 +16,7 @@ const _filters = {
 };
 
 /// What the page adds at the end of the hall's one toolbar row (user 12-04):
-/// the totals, refresh and the idea button, with the width they take.
+/// the totals and refresh, with the width they take.
 class AchievementToolbarActions {
   const AchievementToolbarActions({required this.width, required this.items});
 
@@ -74,8 +74,10 @@ class AchievementHallToolbar extends StatelessWidget {
     ];
     return LayoutBuilder(
       builder: (context, box) {
-        final scaler = MediaQuery.textScalerOf(context);
-        final compactWidth = scaler.scale(AchievementOrderControl.compactWidth);
+        final compactWidth = AchievementOrderControl.compactWidthFor(
+          context,
+          orders.map((s) => s.label),
+        );
         final filterWidth = AchievementOrderControl.segmentedWidth(
           context,
           filters.map((s) => s.label),

@@ -459,6 +459,11 @@ final class OnboardingCopy {
       '遊戲日誌已確認，但統計設定還沒儲存好。',
       "Your game log is confirmed, but the statistics setting hasn't been saved yet.",
     ),
+    'confirmStartsListening': (
+      '确认后会开启日志监听。',
+      '確認後會開啟日誌監聽。',
+      'Confirming turns log listening on.',
+    ),
     'finishLogSetup': ('重试', '重試', 'Try again'),
 
     'login': ('打开 SCM 登录', '開啟 SCM 登入', 'Open SCM sign-in'),

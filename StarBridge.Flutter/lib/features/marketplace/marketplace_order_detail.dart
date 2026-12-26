@@ -340,7 +340,7 @@ class _OrderDetailState extends State<MarketOrderDetail> {
           MarketStat(marketDisplayText(context, 'available'), '${available.toInt()}'),
       ]),
     );
-    if (!marketIsChecklist(row) || !marketChecklistHasMultiples(row['items'])) {
+    if (!marketIsChecklist(row) || !marketChecklistPriceOmitsQuantity(row)) {
       return strip;
     }
     return Column(

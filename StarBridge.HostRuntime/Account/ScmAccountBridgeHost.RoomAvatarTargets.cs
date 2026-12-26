@@ -65,7 +65,8 @@ internal sealed partial class ScmAccountBridgeHost
                         UserRef = reference,
                         IsSelf = isSelf,
                         AvatarImageData = RoomAvatarProjection.PreferCurrentAccountAvatar(
-                            _legacyAvatarImageData, member.AvatarImageData, isSelf)
+                            _session is not null ? _scmAvatarImageData : _legacyAvatarImageData,
+                            member.AvatarImageData, isSelf)
                     };
                 }).ToArray()
             }).ToArray() };

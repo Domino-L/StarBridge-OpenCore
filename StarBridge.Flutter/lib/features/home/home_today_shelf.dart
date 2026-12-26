@@ -9,6 +9,8 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../official_fleet/official_fleet_rally.dart';
 import '../tools/exec_hangar_overview.dart';
 import 'home_live_data.dart';
+import 'home_news.dart';
+import 'home_news_card.dart';
 import 'home_official_status.dart';
 import 'home_status_card.dart';
 import '../../design_system/controls/semantic_action_style.dart';
@@ -16,13 +18,14 @@ import '../../design_system/interaction/starbridge_snack_bar.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 import 'home_shelf_data.dart';
 
-/// 动态: the executive hangar, official status and a live rally. Rooms and
+/// 动态: the executive hangar, official status, news and a live rally. Rooms and
 /// the daily sign live elsewhere (user 12-12: rooms stay on the rooms page,
-/// the sign heads 社交). Signed out it keeps the hangar and status.
+/// the sign heads 社交). Signed out it keeps the hangar, status and news.
 HomeShelfData homeTodayShelf(
   BuildContext context, {
   required HomeLiveData? data,
   required HomeStatusController? status,
+  required HomeNewsController? news,
   required HomeHangarStatus? hangar,
   required VoidCallback? retryHangar,
   required bool compact,
@@ -34,20 +37,25 @@ HomeShelfData homeTodayShelf(
     width: 300,
     builder: (_) => HomeStatusCard(status),
   );
+  final newsCard = HomeShelfCard(
+    id: 'game-news',
+    width: 420,
+    builder: (context) => HomeNewsCard(news, text: AppStrings.of(context).text),
+  );
   final hangarCard = HomeShelfCard(
     id: 'executive-hangar',
     width: 300,
     onOpen: () => open('/tools/exec-hangar'),
     builder: (_) => _HangarCard(hangar, retryHangar, compact),
   );
-  if (data == null || data.accountKind() == HomeAccountKind.local) {
-    return HomeShelfData.today(status: statusCard, hangar: hangarCard);
-  }
-  final controller = data.rally;
+  final controller = data == null || data.accountKind() == HomeAccountKind.local
+      ? null
+      : data.rally;
   final rally = controller?.current;
   final now = controller?.now();
   return HomeShelfData.today(
     status: statusCard,
+    news: newsCard,
     hangar: hangarCard,
     rally: rally != null && rally.activeAt(now!)
         ? HomeShelfCard(

@@ -141,11 +141,11 @@ void main() {
         final dialog = t.getRect(find.byType(Dialog));
         expect(dialog.top, greaterThanOrEqualTo(90));
         expect(dialog.bottom, lessThanOrEqualTo(940));
-        final target = key('profile-wallpaper-target-formation-flight');
+        final target = key('profile-wallpaper-target-sc-4k-exterior-3');
         await t.runAsync(
           () => precacheImage(
             const ResizeImage(
-              AssetImage('assets/profile-wallpapers/formation-flight.jpg'),
+              AssetImage('assets/profile-wallpapers/sc-4k-exterior-3.jpg'),
               width: 640,
             ),
             t.element(target),
@@ -347,13 +347,13 @@ void main() {
             final finalInput = input == 'pointer' ? 'keyboard' : 'pointer';
             await activateEditor(
               t,
-              key('profile-wallpaper-target-formation-flight'),
+              key('profile-wallpaper-target-sc-4k-exterior-3'),
               finalInput,
             );
             await t.pumpAndSettle();
             expect(p.wallpapers, [
               (
-                'formation-flight',
+                'sc-4k-exterior-3',
                 finalInput == 'pointer'
                     ? InteractionSource.pointer
                     : InteractionSource.keyboard,
@@ -361,7 +361,7 @@ void main() {
             ]);
             expect(
               p.editor.currentState!.captureDraft().edit.wallpaperId,
-              'formation-flight',
+              'sc-4k-exterior-3',
             );
             expect(
               p.editor.currentState!.captureDraft().edit.about,

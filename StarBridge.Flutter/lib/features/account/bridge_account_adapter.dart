@@ -12,7 +12,6 @@ import 'account_payload_decoder.dart';
 import 'account_preference_confirmation.dart';
 import 'legacy_profile_migration.dart';
 import 'password_recovery.dart';
-import 'legacy_password_login.dart';
 import 'bridge_account_profile_read_failure.dart';
 import 'bridge_account_failure.dart';
 import 'account_read_preparation.dart';
@@ -37,8 +36,7 @@ final class BridgeAccountAdapter
         PasswordRecoveryPort,
         AccountStalledReadPort,
         ScmRouteRedetectionProvider,
-        ScmRouteCheckingProvider,
-        LegacyPasswordLoginPort {
+        ScmRouteCheckingProvider {
   BridgeAccountAdapter(this._session, {this._startup = false}) {
     _eventSubscription = _session.events.listen(_onBridgeEvent);
   }
@@ -148,82 +146,6 @@ final class BridgeAccountAdapter
 
   BridgeRequestOperation? _compatibilityOperation;
   BridgeRequestOperation? _recoveryOperation;
-  BridgeRequestOperation? _legacyLoginOperation;
-  @override
-  bool get supportsLegacyPasswordLogin =>
-      _session.hostCapabilities.contains('account.legacyLogin');
-  @override
-  Future<void> cancelLegacyPasswordLogin() async {
-    await _legacyLoginOperation?.cancel();
-  }
-
-  @override
-  Future<LegacyPasswordLoginResult> loginLegacy(
-    String email,
-    String password,
-  ) async {
-    if (!supportsLegacyPasswordLogin) {
-      return const LegacyPasswordLoginResult('unavailable');
-    }
-    if (_legacyLoginOperation != null) {
-      return const LegacyPasswordLoginResult('busy');
-    }
-    if (_accountContext != null) {
-      return const LegacyPasswordLoginResult('sessionChanged');
-    }
-    final operationGeneration = _session.activeGeneration;
-    final operation = _session.beginRequest(
-      'account.loginLegacy',
-      payload: {
-        'schemaVersion': 1,
-        'email': email.trim(),
-        'password': password,
-      },
-      timeout: const Duration(seconds: 35),
-    );
-    _legacyLoginOperation = operation;
-    try {
-      final response = await operation.future;
-      AccountPayloadDecoder.requireSchema(response.payload);
-      const outcomes = {
-        'verified',
-        'rejected',
-        'scmRequired',
-        'retired',
-        'invalidInput',
-        'throttled',
-        'unavailable',
-        'storageUnavailable',
-        'busy',
-        'sessionChanged',
-      };
-      final outcome = response.payload['outcome'];
-      if (outcome is! String || !outcomes.contains(outcome)) {
-        return const LegacyPasswordLoginResult('unavailable');
-      }
-      final retry = response.payload['retryAfterSeconds'];
-      // Updated Hosts publish a distinct Relay session after the response.
-      // Older verification-only Hosts do not promise an account.changed event.
-      if (outcome == 'verified' &&
-          _session.hostCapabilities.contains('account.legacySession')) {
-        await waitForAccountGenerationAdvance(_session, operationGeneration);
-      }
-      // Never parse an SCM session/context from a legacy-password response.
-      return LegacyPasswordLoginResult(
-        outcome,
-        retryAfterSeconds: retry is int ? retry.clamp(0, 3600) : 0,
-      );
-    } on BridgeCancelledException {
-      return const LegacyPasswordLoginResult('cancelled');
-    } on Object {
-      return const LegacyPasswordLoginResult('unavailable');
-    } finally {
-      if (identical(_legacyLoginOperation, operation)) {
-        _legacyLoginOperation = null;
-      }
-    }
-  }
-
   @override
   bool get supportsPasswordRecovery =>
       _session.hostCapabilities.contains('account.passwordRecovery');
@@ -782,7 +704,6 @@ final class BridgeAccountAdapter
     _restoreDisplay.dispose();
     _stagedReads.clear();
     _avatarReads.cancel();
-    await cancelLegacyPasswordLogin();
     await cancelPasswordRecovery();
     await _compatibilityOperation?.cancel();
     await _eventSubscription.cancel();

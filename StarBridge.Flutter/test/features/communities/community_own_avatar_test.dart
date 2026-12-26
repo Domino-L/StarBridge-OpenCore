@@ -21,8 +21,8 @@ import '../friends/social_layout_test.dart' show loadFonts;
 class OwnAvatarPort extends SharedMediaPort
     implements CommunityOwnAvatarSource {
   OwnAvatarPort() {
-    ownAvatarImageData = chat.avatar;
-    avatarVersion = sha256.convert(utf8.encode(chat.avatar)).toString();
+    ownAvatarImageData = photo;
+    avatarVersion = sha256.convert(utf8.encode(photo)).toString();
   }
   @override
   String? ownAvatarImageData;
@@ -63,7 +63,7 @@ void main() {
       final port = OwnAvatarPort();
       addTearDown(port.changes.close);
       port.avatarVersion = sha256
-          .convert(utf8.encode(port.chat.avatar.split(',').last))
+          .convert(utf8.encode(photo.split(',').last))
           .toString();
       final model = CommunityWorkspaceController(port, 'a' * 32);
       addTearDown(model.dispose);
@@ -110,8 +110,9 @@ void main() {
       final model = CommunityWorkspaceController(port, 'a' * 32);
       addTearDown(model.dispose);
       await model.load();
-      if (variant == 'removed avatar') {
-        expect(model.image('d' * 32), isNull);
+      if (const {'new version', 'removed avatar'}.contains(variant)) {
+        // D507: the own row shows the account picture whatever the roster says.
+        expect(model.image('d' * 32), base64Decode(photo.split(',').last));
         expect(port.avatarReads, 0);
       } else {
         expect(model.image('d' * 32), isNotNull);
@@ -149,10 +150,7 @@ void main() {
       for (var visit = 0; visit < 2; visit++) {
         final model = CommunityWorkspaceController(port, 'a' * 32);
         await model.load();
-        expect(
-          model.image('d' * 32),
-          base64Decode(port.chat.avatar.split(',').last),
-        );
+        expect(model.image('d' * 32), base64Decode(photo.split(',').last));
         model.dispose();
       }
       expect(

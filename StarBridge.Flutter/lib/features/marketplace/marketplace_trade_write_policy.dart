@@ -55,8 +55,18 @@ String tradeError(Object e, {bool writing = false}) =>
         'SCM 显示你的游戏账号状态异常，暂时不能交易。请在 SCM 网站「设置 → 验证」重新验证游戏账号后再试。',
       'marketplace.account_banned' => '你的 SCM 账号已被永久封禁，无法交易。如有疑问请联系 SCM。',
       'marketplace.own_listing' => '这是你自己发布的挂单，不能和自己交易。',
+      final code when marketQualityRejections.contains(code) =>
+        '服务器未接受此操作。请核对交易状态、数量和账号限制后再试。',
       _ => writing ? '操作已发出，但没有收到结果。请先刷新交易单确认，不要重复提交。' : '暂时读不到交易',
     };
+
+/// SCM refused the item or its quality; nothing was written.
+const marketQualityRejections = {
+  'marketplace.listing_not_tradable',
+  'marketplace.listing_quality_invalid',
+  'marketplace.listing_quality_warehouse',
+  'marketplace.listing_quality_locked',
+};
 
 /// SCM account checks that reject a trade before it is created. These are
 /// definite answers (nothing was written), so the draft stays and retry is safe.
@@ -87,4 +97,5 @@ bool marketUncertainTradeFailure(String? code) => !const {
   'marketplace.busy',
   ...tradeAccountPrechecks,
   'marketplace.trade_rejected',
+  ...marketQualityRejections,
 }.contains(code);

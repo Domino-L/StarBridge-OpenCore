@@ -31,7 +31,7 @@ class ApplicationUpdateIndicator extends StatelessWidget {
     builder: (context, value, _) {
       if (value == null) return const SizedBox.shrink();
       final strings = AppStrings.of(context);
-      final color = context.tokens.colors.accent;
+      final color = context.tokens.colors.info;
       final label = strings.text('shell.update.available');
       final tooltip = strings
           .text('shell.update.tooltip')

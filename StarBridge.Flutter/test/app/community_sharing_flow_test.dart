@@ -20,6 +20,14 @@ import '../features/settings/community_sharing_test.dart'
 import '../features/settings/community_join_hangar_choice_test.dart'
     show JoinHangarFixture;
 
+Future<void> _tickEvents(WidgetTester tester) async {
+  final events = find.byKey(const Key('community-sharing-events'));
+  await tester.ensureVisible(events);
+  await tester.pumpAndSettle();
+  await tester.tap(events);
+  await tester.pump();
+}
+
 void main() {
   testWidgets(
     'a saved activity-event refusal is loaded before the join prompt and never reset to all',
@@ -81,21 +89,24 @@ void main() {
     },
   );
   testWidgets(
-    'one join prompt defaults all activity events and persists them independently',
+    'one join prompt starts without activity events and persists them independently',
     (tester) async {
       final events = event_fixture.Harness()..joinedAt = membershipTime;
       final h = await Harness.create(tester, eventSession: events.session);
       await h.controller.refresh();
       await h.settle(tester);
-      for (final kind in ['presence', 'server', 'ship', 'location', 'life']) {
-        expect(
-          tester
-              .widget<StarBridgeCheckboxTile>(
-                find.byKey(Key('community-sharing-event-$kind')),
-              )
-              .value,
-          isTrue,
-        );
+      for (final on in [false, true]) {
+        if (on) await _tickEvents(tester);
+        for (final kind in ['presence', 'server', 'ship', 'location', 'life']) {
+          expect(
+            tester
+                .widget<StarBridgeCheckboxTile>(
+                  find.byKey(Key('community-sharing-event-$kind')),
+                )
+                .value,
+            on,
+          );
+        }
       }
       expect(
         events.writes,
@@ -130,6 +141,7 @@ void main() {
       final h = await Harness.create(tester, eventSession: events.session);
       await h.controller.refresh();
       await h.settle(tester);
+      await _tickEvents(tester);
       events.failSave = true;
       await tester.tap(find.byKey(const Key('community-sharing-confirm')));
       await h.settle(tester);
@@ -211,10 +223,13 @@ void main() {
       expect(tester.takeException(), isNull);
       // CONSENT-STATE D599A: positive scope requires explicit confirmation,
       // and hangar must wait for the scope to be confirmed.
-      expect(find.textContaining('未能保存，选择已保留。请重试。'), findsOneWidget);
+      for (final item in ['共享范围', '个人机库']) {
+        expect(find.text('$item · 未能保存，选择已保留。请重试。'), findsOneWidget);
+      }
       expect(h.port.settings.communities!.any((t) => t.code == 'B'), isFalse);
       expect(p.selected, {'A'});
-      expect(p.reads, 0);
+      // Before asking, at the press, and for what the dialog shows after it.
+      expect(p.reads, 3);
       expect(p.writes, 0);
       h.port.failSave = false;
       await tester.tap(find.byKey(const Key('community-sharing-confirm')));
@@ -242,13 +257,16 @@ void main() {
             .value,
         isTrue,
       );
-      expect(p.reads, 0);
+      // Only to tick what is on already.
+      expect(p.reads, 1);
       expect(p.writes, 0);
       expect(
-        find.text('默认共享以下信息，可取消不想共享的项目。状态共享可稍后在“共享与隐私”中修改。'),
+        find.text(
+          '在线状态、当前飞船、当前位置、服务器信息和个人机库已经勾好，组织成员都能看到，不想共享的可以取消。协作活动没有勾。',
+        ),
         findsOneWidget,
       );
-      expect(find.text('组织成员可查看你的舰船清单，可在组织“舰船”页修改。'), findsOneWidget);
+      expect(find.text('组织成员可查看你的舰船清单，可在组织「舰船」页修改。'), findsOneWidget);
       await tester.tap(find.byKey(const Key('community-sharing-confirm')));
       await h.settle(tester);
       expect(h.port.settings.communities!.last.fields, 15);
@@ -320,7 +338,9 @@ void main() {
       await h.settle(tester);
       expect(h.port.writes, 1);
       expect(p.writes, 1);
-      expect(p.reads, 2);
+      // Before asking for B and for C, at each press, twice for the save, and
+      // for what the dialog shows after it.
+      expect(p.reads, 7);
       expect(find.text('Organization C'), findsOneWidget);
       await h.dispose(tester);
     },
@@ -384,12 +404,12 @@ void main() {
       expect(h.port.settings.communities, isNull);
       await tester.tap(find.byKey(const Key('community-sharing-none')));
       await h.settle(tester);
-      expect(h.port.settings.communities!.single.fields, 0);
-      expect(find.text('Organization B'), findsOneWidget);
       expect(
-        h.port.settings.communities!.any((row) => row.code == 'B'),
-        isFalse,
+        h.port.settings.communities!.where(target('A').matches).single.fields,
+        0,
       );
+      expect(find.text('Organization B'), findsOneWidget);
+      expect(h.port.settings.communities!.any(target('B').matches), isFalse);
       expect(h.port.applies, 0);
       await h.dispose(tester);
     },
@@ -418,7 +438,7 @@ void main() {
   );
 
   testWidgets(
-    'explicit legacy choice preserves other associated scopes without granting unseen audiences',
+    'an answer for one organization grants nothing to the others',
     (tester) async {
       final h = await Harness.create(tester, legacy: true);
       h.port.settings = h.port.settings.copyWith(fleetFields: 1);
@@ -429,20 +449,17 @@ void main() {
       await h.controller.refresh();
       await h.settle(tester);
       expect(find.text('Organization B'), findsOneWidget);
-      expect(find.text('其他组织的状态共享设置不会改变。'), findsOneWidget);
+      expect(find.textContaining('不会改变'), findsNothing);
       expect(h.port.writes, 0);
       await tester.tap(find.byKey(const Key('community-sharing-none')));
       await h.settle(tester);
-      expect(
-        h.port.settings.communities!.where((s) => s.code == 'A').single.fields,
-        1,
-      );
-      expect(
-        h.port.settings.communities!.where((s) => s.code == 'B').single.fields,
-        0,
-      );
-      expect(h.port.settings.communities!.any((s) => s.code == 'C'), isFalse);
-      expect(find.text('Organization C'), findsOneWidget);
+      // B has its answer. A and C have none, and nothing is left to share.
+      final rows = h.port.settings.communities!;
+      expect(rows.where(target('B').matches).single.fields, 0);
+      expect(rows.any(target('A').matches), isFalse);
+      expect(rows.any(target('C').matches), isFalse);
+      expect(rows.map((row) => row.fields), everyElement(0));
+      expect(find.text('Organization A'), findsOneWidget);
       await h.dispose(tester);
     },
   );

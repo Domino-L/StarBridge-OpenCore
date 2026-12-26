@@ -73,6 +73,7 @@ internal sealed class SpaceMessageObserver(TimeProvider? time = null)
             var message = messages[0];
             if (message.GetProperty("sequence").GetInt64() != latest ||
                 message.GetProperty("senderId").GetInt64() == actor ||
+                message.TryGetProperty("retracted", out var retracted) && retracted.ValueKind == JsonValueKind.True ||
                 message.GetProperty("createdAt").GetDateTimeOffset() < _time.GetUtcNow() - RecentWindow) return false;
             var text = message.GetProperty("body").GetString() ?? "";
             if (text.Length > 1000) throw new JsonException();

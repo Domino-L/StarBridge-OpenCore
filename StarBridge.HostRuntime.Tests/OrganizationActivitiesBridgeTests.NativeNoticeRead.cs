@@ -21,6 +21,42 @@ internal static partial class OrganizationActivitiesBridgeTests
         yield return (nameof(NativeNoticeCompatibilityReprobesAsync), NativeNoticeCompatibilityReprobesAsync);
     }
 
+    internal static async Task PausedInboxKeepsJavaActivities()
+    {
+        var created = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var reads = 0;
+        var writes = 0;
+        var relay = 0;
+        using var wire = new NativeActivityWire(async (request, token) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/notifications")
+            {
+                relay++;
+                return EmptyNativeNoticeInbox();
+            }
+            using var json = await ReadNativeNoticeRequestAsync(request, token);
+            if (request.RequestUri.AbsolutePath == NativeRoot + "/notifications/read-facts")
+            {
+                reads++;
+                return Response(NativeNoticeFacts(created, null, created.AddMinutes(1), factCount: 2));
+            }
+            CheckNativeNoticeMark(request, json.RootElement);
+            writes++;
+            return Response(new { schemaVersion = 1, marked = 1 });
+        });
+        using var host = new NativeNoticeHost(wire);
+        var policy = StarBridge.HostRuntime.RelayServicePolicy.Current;
+        try
+        {
+            policy.Apply(FlutterServiceStatusTests.Modes("paused"));
+            var rows = await host.ReadAsync();
+            await host.MarkPollAsync(rows);
+            Check(rows.Length == 2 && reads == 1 && writes == 1 && relay == 0,
+                "Java activity facts and receipt work without the relay inbox");
+        }
+        finally { policy.Apply(FlutterServiceStatusTests.Modes("normal")); }
+    }
+
     private static async Task NativeNoticeReadSynchronizesHostsAsync()
     {
         var createdAt = DateTimeOffset.UtcNow.AddMinutes(-5);

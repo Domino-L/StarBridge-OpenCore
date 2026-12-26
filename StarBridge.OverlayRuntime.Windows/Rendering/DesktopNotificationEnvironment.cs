@@ -82,7 +82,22 @@ public static class DesktopNotificationEnvironment
         catch { return false; }
     }
     internal static bool AchievementDesktopAllowed(int state, Func<string> desktopReason) =>
-        state is 2 or 3 or 5 or 6 or 7 && desktopReason().Length == 0;
+        EvaluateStartupHintSuppression(state, desktopReason).Length == 0;
+
+    internal static string StartupHintSuppressionReason()
+    {
+        try {
+            if (SHQueryUserNotificationState(out var state) != 0) return "shell-state-unavailable";
+            return EvaluateStartupHintSuppression(state, ReadDesktopReason);
+        } catch { return "desktop-unavailable"; }
+    }
+
+    internal static string EvaluateStartupHintSuppression(int state, Func<string> desktopReason)
+    {
+        if (state is not (2 or 3 or 5 or 6 or 7)) return "shell-state-" + state;
+        var reason = desktopReason();
+        return reason.Length == 0 ? "" : "desktop-" + reason;
+    }
     internal static string EvaluateActivitySuppression(int state, bool gameForeground,
         Func<string> desktopReason, Func<string> notificationModeReason, Func<string> foregroundReason)
     {

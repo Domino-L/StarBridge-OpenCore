@@ -273,7 +273,24 @@ internal sealed class GameLogLocationNameIndex
         {
             return dynamic.Name;
         }
-        return null;
+        return FindWritten(normalized);
+    }
+
+    // 5.0 writes some places as "code (English name)" and route starts as "中文 (English)".
+    private GameLogLocationName? FindWritten(string raw)
+    {
+        var (code, name) = SplitWrittenName(raw);
+        if (name is null) return null;
+        if (code.Any(c => c is >= '\u4e00' and <= '\u9fff')) return new(name, code);
+        return !code.Contains('_') || !code.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')
+            ? null : Find(code) ?? new(name, null);
+    }
+
+    internal static (string Code, string? Name) SplitWrittenName(string raw)
+    {
+        var open = raw.IndexOf(" (", StringComparison.Ordinal);
+        return open <= 0 || !raw.EndsWith(')') || raw.IndexOf('(', open + 2) >= 0 || raw.Length - open < 4
+            ? (raw, null) : (raw[..open].Trim(), raw[(open + 2)..^1].Trim());
     }
 
     // Presentation-only reverse lookup. Do not broaden the Game.log parser's

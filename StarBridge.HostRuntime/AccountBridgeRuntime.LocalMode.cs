@@ -77,6 +77,7 @@ public sealed partial class AccountBridgeRuntime
             Stop(() => _playerActivity?.RetireAccountActivityAsync() ?? Task.CompletedTask),
             Stop(() => _overlayCommunities?.RetireAsync() ?? Task.CompletedTask),
             Stop(() => _gameplayTime?.RetireAsync() ?? Task.CompletedTask),
+            Stop(() => _blueprintRecords?.DisposeAsync().AsTask() ?? Task.CompletedTask),
             Stop(() => _missionRecords?.DisposeAsync().AsTask() ?? Task.CompletedTask),
             Stop(() => {
                 // Seal the candidate's complete sampler with its siblings, but
@@ -86,7 +87,7 @@ public sealed partial class AccountBridgeRuntime
                 return _gameLog?.RetireAccountAsync() ?? Task.CompletedTask;
             }),
             Stop(RetireLiveOverlayUpdatesAsync),
-            Stop(() => { _achievementCelebration?.Dispose(); return Task.CompletedTask; })).ConfigureAwait(false);
+            Stop(() => { _achievementCelebration?.Dispose(); _leaderboardPlaces?.Dispose(); return Task.CompletedTask; })).ConfigureAwait(false);
     }
 
     internal async Task<LocalAccountStopObservation> StopAccountForLocalModeAsync(

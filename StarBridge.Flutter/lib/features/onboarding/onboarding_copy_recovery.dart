@@ -1,17 +1,25 @@
+import '../../app/localization/app_strings.dart';
 import 'onboarding_copy.dart';
 
+/// The same words as the account pages (CX-0751-SCM-BLOCK).
+String scmUnreachableText(OnboardingCopy copy) =>
+    AppStrings.resolve(copy.locale).text('account.error.scmUnreachable');
+
 String onlineReviewFailureText(OnboardingCopy copy, String code) =>
-    copy.text(switch (code) {
-      'host:firstUse.sign_in_not_confirmed' => 'onlineReview.signInFailed',
-      'host:firstUse.reauthorization_required' =>
-        'onlineReview.reauthorizationRequired',
-      'host:firstUse.context_changed' ||
-      'host:firstUse.revision_conflict' ||
-      'client:generation' => 'onlineReview.contextChanged',
-      'host:firstUse.operation_in_progress' => 'onlineReview.tryAfterOperation',
-      'transport:timeout' => 'onlineReview.timedOut',
-      _ => 'onlineReview.checkFailed',
-    });
+    code == 'host:account.scm_unreachable'
+    ? scmUnreachableText(copy)
+    : copy.text(switch (code) {
+        'host:firstUse.sign_in_not_confirmed' => 'onlineReview.signInFailed',
+        'host:firstUse.reauthorization_required' =>
+          'onlineReview.reauthorizationRequired',
+        'host:firstUse.context_changed' ||
+        'host:firstUse.revision_conflict' ||
+        'client:generation' => 'onlineReview.contextChanged',
+        'host:firstUse.operation_in_progress' =>
+          'onlineReview.tryAfterOperation',
+        'transport:timeout' => 'onlineReview.timedOut',
+        _ => 'onlineReview.checkFailed',
+      });
 
 const onboardingRecoveryWords = <String, (String, String, String)>{
   'entryAlreadyConfigured': (

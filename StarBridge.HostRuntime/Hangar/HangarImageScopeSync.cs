@@ -52,9 +52,11 @@ internal sealed class HangarImageScopeSync(LocalHangarStore store,
                 CheckCurrent();
                 var mergedLocal = remote.Ids.Select(map.LocalId).OfType<string>().ToArray();
                 localChanged = store.ConfirmImageScopeWork(account.Account, work, mergedLocal, remote.Revision,
-                    map.LocalToKey, Current, keyed.DeferredIds);
+                    map.LocalToKey, Current, remote.MediaPending
+                        ? keyed.DeferredIds.Concat(work.DeleteIds).Distinct(StringComparer.Ordinal).ToArray()
+                        : keyed.DeferredIds);
                 _merged = account;
-                return keyed.DeferredIds.Length == 0;
+                return !remote.MediaPending && keyed.DeferredIds.Length == 0;
             }
             finally { _gate.Release(); }
         }

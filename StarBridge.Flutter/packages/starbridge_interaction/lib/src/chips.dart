@@ -481,6 +481,7 @@ class SuiteChoiceChip extends StatelessWidget {
   const SuiteChoiceChip({
     required this.label,
     required this.selected,
+    this.singleLine = false,
     this.onActivate,
     this.focusNode,
     this.trailing,
@@ -489,6 +490,7 @@ class SuiteChoiceChip extends StatelessWidget {
   });
 
   final String label;
+  final bool singleLine;
   final bool selected;
   final ValueChanged<InteractionSource>? onActivate;
   final FocusNode? focusNode;
@@ -513,47 +515,68 @@ class SuiteChoiceChip extends StatelessWidget {
         selected: selected,
         baseRadius: 14,
         minHeight: 28,
-        padding: EdgeInsets.only(left: 19, right: trailing == null ? 19 : 38),
+        padding: EdgeInsets.only(
+          left: singleLine ? 0 : 19,
+          right: trailing == null ? 19 : 38,
+        ),
         semanticLabel: label,
         semanticSelected: selected,
         excludeChildSemantics: true,
         onActivate: onActivate,
-        builder: (context, v) => Stack(
-          alignment: Alignment.center,
-          clipBehavior: Clip.none,
-          children: [
-            // Paint the check inside the leading inset, independently of the
-            // centred label. Both states keep the same bold width (D584).
-            if (selected)
-              Positioned(
-                left: -17,
-                top: 0,
-                bottom: 0,
-                child: Center(
-                  child: Icon(
-                    Icons.check,
-                    size: 14,
-                    color: enabled ? p.accent : p.textDisabled,
-                  ),
-                ),
-              ),
-            DefaultTextStyle.merge(
-              textAlign: TextAlign.center,
-              child: SuiteSteadyLabel(
-                label,
-                selected: selected,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: !enabled
-                      ? p.textDisabled
-                      : selected
-                      ? p.textPrimary
-                      : v.foreground,
-                ),
+        builder: (context, v) {
+          final text = DefaultTextStyle.merge(
+            textAlign: TextAlign.center,
+            child: SuiteSteadyLabel(
+              label,
+              maxLines: singleLine ? 1 : null,
+              overflow: singleLine ? TextOverflow.ellipsis : null,
+              softWrap: singleLine ? false : null,
+              selected: selected,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: !enabled
+                    ? p.textDisabled
+                    : selected
+                    ? p.textPrimary
+                    : v.foreground,
               ),
             ),
-          ],
-        ),
+          );
+          final check = selected
+              ? Icon(
+                  Icons.check,
+                  size: 14,
+                  color: enabled ? p.accent : p.textDisabled,
+                )
+              : null;
+          if (singleLine) {
+            // Keep the leading inset even when unselected. Only text shrinks.
+            return Row(
+              textDirection: TextDirection.ltr,
+              children: [
+                SizedBox(
+                  width: 19,
+                  child: Center(heightFactor: 1, child: check),
+                ),
+                Flexible(child: Center(heightFactor: 1, child: text)),
+              ],
+            );
+          }
+          return Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              if (check != null)
+                Positioned(
+                  left: -17,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(child: check),
+                ),
+              text,
+            ],
+          );
+        },
       ),
     );
     return trailing == null

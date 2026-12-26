@@ -6,6 +6,8 @@ import '../../design_system/icons/marketplace_icon.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_native_icon_action.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../features/common/chat_bubble_skin_source.dart';
+import '../../features/common/chat_bubble_skins.dart';
 import '../../features/marketplace/marketplace_chat_controller.dart';
 import '../../features/marketplace/marketplace_trade_chat_view.dart';
 import '../localization/app_strings.dart';
@@ -62,9 +64,47 @@ class _MenuTradeChatHostState extends State<MenuTradeChatHost> {
   Widget build(BuildContext context) => widget.child;
 }
 
-class _TradeChatDialog extends StatelessWidget {
+class _TradeChatDialog extends StatefulWidget {
   const _TradeChatDialog(this.chat);
   final MarketplaceChatController chat;
+
+  @override
+  State<_TradeChatDialog> createState() => _TradeChatDialogState();
+}
+
+class _TradeChatDialogState extends State<_TradeChatDialog> {
+  MarketplaceChatController get chat => widget.chat;
+  late final _skins = ChatBubbleSkinSource(
+    resolve: resolveChatBubbleSkin,
+    lookup: (refs) async => {
+      for (final ref in refs)
+        if (ref == chat.openRef)
+          ref: (itemId: chat.partnerBubbleItem, version: _last),
+    },
+  );
+
+  (String?, String?)? _last;
+  void _sync() {
+    final current = (chat.openRef, chat.partnerBubbleItem);
+    if (_last == current) return;
+    _last = current;
+    final ref = current.$1;
+    if (ref != null) _skins.updateVersion(ref, current);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.chat.addListener(_sync);
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    widget.chat.removeListener(_sync);
+    _skins.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -105,11 +145,17 @@ class _TradeChatDialog extends StatelessWidget {
             border: Border.all(color: t.surfaces.panel.border),
           ),
           clipBehavior: Clip.antiAlias,
-          child: MarketplaceTradeChatView(
-            chat,
-            header: header,
-            recentOrders: chat.recentOrders,
-            contextMenu: false,
+          child: ChatBubbleSkinSourceScope(
+            source: _skins,
+            child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: MarketplaceTradeChatView(
+                chat,
+                header: header,
+                recentOrders: chat.recentOrders,
+                contextMenu: false,
+              ),
+            ),
           ),
         ),
       ),

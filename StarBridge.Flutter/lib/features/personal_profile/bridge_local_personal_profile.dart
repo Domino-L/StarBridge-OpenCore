@@ -362,8 +362,9 @@ final class BridgeLocalPersonalProfile
       PersonalProfileSnapshot project(
         PersonalProfileSnapshot source,
         Set<String> preferLocal,
-        bool pending,
-      ) => projectLocalProfile(
+        bool pending, [
+        Set<String> held = const {},
+      ]) => projectLocalProfile(
         source,
         local.content,
         results[2] as LocalHangarSnapshot?,
@@ -376,6 +377,7 @@ final class BridgeLocalPersonalProfile
         backgroundReset: reset,
         preferLocalGroups: preferLocal,
         autoImportPending: pending,
+        heldGroups: held,
         timeZones: {
           for (final zone
               in (response.payload['timeZones'] as List? ?? const [])
@@ -562,8 +564,8 @@ final class BridgeLocalPersonalProfile
         }
         keepLease = false;
       }
-      final remoteGroups = baseline?.pendingGroups(edit, groups) ?? groups;
-      if (!syncBackground && baseline != null && remoteGroups.isNotEmpty) {
+      final pending = baseline?.pendingGroups(edit, groups, rename) ?? groups;
+      if (!syncBackground && baseline != null && pending.isNotEmpty) {
         final writer = _remote;
         if (writer is! PersonalProfilePresentationWriter) return _stale;
         final result = await baseline.save(
@@ -577,7 +579,7 @@ final class BridgeLocalPersonalProfile
                     (writer as ProfileReadScopeOwner).readScope,
                   ) ==
                   true,
-          groups: remoteGroups,
+          groups: pending,
         );
         if (result.outcome != PersonalProfileActionOutcome.completed) {
           if (result.requiresReload && identical(_lease, lease)) _lease = null;
@@ -794,7 +796,5 @@ final class _LocalLease {
   final String? remoteCallSign;
   String? confirmedCallSign;
   final PersonalProfileSnapshot displayed;
-  late final versionedEdit = displayed.presentation == null
-      ? null
-      : VersionedProfileEditBaseline(displayed.presentation!);
+  late final versionedEdit = VersionedProfileEditBaseline.of(displayed);
 }

@@ -15,7 +15,6 @@ import 'communities_page.dart';
 import 'community_shortcuts.dart';
 import '../settings/bridge_notification_sources.dart';
 import '../settings/local_privacy_controller.dart';
-import '../settings/local_privacy_port.dart';
 import '../settings/organization_personal_settings.dart';
 import '../settings/organization_notification_leave_guard.dart';
 
@@ -23,8 +22,8 @@ final communitiesFeature = createCommunitiesFeature();
 FeatureDescriptor createCommunitiesFeature({
   CommunitiesPort Function()? createPort,
   CommunitiesModule? module,
+  Widget? legacyHint,
   AppPreferencesPort? preferences,
-  LocalPrivacyPort Function()? createAdmissionPrivacy,
   LocalPrivacyController? privacy,
   BridgeClientSession? eventSession,
   ValueListenable<bool>? scmOnly,
@@ -78,10 +77,10 @@ FeatureDescriptor createCommunitiesFeature({
     // ellipsis and tooltips drop their shadow, as on the fleet and trading hall.
     child: LightVisualShadowScope(
       child: CommunitiesPage(
+        legacyHint: legacyHint,
         createPort: createPort ?? UnavailableCommunities.new,
         module: module,
         rereadOnReconnect: true,
-        createAdmissionPrivacy: createAdmissionPrivacy,
       ),
     ),
   ),

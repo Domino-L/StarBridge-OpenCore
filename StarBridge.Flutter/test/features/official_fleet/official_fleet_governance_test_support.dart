@@ -1,3 +1,6 @@
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_members_models.dart';
+import 'package:starbridge_flutter/features/official_fleet/official_fleet_members_port.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -68,7 +71,50 @@ GovernanceRow member({bool self = false, int? rank}) => {
   'officialRankValue': ?rank,
 };
 
-class ManagementFake implements OfficialFleetGovernanceManagementPort {
+class ManagementFake
+    implements
+        OfficialFleetGovernanceManagementPort,
+        OfficialFleetMembersSummaryPort {
+  final queries = <OfficialFleetMemberDirectoryQuery>[];
+  @override
+  Future<OfficialFleetMemberDirectorySnapshot> readSummaryPage(
+    OfficialFleetMemberDirectoryQuery query,
+  ) async {
+    queries.add(query);
+    final page = pages['getMembers']!;
+    const unknown = OfficialFleetMemberField(
+      OfficialFleetMemberFieldState.unknown,
+    );
+    final rows = governanceRows(page['members']);
+    final members = [
+      for (final row in rows)
+        OfficialFleetMember(
+          memberRef: row['memberRef'] as String,
+          callsign: row['callsign'] as String,
+          gameId: '',
+          officialRankName: row['organizationRank'] as String? ?? '领航员',
+          officialRankValue: row['officialRankValue'] as int?,
+          presence: OfficialFleetMemberPresence.unknown,
+          server: unknown,
+          ship: unknown,
+          location: unknown,
+          starBridgeConnected: null,
+          isSelf: row['isSelf'] == true,
+          officialFleetRoleEditable: row['officialFleetRoleEditable'] as bool?,
+          officialFleetRoleEditReason:
+              row['officialFleetRoleEditReason'] as String?,
+        ),
+    ];
+    return OfficialFleetMemberDirectorySnapshot.available(
+      query: query,
+      members: members,
+      totalCount: members.length,
+      onlineCount: null,
+      inGameCount: null,
+      totalPages: page['totalPages'] as int? ?? 1,
+    );
+  }
+
   final changes = StreamController<void>.broadcast(sync: true);
   Set<String>? commands;
   final reads = <(String, GovernanceRow)>[];
@@ -109,6 +155,11 @@ class ManagementFake implements OfficialFleetGovernanceManagementPort {
       } finally {
         --inFlight;
       }
+    }
+    if (command == 'readMemberRoles' &&
+        args['targetRef'] != null &&
+        args['targetRef'] != target) {
+      return {...pages[command]!, 'targetRef': args['targetRef'], 'grants': []};
     }
     return pages[command]!;
   }

@@ -285,6 +285,19 @@ internal static class FirstUseCompletionRuntimeTests
             identityBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(f.Data.Device, "local-first-use-v1", "state.bin"))) &&
             statisticsBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(statisticsDirectory, profileId + ".bin"))),
             "Successful setup retries are read-only and do not write consent or listening twice");
+        // The same pending setting after the user stopped listening: retry saves
+        // the setting only.
+        var again = f.Data.Store.Read();
+        again = f.Data.Store.ConfirmIdentity(again.Revision, Op(), new(again.SelectedSourceKey!, Op(), "Pilot-Example",
+            DateTimeOffset.UtcNow.AddMinutes(-1), "history", true, false), () => true);
+        again = f.Data.Store.SetListening(again.Revision, Op(), again.SelectedSourceKey!, false, () => true);
+        Check(again.LogSetupPending, "Stopping listening does not finish the statistics setting");
+        await Action("onboarding.execute", "identity", "local", "refresh");
+        var stoppedRetry = await Action("onboarding.execute", "identity", "local", "finishLogSetup");
+        again = f.Data.Store.Read();
+        Check(stoppedRetry.Status == "ok" && !stoppedRetry.Payload.GetProperty("facts").GetProperty("logSetupPending").GetBoolean() &&
+            !again.LogSetupPending && again.Sources.Single(s => s.SourceKey == again.SelectedSourceKey).ListeningEnabled == false,
+            "Retrying the statistics setting must not restart listening the user stopped: " + stoppedRetry.Error?.Code);
         var cancelledRequest = RetryRequest((await guide.DispatchAsync(Request("onboarding.read", new { schemaVersion = 1 }))).Response);
         var cancelled = false;
         try { await guide.DispatchAsync(cancelledRequest, new CancellationToken(true)); }

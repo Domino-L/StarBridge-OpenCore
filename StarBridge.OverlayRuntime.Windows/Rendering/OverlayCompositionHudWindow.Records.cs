@@ -152,10 +152,14 @@ internal sealed partial class OverlayCompositionHudWindow
         public DateTimeOffset? NoticeExpiresAt { get; init; }
         public string? NoticeMeta { get; init; }
         public bool NoticeMetaAccent { get; init; }
+        /// <summary>The place of a top-100 notice in the slot (0: not a rank notice; D1478, D1506).</summary>
+        public int NoticeRankPlace { get; init; }
         // Unread direct messages: a mark on the chat title, or beside the top slot.
         public string? ChatUnread { get; init; }
         public string? NoticeUnread { get; init; }
         public OverlayMemberPagingFrame MemberPaging { get; init; } = OverlayMemberPagingFrame.Single;
+        public StarBridge.HostRuntime.Telemetry.QuantumTravelState? QuantumTravelState { get; init; }
+        public bool TelemetryHintAllowed { get; init; }
         public OverlayOverviewFacts? OverviewFacts { get; init; }
         public int? RoomSameServerCount { get; init; }
         public string? OfficialFleetSameServerSummary { get; init; }
@@ -179,7 +183,8 @@ internal sealed partial class OverlayCompositionHudWindow
         OverlayRosterGroup? Group = null,
         DateTimeOffset? CueStartedAtUtc = null,
         StarBridge.Core.Presence.PlayerPresenceKind? Presence = null,
-        bool IsSelf = false);
+        bool IsSelf = false,
+        bool SelfInvisible = false);
 
     private sealed record OverlayCompositionEventRow(
         string Title,
@@ -203,6 +208,7 @@ internal sealed partial class OverlayCompositionHudWindow
         public object? Source { get; init; }
         /// <summary>The event kind and whether it is a loss: the visor colours the title by them (11-12).</summary>
         public StarBridge.Core.Overlay.OverlayEventNotificationTypes EventType { get; init; }
+        public string? ContractMarkup { get; init; }
         public int NameLength { get; init; }
         public bool Negative { get; init; }
     }

@@ -76,9 +76,9 @@ String helpLiveText(BuildContext context, String key) {
       'Delivery could not be confirmed. Your text is retained and will not be resent automatically. Try later or use the support group.',
     ],
     'feedbackInfo': [
-      '反馈问题时，可以补充操作步骤与预期结果；提出建议或功能需求时，可以说明使用场景和希望达到的效果。仅发送你填写的内容，不附带账号资料或日志；请勿填写密码等敏感信息。',
-      '回報問題時，可以補充操作步驟與預期結果；提出建議或功能需求時，可以說明使用情境和希望達到的效果。僅傳送你填寫的內容，不附帶帳號資料或日誌；請勿填寫密碼等敏感資訊。',
-      'For a problem, you can include the steps and expected result. For a suggestion or feature request, describe when you would use it and what it would help you do. Only the text you enter is sent, without account details or logs. Do not include passwords or sensitive information.',
+      '反馈问题时，可以补充操作步骤与预期结果；提出建议或功能需求时，可以说明使用场景和希望达到的效果。未登录也可发送反馈。登录后发送时会附带 SCM 身份，便于处理；不附带日志。请勿填写密码等敏感信息。',
+      '回報問題時，可以補充操作步驟與預期結果；提出建議或功能需求時，可以說明使用情境和希望達到的效果。未登入也可傳送意見。登入後傳送時會附帶 SCM 身分，便於處理；不附帶日誌。請勿填寫密碼等敏感資訊。',
+      'For a problem, you can include the steps and expected result. For a suggestion or feature request, describe when you would use it and what it would help you do. You can send feedback without signing in. When signed in, your SCM identity is included to help handle your feedback. Logs are not attached. Do not include passwords or sensitive information.',
     ],
   }[key]![index];
 }

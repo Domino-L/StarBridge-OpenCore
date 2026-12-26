@@ -164,6 +164,24 @@ void main() {
     },
   );
 
+  testWidgets('a known ship without any facts says so once', (tester) async {
+    final port = Port();
+    await tester.pumpWidget(panel(port));
+    port.requests.single.complete(
+      const ShipSpecifications(state: 'ready', modelName: 'Hammerhead'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Matched model: Hammerhead'), findsOneWidget);
+    expect(find.text('No specifications yet.'), findsOneWidget);
+    expect(find.textContaining('Unlisted specifications'), findsNothing);
+    expect(find.text('Refresh specifications'), findsOneWidget);
+    await tester.tap(find.text('Refresh specifications'));
+    port.requests.last.complete(specs);
+    await tester.pumpAndSettle();
+    expect(find.text('No specifications yet.'), findsNothing);
+    expect(find.textContaining('Unlisted specifications'), findsOneWidget);
+  });
+
   testWidgets('refresh failure retains details and a retry can recover', (
     tester,
   ) async {

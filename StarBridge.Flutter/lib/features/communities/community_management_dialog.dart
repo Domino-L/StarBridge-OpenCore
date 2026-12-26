@@ -1,3 +1,4 @@
+import '../common/sanction_notice.dart';
 import '../../shared/visible_surface.dart';
 import '../../design_system/icons/standard_icon.dart';
 
@@ -479,7 +480,9 @@ class CommunityManagementDialogState extends State<CommunityManagementDialog>
                     ),
                   ],
                 ),
-                if (model.outcome != null)
+                if (model.outcome?.sanction case final restriction?)
+                  SanctionNotice(restriction)
+                else if (model.outcome != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(

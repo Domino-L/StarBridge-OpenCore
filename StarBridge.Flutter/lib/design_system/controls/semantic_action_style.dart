@@ -21,7 +21,7 @@ ButtonStyle semanticActionStyle(
     ActionTone.info => colors.info,
   };
   final filled = emphasis == ActionEmphasis.filled;
-  final foreground = filled ? colors.onAccent : color;
+  final foreground = filled ? colors.onSemantic : color;
   return ButtonStyle(
     foregroundColor: WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.disabled)
@@ -53,7 +53,7 @@ ButtonStyle semanticActionStyle(
             : BorderSide.none;
       }
       if (states.contains(WidgetState.focused)) {
-        return BorderSide(color: filled ? colors.onAccent : color, width: 2);
+        return BorderSide(color: filled ? colors.onSemantic : color, width: 2);
       }
       return emphasis == ActionEmphasis.outlined
           ? BorderSide(color: color)

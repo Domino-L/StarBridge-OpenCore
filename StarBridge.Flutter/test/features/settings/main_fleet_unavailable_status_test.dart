@@ -61,6 +61,7 @@ class _Privacy
     required int fields,
     required bool cancelSavedScope,
     OfficialFleetAudience? audience,
+    bool ownChoice = false,
   }) async => throw StateError('Test must not save');
   @override
   Future<void> close() async {}

@@ -13,6 +13,7 @@ import 'home_test_fixture.dart';
 
 const _hangar = 'executive-hangar';
 const _status = 'official-status';
+const _news = 'game-news';
 
 Finder _card(String id) => homeKey('home-shelf-card-$id');
 Finder _item(String id, String direction) =>
@@ -63,15 +64,16 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    void expectPair(String first, String last) {
+    void expectOrder(String first, String middle, String last) {
       final menus = find.byType(HomeShelfCardMenu);
       expect(tester.widgetList<HomeShelfCardMenu>(menus).map((w) => w.id), [
         first,
+        middle,
         last,
       ]);
       expect(
         find.descendant(of: homeKey('home-shelf-today'), matching: menus),
-        findsNWidgets(2),
+        findsNWidgets(3),
       );
       expect(_card('rally'), findsNothing);
       expect(
@@ -81,31 +83,41 @@ void main() {
     }
 
     await mount();
-    expectPair(_hangar, _status);
+    expectOrder(_hangar, _status, _news);
     await _menu(tester, _hangar, left: false, right: true);
     expect(find.text('左移'), findsOneWidget);
     expect(find.text('右移'), findsOneWidget);
     await tester.tap(_item(_hangar, 'right'));
     await tester.pumpAndSettle();
-    expectPair(_status, _hangar);
+    expectOrder(_status, _hangar, _news);
     expect(store.writes, 1);
     expect(HomeShelfLayout.decode(store.saved('local')!).cardOrder['today'], [
       _status,
       _hangar,
+      _news,
     ]);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await mount();
-    expectPair(_status, _hangar);
-    await _menu(tester, _hangar, left: true, right: false);
+    expectOrder(_status, _hangar, _news);
+    await _menu(tester, _hangar, left: true, right: true);
     await tester.tap(_item(_hangar, 'left'));
     await tester.pumpAndSettle();
-    expectPair(_hangar, _status);
+    expectOrder(_hangar, _status, _news);
     expect(store.writes, 2);
     expect(HomeShelfLayout.decode(store.saved('local')!).cardOrder['today'], [
       _hangar,
       _status,
+      _news,
     ]);
+    await _menu(tester, _news, left: true, right: false);
+    await tester.tap(_item(_news, 'left'));
+    await tester.pumpAndSettle();
+    expectOrder(_hangar, _news, _status);
+    await _menu(tester, _news, left: true, right: true);
+    await tester.tap(_item(_news, 'right'));
+    await tester.pumpAndSettle();
+    expectOrder(_hangar, _status, _news);
     expect(tester.takeException(), isNull);
   });
 

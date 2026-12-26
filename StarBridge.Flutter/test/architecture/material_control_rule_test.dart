@@ -229,14 +229,21 @@ IconButton a = .new(icon: glyph, onPressed: null), b = .filled();
 
 typedef MaterialControlHit = ({int line, String control});
 
+/// Shared lexical scan for architecture checks that need balanced arguments.
+({List<({String text, int line})> tokens, Map<int, int> closing}) controlTokens(
+  String source,
+) {
+  final tokens = _DartTokenizer(source).scan();
+  return (tokens: tokens, closing: _closingTokens(tokens));
+}
+
 /// Raw Material control constructions in [source], by line. Comments and
 /// literal text do not count. A SnackBar passed directly to a shared presenter
 /// is allowed. Dot shorthand is detected in explicitly typed declarations.
 /// Shorthand with a type inferred from an argument or return context is skipped.
 List<MaterialControlHit> materialControlHits(String source) {
-  final tokens = _DartTokenizer(source).scan();
+  final (:tokens, closing: closingTokens) = controlTokens(source);
   final importPrefixes = _importPrefixes(tokens);
-  final closingTokens = _closingTokens(tokens);
   final presenterArguments = <int>{};
   final enclosing = <int>[];
   final hits = <MaterialControlHit>[];

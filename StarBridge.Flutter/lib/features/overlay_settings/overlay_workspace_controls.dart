@@ -94,7 +94,15 @@ class OverlayWorkspaceSettingsGroup extends StatelessWidget {
                               field.field,
                               settings,
                               appearanceRule: profile,
-                            ),
+                            ) &&
+                            // a saved 夜影 that cannot be used draws 面罩投影
+                            (field.field != 'visorModuleAtmosphere' ||
+                                appearances.isEmpty ||
+                                overlayWorkspaceCurrentAppearanceId(
+                                      settings,
+                                      appearances,
+                                    ) ==
+                                    'NightShadow'),
                       )
                       .map(
                         (field) => SizedBox(

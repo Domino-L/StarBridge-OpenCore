@@ -30,6 +30,7 @@ String _messageKeyForCode(String code) => switch (code) {
   'firstUse.context_changed' => 'account.error.loginContextChanged',
   'account.credential_temporarily_unavailable' =>
     'account.error.credentialTemporarilyUnavailable',
+  'account.scm_unreachable' => 'account.error.scmUnreachable',
   'account.login_network_interrupted' => 'account.error.networkInterrupted',
   'account.login_route_switched_restart' =>
     'account.error.loginRouteSwitchedRestart',

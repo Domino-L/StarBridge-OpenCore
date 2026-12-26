@@ -28,6 +28,9 @@ public sealed class LocalPrivacyStore(string root)
         lock (PublicationObservationGate)
             _publicationGenerations[owner] = _publicationGenerations.GetValueOrDefault(owner) + 1;
     }
+    // Raised once a confirmed sharing choice has been switched off on disk, and
+    // before it can be confirmed again. A pause (invisible) keeps the choice.
+    internal event Action? PublicationWithdrawn;
     internal Func<BridgeAccountContext, BridgeAccountContext>? ResolveOwner { get; set; }
     private string ResolvedHash(BridgeAccountContext owner) => OwnerHash(ResolveOwner?.Invoke(owner) ?? owner);
     private readonly string _directory = Path.Combine(Path.GetFullPath(root), "privacy-local-v1");
@@ -64,7 +67,9 @@ public sealed class LocalPrivacyStore(string root)
     // null = not asked; 0 = declined/revoked; 1 = confirmed. A refusal is a
     // completed choice, never permission to publish or a reason to ask again.
     internal bool NeedsFirstChoice(BridgeAccountContext owner) =>
-        ReadFile(owner) is null && !HasPriorInstallation(root);
+        ReadFile(owner) is null &&
+        // desktop.config is written by this version too, as soon as an overlay setting changes, signed in or not.
+        (Onboarding.FirstUseStartupReader.AsksBeforeSharing(root) || !HasPriorInstallation(root));
 
     internal static bool HasPriorInstallation(string root) =>
         File.Exists(Path.Combine(root, "desktop.config")) ||
@@ -192,6 +197,7 @@ public sealed class LocalPrivacyStore(string root)
             else if (!StoreFileCommit.ReplaceIfUnchanged(temporary, path, CommitStillAllowed(path, canCommit), MaximumBytes,
                     "Local privacy commit did not complete.", commitGate))
                 throw new LocalPrivacyException(canCommit() ? "privacy_local.conflict" : "privacy_local.account_changed");
+            if (saved?.ConsentVersion == 1 && consent != 1) PublicationWithdrawn?.Invoke();
             // A saved main fleet choice other than the refused one lifts the persisted
             // block here, whatever the publication, pause or visibility state is.
             if (ReadRefusedOfficial(hash) is { } refused && settings.OfficialFleet?.OperationId != refused)
@@ -310,6 +316,7 @@ public sealed class LocalPrivacyStore(string root)
             // has invalidated this account's outstanding publication receipts.
             if (paused && !file.PublicationPaused || consent == 0 && file.ConsentVersion != 0)
                 InvalidatePublicationReceipts(owner);
+            if (file.ConsentVersion == 1 && consent != 1) PublicationWithdrawn?.Invoke();
             return file.Snapshot;
         }
         catch (Exception e) when (StorageError(e)) { throw new LocalPrivacyException("privacy_local.write_failed"); }

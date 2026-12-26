@@ -14,7 +14,7 @@ internal sealed record MissionArchiveResult(LocalMissionRecord[] Records, int Fi
 public static partial class GameplayHistoryScanner
 {
     // Shared archive scope retains the original gameplay-time pinning, enumeration,
-    // progress and live-anchor checks. Game.log content is deliberately never read.
+    // progress and live-anchor checks. Only blueprint imports opt into reading Game.log.
     private sealed class ArchiveScope : IDisposable
     {
         internal PinnedDirectories? Live, Backups;
@@ -22,7 +22,7 @@ public static partial class GameplayHistoryScanner
         internal long TotalBytes;
         public void Dispose() { Backups?.Dispose(); Live?.Dispose(); }
     }
-    private static ArchiveScope DiscoverArchives(string path, ScanBudget budget, bool skipUnreadable = false)
+    private static ArchiveScope DiscoverArchives(string path, ScanBudget budget, bool skipUnreadable = false, bool includeCurrent = false)
     {
         var scope = new ArchiveScope();
         try
@@ -30,11 +30,20 @@ public static partial class GameplayHistoryScanner
             scope.Live = PinnedDirectories.Open(Path.GetDirectoryName(path)!, budget.Check);
             CheckTree(path, directory: false, budget);
             using (OpenChecked(path, directory: false, readContent: false)) { }
+            if (includeCurrent)
+            {
+                scope.TotalBytes = new FileInfo(path).Length;
+                scope.Files.Add((path, scope.TotalBytes));
+            }
             var backups = Path.Combine(Path.GetDirectoryName(path)!, "logbackups");
             try { CheckTree(backups, directory: true, budget); }
-            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { throw Error("empty"); }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                if (includeCurrent) return scope;
+                throw Error("empty");
+            }
             scope.Backups = PinnedDirectories.Open(backups, budget.Check);
-            budget.Report(new("discovering", 0, 0, 0, 0));
+            budget.Report(new("discovering", 0, scope.Files.Count, 0, scope.TotalBytes));
             var options = new EnumerationOptions {
                 RecurseSubdirectories = false, IgnoreInaccessible = false, AttributesToSkip = 0,
                 MatchType = MatchType.Simple, MatchCasing = MatchCasing.CaseInsensitive, ReturnSpecialDirectories = false

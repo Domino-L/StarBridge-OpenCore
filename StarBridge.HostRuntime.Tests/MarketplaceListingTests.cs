@@ -42,10 +42,10 @@ internal static class MarketplaceListingTests
         Check(bid.GetProperty("type").GetString() == "material" && bid.GetProperty("qualityMin").GetInt32() == 975 &&
             !bid.TryGetProperty("quality", out _), "Buy order quality is qualityMin");
         var update = new { id = "SO1", price = 12m, quantity = 1, visible = true, expiryDays = 7, quality = 640 };
-        var bidUpdate = QualityOf(MarketplaceListingRequest.Update(BridgePayload.From(update), false, buy: true), items: false);
+        var bidUpdate = QualityOf(MarketplaceListingRequest.Update(BridgePayload.From(update), false, 640, buy: true), items: false);
         Check(bidUpdate.GetProperty("qualityMin").GetInt32() == 640 && !bidUpdate.TryGetProperty("quality", out _),
             "Buy order update keeps qualityMin");
-        var askUpdate = QualityOf(MarketplaceListingRequest.Update(BridgePayload.From(update), false), items: false);
+        var askUpdate = QualityOf(MarketplaceListingRequest.Update(BridgePayload.From(update), false, 640), items: false);
         Check(askUpdate.GetProperty("quality").GetInt32() == 640 && !askUpdate.TryGetProperty("qualityMin", out _),
             "Sell listing update keeps exact quality");
         var barter = BridgePayload.From(MarketplaceListingRequest.Create(BridgePayload.From(new {
@@ -60,7 +60,7 @@ internal static class MarketplaceListingTests
             "Barter: one offered item per trade, trades in remainingQuantity, wanted quantity kept");
         foreach (var (code, stable) in new[] {
             (1011011001,"account_unbound"),(1011011002,"listing_limit"),(1011011004,"listing_same_item_limit"),
-            (1011011005,"listing_manifest_limit"),(1011011006,"listing_item_invalid"),(1011012007,"listing_item_invalid"),
+            (1011011005,"listing_manifest_limit"),(1011011006,"listing_item_invalid"),(1011012007,"listing_not_tradable"),
             (1011009006,"listing_invalid"),(1011009007,"listing_invalid"),(1011009008,"listing_invalid"),
             (1011010010,"listing_has_ongoing"),(1011010011,"listing_cannot_publish"),(1011010012,"listing_cannot_publish"),
             (1011010013,"listing_quantity_below_ongoing"),(1011012002,"checklist_invalid"),(1011012004,"checklist_invalid"),
@@ -89,7 +89,9 @@ internal static class MarketplaceListingTests
         var edit = BridgePayload.From(new { operation = "update", id = "SO1", price = 12m, quantity = 1, visible = true, expiryDays = 7, quality = 640 });
         foreach (var (creator, key) in new (object Creator, string Key)[] { (0, "qualityMin"), (1, "quality") })
         {
-            handler.Order = new Dictionary<string, object?> { ["orderNumber"] = "SO1", ["displayType"] = 1, ["creatorType"] = creator };
+            handler.Order = new Dictionary<string, object?> { ["orderNumber"] = "SO1", ["displayType"] = 1, ["creatorType"] = creator,
+                // An item row without the key qualitySpec is how the SCM before 2026-12-25 answers.
+                ["itemDetails"] = new[] { new { itemId = 17 } } };
             handler.Methods.Clear();
             await client.MarketplaceListingsAsync(session, edit, () => true, default);
             Check(handler.Method == HttpMethod.Put && handler.Path == "/app-api/sc/orders/update", "Edit writes the order");

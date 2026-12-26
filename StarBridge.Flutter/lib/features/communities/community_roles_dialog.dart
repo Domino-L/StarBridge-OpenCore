@@ -57,10 +57,6 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
     with
         VisibleSurface<CommunityRolesDialog>,
         CommunityVisibleRefresh<CommunityRolesDialog> {
-  StarBridgeActionKind get _secondaryKind => widget.embedded
-      ? StarBridgeActionKind.quiet
-      : StarBridgeActionKind.secondary;
-
   @override
   Future<void> refreshVisibleCommunity() => model.refreshLease();
   @override
@@ -185,6 +181,11 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
         )) {
       return false;
     }
+    if (mounted && widget.embedded && model.dirty) {
+      model.discard();
+      shownKey = null;
+      _changed();
+    }
     return mounted;
   }
 
@@ -232,7 +233,16 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
     return memberRoleColor(raw, fallback: context.tokens.colors.textSecondary);
   }
 
-  Widget _list() => ListView(
+  // ListTile paints its shape on the nearest Material, including cached rows.
+  Widget _list() => ClipRect(
+    key: const Key('roles-viewport'),
+    child: Material(type: MaterialType.transparency, child: _roleList()),
+  );
+
+  Widget _roleList() => ListView(
+    key: const Key("roles-list"),
+    primary: false,
+    clipBehavior: Clip.hardEdge,
     children: [
       for (final role in model.roles)
         Padding(
@@ -269,10 +279,52 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
         ),
     ],
   );
+  // The activity panel shares only the editor column. It cannot shrink
+  // the role list or push the action bar into either viewport.
+  Widget _editingArea() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Expanded(child: _editor()),
+      if (model.snapshot case final snapshot?)
+        if (widget.port case final CommunityBridgeTransport transport)
+          ListenableBuilder(
+            listenable: ActivityProtocol.of(transport.session),
+            builder: (context, _) =>
+                !communityPollsVisible(transport) ||
+                    !transport.session.hostCapabilities.contains(
+                      communityActivityPermissionsRead,
+                    )
+                ? const SizedBox.shrink()
+                : Flexible(
+                    child: SingleChildScrollView(
+                      child: CommunityActivityPermissionsEditor(
+                        key: ValueKey((transport.session, snapshot.code)),
+                        session: transport.session,
+                        code: snapshot.code,
+                        roles: snapshot.roles,
+                        canManage: knownCommunityActivityManager(
+                          widget.activityWorkspace,
+                          snapshot.roles,
+                        ),
+                        confirmManager: widget.port is CommunityWorkspacePort
+                            ? () => confirmCommunityActivityManager(
+                                widget.port as CommunityWorkspacePort,
+                                snapshot,
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+          ),
+    ],
+  );
+
   Widget _editor() {
     final role = model.selected;
     if (role == null) return const SizedBox.shrink();
     return ListView(
+      primary: false,
+      clipBehavior: Clip.hardEdge,
       // Keep the floating input label and field-focus chrome within the
       // existing editor viewport; no column or form ownership changes.
       padding: const EdgeInsets.only(top: 8),
@@ -390,15 +442,15 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      t('rolesTitle'),
-                      style: Theme.of(context).textTheme.titleLarge,
+              if (!widget.embedded)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        t('rolesTitle'),
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
                     ),
-                  ),
-                  if (!widget.embedded)
                     StarBridgeIconAction(
                       controlKey: const Key('roles-close'),
                       onActivate: model.submitting || confirming
@@ -407,15 +459,17 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
                       label: t('close'),
                       icon: const StandardIcon(StandardIconSemantic.close),
                     ),
-                ],
-              ),
-              if (model.snapshot != null) Text(model.snapshot!.name),
+                  ],
+                ),
+              if (!widget.embedded && model.snapshot != null)
+                Text(model.snapshot!.name),
               Text(
                 t('rolesHelp'),
                 style: TextStyle(color: context.tokens.colors.textSecondary),
               ),
               const SizedBox(height: 12),
               Wrap(
+                key: const Key('roles-actions'),
                 spacing: 8,
                 runSpacing: 8,
                 children: [
@@ -499,14 +553,22 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
                                     child: _list(),
                                   ),
                                   const SizedBox(width: 20),
-                                  Expanded(child: _editor()),
+                                  Expanded(child: _editingArea()),
                                 ],
                               )
                             : Column(
                                 children: [
-                                  SizedBox(height: 140, child: _list()),
+                                  SizedBox(
+                                    height:
+                                        constraints.maxHeight.clamp(
+                                          0.0,
+                                          280.0,
+                                        ) /
+                                        2,
+                                    child: _list(),
+                                  ),
                                   const Divider(),
-                                  Expanded(child: _editor()),
+                                  Expanded(child: _editingArea()),
                                 ],
                               ),
                       ),
@@ -522,42 +584,8 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
                   ),
                 ),
               const Divider(),
-              if (model.snapshot case final snapshot?)
-                if (widget.port case final CommunityBridgeTransport transport)
-                  ListenableBuilder(
-                    listenable: ActivityProtocol.of(transport.session),
-                    builder: (context, _) =>
-                        !communityPollsVisible(transport) ||
-                            !transport.session.hostCapabilities.contains(
-                              communityActivityPermissionsRead,
-                            )
-                        ? const SizedBox.shrink()
-                        : Flexible(
-                            child: SingleChildScrollView(
-                              child: CommunityActivityPermissionsEditor(
-                                key: ValueKey((
-                                  transport.session,
-                                  snapshot.code,
-                                )),
-                                session: transport.session,
-                                code: snapshot.code,
-                                roles: snapshot.roles,
-                                canManage: knownCommunityActivityManager(
-                                  widget.activityWorkspace,
-                                  snapshot.roles,
-                                ),
-                                confirmManager:
-                                    widget.port is CommunityWorkspacePort
-                                    ? () => confirmCommunityActivityManager(
-                                        widget.port as CommunityWorkspacePort,
-                                        snapshot,
-                                      )
-                                    : null,
-                              ),
-                            ),
-                          ),
-                  ),
               Wrap(
+                key: const Key("roles-footer"),
                 spacing: 10,
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -573,7 +601,7 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
                   ),
                   StarBridgeActionButton(
                     controlKey: const Key('roles-reload'),
-                    kind: _secondaryKind,
+                    kind: StarBridgeActionKind.secondary,
                     onActivate:
                         model.loading ||
                             model.submitting ||
@@ -585,7 +613,7 @@ class CommunityRolesDialogState extends State<CommunityRolesDialog>
                   ),
                   StarBridgeActionButton(
                     controlKey: const Key('roles-discard'),
-                    kind: _secondaryKind,
+                    kind: StarBridgeActionKind.secondary,
                     onActivate: busy || !model.dirty
                         ? null
                         : (_) {

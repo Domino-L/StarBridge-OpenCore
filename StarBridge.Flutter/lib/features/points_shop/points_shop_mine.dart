@@ -58,19 +58,15 @@ final class PointsMineItems {
               resolveChatBubbleSkin(item.id, context) != null)
             item,
       ],
-      slot = _first(controller, PointsItemKind.slot),
-      celebration = _first(controller, PointsItemKind.celebration);
+      slot = _first(controller, PointsItemKind.slot);
 
   final List<String> visors;
   final List<PointsCatalogItem> bubbles;
-  final PointsCatalogItem? slot, celebration;
+  final PointsCatalogItem? slot;
 
-  /// Visors and bubbles you own, plus the showcase and celebration.
-  int get count =>
-      visors.length +
-      bubbles.length +
-      (slot == null ? 0 : 1) +
-      (celebration == null ? 0 : 1);
+  /// Visors and bubbles you own, plus the showcase. The free celebration is
+  /// not a shop item (D1178).
+  int get count => visors.length + bubbles.length + (slot == null ? 0 : 1);
 
   static PointsCatalogItem? _first(
     PointsShopController controller,
@@ -237,15 +233,6 @@ class PointsMineView extends StatelessWidget {
           )
         else
           _EmptyStrip(kind: PointsItemKind.slot, onBrowse: onBrowse),
-        if (mine.celebration case final celebration?)
-          _Strip(
-            item: celebration,
-            icon: StarBridgeIconSemantic.celebration,
-            badge: shopText(context, 'mineCelebrationOn'),
-            body: shopText(context, 'mineCelebrationBody'),
-            action: shopText(context, 'viewAchievements'),
-            onUse: onUse,
-          ),
       ],
     );
   }
@@ -491,13 +478,11 @@ class _Strip extends StatelessWidget {
     required this.body,
     required this.action,
     required this.onUse,
-    this.badge,
   });
 
   final PointsCatalogItem item;
   final StarBridgeIconSemantic icon;
   final String body, action;
-  final String? badge;
   final PointsItemAction onUse;
 
   @override
@@ -524,8 +509,6 @@ class _Strip extends StatelessWidget {
             look.name,
             style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700),
           ),
-          if (badge case final badge?)
-            PointsTag(badge, color: tokens.colors.accent, solid: true),
           Expanded(
             child: Text(
               body,

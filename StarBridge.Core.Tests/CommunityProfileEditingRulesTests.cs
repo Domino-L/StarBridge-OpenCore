@@ -6,6 +6,7 @@ internal static class CommunityProfileEditingRulesTests
 {
     internal static void RunAll()
     {
+        CheckCreationRules();
         Check(CommunityProfileEditingRules.TextFits("name", "星海 Équipe 探索"), "Unicode organization names allowed");
         Check(!CommunityProfileEditingRules.TextFits("name", " ") && !CommunityProfileEditingRules.TextFits("name", new string('船', 33)) && !CommunityProfileEditingRules.TextFits("name", "A\nB"), "invalid organization names rejected");
         Check(CommunityProfileEditingRules.TextFits("logoText", new string('中', 8)), "8 CJK logo");
@@ -27,5 +28,25 @@ internal static class CommunityProfileEditingRulesTests
         Check(!CommunityProfileEditingRules.ActivityWindowFits("19:00", "02:00", false), "earlier end must cross midnight");
         Check(!CommunityProfileEditingRules.RecruitmentFits(true, true, "Invite"), "recruitment excludes invite only");
     }
+    private static void CheckCreationRules()
+    {
+        static bool Valid(string code, string name = "星") =>
+            LegacyFleetCreationRules.ValidateForm(name, code, "19:00", "22:00", 0, 1).IsValid;
+        foreach (var (code, units, valid) in new[]
+        {
+            ("星", 2, false), ("星1", 3, true), ("星海", 4, true), ("星海ABC", 7, true),
+            ("星海探索队", 10, true), ("星海探索队1", 11, false), ("𠀀Ａ", 3, true)
+        })
+        {
+            Check(CommunityProfileEditingRules.TextUnits(LegacyFleetCreationRules.NormalizeCode(code)) == units, code);
+            Check(Valid(code) == valid, code);
+        }
+        Check(LegacyFleetCreationRules.NormalizeCode("　星ａ３　") == "星A3", "fold width, preserve Han");
+        foreach (var code in new[] { "", "　", "A B", "A_B", "Ａ－Ｂ", "①AB", "ＡＢＣ\t", "豈AB", "abß" })
+            Check(!Valid(code), "invalid code " + code);
+        var name = string.Concat(Enumerable.Repeat("𠀀", 32));
+        Check(Valid("abc", name) && !Valid("abc", name + "名") && !Valid("abc", "星\n"), "name runes and controls");
+    }
+
     private static void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); }
 }

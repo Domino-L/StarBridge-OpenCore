@@ -67,19 +67,34 @@ internal sealed class InstalledUpdatePathLease : IDisposable
     }
 
     // Hash and delete the same exclusively opened file, with ancestors pinned.
-    internal bool DeleteMatching(string path, FlutterPayloadFile expected)
+    internal bool DeleteMatching(string path, FlutterPayloadFile expected) => DeleteStaged(path, expected, null, CancellationToken.None);
+
+    // An unfinished copy has no content proof. It goes only when it is the very file
+    // this product created (same volume and file number) and still shorter than planned.
+    internal bool DeleteStaged(string path, FlutterPayloadFile expected, AutoUpdateFileId? unfinished, CancellationToken token)
     {
         Directory(Path.GetDirectoryName(path)!);
         using var handle = Open(path, 0x80010000, FileShare.None, directory: false);
         using var stream = new FileStream(handle, FileAccess.Read);
         if (!DefaultStreamOnly(handle)) return false;
-        if (stream.Length != expected.Length || !string.Equals(
-            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)), expected.Sha256,
-            StringComparison.OrdinalIgnoreCase)) return false;
+        if (!(unfinished is { } id && stream.Length < expected.Length && Identify(handle) == id) &&
+            (stream.Length != expected.Length || !string.Equals(Hash(stream, token), expected.Sha256, StringComparison.OrdinalIgnoreCase))) return false;
         var disposition = new Disposition { Delete = true };
         if (!SetFileInformationByHandle(handle, 4, ref disposition, (uint)Marshal.SizeOf<Disposition>()))
             throw new IOException("Cannot retire owned update file.");
         return true;
+    }
+
+    internal static AutoUpdateFileId Identify(SafeFileHandle handle) => GetFileInformationByHandle(handle, out var info)
+        ? new(info.Volume, ((ulong)info.IndexHigh << 32) | info.IndexLow) : throw new IOException("Cannot identify update file.");
+
+    private static string Hash(Stream stream, CancellationToken token)
+    {
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        var buffer = new byte[1 << 20];
+        int read;
+        while ((read = stream.Read(buffer)) > 0) { token.ThrowIfCancellationRequested(); hash.AppendData(buffer, 0, read); }
+        return Convert.ToHexString(hash.GetHashAndReset());
     }
 
     private static void RequireInsensitive(SafeFileHandle handle)
@@ -113,8 +128,9 @@ internal sealed class InstalledUpdatePathLease : IDisposable
         var buffer = Marshal.AllocHGlobal(size);
         try {
             Marshal.WriteInt64(buffer, 0);
-            if (!GetFileInformationByHandleEx(handle, 7, buffer, size)) return false;
-            // An NTFS directory with no streams returns an empty stream list.
+            // NTFS answers ERROR_HANDLE_EOF (38) for a directory without any stream;
+            // every other failure keeps it.
+            if (!GetFileInformationByHandleEx(handle, 7, buffer, size)) return directory && Marshal.GetLastWin32Error() == 38;
             if (directory && Marshal.ReadInt32(buffer, 4) == 0 && Marshal.ReadInt32(buffer) == 0) return true;
             var length = Marshal.ReadInt32(buffer, 4);
             return Marshal.ReadInt32(buffer) == 0 && length == 14 &&

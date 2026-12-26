@@ -30,6 +30,8 @@ void main() {
       'contract',
       'flight-school',
       'hangar',
+      'adventures',
+      'collection',
     ]);
     final strings = AppStrings.resolve(const Locale('en', 'US'));
     expect(strings.text('achievements.group.flightSchool'), 'Flight School');

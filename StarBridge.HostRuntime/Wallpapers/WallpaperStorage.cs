@@ -12,16 +12,25 @@ internal sealed class WallpaperStorage(string root, string? assets, TimeProvider
 {
     internal const long VisitorLimit = 300L * 1024 * 1024;
     private const string LegacyPack = "bundled-074";
-    private sealed record Cache(string? Pinned, WallpaperFile[] Files);
+    private sealed record Cache(string? Pinned, WallpaperFile[] Files, string[]? Cleared = null);
+    private readonly HashSet<string> _cleared = new(StringComparer.Ordinal);
+    internal bool Cleared(string pack) => _cleared.Contains(pack);
+
+    internal void MarkCleared(string pack, bool cleared)
+    {
+        if (!(cleared ? _cleared.Add(pack) : _cleared.Remove(pack))) return;
+        try { SaveCache(); }
+        catch
+        {
+            if (cleared) _cleared.Remove(pack);
+            else _cleared.Add(pack);
+            throw;
+        }
+    }
     private readonly Dictionary<(string Pack, string Id, string Hash), WallpaperFile> _files = [];
     private static readonly HashSet<string> Bundled = new(StringComparer.Ordinal)
     {
-        "formation-flight", "sc-02", "sc-03", "sc-04", "sc-05", "sc-06", "sc-07", "sc-08", "sc-09",
-        "sc-11", "sc-13", "sc-14", "sc-15", "sc-16", "sc-18", "sc-19", "sc-20", "sc-21", "sc-22",
-        "sc-23", "sc-25", "sc-26", "sc-27", "sc-28", "sc-29", "sc-30", "sc-31", "sc-33", "sc-34",
-        "sc-35", "sc-36", "sc-37", "sc-38", "sc-4k-exterior-1", "sc-4k-exterior-2", "sc-4k-exterior-3",
-        "sc-qhd-interior-corridor", "sc-qhd-interior-grd-brt", "sc-qhd-interior-habs", "sc-qhd-interior-memorial",
-        "sc-qhd-interior-refiner", "sc-qhd-interior-shops", "star-citizen-4-0-04"
+        "sc-4k-exterior-3", "sc-11", "sc-22", "sc-qhd-interior-grd-brt", "formation-flight"
     };
     internal string? Pinned { get; private set; }
     private readonly string _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
@@ -164,6 +173,7 @@ internal sealed class WallpaperStorage(string root, string? assets, TimeProvider
         {
             var cache = Read<Cache>("cache.json", WallpaperManifest.MaxBytes);
             if (cache?.Files is null) return;
+            _cleared.UnionWith((cache.Cleared ?? []).Where(WallpaperManifest.ValidId));
             Pinned = WallpaperManifest.ValidId(cache.Pinned) ? cache.Pinned : null;
             foreach (var file in cache.Files)
                 if (file is not null && WallpaperManifest.ValidId(file.PackId) && WallpaperManifest.ValidId(file.ImageId) &&
@@ -295,10 +305,14 @@ internal sealed class WallpaperStorage(string root, string? assets, TimeProvider
         RequireSafePath(directory);
         if (Directory.Exists(directory))
         {
-            var paths = Directory.EnumerateFiles(directory).Where(path =>
-                path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
-                path.EndsWith(".part", StringComparison.OrdinalIgnoreCase) ||
-                path.EndsWith(".import", StringComparison.OrdinalIgnoreCase)).ToArray();
+            var names = _signedFiles.Where(file => file.Pack == pack)
+                .Select(file => WallpaperManifest.FileName(file.Id, file.Hash))
+                .Concat(_files.Values.Where(file => file.PackId == pack)
+                    .Select(file => WallpaperManifest.FileName(file.ImageId, file.Sha256)))
+                .SelectMany(name => new[] { name, name + ".part", name + ".import" })
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var paths = Directory.EnumerateFiles(directory)
+                .Where(path => names.Contains(Path.GetFileName(path))).ToArray();
             foreach (var path in paths) RequireSafePath(path);
             foreach (var path in paths) DeleteFile(path);
         }
@@ -333,7 +347,7 @@ internal sealed class WallpaperStorage(string root, string? assets, TimeProvider
         DeleteFile(PathFor(file));
         _files.Remove((file.PackId, file.ImageId, file.Sha256));
     }
-    private void SaveCache() => Write("cache.json", new Cache(Pinned, _files.Values.ToArray()));
+    private void SaveCache() => Write("cache.json", new Cache(Pinned, _files.Values.ToArray(), _cleared.ToArray()));
     private T? Read<T>(string name, int limit)
     {
         var path = Path.Combine(_root, name);

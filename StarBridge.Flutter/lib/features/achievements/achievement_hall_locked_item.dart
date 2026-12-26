@@ -7,6 +7,7 @@ import '../../design_system/styles/achievement_hall_palette.dart';
 import 'achievement_hall_density.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'achievement_art.dart';
+import 'achievement_definition.dart' show AchievementSource;
 import 'achievement_entry.dart' show achievementPointsText;
 import 'achievement_hall_object.dart';
 import 'achievement_hall_points_row.dart';
@@ -66,24 +67,51 @@ class _AchievementHallLockedItemState extends State<AchievementHallLockedItem> {
         ? item.progressText ?? '—'
         : '—';
     final progress = fraction == null
-        ? Text(count, style: TextStyle(color: widget.secondary, fontSize: 13))
-        : Row(
-            children: [
-              Expanded(
-                child: LinearProgressIndicator(
-                  value: fraction,
-                  minHeight: 4,
-                  color: accent,
-                  backgroundColor: accent.withValues(alpha: .2),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                count,
-                style: TextStyle(color: widget.secondary, fontSize: 13),
-              ),
-            ],
+        ? Text(
+            // Rows without progress show nothing; a bare dash read as an empty date.
+            count == '—' ? '' : count,
+            style: TextStyle(color: widget.secondary, fontSize: 13),
+          )
+        : LayoutBuilder(
+            builder: (context, box) {
+              final countStyle = TextStyle(
+                color: widget.secondary,
+                fontSize: 13,
+              );
+              final bar = LinearProgressIndicator(
+                value: fraction,
+                minHeight: 4,
+                color: accent,
+                backgroundColor: accent.withValues(alpha: .2),
+                borderRadius: BorderRadius.circular(2),
+              );
+              final painter = TextPainter(
+                text: TextSpan(text: count, style: countStyle),
+                textDirection: Directionality.of(context),
+                textScaler: MediaQuery.textScalerOf(context),
+              )..layout();
+              final fits = painter.width + 8 + 24 <= box.maxWidth;
+              painter.dispose();
+              // A long count (English "Picked up 17 / 48") goes under the bar
+              // instead of squeezing it or running out of the object.
+              if (!fits) {
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    bar,
+                    const SizedBox(height: 4),
+                    Text(count, textAlign: TextAlign.center, style: countStyle),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: bar),
+                  const SizedBox(width: 8),
+                  Text(count, style: countStyle),
+                ],
+              );
+            },
           );
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -101,7 +129,7 @@ class _AchievementHallLockedItemState extends State<AchievementHallLockedItem> {
           item.name,
           item.strings.text('achievements.locked'),
           achievementPointsText(item),
-          count,
+          if (count != '—') count,
           item.condition,
           ?item.prerequisiteHint,
         ].join('. '),
@@ -127,32 +155,24 @@ class _AchievementHallLockedItemState extends State<AchievementHallLockedItem> {
                           highlighted: _hovered,
                           quality: quality,
                           lightBackground: palette.light,
-                          art: item.concealed
-                              ? Center(
-                                  child: Text(
-                                    item.strings.text(
-                                      'achievements.hallConcealedMark',
-                                    ),
-                                    style: TextStyle(
-                                      color: accent,
-                                      fontSize: 40,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                )
-                              : ColorFiltered(
-                                  colorFilter: AchievementHallPalette.lockedArt,
-                                  child: AchievementArt.of(
-                                    item,
-                                    cornerRadius: 0,
-                                    size:
-                                        (widget.objectWidth -
-                                                2 *
-                                                    AchievementHallObject
-                                                        .borderWidth)
-                                            .clamp(0.0, double.infinity),
-                                  ),
-                                ),
+                          art: ColorFiltered(
+                            // A hidden card's picture has its tier colour on
+                            // the frame, so it is darkened but not greyed.
+                            colorFilter:
+                                item.concealed &&
+                                    item.definition.source ==
+                                        AchievementSource.bridge
+                                ? AchievementHallPalette.concealedArt
+                                : AchievementHallPalette.lockedArt,
+                            child: AchievementArt.of(
+                              item,
+                              cornerRadius: 0,
+                              size:
+                                  (widget.objectWidth -
+                                          2 * AchievementHallObject.borderWidth)
+                                      .clamp(0.0, double.infinity),
+                            ),
+                          ),
                         ),
                         palette,
                       ),

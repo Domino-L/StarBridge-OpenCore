@@ -335,7 +335,7 @@ Widget? marketTierPriceDelta(
   required num price,
   required num quality,
 }) {
-  if (tiers == null || !tiers.hasQuality || quality <= 0) return null;
+  if (tiers == null || !tiers.hasQuality || quality < 0) return null;
   final t = context.tokens;
   final tier = MarketQualityTier.of(quality);
   final quote = tiers.of(tier);
@@ -343,7 +343,8 @@ Widget? marketTierPriceDelta(
   final range = qualityTierRange(context, tier);
   final lowest = quote?.lowest;
   final ok = lowest == null || price <= lowest;
-  final mine = price / quality;
+  // Quality 0 has its tier, but no price per point.
+  final mine = quality > 0 ? price / quality : null;
   final best = quote?.bestPerPoint;
   final partial = quote?.bestComplete == false;
   final style = TextStyle(fontSize: 12, color: t.colors.textSecondary);
@@ -372,7 +373,7 @@ Widget? marketTierPriceDelta(
               ),
         style: ok ? good : warn,
       ),
-      Text.rich(
+      if (mine != null) Text.rich(
         TextSpan(
           text:
               '${qualityText(context, 'yourPerPoint')} ${_perPoint(context, mine)}',

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'menu_overlay_locale.dart';
 import 'menu_bridge_dock.dart';
+import 'menu_backdrop_text.dart';
 import 'tools/menu_tools.dart';
 import 'menu_panel_recovery_identity.dart';
 import 'menu_bridge_panels.dart';
@@ -139,7 +140,10 @@ Widget buildMenuBridgeChrome(
           BridgeCaption(
             menuText(context, 'menu.overlay.window.settingsTemporary'),
           ),
-        if (toolbar.atTop) ...[const SizedBox(height: 16), dock],
+        if (toolbar.atTop) ...[
+          const SizedBox(height: 16),
+          MenuBackdropText(child: dock),
+        ],
         const SizedBox(height: 22),
         const Spacer(),
         const SizedBox(height: 16),
@@ -149,21 +153,25 @@ Widget buildMenuBridgeChrome(
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 980),
-                child: largeText
-                    ? SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: contextStrip,
-                      )
-                    : contextStrip,
+                child: MenuBackdropText(
+                  child: largeText
+                      ? SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: contextStrip,
+                        )
+                      : contextStrip,
+                ),
               ),
             ),
           ),
-        if (!toolbar.atTop) dock,
+        if (!toolbar.atTop) MenuBackdropText(child: dock),
         const SizedBox(height: 12),
-        BridgeCaption(
-          widget.friends == null && !widget.settingsPreview
-              ? menuText(context, 'menu.overlay.window.preview')
-              : AppStrings.of(context).text('overlay.sections.menu'),
+        MenuBackdropText(
+          child: BridgeCaption(
+            widget.friends == null && !widget.settingsPreview
+                ? menuText(context, 'menu.overlay.window.preview')
+                : AppStrings.of(context).text('overlay.sections.menu'),
+          ),
         ),
       ],
     ),

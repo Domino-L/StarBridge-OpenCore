@@ -41,6 +41,8 @@ public sealed class LocalEventHistoryBridgeDispatcher(LocalEventJournalReader re
             if (expected is not null && (expected.Length != 64 || !Regex.IsMatch(expected, "^[0-9A-F]{64}$")) ||
                 offset > 0 && expected is null) return Failure(request, BridgeErrorCodes.InvalidEnvelope);
             var snapshot = reader.Read();
+            // Shown and searched without old target numbers; the journal's own reads keep the file's text.
+            snapshot = snapshot with { Entries = snapshot.Entries.Select(LocalGameEventPresentation.WithoutPointNumbers).ToArray() };
             cancellationToken.ThrowIfCancellationRequested();
             if (_disposed || generation() != request.SessionGeneration) return Failure(request, "localEvents.unavailable");
             var revision = snapshot.ContentRevision is null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
@@ -48,10 +50,20 @@ public sealed class LocalEventHistoryBridgeDispatcher(LocalEventJournalReader re
             // Includes the retained view, so expiry as well as file changes invalidates pagination.
             if (expected is not null && expected != revision) return Failure(request, "localEvents.historyChanged");
             var filtered = snapshot.Available ? LocalEventJournalReader.Filter(snapshot, categoryValue.GetString()!) : [];
-            var page = filtered.Skip(offset).Take(pageSize).Select(e => new
+            var page = filtered.Skip(offset).Take(pageSize).Select(e =>
             {
-                id = e.Id, occurredAt = e.OccurredAt.ToString("O"), category = e.Category,
-                eventType = e.EventType, title = e.Title, detail = e.Detail
+                var row = new Dictionary<string, object>
+                {
+                    ["id"] = e.Id, ["occurredAt"] = e.OccurredAt.ToString("O"), ["category"] = e.Category,
+                    ["eventType"] = e.EventType, ["title"] = e.Title, ["detail"] = e.Detail
+                };
+                if (e.EventType is "ServerLeft" or "GameStopped" && e.ReasonCode is > 0 &&
+                    e.ReasonKind is "inactive" or "menu" or "requested" or "unknown")
+                {
+                    row["reasonCode"] = e.ReasonCode.Value;
+                    row["reasonKind"] = e.ReasonKind;
+                }
+                return row;
             }).ToArray();
             var payload = new Dictionary<string, object?>
                 {

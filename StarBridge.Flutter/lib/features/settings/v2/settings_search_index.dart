@@ -296,6 +296,13 @@ const settingsSearchIndex = <SettingsSearchEntry>[
     ['保存位置', '儲存位置', 'storage', 'folder'],
   ),
   SettingsSearchEntry(
+    'wallpaper-storage',
+    _data,
+    'profile.wallpaper.storage',
+    'settings.v2.group.localData',
+    ['背景缓存', '背景快取', 'wallpaper', 'cache'],
+  ),
+  SettingsSearchEntry(
     'settings-wallpaper-line',
     _data,
     'profile.wallpaper.route',

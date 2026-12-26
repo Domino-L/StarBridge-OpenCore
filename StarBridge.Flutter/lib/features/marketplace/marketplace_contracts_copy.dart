@@ -90,7 +90,10 @@ const contractCopy = <String, List<String>>{
   '报名': ['报名', '報名', 'Apply'],
   '已报名': ['已报名', '已報名', 'Applied'],
   '我的': ['我的', '我的', 'Mine'],
-  '还没有合约。': ['还没有合约。', '還沒有合約。', 'No contracts yet.'],
+  '别人发布的公开合约会列在这里。': ['别人发布的公开合约会列在这里。', '別人發布的公開合約會列在這裡。', 'Public contracts posted by others appear here.'],
+  '还没有合约': ['还没有合约', '還沒有合約', 'No contracts yet'],
+  '读不到合约': ['读不到合约', '讀不到合約', 'Could not read contracts'],
+  '交易服务暂时没有回应，稍后可以重新读取。': ['交易服务暂时没有回应，稍后可以重新读取。', '交易服務暫時沒有回應，稍後可以重新讀取。', 'The trade service is not answering. You can read again shortly.'],
   '暂时读不到合约，点此重试。': [
     '暂时读不到合约，点此重试。',
     '暫時讀不到合約，點此重試。',

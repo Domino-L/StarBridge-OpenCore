@@ -7,12 +7,19 @@ using System.Text.Json;
 using StarBridge.Core.PartyRooms;
 using StarBridge.HostRuntime.Account;
 
-internal sealed record RoomCommandView(string Status, string? Error, RoomDirectoryView? Directory, RoomView? Preview)
+internal sealed record RoomCommandView(string Status, string? Error, RoomDirectoryView? Directory, RoomView? Preview) : CommandRefusal
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public RoomDirectoryView? AuthorizedOverlayDirectory { get; init; }
     public int SchemaVersion => 1;
     public RoomInviteTargetView[] Targets { get; init; } = [];
+    internal static async Task<RoomCommandView> ForbiddenAsync(HttpResponseMessage response, CancellationToken token)
+    {
+        if (await HostRuntime.Sanction.ReadAsync(response, token) is { } sanction)
+            return new("rejected", "forbidden", null, null) { Sanction = sanction };
+        throw new AccountBridgeHostException("party_rooms.forbidden");
+    }
+
     public RoomChatPageView? Chat { get; init; }
     public RoomChatMessageView? Message { get; init; }
 }
@@ -64,7 +71,7 @@ internal sealed partial class PartyRoomReader
             if (response.StatusCode == HttpStatusCode.Unauthorized)
                 throw new AccountBridgeHostException("party_rooms.identity_unavailable");
             if (response.StatusCode == HttpStatusCode.Forbidden)
-                throw new AccountBridgeHostException("party_rooms.forbidden");
+                return await RoomCommandView.ForbiddenAsync(response, deadline.Token);
             if (response.StatusCode != HttpStatusCode.BadRequest && response.StatusCode != HttpStatusCode.Conflict && !response.IsSuccessStatusCode)
                 throw new AccountBridgeHostException("party_rooms.outcome_unknown");
             using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);

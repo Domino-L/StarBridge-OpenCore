@@ -199,7 +199,7 @@ internal sealed partial class OverlayVisorDraw
     internal float TeamPlateHeight { get; private set; }
 
     /// <summary>
-    /// The members header (the title line with "you are at", the counts and the rule), the page line under the rows, and
+    /// The members header (the source and server, the counts and the rule), the page line under the rows, and
     /// the gap before the first member after the pinned ones.
     /// </summary>
     internal const float TeamHeader = 20 + 24 + 7, PageLine = 20, PinnedGap = 3;
@@ -347,12 +347,9 @@ internal sealed partial class OverlayVisorDraw
         return [lead, place];
     }
 
-    /// <summary>The narrowest the members group can be: its title, counts and "you are at" line.</summary>
     public float HeaderWidth(OverlayVisorScene s)
     {
-        var w = MathF.Max(
-            p.Width(TitleRun(s.TeamHeading)) + (s.YouAt.Length > 0 ? TitleGap + YouAt(s).Sum(p.Width) : 0),
-            Chrome?.ReplaceMemberCounts == true ? 0 : Counts(s).Sum(p.Width));
+        var w = MeasureMembersHeader(s).MinimumWidth;
         // an appearance whose header carries more than the title (夜幕之声's head unit and hologram) may ask for more room
         if (Chrome is not null) DescribeAppearanceHeaderWidth(s, ref w);
         return w;
@@ -443,47 +440,11 @@ internal sealed partial class OverlayVisorDraw
             }),
     ];
 
-    /// <summary>"你在 美服 #001" as a short mark at the far end of the title line (user, 11-07: "youat可以").</summary>
-    private OverlayVisorRun[] YouAt(OverlayVisorScene s) =>
-        [new("◆", false, FontWeight.Medium, 11, st.Deco, 2), new(s.YouAt, false, FontWeight.Medium, 13, st.Ink, 0, 4)];
-
     public float Team(OverlayVisorScene s)
     {
-        // the header stays inside the members width (review R3): a long title or place scrolls in place, the counts are cut
         _row = -1;
-        // the title at the screen edge; "you are at" at the other end of the same line, at most half the width
-        var title = TitleRun(s.TeamTitle);
-        // the source name scrolls when too long, the count after it stays whole (11-13 user, B: "过长时使用其他文字同样的滚动"):
-        // the count's width is kept first, "you are at" at most half the width and never over the count, the name what is
-        // left (review R3)
-        var count = TitleRun(s.TeamCount.Length > 0 ? " · " + s.TeamCount : "");
-        var countW = s.TeamCount.Length > 0 ? p.Width(count) : 0;
-        var mark = s.YouAt.Length > 0 ? YouAt(s) : [];
-        var markW = MathF.Min(mark.Sum(p.Width), MathF.Min(width / 2, MathF.Max(0, width - countW - TitleGap - 1)));
-        var titleW = mark.Length > 0 ? MathF.Max(1, width - markW - TitleGap) : width;
-        var nameW = MathF.Min(p.Width(title), MathF.Max(1, titleW - countW));
-        Field(10, right ? countW : 0, 0, nameW, title);
-        if (countW > 0) p.Draw(count, right ? width - countW : nameW, 0);
-        if (mark.Length > 0)
-        {
-            var diamond = mark[0];
-            var dw = p.Width(diamond);
-            // on the right edge the mark reads from the centre side; on the left it ends at the centre side
-            var markX = right ? 0 : width - markW;
-            p.Draw(diamond, markX, 0);
-            Field(11, right ? width - dw - (markW - dw) : markX + dw, 0, MathF.Max(1, markW - dw), mark[1] with { Gap = 0 }, alignLeft: true);
-        }
-        var y = 20f;
-        if (Chrome?.ReplaceMemberCounts != true)
-        {
-            p.Dc.PushAxisAlignedClip(new Rect(0, y - 4, width, 32), Vortice.Direct2D1.AntialiasMode.Aliased);
-            var counts = Counts(s);
-            if (s.MembersLocalReason.Length > 0) Field(12, 0, y, width, counts[0]);
-            else Seq(0, y, counts);
-            p.Dc.PopAxisAlignedClip();
-        }
-        y += 24;
-        Rule(y); y += 7;
+        DrawMembersHeader(s);
+        var y = TeamHeader;
         _row = 0;
         var pinnedDone = false;
         var rowsTop = y;
@@ -544,9 +505,9 @@ internal sealed partial class OverlayVisorDraw
         .Append(p.Width(new OverlayVisorRun(s.ChatTitle, false, FontWeight.Medium, 13, st.Dim))).Max();
 
     // the title in its kind's status colour (11-12); the chat names stay the fixed cyan
-    private OverlayVisorRun EventTitle(OverlayVisorEvent e) => new(e.Title, false, FontWeight.SemiBold, 16, st.Tone(e.Tone));
+    private OverlayVisorRun EventTitle(OverlayVisorEvent e) => new(e.Title, false, FontWeight.SemiBold, 16, st.Tone(e.Tone), Parts: e.TitleRuns);
     private OverlayVisorRun EventTime(OverlayVisorEvent e) => new(e.Time, true, FontWeight.Medium, 13, st.Dim);
-    private OverlayVisorRun EventDetail(OverlayVisorEvent e) => new(e.Detail, false, FontWeight.Medium, 15, st.Ink);
+    private OverlayVisorRun EventDetail(OverlayVisorEvent e) => new(e.Detail, false, FontWeight.Medium, 15, st.Ink, Parts: e.DetailRuns);
     private OverlayVisorRun ChatWho(OverlayVisorChatLine c) => new(c.Who, true, FontWeight.SemiBold, 16, c.SourceColor ?? st.Accent);
     private OverlayVisorRun ChatText(OverlayVisorChatLine c) => new(c.Text, false, FontWeight.Medium, 15, st.Ink);
 
@@ -685,6 +646,7 @@ internal sealed partial class OverlayVisorDraw
             DrawAppearanceBanner(s, noticeAge, ref height, ref handled);
             if (handled) return height;
         }
+        if (s.RankPlace > 0) return RankTop(s, noticeAge);
         const float cx = TopWidth / 2, ry = 60;
         var color = s.NoticeIsRally ? st.Warn : st.Accent;
         p.Alpha = NoticeFade(noticeAge);
@@ -753,7 +715,7 @@ internal sealed partial class OverlayVisorDraw
         p.Gradient(cx - reach - headLength, by + y, headLength, h, none, hot);
     }
 
-    public static bool TopAnimating(double noticeAge) => noticeAge is >= 0 and < NoticeBeamStart + NoticeBeamTravel;
+    public static bool TopAnimating(double noticeAge, int rankTier = -1) => noticeAge is >= 0 && noticeAge < (rankTier >= 0 ? RankMotionEnd(rankTier) : NoticeBeamStart + NoticeBeamTravel);
     internal const double NoticeFadeSpan = 0.35;
     internal static float NoticeFade(double age) => Ease(age / NoticeFadeSpan);
 

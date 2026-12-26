@@ -244,7 +244,7 @@ internal sealed partial class ContractJoinNotifier
     private async Task PresentOutcomeAsync(PendingOutcome pending, Func<bool> current)
     {
         var row = await pending.Row.ConfigureAwait(false);
-        await PresentOutcomeCopyAsync(row, () => current() && pending.Event.Mission?.Quiet != true)
+        await PresentOutcomeCopyAsync(row, () => current() && pending.Event.Mission?.Quiet != true, pending.Event.Mission?.TitleMarkup)
             .ConfigureAwait(false);
     }
 
@@ -264,13 +264,13 @@ internal sealed partial class ContractJoinNotifier
         }
     }
 
-    private async Task PresentOutcomeCopyAsync(ContractCollaborationNotice row, Func<bool> current)
+    private async Task PresentOutcomeCopyAsync(ContractCollaborationNotice row, Func<bool> current, string? markup = null)
     {
         if (_overlay is not { } overlay || !current()) return;
         try
         {
             await overlay.TryPresentLocalGameEventAsync(new(Guid.NewGuid().ToString("N"), row.Kind,
-                LifeEventContext.Unknown, current, Copy: language => ContractCollaborationNotices.Copy(row, language)),
+                LifeEventContext.Unknown, current, Copy: language => ContractCollaborationNotices.Copy(row, language), ContractMarkup: markup),
                 CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception) { }

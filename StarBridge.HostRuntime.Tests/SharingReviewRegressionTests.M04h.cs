@@ -177,6 +177,18 @@ internal static partial class SharingReviewRegressionTests
             _ => (Task)typeof(ScmAccountBridgeHost).GetMethod("RenewRoomMembershipAsync", PrivateInstance)!
                 .Invoke(f.Host, [f.Owner, f.Host.Generation, CancellationToken.None])!
         };
+        async Task ExpectPaused(Task attempt, bool alreadyPaused = false)
+        {
+            try { await attempt; }
+            catch (AccountBridgeHostException error) when (lane is "friend" or "event")
+            {
+                Check(error.Code == "privacy_local.sharing_paused", lane + " unexpected pause code: " + error.Code);
+                return;
+            }
+            catch (OperationCanceledException) when (lane == "room") { return; }
+            // A room renewal can return before admission if the pause is already visible.
+            Check(lane == "room" && alreadyPaused, lane + " late positive send was admitted");
+        }
         await Send();
         Check(handler.Posts == 1, lane + " initial transport must actually POST to the in-memory handler");
         var lease = await f.Data.Store.PositiveAdmission.EnterAsync(default);
@@ -187,14 +199,13 @@ internal static partial class SharingReviewRegressionTests
             f.Main.ObserveVisibility(new(f.Owner, f.Host.Generation, "fixture", 3, PlayerPresenceVisibilityMode.Invisible, null));
             SetM04gObservation(f.Host, 1);
             lease.Dispose();
-            try { await pending; throw new Exception("late positive send was admitted"); }
-            catch (OperationCanceledException) { }
+            await ExpectPaused(pending);
             Check(handler.Posts == 1, lane + " final guard must reject latched pause before POST");
         }
         finally { lease.Dispose(); }
         await f.Main.TickAsync();
         Check(f.Data.Store.IsPublicationPaused(f.Owner), "pause is durable");
-        try { await Send(); } catch (OperationCanceledException) { }
+        await ExpectPaused(Send(), alreadyPaused: true);
         Check(handler.Posts == 1, lane + " remains blocked after ordinary online observation");
         await f.Main.ApplyAsync(f.Owner, f.Host.Generation, 1, default);
         await Send();

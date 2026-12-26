@@ -388,6 +388,15 @@ internal static class LocalDetailedRecordsFixTests
         Record(item with { UnlockedAtUtc = Start });
         records.Flush();
         Equal<DateOnly?>(LocalRecordsRuntime.Date(earned, TimeZoneInfo.Local), store.Read().Achievements.Single().Date);
+        // A contract award is granted after the run ends: the journal keeps the day it was finished, and a later grant never moves it back.
+        records.Achievements(Owner, [new(new(2026, 12, 3), "contract-late", "starbridge")]);
+        records.Flush();
+        records.Achievements(Owner, [new(new(2026, 12, 2), "contract-late", "starbridge")]);
+        records.Flush();
+        Equal<DateOnly?>(new(2026, 12, 2), store.Read().Achievements.Single(row => row.Achievement == "contract-late").Date);
+        records.Achievements(Owner, [new(new(2026, 12, 5), "contract-late", "starbridge")]);
+        records.Flush();
+        Equal<DateOnly?>(new(2026, 12, 2), store.Read().Achievements.Single(row => row.Achievement == "contract-late").Date);
     }
 
     private static async Task BridgeRetirement()

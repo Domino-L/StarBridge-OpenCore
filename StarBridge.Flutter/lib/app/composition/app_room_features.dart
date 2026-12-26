@@ -1,11 +1,11 @@
 import '../../features/communities/communities_module.dart';
 import '../../features/communities/community_invite_flow.dart';
 import '../../features/communities/community_invite_port.dart';
+import '../../features/game_log/game_telemetry_port.dart';
 import '../../features/home/home_live_data.dart';
 import '../../features/party_rooms/bridge_party_rooms_adapter.dart';
 import '../../features/party_rooms/party_rooms_feature.dart';
 import '../../features/party_rooms/party_rooms_module.dart';
-import '../../features/settings/bridge_local_privacy.dart';
 import '../../features/social_spaces/bridge_social_spaces.dart';
 import '../../features/social_spaces/social_spaces_page.dart';
 import '../../platform/bridge/bridge_client_session.dart';
@@ -28,12 +28,20 @@ Iterable<FeatureDescriptor> createHomeAndRoomFeatures(
   ShellChromePort chrome,
   ManualPresenceController? presence,
   CommunitiesModule communities,
-  BridgeClientSession? session,
-) {
+  BridgeClientSession? session, {
+  GameTelemetryPort? telemetry,
+}) {
   final coreSpaces =
       session?.hostCapabilities.contains(BridgeSocialSpaces.capability) == true;
   return [
-    createAppHomeFeature(home, rooms, chrome, presence, coreSpaces: coreSpaces),
+    createAppHomeFeature(
+      home,
+      rooms,
+      chrome,
+      presence,
+      coreSpaces: coreSpaces,
+      telemetry: telemetry,
+    ),
     if (coreSpaces)
       createCoreSocialSpacesFeature(session!)
     else
@@ -45,9 +53,6 @@ Iterable<FeatureDescriptor> createHomeAndRoomFeatures(
                 context,
                 communities,
                 code,
-                createPrivacy: session == null
-                    ? null
-                    : () => BridgeLocalPrivacy(session),
               ),
       ),
   ];

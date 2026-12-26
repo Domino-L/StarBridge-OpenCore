@@ -32,6 +32,8 @@ class AchievementOrderControl<T> extends StatefulWidget {
   // Padding and border around one segment's label, all interaction suites.
   static const _segmentChrome = 48.0;
   static const compactWidth = 148.0;
+  // Label padding, the border and the drop-down arrow around the chosen text.
+  static const _compactChrome = 64.0;
 
   static double textWidth(BuildContext context, String text, TextStyle? style) {
     final painter = TextPainter(
@@ -43,6 +45,20 @@ class AchievementOrderControl<T> extends StatefulWidget {
     final width = painter.width;
     painter.dispose();
     return width;
+  }
+
+  /// The drop-down is never narrower than [compactWidth] and always wide enough
+  /// for its longest option, so no label is cut off in any language.
+  static double compactWidthFor(BuildContext context, Iterable<String> labels) {
+    final style = Theme.of(context).textTheme.bodyLarge;
+    var widest = 0.0;
+    for (final label in labels) {
+      widest = math.max(widest, textWidth(context, label, style));
+    }
+    return math.max(
+      MediaQuery.textScalerOf(context).scale(compactWidth),
+      widest + _compactChrome,
+    );
   }
 
   /// A segmented control gives every segment the width of the widest one.
@@ -132,8 +148,10 @@ class _AchievementOrderControlState<T>
         : SizedBox(
             width: math.min(
               constraints.maxWidth,
-              MediaQuery.textScalerOf(context)
-                  .scale(AchievementOrderControl.compactWidth),
+              AchievementOrderControl.compactWidthFor(
+                context,
+                segments.map((s) => s.label),
+              ),
             ),
             child: StarBridgeSelectField<T>(
               key: controlKey,

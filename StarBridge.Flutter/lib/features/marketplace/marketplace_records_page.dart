@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/components/starbridge_page_state.dart';
 import '../../design_system/icons/marketplace_icon.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
@@ -11,6 +12,7 @@ import 'marketplace_diagonal.dart';
 import 'marketplace_identity_avatar.dart';
 import 'marketplace_port.dart';
 import 'marketplace_records_controller.dart';
+import 'marketplace_contracts_copy.dart' show contractText;
 import 'marketplace_records_copy.dart';
 import 'marketplace_recovery.dart';
 import 'marketplace_surfaces.dart';
@@ -76,7 +78,8 @@ class _ReviewsState extends State<MarketplaceReviewsView> {
               list,
               login: widget.login,
               retry: _loadAll,
-              empty: recordsText(context, '还没有收到评价。'),
+              empty: recordsText(context, '还没有收到评价'),
+              emptyBody: recordsText(context, '交易后对方给你的评价会列在这里。'),
               row: (r, last) => _ReviewRow(r, last: last),
             ),
           ),
@@ -364,7 +367,13 @@ class _ReportsBlocksState extends State<MarketplaceReportsBlocksView> {
                   widget.c.load(blocks ? 'blocklist' : 'reports', more: true),
               empty: recordsText(
                 context,
-                blocks ? '黑名单是空的。拉黑从交易单发起。' : '还没有举报记录。新建举报从交易单里发起。',
+                blocks ? '黑名单是空的' : '还没有举报记录',
+              ),
+              emptyBody: recordsText(
+                context,
+                blocks
+                    ? '你拉黑的交易对象会列在这里。拉黑从交易单发起。'
+                    : '你提交的举报和处理结果会列在这里。新建举报从交易单里发起。',
               ),
               row: (r, last) => blocks
                   ? _BlockRow(r, widget.c, last: last)
@@ -632,6 +641,7 @@ class _RecordList extends StatelessWidget {
     required this.retry,
     this.login,
     required this.empty,
+    required this.emptyBody,
     required this.row,
     this.more,
   });
@@ -640,6 +650,7 @@ class _RecordList extends StatelessWidget {
   final VoidCallback retry;
   final VoidCallback? more;
   final String empty;
+  final String emptyBody;
   final Widget Function(MarketRow row, bool last) row;
   @override
   Widget build(BuildContext context) {
@@ -660,27 +671,12 @@ class _RecordList extends StatelessWidget {
         );
       }
       return StarBridgeEdgeScroll.inset(
-        child: Padding(
-        padding: const EdgeInsets.all(24),
         child: list.failed
-            ? marketTextAction(
-                key: const Key('market-records-retry'),
-                onPressed: retry,
-                child: Text(
-                  recordsText(
-                    context,
-                    list.error == 'marketplace.reauthorize_required'
-                        ? '需要重新授权后才能查看。'
-                        : '暂时读不到，点此重试。',
-                  ),
-                ),
+            ? StarBridgePageState.failed(
+                body: contractText(context, '交易服务暂时没有回应，稍后可以重新读取。'),
+                onAction: (_) => retry(),
               )
-            : Text(
-                empty,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: t.colors.textSecondary),
-              ),
-        ),
+            : StarBridgePageState.empty(title: empty, body: emptyBody),
       );
     }
     return ListView(

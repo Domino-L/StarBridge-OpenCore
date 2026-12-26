@@ -12,7 +12,6 @@ class CountingSharingFixture extends SharingFixture {
   int targetReads = 0;
   int publicationReads = 0;
   Completer<CommunitySharingTargets>? targetGate;
-  Completer<PrivacyPublicationView>? publicationGate;
   Duration? targetDelay;
 
   @override
@@ -34,14 +33,11 @@ class CountingSharingFixture extends SharingFixture {
     bool firstOfficialDefault = false,
   }) {
     publicationReads++;
-    final gate = publicationGate;
-    publicationGate = null;
-    return gate?.future ??
-        super.publication(
-          action,
-          revision: revision,
-          firstOfficialDefault: firstOfficialDefault,
-        );
+    return super.publication(
+      action,
+      revision: revision,
+      firstOfficialDefault: firstOfficialDefault,
+    );
   }
 }
 
@@ -104,7 +100,11 @@ void main() {
           'B',
         ]);
         expect(port.targetReads, 2, reason: 'Requests share one reread.');
-        expect(port.publicationReads, 2);
+        expect(
+          port.publicationReads,
+          1,
+          reason: 'A membership poll reads targets only.',
+        );
         h.ready = false; // Keep the automatic choice dialog out of this test.
         await tester.pump(const Duration(seconds: 1));
         expect(port.targetReads, 2);
@@ -178,7 +178,7 @@ void main() {
 
   for (final eventCount in [0, 1, 4]) {
     testWidgets(
-      'publication in flight coalesces $eventCount membership events into one reread',
+      'a round in flight coalesces $eventCount membership events into one reread',
       (tester) async {
         final port = CountingSharingFixture();
         final h = await Harness.create(tester, fixture: port);
@@ -188,23 +188,22 @@ void main() {
         );
         await h.controller.refresh();
         await h.settle(tester);
-        final gate = port.publicationGate = Completer<PrivacyPublicationView>();
+        final gate = port.targetGate = Completer<CommunitySharingTargets>();
+        final old = port.targets;
         await tester.pump(const Duration(minutes: 5));
         await tester.pump();
         expect(port.targetReads, 2);
-        expect(port.publicationReads, 2);
-        // The poll already read the old roster; only publication is blocked.
+        // The poll in flight will answer with the old roster.
         port.targets = CommunitySharingTargets(communities: []);
         for (var i = 0; i < eventCount; i++) {
           h.memberships.value++;
           await tester.pump(const Duration(milliseconds: 100));
         }
         expect(port.targetReads, 2);
-        gate.complete(const PrivacyPublicationView('applied'));
+        gate.complete(old);
         await tester.pump();
         final expectedReads = eventCount == 0 ? 2 : 3;
         expect(port.targetReads, expectedReads);
-        expect(port.publicationReads, expectedReads);
         expect(
           h.controller.communityTargets!.communities,
           eventCount == 0 ? hasLength(1) : isEmpty,
@@ -228,14 +227,14 @@ void main() {
       final h = await Harness.create(tester, fixture: port);
       port.targets = CommunitySharingTargets(communities: []);
       await h.controller.refresh();
-      final gate = port.publicationGate = Completer<PrivacyPublicationView>();
+      final gate = port.targetGate = Completer<CommunitySharingTargets>();
       await tester.pump(const Duration(minutes: 5));
       await tester.pump();
-      expect(port.publicationReads, 2);
+      expect(port.targetReads, 2);
       for (var i = 0; i < 4; i++) {
         h.memberships.value++;
       }
-      gate.complete(const PrivacyPublicationView('applied'));
+      gate.complete(port.targets);
       await tester.pump();
       expect(
         port.targetReads,
@@ -260,7 +259,7 @@ void main() {
         final h = await Harness.create(tester, fixture: port);
         port.targets = CommunitySharingTargets(communities: []);
         await h.controller.refresh();
-        final gate = port.publicationGate = Completer<PrivacyPublicationView>();
+        final gate = port.targetGate = Completer<CommunitySharingTargets>();
         await tester.pump(const Duration(minutes: 5));
         await tester.pump();
         h.memberships.value++;
@@ -275,7 +274,7 @@ void main() {
           h.memberships.value++;
           await tester.pump(const Duration(milliseconds: 100));
         }
-        gate.complete(const PrivacyPublicationView('applied'));
+        gate.complete(port.targets);
         await tester.pump();
         expect(port.targetReads, newEvent ? 4 : 3);
         await tester.pump(const Duration(seconds: 1));

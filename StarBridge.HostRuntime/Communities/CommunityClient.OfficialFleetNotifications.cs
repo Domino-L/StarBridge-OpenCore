@@ -11,6 +11,7 @@ internal sealed partial class CommunityClient
     internal async Task<CommunityNotificationFeed> ReadScmNotificationsWithOfficialAsync(
         string bearer, string scope, Action current, CancellationToken token)
     {
+        RelayServicePolicy.Current.Require(Updates.RelayFeature.Notifications);
         CommunityNotificationFeed? communities = null;
         Exception? communityFailure = null;
         try { communities = await ReadScmNotificationsAsync(bearer, scope, current, token); }

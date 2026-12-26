@@ -32,11 +32,11 @@ void main() {
     );
     expect(
       t.getRect(find.byKey(const ValueKey('browser-address'))),
-      const Rect.fromLTRB(8, 89, 831.5, 133),
+      const Rect.fromLTRB(8, 84, 831.5, 128),
     );
     expect(
       native.calls.lastWhere((c) => c.$1 == 'browserBounds').$2['y'],
-      134.0,
+      128.0,
     );
     await t.pumpWidget(const SizedBox());
     work.dispose();

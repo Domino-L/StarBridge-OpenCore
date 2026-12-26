@@ -1,3 +1,4 @@
+import '../../shared/relay_services.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/tokens/color_tokens.dart';
@@ -73,7 +74,8 @@ class OfficialFleetNotMemberView extends StatelessWidget {
   final Future<void> Function() onRetry;
 
   @override
-  Widget build(BuildContext context) => GuideEmptyState.active(context)
+  Widget build(BuildContext context) =>
+      !RelayService.officialFleet.blocked && GuideEmptyState.active(context)
       ? KeyedSubtree(
           key: const Key('official-fleet-not-member'),
           child: GuideEmptyState('fleet', onPrimary: onRetry),
@@ -187,27 +189,32 @@ class _OfficialFleetRetryMotion extends StatelessWidget {
   final String label;
   final Future<void> Function() onAction;
   @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return MergeSemantics(
-      key: const Key('official-fleet-retry-target'),
-      child: StarBridgeActionButton(
-        kind: StarBridgeActionKind.secondary,
-        controlKey: const Key('official-fleet-retry-native'),
-        onActivate: (source) =>
-            unawaited(runStarBridgeActivation<void>(source, onAction)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            StarBridgeIcon(
-              StarBridgeIconSemantic.refresh,
-              size: tokens.icons.small,
-            ),
-            SizedBox(width: tokens.space.xs),
-            Text(label),
-          ],
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: relayServices,
+    builder: (context, _) {
+      final tokens = context.tokens;
+      return MergeSemantics(
+        key: const Key('official-fleet-retry-target'),
+        child: StarBridgeActionButton(
+          kind: StarBridgeActionKind.secondary,
+          controlKey: const Key('official-fleet-retry-native'),
+          onActivate: RelayService.officialFleet.blocked
+              ? null
+              : (source) =>
+                    unawaited(runStarBridgeActivation<void>(source, onAction)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              StarBridgeIcon(
+                StarBridgeIconSemantic.refresh,
+                size: tokens.icons.small,
+              ),
+              SizedBox(width: tokens.space.xs),
+              Text(label),
+            ],
+          ),
         ),
-      ),
-    );
-  }
+      );
+    },
+  );
 }

@@ -23,9 +23,17 @@ Future<(PointsShopController, FakePointsShopPort)> _ready() async {
 }
 
 /// Catalog body as 117b76c serves it, plus the proposed `drawRules` block.
-Map<String, Object?> _catalogJson({bool withDraw = true}) => {
+Map<String, Object?> _catalogJson({
+  bool withDraw = true,
+  bool withRed = false,
+}) => {
   'schemaVersion': 1,
-  'quality': {'steel': 250, 'cyan': 600, 'gold': 1500},
+  'quality': {
+    'steel': 250,
+    'cyan': 600,
+    'gold': 1500,
+    if (withRed) 'red': 3000,
+  },
   'milestones': {'scm-holiday': 600},
   'items': [
     {
@@ -399,7 +407,7 @@ void main() {
     await controller.refresh();
     await t.pumpWidget(_earn(controller));
     await t.pumpAndSettle();
-    expect(find.text('铁 20 · 铜 30 · 银 45 · 白金 60 · 金 80 · 量子 200'), findsOne);
+    expect(find.text('铁 20 · 铜 30 · 银 45 · 铂 60 · 金 80 · 量子 200'), findsOne);
     expect(find.text('大吉 ×1.8–2.2 · 超级好运 ×5 · 超级厄运 ×3'), findsOne);
     expect(find.text('另加 200'), findsOne);
     expect(find.text('每天一次，签越好点数越多'), findsNothing);
@@ -416,7 +424,24 @@ void main() {
     await t.pumpWidget(_earn(controller));
     await t.pumpAndSettle();
     expect(find.text('每天一次，签越好点数越多'), findsOne);
-    expect(find.text('钢 250 · 青 600 · 金 1,500，SCM 成就也算'), findsOne);
+    // Before the red tier ships on the server (D1302) only the three tiers show.
+    expect(find.text('铁 250 · 银 600 · 金 1,500'), findsOne);
+    expect(find.textContaining('量子'), findsNothing);
+  });
+
+  testWidgets('how to earn lists the red tier once the catalog has it', (
+    t,
+  ) async {
+    final port = FakePointsShopPort()
+      ..catalogRead = PointsReadOk(
+        parsePointsCatalog(_catalogJson(withDraw: false, withRed: true)),
+      );
+    final controller = PointsShopController(port);
+    addTearDown(controller.dispose);
+    await controller.refresh();
+    await t.pumpWidget(_earn(controller));
+    await t.pumpAndSettle();
+    expect(find.text('铁 250 · 银 600 · 金 1,500 · 量子 3,000'), findsOne);
   });
 
   test('redeem rows name the item when the ledger carries itemId', () {

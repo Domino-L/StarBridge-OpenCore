@@ -98,13 +98,24 @@ internal static partial class SharingReviewRegressionTests
                 "internal bool HasObservedAppPresence(PrivacyPublicationInput input)",
                 "var snapshot = ReadObservedPublicationVisibility();"
             ],
+            // ROOMLEASE: only a fresh account ACK can renew membership. The
+            // publisher still observes invisibility first, even during admission.
+            ["Account/ScmAccountBridgeHost.RoomKeepalive.cs"] = [
+                "RealtimePresenceStatus is not (1 or 2) || Generation != generation ||"
+            ],
             ["Account/ScmAccountBridgeHost.Realtime.cs"] = [
+                // RTGRACE: only Flutter self display may use grace.
+                "private int? ReadSelfGrace(long generation)",
+                // Resolve a concurrent same-status reconnect only for the self response.
+                "private int? ReadSelfDisplay(long generation)",
+                "return RealtimePresenceStatus ?? ReadSelfGrace(generation);",
                 "private int? RealtimePresenceStatus",
-                "return _publicationVisibility = create(() => RealtimePresenceStatus);",
+                "_publicationVisibility = create(() => RealtimePresenceStatus);",
+                "_publicationVisibility.SelfDisplayFallback = ReadSelfDisplay;",
                 "internal PublicationVisibilitySnapshot? ReadObservedPublicationVisibility(bool wakePublication = true)",
                 "=> _publicationVisibility?.ReadPublicationSnapshot(wakePublication: wakePublication);",
                 // CONSENT-STATE #6: the raw read only deduplicates the transport event.
-                "changed = RealtimePresenceStatus != status;",
+                "var live = RealtimePresenceStatus;",
                 "else _ = ReadObservedPublicationVisibility(wakePublication: false);"
             ],
             // D487 item 2 (11-30): rally online reporting stops when invisible/offline.
@@ -173,10 +184,12 @@ internal static partial class SharingReviewRegressionTests
                 "public PlayerPresenceVisibilityMode PublicationMode => ReadPublicationSnapshot().Mode;",
                 "internal PublicationVisibilitySnapshot ReadPublicationSnapshot(bool wakePublication = true, bool captureForPublication = true)",
                 "var (observed, _) = ReadRealtimeObservation(scope);",
-                "var snapshot = ReadPublicationSnapshot();"
+                "var snapshot = ReadPublicationSnapshot();",
+                // Display fallback is applied only after the live snapshot has been observed.
+                "var display = snapshot.Observation ?? (setting ? null : SelfDisplayFallback?.Invoke(scope.Generation));"
             ]
         };
-        const string readPattern = @"\b(ReadVisibility|ReadPublicationSnapshot|ReadRealtimeObservation|CanRetainHeartbeat|ReadObservedPublicationVisibility|HasObservedAppPresence)\s*\(|_visibilitySnapshot\s*(\??\.Invoke)?\s*\(|realtimeStatus\s*(\??\.Invoke)?\s*\(|\bRealtimePresenceStatus\b";
+        const string readPattern = @"\bReadSelfDisplay\b|SelfDisplayFallback\s*(?:\??\.Invoke)?\s*\(|\b(ReadSelfGrace|ReadVisibility|ReadPublicationSnapshot|ReadRealtimeObservation|CanRetainHeartbeat|ReadObservedPublicationVisibility|HasObservedAppPresence)\s*\(|_visibilitySnapshot\s*(\??\.Invoke)?\s*\(|realtimeStatus\s*(\??\.Invoke)?\s*\(|\bRealtimePresenceStatus\b";
         foreach (var (file, text) in sources) {
             var reads = text.Split('\n').Select(l => l.Trim()).Where(l => Regex.IsMatch(l, readPattern)).ToArray();
             if (reads.Length == 0 && !expected.ContainsKey(file)) continue;

@@ -1,3 +1,5 @@
+import '../../shared/relay_services.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -490,6 +492,7 @@ class OfficialFleetRallyController extends ChangeNotifier {
   }
 
   Future<void> refresh({bool eligibility = false}) async {
+    if (RelayService.officialFleet.blocked) return;
     final source = _source, epoch = _epoch;
     // A rights question asked during a read, or lost to a failed one, is
     // answered by the next read rather than dropped.
@@ -605,7 +608,12 @@ class OfficialFleetRallyController extends ChangeNotifier {
     bool eligibility = false,
   }) async {
     final source = _source, epoch = _epoch;
-    if (_disposed || source == null || _busy) return 'unavailable';
+    if (RelayService.officialFleet.blocked ||
+        _disposed ||
+        source == null ||
+        _busy) {
+      return 'unavailable';
+    }
     _busy = true;
     notifyListeners();
     try {

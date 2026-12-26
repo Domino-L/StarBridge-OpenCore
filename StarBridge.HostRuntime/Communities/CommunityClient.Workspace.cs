@@ -74,6 +74,8 @@ internal sealed partial class CommunityClient
             foreach (var key in new[] { "isSelf", "isOwner", "online", "hasAvatar", "arrivalPendingConfirmation" }) fields[key] = member.GetProperty(key).GetBoolean();
             fields["gameName"] = DisplayRosterHandle((string)fields["gameName"]!, (bool)fields["isSelf"]!, selfHandle, rosterHandles);
             foreach (var key in new[] { "ship", "location", "locationConfidence", "serverRegion", "serverShard", "arrivalTargetCode" }) fields[key] = Optional(member, key, 512);
+            // Older clients still send the bare 5.0 target number.
+            fields["arrivalTargetCode"] = StarBridge.Core.Locations.QuantumPointNumber.Named(fields["arrivalTargetCode"] as string);
             fields["hasServerSession"] = OptionalServerSession(member);
             fields["lastOnlineDays"] = Support.LastOnlineDays.Resolve(Support.LastOnlineDays.ReadHour(member), null, DateTimeOffset.UtcNow);
             var offline = StarBridge.Core.Presence.OrganizationMemberPresence.IsOffline(
@@ -223,18 +225,35 @@ internal sealed partial class CommunityClient
         }
         else if (memberRef is not null)
         {
-            if (!_memberTargets.TryGetValue(memberRef, out var member) || member.Code != target.Code || member.Scope != scope ||
-                member.Expires <= DateTimeOffset.UtcNow) throw new AccountBridgeHostException("communities.refreshRequired");
-            memberId = member.MemberId;
+            memberId = RequireMemberTarget(memberRef, target, scope).MemberId;
         }
-        var path = $"/api/fleets/media?code={Uri.EscapeDataString(target.Code)}&kind={kind}&offset={offset}";
-        if (memberId is not null) path += "&memberId=" + Uri.EscapeDataString(memberId);
-        if (version is not null) path += "&version=" + Uri.EscapeDataString(version);
         var root = target.WpfS2Directory && kind == "logo" && !target.WpfS2RemoteMedia
             ? ReadDirectoryLogo(reference, offset, version, token)
             : target.WpfS2ViewerId is not null
             ? await WpfS2Media(bearer, target, kind, memberId, offset, version, token)
-            : await WorkspaceJson(bearer, path, token);
+            : await WorkspaceJson(bearer, MediaPath(target.Code, kind, memberId, offset, version), token);
+        var chunk = ReadMediaChunk(root, kind, memberId, offset, version);
+        if (kind == "logo")
+            RememberSharingLogoChunk(reference, target, sharingLogoEpoch, chunk.Version, chunk.MimeType, chunk.TotalBytes, offset, chunk.Data, token);
+        return new { schemaVersion = 1, kind, memberRef, version = chunk.Version, mimeType = chunk.MimeType, totalBytes = chunk.TotalBytes, offset, next = chunk.Next, data = chunk.Data };
+    }
+
+    private MemberTarget RequireMemberTarget(string memberRef, Target target, string scope) =>
+        _memberTargets.TryGetValue(memberRef, out var member) && member.Code == target.Code && member.Scope == scope &&
+        member.Expires > DateTimeOffset.UtcNow ? member : throw new AccountBridgeHostException("communities.refreshRequired");
+
+    private static string MediaPath(string code, string kind, string? memberId, int offset, string? version)
+    {
+        var path = $"/api/fleets/media?code={Uri.EscapeDataString(code)}&kind={kind}&offset={offset}";
+        if (memberId is not null) path += "&memberId=" + Uri.EscapeDataString(memberId);
+        if (version is not null) path += "&version=" + Uri.EscapeDataString(version);
+        return path;
+    }
+
+    private readonly record struct MediaChunk(string Version, string MimeType, int TotalBytes, int? Next, string Data, byte[] Bytes);
+
+    private static MediaChunk ReadMediaChunk(JsonElement root, string kind, string? memberId, int offset, string? version)
+    {
         var hash = Text(root, "version", 64);
         var mime = Text(root, "mimeType", 32);
         if (Number(root, "schemaVersion", 1, 1) != 1 || Text(root, "kind", 16) != kind || Optional(root, "memberId", 512) != memberId ||
@@ -242,12 +261,11 @@ internal sealed partial class CommunityClient
             Number(root, "offset", 0, 2 * 1024 * 1024) != offset || mime is not ("image/png" or "image/jpeg" or "image/bmp" or "image/gif" or "image/webp")) throw Invalid();
         var total = Number(root, "totalBytes", 1, kind is "banner" or "background" ? 2 * 1024 * 1024 : 512 * 1024);
         var data = Text(root, "data", 256 * 1024);
-        var count = Convert.FromBase64String(data).Length;
+        var bytes = Convert.FromBase64String(data);
+        var count = bytes.Length;
         int? next = root.GetProperty("next").ValueKind == JsonValueKind.Null ? null : Number(root, "next", 0, total);
         if (offset >= total || count != Math.Min(192 * 1024, total - offset) || next != (offset + count < total ? offset + count : null)) throw Invalid();
-        if (kind == "logo")
-            RememberSharingLogoChunk(reference, target, sharingLogoEpoch, hash, mime, total, offset, data, token);
-        return new { schemaVersion = 1, kind, memberRef, version = hash, mimeType = mime, totalBytes = total, offset, next, data };
+        return new(hash, mime, total, next, data, bytes);
     }
 
     private async Task<JsonElement> WorkspaceJson(string bearer, string path, CancellationToken token, int maximumBytes = 960 * 1024, bool officialImages = false)

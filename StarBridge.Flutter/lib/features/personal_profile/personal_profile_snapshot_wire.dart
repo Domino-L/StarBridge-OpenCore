@@ -7,6 +7,7 @@ import 'personal_profile_main_role.dart';
 import 'personal_profile_affiliation_wire.dart';
 import 'personal_profile_showcases.dart';
 import 'personal_profile_models.dart';
+import 'profile_background_reset_model.dart';
 import 'personal_profile_presentation.dart';
 import 'personal_profile_public_header.dart';
 import 'personal_profile_wire_tags.dart';
@@ -130,6 +131,10 @@ PersonalProfileSnapshot parsePersonalProfileSnapshot(
     ),
     availabilityWindows: _parseAvailability(content),
     timeZoneLabel: _optionalString(content, 'availabilityTimeZoneId') ?? '',
+    availabilityUtcOffsetMinutes:
+        editable || _optionalString(content, 'availabilityTimeZoneId') == null
+        ? null
+        : _availabilityOffset(payload['availabilityUtcOffsetMinutes']),
     gameplayMinutes: profileGameplayMinutes(
       _optionalMap(profile, 'gameplayStatistics'),
     ),
@@ -161,6 +166,10 @@ PersonalProfileSnapshot parsePersonalProfileSnapshot(
     allowEditing: editable,
   );
 }
+
+/// Optional Host decoration: a bad value must never fail the authorized page.
+int? _availabilityOffset(Object? value) =>
+    value is int && value.abs() <= 14 * 60 ? value : null;
 
 PersonalProfileVisibility _parseVisibility(Map<String, Object?> profile) {
   final value = _optionalString(profile, 'visibility');

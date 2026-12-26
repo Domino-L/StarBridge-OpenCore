@@ -171,6 +171,37 @@ class _Fixture {
 
 void main() {
   testWidgets(
+    'earned never populates the inbox; inbox push reads its own items',
+    (tester) async {
+      final f = _Fixture();
+      addTearDown(f.close);
+      final c = f.controller;
+      expect(await c.refresh(), isTrue);
+      final reads = f.reads;
+      f.secondRow = true;
+      await f.pair.host.send(
+        BridgeEnvelope(
+          protocolVersion: 1,
+          messageType: 'event',
+          name: 'achievements.earned',
+          sessionGeneration: 1,
+          sequence: ++f.sequence,
+          payload: const {'schemaVersion': 1, 'achievementId': 'first-entry'},
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(f.reads, reads);
+      expect(c.items, hasLength(1));
+      await f.push();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(f.reads, reads + 1);
+      expect(c.items, hasLength(2));
+      f.disposeController();
+    },
+  );
+
+  testWidgets(
     'BUILD128 queues a busy click, remaps its reference and retries a failed write',
     (tester) async {
       final f = _Fixture()..failMark = true;

@@ -442,6 +442,9 @@ internal static class OverlaySettingsTests
                 new { schemaVersion = 1 }));
             var persistedPayload = persistedBefore.Response.Payload;
             var appearances = persistedPayload.GetProperty("appearances");
+            Require(!persistedPayload.TryGetProperty("isOwnershipPending", out _) &&
+                appearances.EnumerateArray().All(item => item.GetProperty("isOwnershipPending").GetBoolean() ==
+                    (item.GetProperty("id").GetString() == "NightShadow")), "ownership pending is per appearance only");
             Require(appearances.GetArrayLength() == 3,
                 "workspace projects released and announced runtime appearances");
             var nightShadow = appearances.EnumerateArray().Single(item =>
@@ -721,7 +724,8 @@ internal static class OverlaySettingsTests
                 StartupTransition: "NightShadowFlowField",
                 RequiresEntitlement: true,
                 IsReleased: true,
-                IsAvailable: false),
+                IsAvailable: false,
+                IsOwnershipPending: true),
             new(
                 "Verdict",
                 "裁决",

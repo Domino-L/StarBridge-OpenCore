@@ -1,3 +1,5 @@
+import '../common/organization_member_management_shell.dart';
+import 'community_member_management.dart';
 import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:typed_data';
@@ -32,6 +34,7 @@ import '../settings/organization_personal_settings.dart';
 import '../settings/organization_privacy_pane.dart';
 
 String communitySettingsText(BuildContext context, String key) {
+  if (key == memberManagement) return memberManagementText(context, key);
   const copy = <String, (String, String, String)>{
     'title': ('组织设置', '組織設定', 'Organization settings'),
     'back': ('返回组织', '返回組織', 'Back to organization'),
@@ -65,7 +68,6 @@ String communitySettingsText(BuildContext context, String key) {
     'announcements': ('公告中心', '公告中心', 'Announcements'),
     'admissions': ('申请与邀请', '申請與邀請', 'Applications & invites'),
     'roles': ('成员角色', '成員角色', 'Member roles'),
-    'logs': ('操作记录', '操作記錄', 'Activity record'),
     'advanced': ('高级', '進階', 'Advanced'),
     'danger': ('交接与解散', '交接與解散', 'Transfer & dissolution'),
     'identity': ('组织信息', '組織資訊', 'Organization'),
@@ -118,6 +120,7 @@ class CommunitySettingsWorkspace extends StatefulWidget {
     required this.workspace,
     required this.targetRef,
     required this.onMembers,
+    this.members,
     required this.dangerActions,
     required this.hasDangerActions,
     this.logo,
@@ -146,6 +149,7 @@ class CommunitySettingsWorkspace extends StatefulWidget {
   final ValueChanged<Set<String>>? onWorkspaceChanged;
   final void Function(String code, String name)? onNameConfirmed;
   final VoidCallback onMembers;
+  final Widget? members;
   final Widget dangerActions;
   final bool hasDangerActions;
 
@@ -164,6 +168,17 @@ final class CommunitySettingsRequest {
 
 class CommunitySettingsWorkspaceState
     extends State<CommunitySettingsWorkspace> {
+  final _shell = GlobalKey<OrganizationMemberManagementShellState>();
+  bool _visited = false;
+  String? _initialTab;
+  CommunityManagementAccess get _access =>
+      CommunityManagementAccess(widget.port, widget.workspace);
+  String? _target(String id) => switch (id) {
+    'members' when _access.members => 'members',
+    'roles' when _access.roles => 'roles',
+    'logs' || 'audit' when _access.audit => 'audit',
+    _ => null,
+  };
   final _profile = GlobalKey<CommunityProfileDialogState>();
   final _roles = GlobalKey<CommunityRolesDialogState>();
   final _admissions = GlobalKey<CommunityManagementDialogState>();
@@ -181,7 +196,10 @@ class CommunitySettingsWorkspaceState
     super.didChangeDependencies();
     _personal = OrganizationPersonalSettings.of(context);
     // On first show nothing can be lost: open the asked page directly.
-    if (_offeredRequest() case final id?) _selected = id;
+    if (_offeredRequest() case final id?) {
+      _initialTab = _target(id);
+      _selected = _initialTab == null ? id : memberManagement;
+    }
   }
 
   @override
@@ -202,7 +220,8 @@ class CommunitySettingsWorkspaceState
     final request = widget.requestedTab;
     if (request == null || request.taken) return null;
     request.taken = true;
-    return _sections.any((entry) => entry.$1 == request.tab)
+    return _target(request.tab) != null ||
+            _sections.any((entry) => entry.$1 == request.tab)
         ? request.tab
         : null;
   }
@@ -219,18 +238,36 @@ class CommunitySettingsWorkspaceState
     _switching = true;
     try {
       if (!await confirmOrganizationNotificationLeave()) return false;
-      return await (_profile.currentState?.confirmLeave() ??
-          _roles.currentState?.confirmLeave() ??
-          _admissions.currentState?.confirmLeave() ??
-          _logs.currentState?.confirmLeave() ??
-          _announcements.currentState?.confirmLeave() ??
-          Future.value(true));
+      for (final guard in [
+        _profile.currentState?.confirmLeave,
+        _admissions.currentState?.confirmLeave,
+        _logs.currentState?.confirmLeave,
+        _announcements.currentState?.confirmLeave,
+        _roles.currentState?.confirmLeave,
+      ]) {
+        if (guard != null && !await guard()) return false;
+      }
+      return true;
     } finally {
       _switching = false;
     }
   }
 
   Future<void> _select(String id) async {
+    final target = _target(id);
+    if (target != null) {
+      if (_selected != memberManagement &&
+          (!await confirmLeave() || !mounted)) {
+        return;
+      }
+      if (_target(id) == null) return;
+      setState(() {
+        _initialTab = target;
+        _selected = memberManagement;
+      });
+      await _shell.currentState?.select(target);
+      return;
+    }
     if (id == _selected) {
       if (_profileSections.contains(id)) {
         _profile.currentState?.scrollToSection(_profileSections.indexOf(id));
@@ -309,14 +346,8 @@ class CommunitySettingsWorkspaceState
               access['canReviewApplications'] == true ||
               access['canCreateInvite'] == true))
         ('admissions', StandardIconSemantic.personAddAlt),
-      if (port is CommunityRolesPort &&
-          (port as CommunityRolesPort).rolesAvailable &&
-          (owner || access['canEditProfile'] == true))
-        ('roles', StandardIconSemantic.adminPanelSettings),
-      if (port is CommunityLogsPort &&
-          (port as CommunityLogsPort).logsAvailable &&
-          access['canViewLogs'] == true)
-        ('logs', StandardIconSemantic.history),
+      if (_access.visible)
+        (memberManagement, StandardIconSemantic.adminPanelSettings),
       if (widget.hasDangerActions)
         ('danger', StandardIconSemantic.warningAmber),
       if (_personal?.privacy != null)
@@ -427,9 +458,7 @@ class CommunitySettingsWorkspaceState
         for (final action in [
           if (available.contains('profile'))
             ('profile', StandardIconSemantic.edit, 'profile', 'profileHelp'),
-          if (widget.workspace.access['isOwner'] == true ||
-              widget.workspace.access['canRemoveMembers'] == true ||
-              available.contains('roles'))
+          if (_access.members)
             (
               'members',
               StandardIconSemantic.people,
@@ -443,7 +472,7 @@ class CommunitySettingsWorkspaceState
               'admissions',
               'admissionsHelp',
             ),
-          if (available.contains('roles'))
+          if (_access.roles)
             (
               'roles',
               StandardIconSemantic.adminPanelSettings,
@@ -490,7 +519,7 @@ class CommunitySettingsWorkspaceState
     child: StarBridgeActionRow(
       controlKey: ValueKey('settings-quick-$id'),
       semanticLabel: t(title),
-      onActivate: (_, _) => id == 'members' ? widget.onMembers() : _select(id),
+      onActivate: (_, _) => _select(id),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
         decoration: BoxDecoration(
@@ -575,15 +604,56 @@ class CommunitySettingsWorkspaceState
         });
       },
     ),
-    'roles' => CommunityRolesDialog(
-      key: _roles,
-      embedded: true,
-      activityWorkspace: widget.workspace,
-      port: widget.port as CommunityRolesPort,
-      targetRef: widget.targetRef,
-      onSaved: () {
-        _workspaceChanged({});
-      },
+    memberManagement => Padding(
+      padding: const EdgeInsets.only(top: 16, left: 16, right: 16),
+      child: OrganizationMemberManagementShell(
+        key: _shell,
+        initial: _initialTab,
+        confirmLeave: confirmLeave,
+        tabs: [
+          if (_access.members)
+            MemberManagementTab(
+              'members',
+              (_) =>
+                  widget.members ??
+                  Center(
+                    child: StarBridgeActionButton(
+                      kind: StarBridgeActionKind.secondary,
+                      onActivate: (_) => widget.onMembers(),
+                      child: Text(t('openMembers')),
+                    ),
+                  ),
+              bounded: true,
+            ),
+          if (_access.roles)
+            MemberManagementTab(
+              'roles',
+              (_) => CommunityRolesDialog(
+                key: _roles,
+                embedded: true,
+                activityWorkspace: widget.workspace,
+                port: widget.port as CommunityRolesPort,
+                targetRef: widget.targetRef,
+                onSaved: () {
+                  _workspaceChanged({});
+                },
+              ),
+              bounded: true,
+            ),
+          if (_access.audit)
+            MemberManagementTab(
+              'audit',
+              (_) => CommunityLogsDialog(
+                key: _logs,
+                embedded: true,
+                port: widget.port as CommunityLogsPort,
+                targetRef: widget.targetRef,
+                contextInvalidations: widget.contextInvalidations,
+              ),
+              bounded: true,
+            ),
+        ],
+      ),
     ),
     'admissions' => CommunityManagementDialog(
       key: _admissions,
@@ -599,13 +669,6 @@ class CommunitySettingsWorkspaceState
               widget.workspace.access['isOwner'] == true
           ? 'applications'
           : 'invites',
-    ),
-    'logs' => CommunityLogsDialog(
-      key: _logs,
-      embedded: true,
-      port: widget.port as CommunityLogsPort,
-      targetRef: widget.targetRef,
-      contextInvalidations: widget.contextInvalidations,
     ),
     'announcements' => CommunityAnnouncementEntry(
       key: _announcements,
@@ -635,6 +698,12 @@ class CommunitySettingsWorkspaceState
     final selected = sections.any((entry) => entry.$1 == _selected)
         ? _selected
         : 'overview';
+    if (selected != _selected) _selected = selected;
+    if (!_access.visible) {
+      _visited = false;
+      _initialTab = null;
+    }
+    if (selected == memberManagement) _visited = true;
     return OrganizationSettingsLayout(
       sections: [
         for (final entry in sections)
@@ -643,7 +712,21 @@ class CommunitySettingsWorkspaceState
       label: t,
       selected: selected,
       onSelected: _select,
-      content: _content(selected),
+      content: IndexedStack(
+        index: selected == memberManagement ? 1 : 0,
+        sizing: StackFit.expand,
+        children: [
+          if (selected != memberManagement)
+            _content(selected)
+          else
+            const SizedBox.shrink(),
+          if (_visited)
+            TickerMode(
+              enabled: selected == memberManagement,
+              child: _content(memberManagement),
+            ),
+        ],
+      ),
     );
   }
 }

@@ -20,6 +20,7 @@ class AccountMessagePanel extends StatelessWidget {
     this.actionKey,
     this.onAction,
     this.onActionSource,
+    this.actionBusy = false,
     super.key,
   });
 
@@ -29,6 +30,9 @@ class AccountMessagePanel extends StatelessWidget {
   final String? actionKey;
   final VoidCallback? onAction;
   final ValueChanged<InteractionSource>? onActionSource;
+
+  /// Shows a small spinner before the action's label.
+  final bool actionBusy;
 
   @override
   Widget build(BuildContext context) {
@@ -75,7 +79,30 @@ class AccountMessagePanel extends StatelessWidget {
                 onActivate:
                     onActionSource ??
                     (onAction == null ? null : (_) => onAction!()),
-                child: Text(strings.text(key)),
+                child: actionBusy
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox.square(
+                            dimension: tokens.icons.small,
+                            child: CircularProgressIndicator(
+                              key: const Key('account-message-action-busy'),
+                              // Reduced motion shows a still arc.
+                              value: MediaQuery.disableAnimationsOf(context)
+                                  ? .7
+                                  : null,
+                              strokeWidth: tokens.stroke.strong,
+                              color: tokens.colors.textPrimary,
+                            ),
+                          ),
+                          SizedBox(width: tokens.space.xs),
+                          Text(
+                            strings.text(key),
+                            style: TextStyle(color: tokens.colors.textPrimary),
+                          ),
+                        ],
+                      )
+                    : Text(strings.text(key)),
               ),
           ],
         ),
@@ -114,6 +141,7 @@ class AccountInlineNotice extends StatelessWidget {
   const AccountInlineNotice({
     required this.icon,
     required this.textKey,
+    this.formatText,
     required this.color,
     required this.background,
     super.key,
@@ -121,12 +149,14 @@ class AccountInlineNotice extends StatelessWidget {
 
   final StarBridgeIconSemantic icon;
   final String textKey;
+  final String Function(String)? formatText;
   final Color color;
   final Color background;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final text = AppStrings.of(context).text(textKey);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: background,
@@ -141,7 +171,7 @@ class AccountInlineNotice extends StatelessWidget {
             SizedBox(width: tokens.space.xs),
             Expanded(
               child: Text(
-                AppStrings.of(context).text(textKey),
+                formatText?.call(text) ?? text,
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: color),
               ),

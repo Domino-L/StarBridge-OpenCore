@@ -7,6 +7,7 @@ import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/interaction/starbridge_native_icon_action.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
+import '../../design_system/styles/achievement_hall_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'achievement_art.dart';
 import 'swift_leaderboard.dart';
@@ -66,24 +67,51 @@ class AchievementDetail extends StatelessWidget {
           ),
         ],
         AchievementRarityInfo(presentation: p),
-        if (definition.id == 'contract-tsg-swift' && leaderboard != null)
-          SwiftLeaderboardEntry(controller: leaderboard!),
+        if (definition.source == AchievementSource.bridge)
+          for (final track in SwiftTrack.values)
+            if (definition.id == 'contract-${track.id}')
+              SwiftLeaderboardEntry(controller: leaderboard, track: track),
         const SizedBox(height: 14),
         if (p.earned && p.memory.isNotEmpty) ...[
           Text(p.memory),
-          const SizedBox(height: 18),
+          if (p.signature case final signature?)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '—— $signature',
+                textAlign: TextAlign.start,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: tokens.colors.textSecondary,
+                ),
+              ),
+            ),
+          if (p.showCondition) const SizedBox(height: 18),
         ],
-        Text(
-          metric == null
-              ? s.text('achievements.condition')
-              : s
-                    .text('achievements.metricCondition')
-                    .replaceAll('{metric}', s.text(metric)),
-          style: TextStyle(fontSize: 12, color: tokens.colors.textSecondary),
-        ),
-        const SizedBox(height: 6),
-        Text(p.condition),
-        const SizedBox(height: 10),
+        if (p.showCondition) ...[
+          Text(
+            metric == null || p.concealed
+                ? s.text('achievements.condition')
+                : s
+                      .text('achievements.metricCondition')
+                      .replaceAll('{metric}', s.text(metric)),
+            style: TextStyle(fontSize: 12, color: tokens.colors.textSecondary),
+          ),
+          const SizedBox(height: 6),
+          Text(p.condition),
+          if (p.conditionNote case final note?) ...[
+            const SizedBox(height: 4),
+            Text(
+              note,
+              key: Key('achievement-condition-note-${definition.id}'),
+              style: TextStyle(
+                fontSize: 12,
+                color: tokens.colors.textSecondary,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+        ],
         if (achievementChecklists.containsKey(definition.id) && !p.concealed)
           AchievementChecklist(
             key: ValueKey('achievement-checklist-of-${definition.id}'),
@@ -236,13 +264,24 @@ class AchievementDetail extends StatelessWidget {
                           MediaQuery.sizeOf(context).width < 760 ||
                           MediaQuery.textScalerOf(context).scale(1) >= 1.5 ||
                           constraints.maxWidth < 600;
-                      final art = AchievementArt(
+                      final Widget picture = AchievementArt(
                         definition: definition,
                         earned: p.earned,
                         size: stacked
                             ? constraints.maxWidth.clamp(1, 240)
                             : 240,
                       );
+                      // Our hidden pictures are dark already; the plain icon
+                      // of a hidden SCM achievement is not.
+                      final art =
+                          p.concealed &&
+                              definition.source == AchievementSource.scm
+                          ? ColorFiltered(
+                              key: const Key('achievement-detail-dark-icon'),
+                              colorFilter: AchievementHallPalette.concealedArt,
+                              child: picture,
+                            )
+                          : picture;
                       return stacked
                           ? Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,

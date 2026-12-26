@@ -13,6 +13,7 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  intl: ^0.20.3
   starbridge_interaction:
     path: packages/starbridge_interaction
   video_player: ^2.14.0
@@ -44,7 +45,6 @@ flutter:
     - assets/overlay-appearances/
     - assets/font-licenses/
     - assets/legal/
-    - assets/profile-wallpapers/
     - assets/profile-wallpapers/thumbs/
     - assets/ships/
     # Optional local WPF system media; the UI also supports a neutral fallback.
@@ -53,6 +53,7 @@ flutter:
     - assets/daily-sign/
     # 大版本更新海报的主图和卡片图（版本记录 poster.hero、poster.cards[].image）。
     - assets/release-notes/
+    - assets/data/
 
   fonts:
     - family: Source Sans 3

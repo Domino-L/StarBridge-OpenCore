@@ -1,3 +1,4 @@
+import '../common/sanction.dart';
 import 'friends_module.dart';
 
 /// A stable display key for one person across directory reads. Command and
@@ -16,6 +17,7 @@ final class FriendActionOutcome {
     this.action, {
     this.name,
     this.error,
+    this.sanction,
     this.kept,
     this.index = 0,
   });
@@ -23,6 +25,7 @@ final class FriendActionOutcome {
   final String action;
   final String? name;
   final String? error;
+  final Sanction? sanction;
   final FriendRow? kept;
   final int index;
   bool get success => error == null;

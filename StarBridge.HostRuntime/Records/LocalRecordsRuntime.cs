@@ -59,7 +59,6 @@ internal sealed partial class LocalRecordsRuntime : IDisposable
         internal int Total;
         internal int DetailedFilesSkipped;
         internal bool Running = true;
-        internal bool WaitingForGame;
         internal string? Refused;
     }
 
@@ -469,7 +468,8 @@ internal sealed partial class LocalRecordsRuntime : IDisposable
             if (!ValidId(row.Achievement)) continue;
             if (seen.TryGetValue((row.Source, row.Achievement), out var index))
             {
-                if (row.Date is null || entry.Data.Achievements[index].Date is not null) continue;
+                // A date is only ever moved earlier: a late grant must not hide the day the contract was done.
+                if (row.Date is not { } date || entry.Data.Achievements[index].Date is { } kept && kept <= date) continue;
                 entry.Data.Achievements[index] = row;
             }
             else

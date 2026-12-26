@@ -22,6 +22,11 @@ internal sealed class FirstUseStartupReader
     internal const string MarkerDirectory = "first-use-start-v1";
     internal const string ReturningMarker = "returning.v1";
     internal const string StartedMarker = "started.v1";
+    // - nothing before: an installation that calls itself an update, on a root nobody has used. Setup stays closed,
+    //   but sharing is asked first: installing twice before the first start looks exactly like this.
+    private const string NothingBeforeMarker = "nothing-before.v1";
+    // Roots whose new user could not be recorded: they are asked for the rest of this run.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Unrecorded = new(StringComparer.OrdinalIgnoreCase);
     private readonly FirstUseStartupObservation _initial;
     private readonly LocalFirstUseStore _local;
     private readonly FirstUseCompletionStore _completion;
@@ -29,6 +34,7 @@ internal sealed class FirstUseStartupReader
     private readonly string _history;
     private readonly bool _started;
     private readonly string? _marker;
+    private readonly bool _nothingBefore;
     private readonly FirstUseInstallSource? _installation;
     internal FirstUseStartupReader(string root, Func<FirstUseInstallSource?> installation, bool record = true)
     {
@@ -55,11 +61,44 @@ internal sealed class FirstUseStartupReader
         _marker = _initial.Reason == "updateInstallation" || _initial.Reason == "previousUse" && _history == "deviceUse"
             ? ReturningMarker
             : _initial.Eligibility == "firstUse" && !_started ? StartedMarker : null;
-        if (record) _ = EnsureRecorded();
+        _nothingBefore = _initial.Reason == "updateInstallation" &&
+            !Present(Path.Combine(HostDataRoot.BootstrapDirectory, Storage.StorageRootLocator.FileName)) && NoAccountData();
+        if (record && !EnsureRecorded() && (_nothingBefore || _marker == StartedMarker))
+            Unrecorded[Path.GetFullPath(root)] = 0;
     }
 
     // Keep the startup result even after mode switching saves resumable progress.
     internal FirstUseStartupObservation Read() => _initial;
+
+    /// <summary>
+    /// Whoever started new on this root is asked before anything is shared, whatever this version has saved since. A mark
+    /// that is there but cannot be read counts: asking again is safe, sharing without asking is not.
+    /// </summary>
+    internal static bool AsksBeforeSharing(string root) => Unrecorded.ContainsKey(Path.GetFullPath(root)) ||
+        Marked(root, StartedMarker) || Marked(root, NothingBeforeMarker);
+
+    private static bool Marked(string root, string marker) => Present(Path.Combine(root, Marker(marker)));
+
+    private static bool Present(string path)
+    {
+        try
+        {
+            _ = File.GetAttributes(path);
+            return true;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return true; }
+    }
+
+    // What people save here is previous use too, although they do not decide the setup guide. Whoever has
+    // moved the data has used it before, wherever that data is now.
+    private bool NoAccountData()
+    {
+        try { return !HasAny(_root, ["privacy-local-v1", "sharing-defaults-v1", "local-first-use-v1",
+            "first-use-mode-v1", "guide-state-v1", "hangar-local-v1", "local-contract-history-v1", "shared-events-v1"], directories: true) &&
+            !HasAny(_root, ["notification-settings.v1.json"]); }
+        catch { return false; }
+    }
 
     // Called at startup and again before the guide or Usage mode saves anything.
     // False means the marker still could not be written: the caller must not save,
@@ -67,21 +106,27 @@ internal sealed class FirstUseStartupReader
     internal bool EnsureRecorded()
     {
         if (_marker is null) return true;
+        // First: once "returning" is there, later starts no longer look at the installation.
+        return (!_nothingBefore || Record(NothingBeforeMarker)) && Record(_marker);
+    }
+
+    private bool Record(string marker)
+    {
         try
         {
-            if (HasAny(_root, [Marker(_marker)])) return true;
+            if (HasAny(_root, [Marker(marker)])) return true;
             var directory = Path.Combine(Path.GetFullPath(_root), MarkerDirectory);
             // Throws for a file in its place or a link anywhere on the path.
             _ = HasAny(_root, [MarkerDirectory], directories: true);
             Directory.CreateDirectory(directory);
             // Recheck after creation: never write through a link planted meanwhile.
-            if (HasAny(_root, [Marker(_marker)])) return true;
-            using var file = new FileStream(Path.Combine(directory, _marker), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            if (HasAny(_root, [Marker(marker)])) return true;
+            using var file = new FileStream(Path.Combine(directory, marker), FileMode.CreateNew, FileAccess.Write, FileShare.None);
             file.Write("1"u8);
             file.Flush(true);
             return true;
         }
-        catch (IOException) when (SafeExists(_marker)) { return true; }
+        catch (IOException) when (SafeExists(marker)) { return true; }
         catch { return false; }
     }
 

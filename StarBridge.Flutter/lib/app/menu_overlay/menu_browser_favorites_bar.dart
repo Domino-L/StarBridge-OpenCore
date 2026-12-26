@@ -51,8 +51,9 @@ class MenuBrowserFavoritesBar extends StatelessWidget {
             for (final item in favorites.items)
               DecoratedBox(
                 decoration: BoxDecoration(
-                  color: ink.tile,
-                  border: Border(left: BorderSide(color: ink.blue, width: 2)),
+                  // D1040 甲: a rounded chip, no side bar.
+                  color: ink.raised,
+                  borderRadius: BorderRadius.circular(BridgeRadius.control),
                 ),
                 child: BridgeMenuAction(
                   key: ValueKey('browser-favorite-${item.url}'),

@@ -1,3 +1,5 @@
+import 'profile_achievement_uniqueness.dart';
+
 /// Server read provenance, not an instruction to copy local or legacy data.
 /// Retains exact wire content for later explicit-group edits without projecting
 /// rich layouts or unresolved ship references through a lossy UI model.
@@ -35,6 +37,9 @@ final class PersonalProfilePresentation {
       // sent only when the owner changed them.
       ..remove('favoriteShowcaseExtras')
       ..remove('mainRole');
+    // Dropping a primary pick must not revive its old duplicate in an
+    // omitted extra group. Also normalize after applying the draft below.
+    normalizeAchievementFields(nextContent);
     // WhenWritingNull omits these nullable record properties on a Host read,
     // but the page write contract requires both keys in the content object.
     nextContent.putIfAbsent('availabilityTimeZoneId', () => null);
@@ -70,6 +75,7 @@ final class PersonalProfilePresentation {
         }
       }
     }
+    normalizeAchievementFields(nextContent);
     return _freeze({
       'schemaVersion': 1,
       'expectedRevision': revision,

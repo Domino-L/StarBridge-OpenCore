@@ -5,15 +5,6 @@ import 'package:starbridge_flutter/features/local_records/local_records_port.dar
 import 'journal_fixtures.dart';
 
 void main() {
-  test('only the known backfill state means waiting for the game', () {
-    final wire = monthWire(empty: true);
-    expect(JournalMonth.parse(wire).data!.backfillWaitingForGame, isFalse);
-    wire['backfill'] = 'waitingForGame';
-    expect(JournalMonth.parse(wire).data!.backfillWaitingForGame, isTrue);
-    wire['backfill'] = 'unknown';
-    expect(JournalMonth.parse(wire).data!.backfillWaitingForGame, isFalse);
-  });
-
   test('preserves coverage and unknown metrics even on an empty month', () {
     final result = JournalMonth.parse(monthWire(empty: true));
     expect(result.state, LocalRecordsState.empty);

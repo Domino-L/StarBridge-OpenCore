@@ -267,5 +267,5 @@ public sealed partial class OAuthPkceClient
 /// <summary>A token refresh/credential recovery failed temporarily, never proof of
 /// user rejection. StatusCode is deliberately null; endpoint status cannot be
 /// classified as a resource 401. Callers may use existing retry/backoff policy.</summary>
-public sealed class ScmRefreshTemporarilyUnavailableException(string message)
-    : HttpRequestException(message);
+public sealed class ScmRefreshTemporarilyUnavailableException(string message, Exception? inner = null)
+    : HttpRequestException(message, inner);

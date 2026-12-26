@@ -183,3 +183,13 @@ class TestHomeRooms implements PartyRoomsPort, RoomCommandsPort {
   @override
   Future<void> close() async {}
 }
+
+/// The shared state inside a home card may shrink a little for long
+/// translations, never into tiny words and a tiny button.
+void expectReadableHomeCardState(WidgetTester tester) {
+  final button = find.byKey(const Key('page-state-failed-action'));
+  final real = tester.getSize(button).height;
+  final shown = tester.getBottomLeft(button).dy - tester.getTopLeft(button).dy;
+  expect(shown / real, greaterThanOrEqualTo(0.85));
+  expect(tester.takeException(), isNull);
+}

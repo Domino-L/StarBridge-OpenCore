@@ -18,6 +18,7 @@ public sealed partial class FlutterInstalledUpdateInstallation : IDisposable
     private Process? _helper;
     private bool _handedOff, _disposed;
     private bool _silent;
+    private InstalledUpdateStaging _own = new();
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _work = new(1, 1);
     // Three times the ten-minute limit on preparing an update.
@@ -58,7 +59,9 @@ public sealed partial class FlutterInstalledUpdateInstallation : IDisposable
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _lifetime.Token);
         var token = timeout.Token;
-        if (!await _work.WaitAsync(0, token)) throw new InvalidOperationException("Update already active.");
+        // The user's own update wins over background staging, which lets go at once.
+        CancelStaging();
+        if (!await _work.WaitAsync(ManualYield, token)) throw new InvalidOperationException("Update already active.");
         try {
             if (diagnostics is not null) diagnostics.Step = "registration";
             if (_handedOff) throw new InvalidOperationException("Update handoff already accepted.");
@@ -76,6 +79,7 @@ public sealed partial class FlutterInstalledUpdateInstallation : IDisposable
             var root = CreatePreparationWorkspace(_registration.Directory, diagnostics: diagnostics);
             _root = root;
             _download = await _source.DownloadAsync(root, version, progress, token, diagnostics);
+            _own.Add(new(Path.GetFileName(_download.Path), new FileInfo(_download.Path).Length, _download.Manifest.DownloadSha256.ToLowerInvariant()));
             FlutterDeltaUpdates.RequireHelperCapability(_download.Patch, _registration.Version);
             token.ThrowIfCancellationRequested();
             if (diagnostics is not null) diagnostics.Step = "registration";
@@ -83,7 +87,7 @@ public sealed partial class FlutterInstalledUpdateInstallation : IDisposable
             return _download.Path;
         }
         catch { if (_recovery is null) ReleaseUnhandedAttempt(); throw; }
-        finally { _work.Release(); }
+        finally { _work.Release(); ResumeStaging(); }
     }
 
     // Caller holds the preparation gate through workspace creation and download.
@@ -106,7 +110,8 @@ public sealed partial class FlutterInstalledUpdateInstallation : IDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _lifetime.Token);
         timeout.CancelAfter(_recovery is null ? TimeSpan.FromMinutes(2) : TimeSpan.FromMinutes(5));
         var token = timeout.Token;
-        if (!await _work.WaitAsync(0, token)) throw new InvalidOperationException("Update already active.");
+        CancelStaging();
+        if (!await _work.WaitAsync(ManualYield, token)) throw new InvalidOperationException("Update already active.");
         try {
             if (_recovery is not null) { await HandoffRecoveryAsync(artifact, token); return; }
             FlutterDeltaUpdates.RequireHelperCapability(_download?.Patch, _registration.Version);
@@ -114,11 +119,32 @@ public sealed partial class FlutterInstalledUpdateInstallation : IDisposable
             if (_handedOff || _root is null || _download is null || artifact != _download.Path) throw new InvalidOperationException("Prepared installer is no longer available.");
             _source.RequireCurrentChannel(_download);
             using var gate = AcquirePreparationGate(_registration.Directory);
+            var (helper, _, lease) = await PrepareHelperAsync(artifact, token);
+            using var helperLease = lease;
+            await LaunchHelperAsync(helper, token);
+        }
+        catch (Exception error) {
+            if (_recovery is not null) {
+                if (error is not OperationCanceledException) { _failedRecovery = _recovery.State.Nonce; _recovery = null; }
+                RecoveryDiagnostic(error);
+            }
+            // Never remove a journal which may be needed to explain an uncertain
+            // handoff. A new attempt cannot silently replace it.
+            if (_root is not null && !File.Exists(Path.Combine(_root, "installed-state.json"))) ReleaseUnhandedAttempt();
+            throw;
+        }
+        finally { _work.Release(); ResumeStaging(); }
+    }
+
+    // Caller holds _work and the preparation gate. Leaves a complete plan behind.
+    private async Task<(string Helper, InstalledUpdatePlan Plan, FileStream Lease)> PrepareHelperAsync(string artifact, CancellationToken token)
+    {
+            var root = _root!;
             var maintenance = Path.Combine(_registration.Directory, "native_host", "maintenance");
             var helperSource = Path.Combine(maintenance, "StarBridge.UpdateHelper.exe");
             await FlutterInstallerPublisherVerifier.VerifyInstalledBinaryAsync(helperSource, _registration.Version, token);
             InstalledUpdateFiles.Tree(maintenance);
-            var helperRoot = Path.Combine(_root, "helper");
+            var helperRoot = Path.Combine(root, "helper");
             Directory.CreateDirectory(helperRoot);
             // Copy the complete helper runtime out of the directory Inno replaces.
             // The current package owns these dependencies; no remote helper URL.
@@ -127,25 +153,39 @@ public sealed partial class FlutterInstalledUpdateInstallation : IDisposable
                 InstalledUpdateFiles.Plain(source);
                 var target = Path.Combine(helperRoot, Path.GetRelativePath(maintenance, source));
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                var described = InstalledUpdatePreservation.Describe(maintenance, source);
+                _own.Add(described with { Path = "helper/" + described.Path });
                 using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
                 using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                await input.CopyToAsync(output, token); output.Flush(true);
+                // Stops between files, so that stopping never leaves half of one.
+                await input.CopyToAsync(output, CancellationToken.None); output.Flush(true);
             }
             var helper = Path.Combine(helperRoot, "StarBridge.UpdateHelper.exe");
             await FlutterInstallerPublisherVerifier.VerifyInstalledBinaryAsync(helper, _registration.Version, token);
-            using var helperLease = new FileStream(helper, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var helperLease = new FileStream(helper, FileMode.Open, FileAccess.Read, FileShare.Read);
+            try {
             using var host = Process.GetCurrentProcess();
             var plan = CreatePlan(host, artifact) with {
-                HelperFiles = InstalledUpdatePreservation.Pack(InstalledUpdatePreservation.DescribeHelper(_root, helperRoot)),
+                HelperFiles = InstalledUpdatePreservation.Pack(InstalledUpdatePreservation.DescribeHelper(root, helperRoot)),
                 PreviousMetadata = InstalledUpdatePreservation.Pack(InstalledUpdatePreservation.PreviousMetadata(_registration.Directory, _registration.Version)) };
-            plan.Validate(_root);
-            InstalledUpdateFiles.Write(Path.Combine(_root, "installer-manifest.json"), _download.SignedManifest);
+            plan.Validate(root);
+            var manifest = Path.Combine(root, "installer-manifest.json");
+            InstalledUpdateFiles.Write(manifest, _download!.SignedManifest);
+            _own.Add(InstalledUpdatePreservation.Describe(root, manifest));
             plan = plan with { HelperFiles = InstalledUpdatePreservation.Pack([.. InstalledUpdatePreservation.Unpack(plan.HelperFiles),
-                InstalledUpdatePreservation.Describe(_root, Path.Combine(_root, "installer-manifest.json"))]) };
-            InstalledUpdateFiles.Write(Path.Combine(_root, InstalledUpdatePlan.FileName), plan);
+                InstalledUpdatePreservation.Describe(root, manifest)]) };
+            var planPath = Path.Combine(root, InstalledUpdatePlan.FileName);
+            InstalledUpdateFiles.Write(planPath, plan);
+            _own.Add(InstalledUpdatePreservation.Describe(root, planPath)); // Last: until it goes it proves the others.
+            return (helper, plan, helperLease);
+            } catch { helperLease.Dispose(); throw; }
+    }
+
+    private async Task LaunchHelperAsync(string helper, CancellationToken token)
+    {
             if (_silentRecheck is not null) await _silentRecheck(token);
-            _source.RequireCurrentChannel(_download);
-            _helper = await FlutterUpdateHandoff.StartInstalledAsync(helper, Path.Combine(_root, InstalledUpdatePlan.FileName), token);
+            _source.RequireCurrentChannel(_download!);
+            _helper = await FlutterUpdateHandoff.StartInstalledAsync(helper, Path.Combine(_root!, InstalledUpdatePlan.FileName), token);
             if (_silent) {
                 token.ThrowIfCancellationRequested();
                 if (_silentRecheck is not null) await _silentRecheck(token);
@@ -161,19 +201,7 @@ public sealed partial class FlutterInstalledUpdateInstallation : IDisposable
             }
             _handedOff = true;
             // The helper's independent validated read lease now owns the artifact.
-            _download.Dispose(); _download = null;
-        }
-        catch (Exception error) {
-            if (_recovery is not null) {
-                if (error is not OperationCanceledException) { _failedRecovery = _recovery.State.Nonce; _recovery = null; }
-                RecoveryDiagnostic(error);
-            }
-            // Never remove a journal which may be needed to explain an uncertain
-            // handoff. A new attempt cannot silently replace it.
-            if (_root is not null && !File.Exists(Path.Combine(_root, "installed-state.json"))) ReleaseUnhandedAttempt();
-            throw;
-        }
-        finally { _work.Release(); }
+            _download!.Dispose(); _download = null;
     }
 
     internal InstalledUpdatePlan CreatePlan(Process host, string artifact)
@@ -185,15 +213,25 @@ public sealed partial class FlutterInstalledUpdateInstallation : IDisposable
                 TargetVersion = download.Version, PackageSha256 = download.Manifest.DownloadSha256.ToLowerInvariant() };
     }
 
-    private void ReleaseUnhandedAttempt()
+    private void ReleaseUnhandedAttempt(CancellationToken token = default)
     {
         if (_handedOff) return;
         _download?.Dispose(); _download = null;
-        if (_root is null) return;
-        if (File.Exists(Path.Combine(_root, "installed-state.json"))) { _root = null; return; }
-        DeleteOwnedWorkspace(_registration.Directory, _root);
+        ForgetStaged();
+        var own = _own;
+        _own = new();
+        if (_root is not { } root) return;
         _root = null;
+        // A started helper holds this gate; its files and its journal are not ours to touch.
+        try {
+            using var idle = AcquireGate(_registration.Directory, "");
+            if (!HasTransaction(root) && own.Delete(root, token)) DeleteOwnedWorkspace(_registration.Directory, root);
+        }
+        catch (IOException) { } catch (OperationCanceledException) { }
     }
+
+    private static bool HasTransaction(string root) => File.Exists(Path.Combine(root, "installed-state.json")) ||
+        Directory.Exists(Path.Combine(root, "previous")) || Directory.Exists(Path.Combine(root, "failed"));
 
     // At most one pending workspace per installed product. Completed upgrades,
     // completed rollbacks and untouched failed handoffs retire on the NEXT update.
@@ -385,7 +423,8 @@ public sealed partial class FlutterInstalledUpdateInstallation : IDisposable
     public void Dispose()
     {
         _disposed = true; _lifetime.Cancel();
-        if (_work.Wait(0)) {
+        // Background staging stops at the cancellation above; let it remove its files.
+        if (_work.Wait(_staging is null ? TimeSpan.Zero : StagingYield)) {
             try { if (!_handedOff && (_root is null || !File.Exists(Path.Combine(_root, "installed-state.json")))) ReleaseUnhandedAttempt(); }
             catch (IOException) { } catch (UnauthorizedAccessException) { }
             finally { _work.Release(); }

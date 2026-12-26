@@ -154,7 +154,6 @@ class _Fixture {
     isDisposed: () => false,
     promptMembership: () => null,
     onChanged: () {},
-    defaultAllowed: (_) => true,
   );
 
   Future<void> mount(WidgetTester t) async {
@@ -465,7 +464,6 @@ CommunitySharingRecovery _journalRecovery(
   isDisposed: () => false,
   promptMembership: () => null,
   onChanged: () {},
-  defaultAllowed: (_) => true,
 );
 
 CommunitySharingRecovery _basisJournalRecovery(
@@ -486,7 +484,6 @@ CommunitySharingRecovery _basisJournalRecovery(
   isDisposed: () => false,
   promptMembership: () => null,
   onChanged: () {},
-  defaultAllowed: (_) => true,
 );
 
 void _serverBasisReview() {
@@ -549,7 +546,7 @@ void _serverBasisReview() {
   );
 
   testWidgets(
-    'F2: conflict deletes matching journal before blocked read and restart sends nothing',
+    'F2: a refusal stays in its file until it is read back, and restart sends nothing blind',
     (t) async {
       final f = BasisFixture();
       final directory = Directory(
@@ -587,10 +584,11 @@ void _serverBasisReview() {
         }
         expect(entered.isCompleted, isTrue);
         expect(server.requests.single.payload['basisRevision'], 1);
-        expect(store.read('fixture-owner'), isEmpty);
+        PendingJoinChoice kept() => store.read('fixture-owner').values.single;
+        expect(kept().events?.effectiveTypes, 0);
         final restarted = _basisJournalRecovery(f, store);
         try {
-          await restarted.restore('fixture-owner');
+          unawaited(restarted.restore('fixture-owner'));
           await t.pump(const Duration(seconds: 6));
           expect(server.requests, hasLength(1));
         } finally {
@@ -608,6 +606,7 @@ void _serverBasisReview() {
         expect(server.requests, hasLength(1));
         expect(f.actualA.effectiveTypes, 32);
         expect(find.text(_message), findsWidgets);
+        // His own page has told him that it is still on.
         expect(store.read('fixture-owner'), isEmpty);
       } finally {
         if (!release.isCompleted) release.complete();
@@ -636,7 +635,7 @@ void _serverBasisReview() {
         await f.h.controller.saveChoices({'A': _off});
         host = await BasisHost.attach(f.h);
         store.replace('fixture-owner', {
-          f.membership: const PendingJoinChoice(events: _on, automatic: true),
+          f.membership: const PendingJoinChoice(events: _on),
         });
         await recovery.restore('fixture-owner');
         await t.pump(const Duration(seconds: 6));
@@ -676,7 +675,7 @@ void _serverBasisReview() {
   );
 
   testWidgets(
-    'F4: join dialog preserves captured null basis and presents conflict readback',
+    'F4: what was not read when he was asked is shown first, then saved',
     (t) async {
       viewport(t, const Size(1280, 1200));
       final events = BasisHarness()..joinedAt = membershipTime;
@@ -722,16 +721,13 @@ void _serverBasisReview() {
           find.byKey(const Key('community-sharing-dialog')),
           findsOneWidget,
         );
-        expect(
-          t
-              .widget<StarBridgeCheckboxTile>(
-                find.byKey(const Key('community-sharing-events')),
-              )
-              .value,
-          isTrue,
-        );
+        final activity = find.byKey(const Key('community-sharing-events'));
+        expect(t.widget<StarBridgeCheckboxTile>(activity).value, isFalse);
+        await t.ensureVisible(activity);
+        await t.tap(activity);
+        await t.pump();
         // Another device closes B; the real flow controller polls while the
-        // original confirmation remains open with its positive preselection.
+        // original confirmation remains open with his tick.
         failRead = false;
         events.snapshot = {
           'schemaVersion': 1,
@@ -753,23 +749,23 @@ void _serverBasisReview() {
         };
         await t.pump(const Duration(seconds: 16));
         await t.pumpAndSettle();
+        // He could not be shown how it was, so the first press only shows it.
         await t.tap(find.byKey(const Key('community-sharing-confirm')));
         await flow.settle(t);
+        expect(host.requests, isEmpty);
         expect(
-          host.requests.first.payload.containsKey('basisRevision'),
-          isTrue,
+          find.byKey(const Key('community-sharing-dialog')),
+          findsOneWidget,
         );
-        expect(host.requests.first.payload['basisRevision'], isNull);
-        expect(host.conflicts, 1);
-        expect(find.text(_message), findsWidgets);
-        expect(
-          t
-              .widget<StarBridgeCheckboxTile>(
-                find.byKey(const Key('community-sharing-events')),
-              )
-              .value,
-          isFalse,
-        );
+        expect(t.widget<StarBridgeCheckboxTile>(activity).value, isFalse);
+        await t.ensureVisible(activity);
+        await t.tap(activity);
+        await t.pump();
+        await t.tap(find.byKey(const Key('community-sharing-confirm')));
+        await flow.settle(t);
+        // Saved by the revision he was shown.
+        expect(host.requests.single.payload['basisRevision'], 2);
+        expect(host.conflicts, 0);
         final rows =
             (events.snapshot['settings'] as Map)['communities'] as List;
         expect(
@@ -778,18 +774,8 @@ void _serverBasisReview() {
                     as Map)
                 .cast(),
           ).effectiveTypes,
-          0,
+          EventSharingChoice.allTypes,
         );
-        // A later widening is a fresh confirmation of the displayed revision.
-        await t.ensureVisible(
-          find.byKey(const Key('community-sharing-events')),
-        );
-        await t.tap(find.byKey(const Key('community-sharing-events')));
-        await t.pump();
-        await t.tap(find.byKey(const Key('community-sharing-confirm')));
-        await flow.settle(t);
-        expect(host.requests.last.payload['basisRevision'], 2);
-        expect(host.conflicts, 1);
       } finally {
         await flow.dispose(t);
         await t.runAsync(events.close);
@@ -801,7 +787,7 @@ void _serverBasisReview() {
 
 void _eighthReview() {
   testWidgets(
-    'F6: recovered positive review keeps null basis and conflict readback requires fresh consent',
+    'F6: a recovered choice is shown as it is now first, then saved when he confirms',
     (t) async {
       viewport(t, const Size(1280, 1200));
       final directory = Directory(
@@ -869,40 +855,20 @@ void _eighthReview() {
               .value,
           isTrue,
         );
+        // Nobody knows any more what he was shown when he ticked it.
         await t.tap(find.byKey(const Key('community-sharing-confirm')));
         await flow.settle(t);
-        expect(
-          host.requests.first.payload.containsKey('basisRevision'),
-          isTrue,
-        );
-        expect(host.requests.first.payload['basisRevision'], isNull);
-        expect(host.conflicts, 1);
+        expect(host.requests, isEmpty);
         expect(events.writes, isEmpty);
-        expect(find.text(_message), findsWidgets);
-        expect(
-          t
-              .widget<StarBridgeCheckboxTile>(
-                find.byKey(const Key('community-sharing-events')),
-              )
-              .value,
-          isFalse,
-        );
-        final rows =
-            (events.snapshot['settings'] as Map)['communities'] as List;
-        expect(
-          (rows.cast<Map>().singleWhere((r) => r['code'] == 'B')['choice']
-              as Map)['enabled'],
-          isFalse,
-        );
-        await t.ensureVisible(
-          find.byKey(const Key('community-sharing-events')),
-        );
-        await t.tap(find.byKey(const Key('community-sharing-events')));
+        final activity = find.byKey(const Key('community-sharing-events'));
+        expect(t.widget<StarBridgeCheckboxTile>(activity).value, isFalse);
+        await t.ensureVisible(activity);
+        await t.tap(activity);
         await t.pump();
         await t.tap(find.byKey(const Key('community-sharing-confirm')));
         await flow.settle(t);
-        expect(host.requests.last.payload['basisRevision'], 2);
-        expect(host.conflicts, 1);
+        expect(host.requests.single.payload['basisRevision'], 2);
+        expect(host.conflicts, 0);
         expect(events.writes, hasLength(1));
       } finally {
         await flow.dispose(t);
@@ -1187,7 +1153,8 @@ void _ninthReview() {
           final joined = DateTime.now()
               .toUtc()
               .add(const Duration(seconds: 1))
-              .toIso8601String();
+              .toIso8601String()
+              .replaceFirst('Z', '+00:00');
           final b = CommunitySharingTarget(
             code: 'B',
             name: 'B',
@@ -1238,6 +1205,22 @@ void _ninthReview() {
           };
           flow.memberships.value++;
           await t.pump(const Duration(milliseconds: 100));
+          await flow.settle(t);
+          expect(host.requests, isEmpty, reason: 'He has not answered.');
+          if (missingRow) {
+            // A saved scope alone does not turn the activity on.
+            flow.memberships.value++;
+            await t.pump(const Duration(milliseconds: 100));
+            await flow.settle(t);
+            expect(host.requests, isEmpty);
+            return;
+          }
+          final activity = find.byKey(const Key('community-sharing-events'));
+          expect(t.widget<StarBridgeCheckboxTile>(activity).value, isFalse);
+          await t.ensureVisible(activity);
+          await t.tap(activity);
+          await t.pump();
+          await t.tap(find.byKey(const Key('community-sharing-confirm')));
           await flow.settle(t);
           final write = host.requests.single.payload;
           expect(write['basisRevision'], 3);

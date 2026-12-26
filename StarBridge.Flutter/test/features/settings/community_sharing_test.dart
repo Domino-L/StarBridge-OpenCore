@@ -150,6 +150,34 @@ void main() {
   );
 }
 
+/// What the Host reads and sends back: .NET writes every moment with its
+/// offset, never with a Z. The bridge refuses a receipt that is not, letter for
+/// letter, what was sent; by then the Host has saved it.
+LocalPrivacySettings hostSaves(
+  LocalPrivacySettings sent,
+  void Function(LocalPrivacySettings) keep,
+) {
+  Object? host(Object? value) => switch (value) {
+    final Map<String, Object?> map => {
+      for (final entry in map.entries)
+        entry.key: entry.key == 'joinedAt'
+            ? (entry.value as String).replaceFirst(RegExp(r'Z$'), '+00:00')
+            : host(entry.value),
+    },
+    final List<Object?> list => [for (final item in list) host(item)],
+    _ => value,
+  };
+  final json = jsonDecode(jsonEncode(sent.toJson()));
+  final saved = LocalPrivacySettings.fromJson(
+    host(json)! as Map<String, Object?>,
+  );
+  keep(saved);
+  if (jsonEncode(saved.toJson()) != jsonEncode(sent.toJson())) {
+    throw const FormatException('Unconfirmed privacy save.');
+  }
+  return saved;
+}
+
 class SharingFixture
     implements LocalPrivacyPort, PrivacyPublicationPort, CommunitySharingPort {
   final events = StreamController<void>.broadcast();
@@ -183,7 +211,7 @@ class SharingFixture
     if (failSave) throw StateError('Save failed');
     writes++;
     revision++;
-    settings = value;
+    hostSaves(value, (saved) => settings = saved);
     return read();
   }
 

@@ -9,6 +9,7 @@ import '../tools/cached_exec_hangar.dart';
 import '../tools/exec_hangar_port.dart';
 import '../tools/mission_records_port.dart';
 import '../tools/tools_snapshot_cache.dart';
+import 'home_news.dart';
 import 'home_official_status.dart';
 
 enum HomeAccountKind { local, scm, linked, legacy }
@@ -26,6 +27,7 @@ final class HomeLiveData {
     required this.accountKind,
     this.accountChanges,
     this.officialStatus,
+    this.news,
     this.rally,
     this.hangar,
     this.tools,
@@ -43,6 +45,7 @@ final class HomeLiveData {
   final HomeAccountKind Function() accountKind;
   final Listenable? accountChanges;
   final OfficialStatusPort? officialStatus;
+  final HomeNewsPort? news;
   final OfficialFleetRallyController? rally;
   final CachedExecHangar? hangar;
   final ToolsSnapshotCache? tools;

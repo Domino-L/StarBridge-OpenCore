@@ -1,3 +1,4 @@
+import '../common/sanction_notice.dart';
 import 'community_tag_localization.dart';
 import '../../design_system/icons/standard_icon.dart';
 
@@ -5,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../design_system/interaction/starbridge_select_form_field.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
@@ -18,6 +20,8 @@ import '../../shared/clock_field.dart';
 import 'community_creation_controller.dart';
 import 'community_creation_copy.dart';
 import 'community_creation_port.dart';
+import 'community_profile_copy.dart';
+import 'community_profile_rules.dart';
 import 'community_logo_crop.dart';
 import 'community_logo_port.dart';
 import 'community_tag_picker.dart';
@@ -155,7 +159,8 @@ class _CommunityCreationDialogState extends State<CommunityCreationDialog> {
   }
 
   Future<void> submit() async {
-    if (busy || confirming || !_form.currentState!.validate()) return;
+    if (busy || confirming || _beforeComposition != null) return;
+    if (!_form.currentState!.validate()) return;
     confirming = true;
     final confirmed = await dialog<bool>(
       (dialogContext) => StarBridgeAlertDialog(
@@ -255,39 +260,81 @@ class _CommunityCreationDialogState extends State<CommunityCreationDialog> {
     super.dispose();
   }
 
-  Widget field(
-    String key, {
-    String? label,
-    String? hint,
-    int max = 32,
-    int lines = 1,
-    bool required = false,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: StarBridgeFieldFrame(
-      enabled: !busy,
-      builder: (_, focus) => TextFormField(
-        focusNode: focus,
-        key: ValueKey('create-$key'),
-        initialValue: model.draft![key] as String,
+  TextEditingValue? _beforeComposition;
+  bool _codeOverflow = false;
+
+  TextEditingValue _limitCode(TextEditingValue old, TextEditingValue next) {
+    // A pinyin composition can be much longer than the committed characters.
+    if (!next.composing.isCollapsed) {
+      _beforeComposition ??= old;
+      return next;
+    }
+    final previous = _beforeComposition ?? old;
+    _beforeComposition = null;
+    final overflow = CommunityCode(next.text).units > CommunityCode.maxUnits;
+    if (overflow != _codeOverflow || !old.composing.isCollapsed) {
+      setState(() => _codeOverflow = overflow);
+    }
+    return overflow ? previous : next;
+  }
+
+  String? _validateIdentity(String key, String value) {
+    if (key == 'code') {
+      if (_beforeComposition != null) return null;
+      final error = CommunityCode(value).error;
+      return error == null ? null : t(error);
+    }
+    if (communityIdentityTrim(value).isEmpty) return t('required');
+    return communityProfileTextFits('name', value)
+        ? null
+        : profileText(context, 'nameInvalid');
+  }
+
+  Widget field(String key, {String? hint, int? max, int lines = 1}) {
+    final value = model.draft![key] as String;
+    final counter = switch (key) {
+      'code' => '${CommunityCode(value).units}/${CommunityCode.maxUnits}',
+      'name' => '${communityIdentityTrim(value).runes.length}/32',
+      _ => null,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: StarBridgeFieldFrame(
         enabled: !busy,
-        maxLength: max,
-        minLines: lines,
-        maxLines: lines,
-        decoration: InputDecoration(
-          labelText: t(label ?? key),
-          helperText: hint == null ? null : t(hint),
-          helperMaxLines: 3,
+        builder: (_, focus) => TextFormField(
+          focusNode: focus,
+          key: ValueKey('create-$key'),
+          initialValue: value,
+          enabled: !busy,
+          inputFormatters: key == 'code'
+              ? [TextInputFormatter.withFunction(_limitCode)]
+              : null,
+          forceErrorText: key == 'code' && _codeOverflow
+              ? t('codeTooLong')
+              : null,
+          onTap: key == 'code' && _codeOverflow
+              ? () => setState(() => _codeOverflow = false)
+              : null,
+          maxLength: max,
+          minLines: lines,
+          maxLines: lines,
+          decoration: InputDecoration(
+            labelText: t(key),
+            counterText: counter,
+            errorMaxLines: 3,
+            helperText: hint == null ? null : t(hint),
+            helperMaxLines: 5,
+          ),
+          onChanged: (value) => model.update(key, value),
+          autovalidateMode: AutovalidateMode.onUserInteraction,
+          validator: counter == null
+              ? null
+              : (text) => _validateIdentity(key, text ?? ''),
+          contextMenuBuilder: starBridgeTextContextMenu,
         ),
-        onChanged: (value) => model.update(key, value),
-        validator: required
-            ? (value) =>
-                  value == null || value.trim().isEmpty ? t('required') : null
-            : null,
-        contextMenuBuilder: starBridgeTextContextMenu,
       ),
-    ),
-  );
+    );
+  }
 
   Widget logo() {
     final value = model.draft!['logoImageData'] as String?;
@@ -417,13 +464,8 @@ class _CommunityCreationDialogState extends State<CommunityCreationDialog> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               logo(),
-                              field('name', hint: 'nameHint', required: true),
-                              field(
-                                'code',
-                                hint: 'codeHint',
-                                max: 10,
-                                required: true,
-                              ),
+                              field('name', hint: 'nameHint'),
+                              field('code', hint: 'codeHint'),
                               field('description', max: 500, lines: 3),
                               Text(
                                 t('tags'),
@@ -622,7 +664,9 @@ class _CommunityCreationDialogState extends State<CommunityCreationDialog> {
                     height: 4,
                   ),
                 ),
-              if (model.outcome != null && model.outcome!.status != 'accepted')
+              if (model.outcome?.sanction case final restriction?)
+                SanctionNotice(restriction)
+              else if (model.outcome != null && model.outcome!.status != 'accepted')
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   child: Text(

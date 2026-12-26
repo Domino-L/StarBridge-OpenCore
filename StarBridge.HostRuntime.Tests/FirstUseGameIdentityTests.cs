@@ -64,12 +64,12 @@ internal static class FirstUseGameIdentityTests
         if (failures != 0) throw new InvalidOperationException("First-use game identity regression failed.");
     }
 
-    private sealed class Wire(FirstUseOnlineReturnTests.Transport transport)
+    internal sealed class Wire(FirstUseOnlineReturnTests.Transport transport)
     {
         internal string Mode = "ok";
         internal bool CommitAmbiguous, Hold, Cooperative, DropPermission;
         internal int Codes, Verifies;
-        internal string VerifiedHandle = Handle;
+        internal string RequestedHandle = Handle, VerifiedHandle = Handle;
         internal string? Rejection = Message;
         internal long? Expiry = 120;
         internal CancellationToken Token;
@@ -81,7 +81,7 @@ internal static class FirstUseGameIdentityTests
             var verify = request.RequestUri!.AbsolutePath.EndsWith("/verify", StringComparison.Ordinal);
             if (verify) Verifies++; else Codes++;
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
-            Check(body.RootElement.GetProperty("gameName").GetString() == Handle, "request uses validated Handle");
+            Check(body.RootElement.GetProperty("gameName").GetString() == RequestedHandle, "request uses validated Handle");
             Check(!body.RootElement.TryGetProperty("revision", out _), "revision stays Native local");
             if (verify) Check(body.RootElement.GetProperty("userMobile").GetString() == Contact, "contact maps to existing SCM contract");
             Token = token; Entered.TrySetResult();

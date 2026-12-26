@@ -1,3 +1,5 @@
+import '../common/sanction_notice.dart';
+import '../common/sanction.dart';
 import 'package:flutter/material.dart';
 
 import '../../design_system/controls/semantic_action_style.dart';
@@ -32,10 +34,12 @@ ActionTone roomFeedbackTone(String code) => switch (code) {
 };
 
 class RoomFeedback extends StatelessWidget {
-  const RoomFeedback(this.code, {super.key});
+  const RoomFeedback(this.code, {this.sanction, super.key});
+  final Sanction? sanction;
   final String code;
   @override
   Widget build(BuildContext context) {
+    if (sanction case final value?) return SanctionNotice(value);
     final tone = roomFeedbackTone(code), colors = context.tokens.colors;
     final (foreground, background, icon) = switch (tone) {
       ActionTone.info => (

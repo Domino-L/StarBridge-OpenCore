@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'personal_profile_collaboration.dart';
 import 'personal_profile_auto_import_validation.dart';
 import 'personal_profile_edit_groups.dart';
+import 'personal_profile_inherited_groups.dart';
 import 'personal_profile_local_projection.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_owner_lock.dart';
@@ -14,6 +15,8 @@ import 'personal_profile_port.dart';
 typedef PersonalProfileAutoImportPlan = ({
   Map<String, Map<String, Object?>> edits,
   Set<String> unresolved,
+  // Left here until the owner saves the group: see keepsInheritedValues.
+  Set<String> held,
 });
 
 /// Plans a write from an already validated local read and two views of the same
@@ -177,15 +180,23 @@ PersonalProfileAutoImportPlan planPersonalProfileAutoImport(
     fromEditor: false,
   );
   final edits = <String, Map<String, Object?>>{};
+  final held = <String>{};
   for (final entry in differences.entries) {
     if (!eligible(entry.key) || unresolved.contains(entry.key)) continue;
-    if (isCanonicalProfileImportGroup(entry.key, entry.value)) {
-      edits[entry.key] = entry.value;
-    } else {
+    if (!isCanonicalProfileImportGroup(entry.key, entry.value)) {
       unresolved.add(entry.key);
+    } else if (keepsInheritedValues(
+      entry.key,
+      entry.value,
+      presentation!,
+      content,
+    )) {
+      held.add(entry.key);
+    } else {
+      edits[entry.key] = entry.value;
     }
   }
-  return (edits: edits, unresolved: unresolved);
+  return (edits: edits, unresolved: unresolved, held: held);
 }
 
 bool _sameSchedule(PersonalProfileSnapshot a, PersonalProfileSnapshot b) {
@@ -215,8 +226,9 @@ Future<PersonalProfileSnapshot> autoImportPersonalProfile({
   required PersonalProfileSnapshot Function(
     PersonalProfileSnapshot remote,
     Set<String> preferLocalGroups,
-    bool pending,
-  )
+    bool pending, [
+    Set<String> held,
+  ])
   project,
   required Future<PersonalProfileSnapshot?> Function() refresh,
   required bool Function() current,
@@ -246,13 +258,35 @@ Future<PersonalProfileSnapshot> autoImportPersonalProfile({
           ? displayed
           : project(confirmed, const {}, false);
       if (defaults.isEmpty) return baseline;
-      final plan = planPersonalProfileAutoImport(
-        baseline,
-        project(remote, defaults, false),
-        content,
-      );
+      PersonalProfileAutoImportPlan planFor(PersonalProfileSnapshot source) =>
+          planPersonalProfileAutoImport(
+            project(source, const {}, false),
+            project(source, {
+              for (final group in source.presentation!.origins.keys)
+                if (source.presentation!.canAutoImport(group)) group,
+            }, false),
+            content,
+          );
+      final plan = planFor(remote);
       if (plan.unresolved.isNotEmpty) _logImport(plan.unresolved, 'pending');
-      final pending = {...plan.edits.keys, ...plan.unresolved};
+      if (plan.held.isNotEmpty) _logImport(plan.held, 'held');
+      Set<String> waitingIn(PersonalProfileAutoImportPlan plan) => {
+        ...plan.edits.keys,
+        ...plan.unresolved,
+        ...plan.held,
+      };
+      final pending = waitingIn(plan);
+      PersonalProfileSnapshot waiting(
+        PersonalProfileSnapshot source,
+        Set<String> groups, [
+        Set<String>? held,
+      ]) => project(
+        source,
+        groups,
+        groups.isNotEmpty,
+        groups.intersection(held ?? plan.held),
+      );
+
       if (pending.isEmpty) return baseline;
       if (plan.edits.isEmpty ||
           writer == null ||
@@ -260,11 +294,11 @@ Future<PersonalProfileSnapshot> autoImportPersonalProfile({
           confirmed != null ||
           operation == null &&
               (operation = owner.tryImport(readStamp)) == null) {
-        return project(remote, pending, true);
+        return waiting(remote, pending);
       }
       final edits = owner.importEdits(presentation, plan.edits);
-      if (edits.isEmpty) return project(remote, pending, true);
-      if (attempt == 0) onPending?.call(project(remote, pending, true));
+      if (edits.isEmpty) return waiting(remote, pending);
+      if (attempt == 0) onPending?.call(waiting(remote, pending));
 
       PersonalProfileActionResult? result;
       try {
@@ -305,14 +339,12 @@ Future<PersonalProfileSnapshot> autoImportPersonalProfile({
               ? latest
               : saved;
           if (readback != null) {
-            final remaining = pending
-                .where(
-                  (group) =>
-                      !edits.containsKey(group) &&
-                      readback.presentation!.canAutoImport(group),
-                )
-                .toSet();
-            return project(readback, remaining, remaining.isNotEmpty);
+            // Compare again: the page may have caught up in the meantime.
+            final left = planFor(readback);
+            final remaining = waitingIn(left)
+                .intersection(pending)
+                .difference(edits.keys.toSet());
+            return waiting(readback, remaining, left.held);
           }
         } else if (latest != null &&
             latest.presentation!.revision >= presentation.revision) {
@@ -331,7 +363,7 @@ Future<PersonalProfileSnapshot> autoImportPersonalProfile({
             ? 'unconfirmed'
             : 'rejected',
       );
-      return project(remote, pending, true);
+      return waiting(remote, pending);
     }
   }
 

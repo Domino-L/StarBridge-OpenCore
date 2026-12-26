@@ -161,10 +161,6 @@ final class CommunityDirectoryPresentation {
               contextMenuBuilder: starBridgeTextContextMenu,
             ),
           ],
-          if (detail && row.relationship == 'owner') ...[
-            const SizedBox(height: 12),
-            Text(t('ownerHint')),
-          ],
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,

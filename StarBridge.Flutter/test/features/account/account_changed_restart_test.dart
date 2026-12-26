@@ -2,6 +2,7 @@
 // the app ran. The account page shows one warning line asking for a restart,
 // and only for that reason. With --dart-define=ACCOUNT_CAPTURE_DIR=<dir> it also
 // writes light/dark real renders for the board. Test-only fixtures.
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -10,11 +11,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
+import 'package:starbridge_flutter/app/routing/exit_application_intent.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/account/account_module.dart';
 import 'package:starbridge_flutter/features/account/account_page.dart';
+import 'package:starbridge_flutter/features/account/account_restart.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
 import 'package:starbridge_flutter/features/onboarding/bridge_connection_mode_adapter.dart';
 import 'package:starbridge_flutter/features/onboarding/connection_mode_port.dart';
@@ -23,6 +26,20 @@ import '../friends/social_layout_test.dart' show loadFonts;
 
 const _dir = String.fromEnvironment('ACCOUNT_CAPTURE_DIR');
 const _notice = '账号信息有变化，请重启星海舰桥。';
+const _failed = '没能重启，请手动关闭后再打开星海舰桥。';
+const _action = Key('account-message-action');
+
+final class _Restart implements AccountRestartPort {
+  @override
+  bool available = true;
+  int requests = 0;
+  Completer<void> reply = Completer<void>();
+  @override
+  Future<void> prepare() {
+    requests++;
+    return reply.future;
+  }
+}
 
 final class _Mode extends ChangeNotifier implements ConnectionModeControl {
   _Mode(this._snapshot);
@@ -124,6 +141,118 @@ void main() {
     );
   });
 
+  testWidgets('the restart is requested once and a failure stays here', (
+    tester,
+  ) async {
+    final port = InMemoryAccountAdapter(
+      initial: InMemoryAccountAdapter.forReview(AccountReviewState.signedIn)
+          .snapshot,
+    );
+    final module = createAccountModule(port);
+    addTearDown(module.dispose);
+    await tester.runAsync(module.initialize);
+    final mode = _Mode(
+      ConnectionModeWire.parse(
+        _wire('recoveryRequired', reason: 'accountChanged'),
+        1,
+      ),
+    );
+    final restart = _Restart();
+    final exits = <bool>[];
+    VoidCallback? stayed;
+    Widget app({bool canExit = true}) => MaterialApp(
+      locale: const Locale('zh', 'CN'),
+      supportedLocales: AppStrings.supportedLocales,
+      localizationsDelegates: const [
+        AppStringsDelegate(),
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      theme: buildStarBridgeTheme(
+        FutureRestraintStyle.resolve(AppearanceMode.dark),
+        const Locale('zh', 'CN'),
+      ),
+      // The spinner never settles; reduced motion holds it still.
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: true),
+        child: child!,
+      ),
+      home: Actions(
+        actions: {
+          if (canExit)
+            ExitApplicationIntent: CallbackAction<ExitApplicationIntent>(
+              onInvoke: (intent) {
+                stayed = intent.onStayed;
+                unawaited(
+                  intent.beforeExit!().then((value) => exits.add(value)),
+                );
+                return null;
+              },
+            ),
+        },
+        child: Scaffold(
+          body: SingleChildScrollView(
+            child: AccountChangedRestartGate(
+              mode: mode,
+              restart: restart,
+              child: const SizedBox(height: 40),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(app(canExit: false));
+    await tester.pumpAndSettle();
+    expect(find.text(_notice), findsOneWidget);
+    expect(find.byKey(_action), findsNothing);
+    restart.available = false;
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    expect(find.byKey(_action), findsNothing);
+    restart.available = true;
+    mode.snapshot = mode.snapshot;
+    await tester.pumpAndSettle();
+    expect(find.text('重启星海舰桥'), findsOneWidget);
+
+    await tester.tap(find.byKey(_action));
+    await tester.pump();
+    await tester.tap(find.byKey(_action), warnIfMissed: false);
+    await tester.pump();
+    expect(restart.requests, 1);
+    expect(find.text('正在重启…'), findsOneWidget);
+    expect(find.text('重启星海舰桥'), findsNothing);
+    expect(
+      find.byKey(const Key('account-message-action-busy')),
+      findsOneWidget,
+    );
+    restart.reply.completeError(StateError('fixture'));
+    await tester.pumpAndSettle();
+    expect(exits, [false]);
+    expect(find.text(_failed), findsOneWidget);
+
+    restart.reply = Completer<void>()..complete();
+    await tester.tap(find.byKey(_action));
+    await tester.pumpAndSettle();
+    expect(restart.requests, 2);
+    expect(exits, [false, true]);
+
+    // Prepared, but a later guard kept the client open: not left greyed.
+    await tester.tap(find.byKey(_action), warnIfMissed: false);
+    await tester.pump();
+    expect(restart.requests, 2);
+    stayed!();
+    await tester.pump();
+    await tester.tap(find.byKey(_action));
+    await tester.pumpAndSettle();
+    expect(restart.requests, 3);
+    expect(exits, [false, true, true]);
+
+    mode.snapshot = const ConnectionModeSnapshot(
+      state: ConnectionModeState.recoveryRequired,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(_action), findsNothing);
+  });
+
   testWidgets('account page asks for a restart only after an account change', (
     tester,
   ) async {
@@ -157,7 +286,7 @@ void main() {
         );
         await _settle(tester);
         expect(find.text(_notice), findsOneWidget);
-        // No restart button in 0.7.4.2 (D811 丙): the user restarts the app.
+        // Without a Host that supports it the user restarts by hand.
         expect(find.text('重启星海舰桥'), findsNothing);
         // The rest of the page is greyed and does not take taps.
         expect(

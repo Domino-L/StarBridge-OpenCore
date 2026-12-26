@@ -9,6 +9,7 @@ import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../shared/diagnostics/loading_content_probe.dart';
 import '../../shared/diagnostics/loading_metrics.dart';
+import 'key_bindings_controls.dart';
 import 'key_bindings_devices.dart';
 import 'key_bindings_index.dart';
 import 'key_bindings_keyboard.dart';
@@ -56,6 +57,9 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage>
   String _layer = '';
   String _gamepadLayer = '';
   String _selected = '';
+  bool _expanded = false;
+  KeyBindingAction? _action;
+  final _foldedGroups = <String>{};
   int _stick = 1;
   KeyBindingsSnapshot? _snapshot;
   KeyBindingsIndex? _index;
@@ -121,6 +125,7 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage>
       );
       if (!mounted || request != _request) return;
       setState(() {
+        _close();
         _snapshot = snapshot;
         _index = KeyBindingsIndex(AppStrings.of(context), snapshot);
         _busy = false;
@@ -207,6 +212,7 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage>
 
   void _close() {
     _selected = '';
+    _action = null;
     if (_panel.isShowing) _panel.hide();
   }
 
@@ -219,31 +225,40 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage>
         _close();
         return;
       }
-      if (_selected == token) {
+      if (_selected == token && _panel.isShowing) {
         _close();
         return;
       }
+      _action = null;
       _selected = token;
       if (!_panel.isShowing) _panel.show();
     });
   }
 
-  void _openRow(KeyBindingRef ref) {
-    if (_device != 'keyboard' || ref.isMouse) return;
+  void _openRow(KeyBindingAction action, KeyBindingRef? ref) {
     setState(() {
-      _layer = ref.modifiers;
-      _selected = ref.key;
-      if (!_panel.isShowing) _panel.show();
+      _close();
+      _action = action;
+      if (ref != null) {
+        _layer = ref.modifiers;
+        _selected = ref.key;
+      }
     });
   }
+
+  /// The game log is chosen on this settings page; its own title names it.
+  String _atLogPage(String key) => t(key).replaceFirst(
+    '{0}',
+    AppStrings.of(context).text('settings.accountIdentity'),
+  );
 
   /// A read that yields no keys of the player's says why, over a quiet keyboard.
   String? _blocking(KeyBindingsSnapshot? snapshot) {
     if (widget.port == null) return t('unavailable');
     if (_failed) return t('failed');
     return switch (snapshot?.state) {
-      'notInstalled' => t('state.notInstalled'),
-      'multiple' => t('state.multiple'),
+      'notInstalled' => _atLogPage('state.notInstalled'),
+      'multiple' => _atLogPage('state.multiple'),
       'unreadable' => t('state.unreadable'),
       'format' => t('state.format'),
       _ => null,
@@ -296,27 +311,58 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage>
             query: query,
             allLayers: index != null && !index.hasDefaults,
             selected: _selected,
+            panelOpen: _panel.isShowing,
             shortcuts: shortcuts,
             quiet: blocking != null,
             onlyChanged: _onlyChanged,
           );
           final keyboard = _device == 'keyboard';
+          final side = keyboard && !_expanded && width >= 880 && _lowerOpen;
+          final previewWidth = (width * .59 - 44).clamp(0.0, 1058.0);
+          final margin = constraints.maxHeight < 900 ? 8.0 : tokens.space.lg;
+          final free = constraints.maxHeight - 2 * margin - _topHeight;
           final chrome = _toolbar + tokens.space.xs;
+          final autoHeight =
+              keyboard &&
+              constraints.maxHeight <= 1100 &&
+              snapshot?.view?.listHeight == null;
+          double getHeight() => autoHeight && !_chosen.contains('listHeight')
+              ? 160.0
+              : _lowerHeight;
+          final desiredHeight = getHeight();
           final (:most, :least, :lower, :unit) = keyBindingsRoom(
             window: constraints.maxHeight,
-            above: tokens.space.lg * 2 + _topHeight,
+            above: margin * 2 + _topHeight,
             across: across,
             rows: layout.height,
-            list: _lowerOpen ? _lowerHeight : null,
+            list: _lowerOpen ? desiredHeight : null,
             keyboard: keyboard,
             between: _between,
             chrome: chrome,
             folded: _toolbar,
           );
+          final shownUnit = side
+              ? (previewWidth / layout.width).clamp(18.0, 46.0)
+              : unit;
+          final stage = _stage(index, view, shownUnit, blocking);
+          final captions = <Widget>[
+            if (keyboard && index != null && blocking == null)
+              KeyBindingsMissingKeys(
+                index: index,
+                view: view,
+                anchor: _anchor,
+                onKey: _openKey,
+              ),
+            if (keyboard)
+              KeyBindingsLegend(style: secondary.copyWith(fontSize: 12.5)),
+          ];
           double to(double by) =>
-              keyBindingsResized(_lowerHeight, by, least, most);
+              keyBindingsResized(getHeight(), by, least, most);
           return SingleChildScrollView(
-            padding: EdgeInsets.all(tokens.space.lg),
+            padding: EdgeInsets.symmetric(
+              horizontal: tokens.space.lg,
+              vertical: margin,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -332,6 +378,23 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage>
                         runSpacing: tokens.space.sm,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
+                          if (keyboard && width >= 880)
+                            StarBridgeActionButton(
+                              kind: StarBridgeActionKind.secondary,
+                              controlKey: const Key('key-bindings-expand'),
+                              onActivate: (_) => setState(() {
+                                _expanded = !_expanded;
+                                _lowerOpen = true;
+                                if (_panel.isShowing) _panel.hide();
+                              }),
+                              child: Text(
+                                t(
+                                  _expanded
+                                      ? 'detail.collapse'
+                                      : 'detail.expand',
+                                ),
+                              ),
+                            ),
                           keyBindingsChoices(
                             'device',
                             [
@@ -379,35 +442,40 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage>
                     ],
                   ),
                 ),
-                _stage(index, view, unit, blocking),
-                keyBindingsBetween(
-                  (height) => setState(() => _between = height),
-                  [
-                    if (keyboard && index != null && blocking == null)
-                      KeyBindingsMissingKeys(
-                        index: index,
-                        view: view,
-                        anchor: _anchor,
-                        onKey: _openKey,
-                      ),
-                    if (keyboard) ...[
-                      SizedBox(height: tokens.space.sm),
-                      KeyBindingsLegend(
-                        style: secondary.copyWith(fontSize: 12.5),
+                if (!side) ...[
+                  stage,
+                  keyBindingsBetween(
+                    (height) => setState(() => _between = height),
+                    [
+                      ...captions,
+                      KeyBindingsSplitter(
+                        open: _lowerOpen,
+                        onToggle: () {
+                          setState(() => _lowerOpen = !_lowerOpen);
+                          unawaited(_remember('listOpen'));
+                        },
+                        onResize: (by) => setState(() {
+                          _lowerHeight = to(by);
+                          _chosen.add('listHeight');
+                        }),
+                        onSettled: () => unawaited(_remember('listHeight')),
                       ),
                     ],
-                    KeyBindingsSplitter(
-                      open: _lowerOpen,
-                      onToggle: () {
-                        setState(() => _lowerOpen = !_lowerOpen);
-                        unawaited(_remember('listOpen'));
-                      },
-                      onResize: (by) => setState(() => _lowerHeight = to(by)),
-                      onSettled: () => unawaited(_remember('listHeight')),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
                 KeyBindingsLower(
+                  preview: side
+                      ? SizedBox(
+                          width: previewWidth,
+                          child: Column(children: [stage, ...captions]),
+                        )
+                      : null,
+                  selected: _action,
+                  shortcuts: shortcuts,
+                  folded: _foldedGroups,
+                  toggle: (group) => setState(() {
+                    if (!_foldedGroups.add(group)) _foldedGroups.remove(group);
+                  }),
                   index: index,
                   snapshot: snapshot,
                   query: query,
@@ -430,12 +498,19 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage>
                     _close();
                     if (_search.text.isNotEmpty) _lowerOpen = true;
                   }),
-                  onOnlyChanged: (value) =>
-                      setState(() => _onlyChanged = value),
+                  onOnlyChanged: (value) => setState(() {
+                    _close();
+                    _onlyChanged = value;
+                  }),
                   onOpen: _openRow,
-                  width: width,
-                  listHeight: _lowerOpen ? lower - chrome : null,
-                  chrome: chrome,
+
+                  listHeight: _lowerOpen
+                      ? ((side ? free : lower) - chrome).clamp(
+                          80.0,
+                          double.infinity,
+                        )
+                      : null,
+
                   onToolbarHeight: (h) => setState(() => _toolbar = h),
                   helpOpen: _helpOpen,
                   onHelp: () {
@@ -456,7 +531,7 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage>
                           link: _anchor,
                           size: view.size,
                           keyToken: _selected,
-                          unit: unit,
+                          unit: shownUnit,
                           child: KeyBindingsKeyPanel(
                             index: index,
                             keyToken: _selected,
@@ -537,15 +612,7 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage>
               ),
             ),
             const SizedBox(width: 16),
-            keyBindingsChoices(
-              'channel',
-              [
-                for (final channel in const ['LIVE', 'PTU'])
-                  (channel, strings.text('gameLog.$channel'), true),
-              ],
-              _channel,
-              _switchChannel,
-            ),
+            keyBindingsServer(t('detail.server'), _channel, _switchChannel),
             const SizedBox(width: 12),
             StarBridgeActionButton(
               kind: StarBridgeActionKind.secondary,
@@ -598,132 +665,37 @@ final class _KeyBindingsPageState extends State<KeyBindingsPage>
     KeyBindingsIndex? index,
     KeyBindingsKeyboardSize size,
     TextStyle secondary,
-  ) {
-    final label = secondary.copyWith(fontSize: 12.5);
-    final counts = index?.layerCounts(_scene) ?? const <String, int>{};
-    Widget labelled(String text, Widget child) => Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(text, style: label),
-        const SizedBox(width: 8),
-        child,
-      ],
-    );
-    String layerName(String layer, int count) {
-      final name = keyCapLegend(AppStrings.of(context), layer);
-      return count > 0 ? '$name $count' : name;
-    }
-
-    final left = switch (_device) {
-      'keyboard' => labelled(
-        t('hold'),
-        keyBindingsChoices(
-          'layer',
-          [
-            ('', t('holdNone'), true),
-            for (final layer in const ['lalt', 'ralt', 'lctrl', 'lshift'])
-              (
-                layer,
-                layerName(layer, counts[layer] ?? 0),
-                (counts[layer] ?? 0) > 0,
-              ),
-          ],
-          _layer,
-          (value) => setState(() {
-            _layer = value;
-            _close();
-          }),
-        ),
-      ),
-      'mouse' => labelled(
-        t('hold'),
-        keyBindingsChoices(
-          'mouse-layer',
-          [
-            ('', t('holdNone'), true),
-            ('lalt', layerName('lalt', 0), true),
-            ('ralt', layerName('ralt', 0), true),
-          ],
-          _layer,
-          (value) => setState(() => _layer = value),
-        ),
-      ),
-      'gamepad' => labelled(
-        t('hold'),
-        keyBindingsChoices(
-          'gamepad-layer',
-          [('', t('holdNone'), true), ('shoulderl', t('device.bumperL'), true)],
-          _gamepadLayer,
-          (value) => setState(() => _gamepadLayer = value),
-        ),
-      ),
-      _ => keyBindingsChoices(
-        'stick',
-        [
-          for (final n in const [1, 2])
-            ('$n', t('device.stickNumber').replaceFirst('{0}', '$n'), true),
-        ],
-        '$_stick',
-        (value) => setState(() => _stick = int.parse(value)),
-      ),
-    };
-    final right = switch (_device) {
-      'keyboard' => labelled(
-        t('keyboardSize'),
-        keyBindingsChoices(
-          'size',
-          [
-            for (final option in KeyBindingsKeyboardSize.values)
-              (option.name, t('size.${option.name}'), true),
-          ],
-          size.name,
-          (value) {
-            final chosen = KeyBindingsKeyboardSize.values.byName(value);
-            setState(() {
-              _size = chosen;
-              _close();
-            });
-            unawaited(_remember('keyboard'));
-          },
-        ),
-      ),
-      'mouse' => labelled(
-        t('mouseStyle'),
-        keyBindingsChoices(
-          'mouse-style',
-          [
-            ('standard', t('mouse.standard'), true),
-            ('many', t('mouse.many'), true),
-          ],
-          _manySideButtons ? 'many' : 'standard',
-          (value) {
-            setState(() {
-              _manySideButtons = value == 'many';
-            });
-            unawaited(_remember('mouse'));
-          },
-        ),
-      ),
-      'gamepad' => Text(t('device.gamepadNote'), style: label),
-      _ => Text(t('device.stickNote'), style: label),
-    };
-    return Wrap(
-      alignment: WrapAlignment.spaceBetween,
-      runSpacing: 8,
-      spacing: 16,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        left,
-        right,
-        if (_saveFailed)
-          Text(
-            t('saveFailed'),
-            key: const Key('key-bindings-save-failed'),
-            style: label.copyWith(color: context.tokens.colors.warning),
-          ),
-      ],
-    );
-  }
+  ) => keyBindingsStageControls(
+    context,
+    secondary: secondary,
+    counts: index?.layerCounts(_scene) ?? const <String, int>{},
+    device: _device,
+    layer: _device == 'gamepad' ? _gamepadLayer : _layer,
+    stick: _stick,
+    size: size,
+    manySideButtons: _manySideButtons,
+    saveFailed: _saveFailed,
+    onLayerChanged: (value) => setState(() {
+      if (_device == 'gamepad') {
+        _gamepadLayer = value;
+      } else {
+        _layer = value;
+        if (_device == 'keyboard') _close();
+      }
+    }),
+    onStickChanged: (value) => setState(() => _stick = value),
+    onSizeChanged: (value) {
+      setState(() {
+        _size = value;
+        _close();
+      });
+      unawaited(_remember('keyboard'));
+    },
+    onMouseStyleChanged: (many) {
+      setState(() => _manySideButtons = many);
+      unawaited(_remember('mouse'));
+    },
+  );
 
   Widget _stage(
     KeyBindingsIndex? index,

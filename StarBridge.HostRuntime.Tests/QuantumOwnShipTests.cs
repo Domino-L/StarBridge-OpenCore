@@ -5,7 +5,7 @@ using StarBridge.HostRuntime.Support;
 
 internal static class QuantumOwnShipTests
 {
-    private static readonly DateTimeOffset Start = DateTimeOffset.Parse("2026-11-01T12:00:00Z");
+    private static readonly DateTimeOffset Start = DateTimeOffset.Parse("2026-01-01T12:00:00Z");
     private const string Pilot = "FixturePilot";
     private const string Ship = "TEST_Voyager";
     private const string OwnId = "10101";
@@ -72,15 +72,15 @@ internal static class QuantumOwnShipTests
         {
             Check(typeof(GameLogSessionTracker).GetField("_lastLocalNavigation", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .GetValue(Tracker) is null, "Disembarkation / ground inventory clears local navigation proof");
-            var evidence = (Dictionary<string, DateTimeOffset>)typeof(GameLogSessionTracker)
+            var evidence = (System.Collections.IDictionary)typeof(GameLogSessionTracker)
                 .GetField("_localShipEvidence", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Tracker)!;
             Check(evidence.Count == 0, "Disembarkation / ground inventory clears LastKnown proof");
         }
-        internal void ExpectArrival(string? target)
+        internal void ExpectArrival(string? target, int count = 1)
         {
             Check(Journal.Entries.Count(e => e.EventType == "PlayerLocationChanged" && e.Title.Contains("已结束量子航行")) +
-                  Journal.Entries.Count(e => e.EventType == "PlayerLocationChanged" && e.Title.Contains("已抵达导航目标")) == 1,
-                "Exactly one local quantum arrival must be journaled");
+                  Journal.Entries.Count(e => e.EventType == "PlayerLocationChanged" && e.Title.Contains("已抵达导航目标")) == count,
+                $"Expected {count} local quantum arrivals in the journal");
             var location = Snapshot().Location;
             Check(location.ArrivalPendingConfirmation && location.ArrivalTargetCode == target, "Accepted arrival reaches FleetState");
         }
@@ -106,6 +106,199 @@ internal static class QuantumOwnShipTests
             Journal.Dispose();
             if (Directory.Exists(_root)) Directory.Delete(_root, true);
         }
+    }
+
+    internal static void DisconnectReplay()
+    {
+        const string popup = "<Error Popup Opened> errorCode=30028";
+        foreach (var (cause, reason) in new[]
+        {
+            (30028, "Remote Disconnect - player inactive"),
+            (30016, "Test: disconnect for ExitToMenu"),
+            (30076, "DisconnectLight"),
+            (30010, "Nub destroyed")
+        })
+        {
+            // Only frontend/arena examples observed for 30076 and 30010.
+            // Also test the hypothetical PU channel independently of frontend teardown.
+            foreach (var rules in cause is 30076 or 30010 ? new[] { "SC_Frontend", "SC_ArenaCommander", "SC_Default" } : new[] { "SC_Default" })
+            {
+                using var f = new Fixture();
+                Check(f.Snapshot().Server.State == "connected", "PU joined");
+                var frontend = rules != "SC_Default";
+                var fields = $"cause={cause} reason=\"{reason}\" gamerules=\"{rules}\"";
+                f.Read(() =>
+                {
+                    Feed(f, 1, "<Channel Disconnected> " + fields);
+                    Feed(f, 2, "<Channel Process Disconnection> " + fields);
+                    if (frontend) Feed(f, 3, "<Change Server End> IsPersistedInGameMode[1]");
+                });
+                Check(f.Snapshot(1).Server.State == (frontend ? "connected" : "notConnected"), $"{cause} {rules}");
+            }
+        }
+
+        foreach (var (cause, reason) in new[] { (30076, "DisconnectLight"), (30010, "Nub destroyed") })
+        foreach (var updateOnly in new[] { false, true })
+        {
+            using var f = new Fixture();
+            var drop = $"<Channel Disconnected> cause={cause} reason=\"{reason}\" gamerules=\"SC_Default\"";
+            f.Read(() =>
+            {
+                Feed(f, 1, "<Join PU> address[192.0.2.1] port[1000] shard[pub_sc_fixture_use1_111]");
+                Feed(f, 2, updateOnly ? "<Update Shard Id> New Shard Id: pub_sc_fixture_use1_222"
+                    : "<Join PU> address[192.0.2.2] port[1000] shard[pub_sc_fixture_use1_222]");
+                Feed(f, 3, Inventory);
+                Feed(f, 4, Driving());
+                Feed(f, 5, Navigation());
+            });
+            var before = f.Snapshot(1);
+            var player = f.Fleet.Players.Single();
+            Check(player.Location == "FixtureOrigin" && player.ShipInstanceId == OwnId && player.NavigationTarget == Target,
+                "New shard has ship, location and navigation");
+            f.Read(() =>
+            {
+                Feed(f, 6, drop + " remoteAddr=192.0.2.1:1000");
+                Feed(f, 7, drop.Replace("Channel Disconnected", "Channel Process Disconnection"));
+                Feed(f, 8, "<Change Server End> IsPersistedInGameMode[1]");
+            });
+            Check(f.Snapshot(1) == before && before.Server.State == "connected" &&
+                  f.Fleet.Players.Single() == player && player.NavigationTarget == Target, "Old teardown preserves new shard");
+            if (updateOnly) f.Read(() => Feed(f, 9, "<Join PU> address[192.0.2.2] port[1000] shard[pub_sc_fixture_use1_222]"));
+            f.Read(() => Feed(f, 10, drop + " remoteAddr=192.0.2.2:1000"));
+            Check(f.Snapshot(1).Server.State == "notConnected", "Current channel still disconnects");
+        }
+
+        using var solo = new Fixture();
+        solo.Read(() => Feed(solo, 1, "<Fixture Message> " + popup));
+        Check(solo.Snapshot(1).Server.State == "connected", "Quoted popup is not an event header");
+        solo.Read(() => Feed(solo, 1, "<Error Popup Opened> errorCode=30000"));
+        Check(solo.Snapshot(1).Server.State == "connected", "Unrelated popup");
+        solo.Read(() => Feed(solo, 2, popup));
+        Check(solo.Snapshot(1).Server.State == "notConnected", "Inactivity popup without channel history");
+    }
+
+    private static void AmbiguousDrop(Fixture f)
+    {
+        f.Read(() =>
+        {
+            Feed(f, 2, "<Update Shard Id> New Shard Id: pub_sc_fixture_use1_222");
+            Feed(f, 3, Inventory);
+            Feed(f, 4, Driving());
+            Feed(f, 6, "<Channel Disconnected> cause=30076 reason=\"DisconnectLight\" gamerules=\"SC_Default\"");
+        });
+        Check(f.Tracker.Snapshot(Start.AddSeconds(7)).Server.State == "connected", "Defer ambiguous drop");
+    }
+
+    internal static void SilentAfterSwitch()
+    {
+        using var f = new Fixture();
+        AmbiguousDrop(f);
+        Check(f.Tracker.Snapshot(Start.AddSeconds(31)).Server.State == "connected", "Still protected");
+        Check(f.Tracker.Snapshot(Start.AddSeconds(32)).Server.State == "notConnected" &&
+              !f.Fleet.Players.Any(), "Silent shard expires without another line");
+    }
+
+    internal static void ActiveAfterSwitch()
+    {
+        using var f = new Fixture();
+        AmbiguousDrop(f);
+        f.Read(() => Feed(f, 10, Inventory));
+        Check(f.Snapshot(1).Server.State == "connected" && f.Fleet.Players.Single().Location == "FixtureOrigin",
+            "Local inventory after the drop preserves the new session");
+    }
+
+    private static void RespawnAfterDrop(Fixture f, string playerId)
+    {
+        AmbiguousDrop(f);
+        var player = f.Fleet.Players.Single();
+        Check(player.ShipInstanceId == OwnId && player.Location == "FixtureOrigin", "Ship and location before respawn");
+        f.Read(() =>
+        {
+            Feed(f, 8, "<SHUDEvent_OnNotification> Added notification \"请等待，本地急救人员正在赶来的路上。: \" [4] to queue.");
+            Feed(f, 9, $"<Recv Unbind Batch Add Player> playerGEID={playerId} entityId={playerId}, className=\"Player\", parentEntityId=701");
+            Feed(f, 10, $"<Recv Bind Batch Add Player> playerGEID={playerId} entityId={playerId}, className=\"Player\", parentEntityId=702");
+            // Haptic initialization supplies loadout evidence without a location event.
+            Feed(f, 11, "<Initializing Haptic> Initializing haptic component of local player");
+            Feed(f, 12, "[CSessionManager::OnClientSpawned] Spawned!");
+        });
+    }
+
+    internal static void LocalRespawnAfterSwitch()
+    {
+        using var f = new Fixture();
+        RespawnAfterDrop(f, "12345");
+        Check(f.Journal.Entries.Count(e => e.EventType == "PlayerRespawned") == 1, "Confirmed local respawn");
+        Check(f.Tracker.Snapshot(Start.AddSeconds(32)).Server.State == "connected", "Local respawn cancels deferred drop");
+        var player = f.Fleet.Players.Single();
+        Check(player.ShipInstanceId == OwnId && player.Location == "FixtureOrigin", "Respawn preserves ship and location");
+    }
+
+    internal static void ForeignRespawnAfterSwitch()
+    {
+        using var f = new Fixture();
+        RespawnAfterDrop(f, "67890");
+        Check(!f.Journal.Entries.Any(e => e.EventType == "PlayerRespawned"), "Foreign rebind cannot confirm local respawn");
+        Check(f.Tracker.Snapshot(Start.AddSeconds(31)).Server.State == "connected", "Drop remains deferred");
+        Check(f.Tracker.Snapshot(Start.AddSeconds(32)).Server.State == "notConnected" &&
+              !f.Fleet.Players.Any(), "Foreign respawn cannot cancel deferred drop");
+    }
+
+    private static void Feed(Fixture f, int second, string body)
+    {
+        var line = $"<{Start.UtcDateTime.AddSeconds(second):yyyy-MM-ddTHH:mm:ss.fffZ}> [Notice] {body}";
+        if (GameLogSessionTracker.MightContainEvidence(line)) f.Tracker.Observe(line, live: true);
+    }
+
+    internal static void StoppedRouteReplay()
+    {
+        const string abort = "<QT Abort Reason Engage Toggle> [QT][CL] Test toggle during QT. State: Test_In_Flight - HasAuthority: 0 Drive: 771 Vehicle: ";
+        foreach (var stop in new[] { "<CMapDisplayStarMap::CancelQuantumRoute> Test cancellation of the quantum route", abort + OwnId })
+        {
+            using var f = new Fixture();
+            f.Read(() =>
+            {
+                Feed(f, 0, Driving());
+                Feed(f, 1, Navigation(route: true));
+                Feed(f, 2, abort + OtherId);
+                Check(f.Fleet.Players.Single().NavigationTarget == Target, "Foreign abort preserves route");
+                Feed(f, 3, stop);
+                Check(f.Fleet.Players.Single().NavigationTarget == "None", "Local cancellation clears destination");
+            });
+            f.Reject(Arrived(), 4d / 60);
+            const string next = "FixtureNext";
+            f.Read(() => Feed(f, 6, Navigation(route: true).Replace(Target, next)));
+            f.Reject(Arrived(), 5d / 60); // Delivered after B, stamped before B.
+            Check(f.Fleet.Players.Single().NavigationTarget == next, "Late A cannot consume B");
+            f.Read(() => Feed(f, 7, Arrived()));
+            f.ExpectArrival(next);
+        }
+
+        using var resumed = new Fixture();
+        resumed.Read(() =>
+        {
+            Feed(resumed, 0, Driving());
+            Feed(resumed, 1, Navigation());
+            Feed(resumed, 2, abort + OwnId);
+            Feed(resumed, 3, Inventory);
+            Feed(resumed, 4, Driving());
+        });
+        resumed.Reject(Arrived(), 5d / 60);
+    }
+
+    internal static void UnplannedAfterReplan()
+    {
+        using var f = new Fixture();
+        f.Read(() =>
+        {
+            Feed(f, 0, Driving());
+            Feed(f, 1, Navigation(route: true));
+            Feed(f, 2, $"<QT Abort Reason Engage Toggle> [QT][CL] Test toggle during QT. State: Test_In_Flight - HasAuthority: 0 Drive: 771 Vehicle: {OwnId}");
+            Feed(f, 4, Navigation(route: true).Replace(Target, "FixtureB"));
+            Feed(f, 60, Arrived());
+        });
+        f.ExpectArrival("FixtureB");
+        f.Read(() => Feed(f, 240, Arrived()));
+        f.ExpectArrival(null, count: 2);
     }
 
     internal static Task OtherShipWithoutNavigation()

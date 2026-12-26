@@ -381,6 +381,12 @@ void main() {
   test('optional installed forms do not grant authority or break older workspace responses', () async {
     final ordinary = await _read(_body());
     expect(ordinary.appearanceConfigurations, isEmpty);
+    // D243: an older Host does not say; only a plain false shows the line.
+    expect(ordinary.appAudioSupported, isTrue);
+    for (final (value, shown) in [(true, true), (false, false), ('no', true)]) {
+      final read = await _read({..._body(), 'appAudioSupported': value});
+      expect(read.appAudioSupported, shown);
+    }
     final metadata = await _read({
       ..._body(),
       'appearanceConfigurations': [fixture()],

@@ -27,9 +27,31 @@ internal sealed partial class PrivacyRelayWriter
             var targets = await ReadCommunityTargetsAsync(bearer, token).ConfigureAwait(false);
             return targets.Communities.ToDictionary(row => row.Code, row => row.JoinedAt, StringComparer.OrdinalIgnoreCase);
         }
+        catch (AccountBridgeHostException error) when (CommunitiesMoved(error)) { throw; }
         catch (Exception error) when (error is AccountBridgeHostException or HttpRequestException or IOException ||
             error is OperationCanceledException && !token.IsCancellationRequested)
         { throw new AccountBridgeHostException("communities.refreshRequired"); }
+    }
+
+    private static bool CommunitiesMoved(AccountBridgeHostException error) =>
+        error.Code == "service.retired" && RelayServicePolicy.Current.Migrated(Updates.RelayFeature.Organizations);
+
+    // Friends and rooms keep their own sharing after communities moved: the publication simply
+    // names no community. The saved choices are not touched. Known to have moved, nothing is
+    // asked, so publishing goes on without requests of its own after a manual retry.
+    private async Task<CommunitySharingTargets> ReadPublicationTargetsAsync(string bearer, CancellationToken token)
+    {
+        if (RelayServicePolicy.Current.Migrated(Updates.RelayFeature.Organizations)) return new(2, null, []);
+        try { return await ReadCommunityTargetsAsync(bearer, token); }
+        catch (AccountBridgeHostException error) when (CommunitiesMoved(error)) { return new(2, null, []); }
+    }
+
+    private async Task<HttpResponseMessage> SendMembershipAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        static HttpResponseMessage None() => new(HttpStatusCode.OK) { Content = new StringContent("{\"fleetCode\":null}") };
+        if (RelayServicePolicy.Current.Migrated(Updates.RelayFeature.Organizations)) return None();
+        try { return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token); }
+        catch (AccountBridgeHostException error) when (CommunitiesMoved(error)) { return None(); }
     }
 
     // This is a capability probe and authenticated membership read, never an
@@ -101,7 +123,7 @@ internal sealed partial class PrivacyRelayWriter
             payload.GetProperty("fleetSharedStateFields").GetInt32() == 0 &&
             !payload.GetProperty("friendsCanViewPresence").GetBoolean();
         var targets = clearsAllAudiences ? new CommunitySharingTargets(2, null, []) :
-            await ReadCommunityTargetsAsync(bearer, token);
+            await ReadPublicationTargetsAsync(bearer, token);
         // Departed/rejoined organizations lose their old grant; other valid
         // organizations and rooms continue without forcing a manual refresh.
         var scopes = saved.Where(scope => targets.Communities.Any(target =>
@@ -137,7 +159,7 @@ internal sealed partial class PrivacyRelayWriter
         {
             // A leave may race the preflight read. Reconcile only a demonstrable
             // membership change, once; never retry a forbidden unchanged grant.
-            var latest = await ReadCommunityTargetsAsync(bearer, token);
+            var latest = await ReadPublicationTargetsAsync(bearer, token);
             if (scopes.Any(scope => !latest.Communities.Any(target =>
                 string.Equals(scope.Code, target.Code, StringComparison.OrdinalIgnoreCase) && scope.JoinedAt == target.JoinedAt)))
             {

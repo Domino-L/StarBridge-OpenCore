@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/surfaces/starbridge_surface.dart';
+import 'package:starbridge_flutter/features/overlay_settings/overlay_workspace_group_navigation.dart';
 import 'package:starbridge_flutter/features/overlay_settings/menu_settings_draft.dart';
 import 'package:starbridge_flutter/features/overlay_settings/menu_settings_workspace.dart';
 import 'package:starbridge_flutter/features/overlay_settings/menu_overlay_settings.dart';
@@ -131,6 +133,22 @@ void main() {
       final draft = MenuSettingsDraft(port);
       await tester.pumpWidget(app(MenuSettingsWorkspace(draft: draft)));
       await tester.pumpAndSettle();
+      final rail = find.byType(OverlayWorkspaceGroupNavigation);
+      expect(
+        tester.widget<OverlayWorkspaceGroupNavigation>(rail).settingsRail,
+        isFalse,
+      );
+      final frame = find.byKey(const Key('menu-group-navigation'));
+      expect(tester.widget(frame), isA<StarBridgeSurface>());
+      expect(tester.getSize(frame).width, 190);
+      expect(
+        find.descendant(of: frame, matching: find.text('设置分类')),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSize(find.byKey(const Key('menu-group-nav-display'))).height,
+        greaterThanOrEqualTo(46),
+      );
       await category(tester, '显示与操作');
       final widget = find.byKey(const Key('menu-hangar-widget'));
       expect(widget, findsOneWidget);
@@ -392,7 +410,8 @@ void main() {
       expect(preview.onFeatureAction, isNull);
       expect(preview.initialLayout, isNull);
       expect(preview.settingsPreview, true);
-      expect(preview.contextValues!.last, 'presence.online');
+      // D1142: presence, then the game channel the sample shows.
+      expect(preview.contextValues!.sublist(5), ['presence.online', 'LIVE']);
       expect(find.text('连接待确认'), findsNothing);
       expect(
         tester

@@ -355,6 +355,12 @@ void main() {
           _ => 'suggestion or feature request',
         };
         expect(find.textContaining(expectedScope), findsOneWidget);
+        final identity = switch (locale.countryCode) {
+          'CN' => '未登录也可发送反馈。登录后发送时会附带 SCM 身份，便于处理；不附带日志。',
+          'TW' => '未登入也可傳送意見。登入後傳送時會附帶 SCM 身分，便於處理；不附帶日誌。',
+          _ => 'You can send feedback without signing in. When signed in, your SCM identity is included to help handle your feedback. Logs are not attached.',
+        };
+        expect(find.textContaining(identity), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }
@@ -432,7 +438,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(message.text, 'Synthetic feedback');
       expect(find.textContaining('内容已保留'), findsOneWidget);
+      expect(find.text('反馈已发送，谢谢。'), findsNothing);
       await tester.pump(const Duration(seconds: 30));
+      expect(message.text, 'Synthetic feedback');
       expect(port.sends, 1);
     },
   );

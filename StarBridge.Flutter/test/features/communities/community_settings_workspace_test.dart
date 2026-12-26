@@ -187,6 +187,7 @@ Future<SettingsTestPort> openSettings(
   Size size = const Size(1040, 550),
   AppearanceMode mode = AppearanceMode.dark,
   Locale locale = const Locale('zh', 'CN'),
+  SettingsTestPort? testPort,
   bool reviewerOnly = false,
   String? description,
 }) async {
@@ -194,7 +195,7 @@ Future<SettingsTestPort> openSettings(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final port = SettingsTestPort();
+  final port = testPort ?? SettingsTestPort();
   addTearDown(port.close);
   port.admissions.canDecide = !reviewerOnly;
   final reviewerPayload = workspacePayload(target: target);
@@ -241,6 +242,18 @@ Future<void> select(
   String section, {
   bool compact = false,
 }) async {
+  if (section == 'roles' || section == 'logs') {
+    await select(tester, 'memberManagement', compact: compact);
+    final tab = find.byKey(
+      ValueKey('member-mgmt-tab-${section == "logs" ? "audit" : "roles"}'),
+    );
+    if (find.byType(StarBridgeAlertDialog).evaluate().isEmpty) {
+      expect(tab, findsOneWidget);
+      await tester.tap(tab);
+      await settleCommunityImages(tester);
+    }
+    return;
+  }
   if (compact) {
     await tester.tap(find.byKey(const ValueKey('settings-category')));
     await tester.pumpAndSettle();
@@ -301,7 +314,10 @@ void main() {
         reviewerOnly: true,
       );
       expect(find.byKey(const ValueKey('settings-nav-profile')), findsNothing);
-      expect(find.byKey(const ValueKey('settings-nav-roles')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('settings-nav-memberManagement')),
+        findsNothing,
+      );
       await select(tester, 'admissions');
       expect(find.widgetWithText(OutlinedButton, 'Approve'), findsOneWidget);
       expect(
@@ -697,10 +713,7 @@ void main() {
           expect(find.byType(Dialog), findsNothing);
           if (section == 'roles') {
             expect(find.byKey(const ValueKey('role-name')), findsOneWidget);
-            expect(
-              tester.getTopLeft(find.text('成员角色').last).dy,
-              greaterThanOrEqualTo(0),
-            );
+            expect(find.text('成员角色'), findsNothing);
           }
           if (section == 'admissions') {
             expect(find.textContaining('Callsign'), findsWidgets);
@@ -746,8 +759,10 @@ void main() {
     await tester.tap(find.byKey(const Key('profile-leave-stay')));
     await tester.pumpAndSettle();
     expect(find.text('未保存的简介'), findsOneWidget);
-    await select(tester, 'roles');
+    await select(tester, 'memberManagement');
     await tester.tap(find.byKey(const Key('profile-leave-discard')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('member-mgmt-tab-roles')));
     await tester.pumpAndSettle();
     expect(find.byType(CommunityRolesDialog), findsOneWidget);
     expect(find.byType(CommunityProfileDialog), findsNothing);

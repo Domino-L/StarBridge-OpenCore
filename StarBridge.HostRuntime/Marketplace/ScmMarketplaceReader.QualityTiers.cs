@@ -82,7 +82,12 @@ internal sealed partial class ScmMarketplaceReader
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(6));
         var ct = deadline.Token;
-        var metadata = await ReadItemMetadata(id, Stopwatch.GetTimestamp(), true);
+        ItemMetadata? metadata;
+        using (var batch = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token))
+        {
+            batch.CancelAfter(TimeSpan.FromSeconds(2));
+            metadata = await ReadItemMetadata(id, Stopwatch.GetTimestamp(), batch.Token, ct, true);
+        }
         if (metadata is null)
         {
             // Real metadata failures have backoff; admission rejection must be retryable.
@@ -187,18 +192,21 @@ internal sealed partial class ScmMarketplaceReader
         return result;
     }
 
-    // SCM itemDetails[0].qualityData may be JSON text or an object. Do not project the raw item or seller.
+    // SCM itemDetails[0] holds qualityData (JSON text or an object) or, since 2026-12-25, qualitySpec.
+    // Do not project the raw item or seller.
     private static long? OrderQuality(JsonElement row)
     {
         var items = At(row, "itemDetails");
         var first = items.ValueKind == JsonValueKind.Array ? items.EnumerateArray().FirstOrDefault() : default;
-        var data = At(first, "qualityData");
-        if (data.ValueKind == JsonValueKind.String)
+        if (!MarketplaceQuality.FromSpec(first, out var text))
         {
-            try { using var json = JsonDocument.Parse(data.GetString()!); return QualityValue(json.RootElement); }
-            catch (JsonException) { return null; }
+            var data = At(first, "qualityData");
+            if (data.ValueKind != JsonValueKind.String) return QualityValue(data);
+            text = data.GetString();
         }
-        return QualityValue(data);
+        if (text is null) return null;
+        try { using var json = JsonDocument.Parse(text); return QualityValue(json.RootElement); }
+        catch (JsonException) { return null; }
     }
 
     private static long? QualityValue(JsonElement data)

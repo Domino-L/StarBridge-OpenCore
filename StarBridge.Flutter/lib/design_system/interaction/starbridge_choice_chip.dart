@@ -15,6 +15,7 @@ import '../icons/starbridge_icon.dart';
 class StarBridgeChoiceChip extends StatefulWidget {
   const StarBridgeChoiceChip({
     required this.label,
+    this.expandLabel = false,
     required this.selected,
     this.onSelected,
     this.controlKey,
@@ -47,7 +48,8 @@ class StarBridgeChoiceChip extends StatefulWidget {
     this.autofocus = false,
     this.focusNode,
     super.key,
-  }) : _filter = true,
+  }) : expandLabel = false,
+       _filter = true,
        _input = false,
        onDeleted = null,
        deleteIcon = null,
@@ -74,10 +76,14 @@ class StarBridgeChoiceChip extends StatefulWidget {
     this.autofocus = false,
     this.focusNode,
     super.key,
-  }) : _filter = false,
+  }) : expandLabel = false,
+       _filter = false,
        _input = true;
 
   final String label;
+
+  /// Keep a fixed-width cell on one line and fill the standard choice face.
+  final bool expandLabel;
   final bool selected;
   final ValueChanged<bool>? onSelected;
   final Key? controlKey;
@@ -224,6 +230,7 @@ class _StarBridgeChoiceChipState extends State<StarBridgeChoiceChip> {
         key: widget._input ? null : widget.controlKey,
         selectionKey: widget._input ? widget.controlKey : null,
         label: widget.label,
+        singleLine: widget.expandLabel,
         selected: widget.selected,
         focusNode: _focus,
         onActivate: enabled ? _activate : null,
@@ -344,7 +351,17 @@ class _StarBridgeChoiceChipState extends State<StarBridgeChoiceChip> {
               // No checkmark by default: selecting must not widen the chip (D584).
               showCheckmark: widget.showCheckmark ?? false,
               key: widget.controlKey,
-              label: Text(widget.label),
+              label: widget.expandLabel
+                  ? Center(
+                      heightFactor: 1,
+                      child: Text(
+                        widget.label,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    )
+                  : Text(widget.label),
               selected: widget.selected,
               selectedColor: widget.selectedColor,
               labelStyle: enabled && widget.foregroundColor != null

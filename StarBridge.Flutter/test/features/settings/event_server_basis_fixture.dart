@@ -64,7 +64,6 @@ class BasisFixture {
     isDisposed: () => false,
     promptMembership: () => null,
     onChanged: () {},
-    defaultAllowed: (_) => true,
   );
 
   Future<void> mount(WidgetTester t) async {

@@ -2,6 +2,7 @@ import 'menu_overlay_locale.dart';
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/components/starbridge_page_state.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../features/common/last_online_days.dart';
 import '../localization/app_strings.dart';
@@ -107,8 +108,9 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
         ? IgnorePointer(child: Opacity(opacity: 0.55, child: child))
         : child;
     if (view.name == null) {
-      return Center(
-        child: Text(menuText(context, 'menu.overlay.comms.select')),
+      return StarBridgePageState.empty(
+        title: menuText(context, 'menu.overlay.comms.select'),
+        body: menuText(context, 'menu.overlay.comms.selectBody'),
       );
     }
     final status = switch (view.conversationState) {
@@ -133,6 +135,9 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
         key: ValueKey('composer-${view.profileKey}'),
         view: view,
         onCompose: widget.onCompose!,
+        onUserFocus: widget.active && view.reason.isEmpty && view.focusRead != null
+            ? () => widget.onAction('read', view.focusRead!)
+            : null,
         disconnected: widget.disconnected,
         ownPortrait: ownPortrait(),
         onSubmitted: () {
@@ -256,7 +261,7 @@ class _MenuCommsHistoryState extends State<MenuCommsHistory> {
                               incoming: message.incoming,
                               sentAt: message.time,
                               bubbleItem: message.incoming
-                                  ? null
+                                  ? view.partnerBubbleItem
                                   : view.bubbleItem,
                               sender: message.incoming
                                   ? view.name!

@@ -129,7 +129,7 @@ ThemeData _buildTheme(
         onSurface: colors.textPrimary,
         surfaceContainerHighest: surfaces.raised.fill,
         error: colors.danger,
-        onError: colors.onAccent,
+        onError: colors.onSemantic,
         outline: surfaces.panel.border,
         outlineVariant: surfaces.ground.border,
       );

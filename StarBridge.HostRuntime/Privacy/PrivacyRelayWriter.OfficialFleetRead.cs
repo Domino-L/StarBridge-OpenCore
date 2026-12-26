@@ -60,7 +60,8 @@ internal sealed partial class PrivacyRelayWriter
                 result[member.OwnerBusinessSubjectId] = member with {
                     Server = Display(member.Server), Ship = Display(member.Ship), Location = Display(member.Location),
                     ServerRegion = Bounded(member.ServerRegion, 32) ? member.ServerRegion : null,
-                    ArrivalTargetCode = Bounded(member.ArrivalTargetCode, 512) ? member.ArrivalTargetCode : null
+                    ArrivalTargetCode = Bounded(member.ArrivalTargetCode, 512)
+                        ? StarBridge.Core.Locations.QuantumPointNumber.Named(member.ArrivalTargetCode) : null
                 };
             }
             return result;

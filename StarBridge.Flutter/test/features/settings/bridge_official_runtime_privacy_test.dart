@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/settings/bridge_local_privacy.dart';
+import 'package:starbridge_flutter/features/settings/local_privacy_controller.dart';
+import 'package:starbridge_flutter/features/settings/local_privacy_scoped_save.dart';
 import 'package:starbridge_flutter/features/settings/local_privacy_settings.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
@@ -46,6 +48,32 @@ void main() {
       hasLength(1),
     );
   });
+  for (final own in [true, false]) {
+    test(
+      'nothing saved yet: the Host is told whether he chose it, $own',
+      () async {
+        final h = OfficialPrivacyBridgeHarness()..revision = 0;
+        addTearDown(h.close);
+        final model = LocalPrivacyController(h.adapter);
+        addTearDown(model.dispose);
+        await model.refresh();
+        expect(model.hasSaved, isFalse);
+        if (own) {
+          // Settings, the main fleet alone.
+          model.editOfficialFields(5);
+          await model.saveOrganization(null);
+        } else {
+          // The main fleet page, on its own.
+          await model.confirmOfficialFirstChoice(15, automaticDefault: true);
+        }
+        final save = h.requests.singleWhere(
+          (r) => r.name == 'privacy.officialFleetSave',
+        );
+        expect(save.payload['ownChoice'], own ? true : null);
+        expect(save.payload.containsKey('ownChoice'), own);
+      },
+    );
+  }
   test('missing capability sends no scope request and malformed identity-bearing scope is rejected', () async {
     final h = OfficialPrivacyBridgeHarness();
     addTearDown(h.close);
@@ -159,11 +187,13 @@ final class OfficialPrivacyBridgeHarness {
         body = {
           'schemaVersion': 1,
           'revision': revision,
-          'savedAt': '2026-10-17T00:00:00Z',
-          'operationId': operation,
-          'settings': LocalPrivacySettings.editorDefaults
-              .copyWith(communities: [])
-              .toJson(),
+          'savedAt': revision == 0 ? null : '2026-10-17T00:00:00Z',
+          'operationId': revision == 0 ? null : operation,
+          'settings': revision == 0
+              ? null
+              : LocalPrivacySettings.editorDefaults
+                    .copyWith(communities: [])
+                    .toJson(),
           'publicationAvailable': false,
         };
       } else if (r.name == 'privacy.officialFleetRead') {
@@ -175,8 +205,9 @@ final class OfficialPrivacyBridgeHarness {
           'contextRef': 'a' * 32,
           'cancelContextRef': 'b' * 32,
           'revision': revision,
-          'fields': fields,
+          'fields': revision == 0 ? 15 : fields,
           'savedFields': fields,
+          if (revision == 0) 'choiceRequired': true,
           'savedForCurrentSource': fields != 0,
           'canSave': true,
           'canCancel': fields != 0,
@@ -196,6 +227,13 @@ final class OfficialPrivacyBridgeHarness {
           'fields': fields,
           'state': 'saved',
           'publicationApplied': false,
+        };
+      } else if (r.name == 'privacy.publicationStatus') {
+        body = {
+          'schemaVersion': 1,
+          'supportedFields': 15,
+          'state': 'inactive',
+          'firstUseRequired': revision == 0,
         };
       } else if (r.name == 'privacy.applyPublication') {
         expect(r.payload['expectedRevision'], revision);

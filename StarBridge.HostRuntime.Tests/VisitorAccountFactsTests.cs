@@ -9,7 +9,7 @@ using StarBridge.HostRuntime.Communities;
 using StarBridge.NativeBridge;
 
 // Every request is intercepted in memory; no sockets or user data are used.
-internal static class VisitorAccountFactsTests
+internal static partial class VisitorAccountFactsTests
 {
     private static readonly string Target = "scm-v1:" + new string('a', 64);
     private const string Base = "/app-api/starbridge/v1/personal-profile";
@@ -222,6 +222,7 @@ internal static class VisitorAccountFactsTests
     private sealed class Fixture : IDisposable
     {
         internal DateTimeOffset Now = DateTimeOffset.UtcNow;
+        internal readonly OffsetClock ZoneClock = new();
         internal readonly Transport Http = new();
         internal readonly ScmAccountBridgeHost Host;
         private readonly CommunityClient community;
@@ -235,7 +236,7 @@ internal static class VisitorAccountFactsTests
             Host = new(oauth, new ScmProfileCacheStore(), "synthetic", () => null,
                 initialSession: new("synthetic", "synthetic-viewer", "Synthetic", "synthetic-test",
                     DateTimeOffset.UtcNow.AddHours(1), ["profile.read", "trade.read"]), communities: community) { MarketTraderClock = () => Now };
-            dispatcher = new(Host);
+            dispatcher = new(Host) { VisitorProfileClock = ZoneClock };
         }
         internal async Task<BridgeEnvelope> Read(string route = "users.profile")
         {
@@ -280,6 +281,7 @@ internal static class VisitorAccountFactsTests
         internal string? HeaderLastOnline;
         internal JsonElement? PageTradeWindow;
         internal int? PageAchievements;
+        internal string? PageZone;
         internal string FactsBody = """{"schemaVersion":1,"facts":{"reputation":128,"completedTrades":31,"sellOrders":5,"buyOrders":3,"language":"zh","lastOnlineDay":"2026-11-08","lastOnlineVisible":true,"timezoneId":77}}""";
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -309,7 +311,7 @@ internal static class VisitorAccountFactsTests
                 return Task.FromResult(Json(workspace));
             }
             var profile = new PersonalProfileDocumentContract(3, "synthetic-public-page", false, 7,
-                DateTimeOffset.UtcNow, new("Visitor", ""), PersonalProfileContentContract.Empty, null, Visibility: Visibility,
+                DateTimeOffset.UtcNow, new("Visitor", ""), PersonalProfileContentContract.Empty with { AvailabilityTimeZoneId = PageZone }, null, Visibility: Visibility,
                 TradeWindow: PageTradeWindow, AchievementCount: PageAchievements);
             if (path == Base + "/visitor-legacy") return Task.FromResult(Json(new {
                 schemaVersion = 1, legacyAccountId = "historical-member", profile }));

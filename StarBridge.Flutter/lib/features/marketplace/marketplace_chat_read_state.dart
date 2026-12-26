@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../app/presence/account_presence_scope.dart';
+import '../../platform/bridge/bridge_account_access.dart';
 import '../account/account_models.dart';
 import 'marketplace_port.dart';
 
@@ -57,7 +58,7 @@ class TradeChatReadState {
   static bool isRecovering(Object error, TradeChatAccountPhase phase) {
     if (phase == TradeChatAccountPhase.unavailable) return false;
     return error is MarketplaceTradeError &&
-        error.code == 'account.credential_temporarily_unavailable';
+        isTemporaryAccountCode(error.code);
   }
 
   TradeChatReadReason reason(TradeChatAccountPhase phase) => _failure == null

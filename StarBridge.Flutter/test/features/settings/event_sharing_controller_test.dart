@@ -10,6 +10,41 @@ import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
 
 void main() {
+  test('room sharing can be turned off after organizations moved', () async {
+    final h = Harness()..targetsFailure = 'service.retired';
+    addTearDown(h.close);
+    const on = EventSharingChoice(enabled: true, selectedTypes: 1);
+    h.snapshot = {
+      ...h.snapshot,
+      'revision': 1,
+      'operationId': '0123456789abcdef0123456789abcdef',
+      'appliedAt': '2026-12-01T00:00:00Z',
+      'publicationEnabled': true,
+      'settings': {
+        'room': on.toJson(),
+        'communities': [
+          {'code': 'A', 'joinedAt': Harness.joined, 'choice': on.toJson()},
+        ],
+      },
+    };
+    await h.controller.refresh();
+    await h.ready();
+    expect(h.controller.targets!.communities, isEmpty);
+    expect(h.controller.choice(null), on);
+    expect(
+      await h.controller.saveChoices({
+        null: const EventSharingChoice(enabled: false, selectedTypes: 1),
+      }),
+      isTrue,
+    );
+    expect(h.writes.single.payload['publicationEnabled'], isFalse);
+
+    // Any other failure still keeps the settings closed.
+    h.targetsFailure = 'bridge.unavailable';
+    await h.controller.refresh();
+    expect(h.controller.error, 'bridge.unavailable');
+    expect(h.controller.canEdit, isFalse);
+  });
   test('CONSENT-STATE #39: consent rejection reads back the narrowed event snapshot', () async {
     final h = Harness();
     addTearDown(h.close);
@@ -218,10 +253,17 @@ final class Harness {
   String publicationState = 'inactive';
   String widening = 'available';
   bool failSave = false;
+  String? targetsFailure;
   String failCode = 'events.write_unconfirmed';
   int revisionStep = 1;
   Future<void> Function()? beforeSave;
+  void Function()? afterSave;
   Future<void> Function()? beforeTargetsReply;
+
+  /// The server refuses to read or save activity.
+  String? eventsFailure;
+  final requests = <String>[];
+  void Function(String name)? onRequest;
   late final BridgeConnection connection;
   late final BridgeClientSession session;
   late final StreamSubscription<BridgeEnvelope> subscription;
@@ -236,10 +278,12 @@ final class Harness {
     'settings': null,
   };
   Future<void> reply(BridgeEnvelope request) async {
+    requests.add(request.name);
+    onRequest?.call(request.name);
     if (request.name == 'eventSharing.save') {
       writes.add(request);
       await beforeSave?.call();
-      if (!failSave) {
+      if (!failSave && eventsFailure == null) {
         snapshot = {
           'schemaVersion': 1,
           'revision':
@@ -249,9 +293,17 @@ final class Harness {
           'publicationEnabled': request.payload['publicationEnabled'],
           'settings': request.payload['settings'],
         };
+        afterSave?.call();
       }
     }
-    final failed = request.name == 'eventSharing.save' && failSave;
+    final failure = switch (request.name) {
+      'eventSharing.read' || 'eventSharing.save' when eventsFailure != null =>
+        eventsFailure,
+      'eventSharing.save' when failSave => failCode,
+      'privacy.communityTargets' => targetsFailure,
+      _ => null,
+    };
+    final failed = failure != null;
     final response = BridgeEnvelope(
       protocolVersion: 1,
       messageType: 'response',
@@ -266,7 +318,7 @@ final class Harness {
       status: failed ? 'error' : 'ok',
       error: failed
           ? BridgeErrorBody(
-              code: failCode,
+              code: failure,
               message: 'fixture',
               retryable: false,
             )

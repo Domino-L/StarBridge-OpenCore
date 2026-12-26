@@ -272,6 +272,8 @@ internal static class OwnAchievementSeenTests
         internal AchievementSnapshot? Collection { get; set; }
         public Task<AchievementSnapshot> ReadAchievementsAsync(BridgeAccountContext owner, long generation, CancellationToken token) =>
             Collection is { } value ? Task.FromResult(value) : Task.FromException<AchievementSnapshot>(new IOException("Synthetic offline"));
+        public Task<SquadLeaderboard> ReadSquadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token,
+            SwiftTrack track = SwiftTrack.Tsg) => throw new NotSupportedException();
         public Task<AchievementReceipt> ObserveFirstEntryAsync(BridgeAccountContext owner, long generation,
             FirstEntryObservation observation, CancellationToken token) => throw new NotSupportedException();
     }

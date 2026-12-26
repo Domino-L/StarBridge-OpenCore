@@ -170,6 +170,8 @@ internal static class BackgroundRetirementTests
         internal int Reads, Writes;
         public Task<AchievementSnapshot> ReadAchievementsAsync(BridgeAccountContext owner, long generation, CancellationToken token)
         { Reads++; return held.Read(new AchievementSnapshot(1, []), token); }
+        public Task<SquadLeaderboard> ReadSquadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token,
+            SwiftTrack track = SwiftTrack.Tsg) => throw new NotSupportedException();
         public Task<AchievementReceipt> ObserveFirstEntryAsync(BridgeAccountContext owner, long generation, FirstEntryObservation observation, CancellationToken token)
         { Writes++; throw new InvalidOperationException("Retired cloud evidence cannot be reported"); }
     }

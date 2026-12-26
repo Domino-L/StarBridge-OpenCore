@@ -5,10 +5,11 @@ namespace StarBridge.Core.Fleets;
 /// <summary>New explicit profile edits only. Legacy read limits remain unchanged.</summary>
 public static class CommunityProfileEditingRules
 {
-    public static int TextUnits(string value) => value.EnumerateRunes().Sum(rune => rune.Value <= 0x7f ? 1 : 2);
+    internal static int TextUnits(Rune rune) => rune.IsAscii ? 1 : 2;
+    public static int TextUnits(string value) => value.EnumerateRunes().Sum(TextUnits);
     public static bool TextFits(string field, string value) => field switch
     {
-        "name" => value.Trim().EnumerateRunes().Count() is >= 1 and <= 32 && !value.Any(char.IsControl),
+        "name" => LegacyFleetCreationRules.IsValidName(value),
         "logoText" => TextUnits(value) <= 16,
         "description" or "recruitingNote" => TextUnits(value) <= 400,
         "websiteUrl" => value.EnumerateRunes().Count() <= 256,

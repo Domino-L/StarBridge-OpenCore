@@ -1,3 +1,4 @@
+import '../common/organization_role_assign_dialog.dart';
 import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:async';
@@ -8,11 +9,9 @@ import '../common/social_read_activity.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
-import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_icon_action.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
-import '../../design_system/interaction/starbridge_tooltip.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 
 import 'package:starbridge_interaction/starbridge_interaction.dart';
@@ -20,18 +19,19 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'community_member_role_port.dart';
 import 'community_member_role_controller.dart';
 import 'community_member_role_copy.dart';
-import '../../design_system/surfaces/light_visual_text.dart';
 
 class CommunityMemberRoleDialog extends StatefulWidget {
   const CommunityMemberRoleDialog({
     required this.port,
     required this.targetRef,
     required this.memberRef,
+    this.uncertain = false,
     this.contextInvalidations,
     super.key,
   });
   final CommunityMemberRolePort port;
   final String targetRef, memberRef;
+  final bool uncertain;
   final Stream<void>? contextInvalidations;
   @override
   State<CommunityMemberRoleDialog> createState() =>
@@ -46,6 +46,12 @@ class _CommunityMemberRoleDialogState extends State<CommunityMemberRoleDialog> {
   );
   final confirmations = <StarBridgeDialogRoute<bool>>[];
   bool confirming = false;
+  String? _previous;
+  void _choose(String key) {
+    _previous = null;
+    model.select(key);
+  }
+
   StreamSubscription<void>? _contextSubscription;
   late final SocialReadActivityBinding _reading, _sending;
   String t(String key) => memberRoleText(context, key);
@@ -66,6 +72,7 @@ class _CommunityMemberRoleDialogState extends State<CommunityMemberRoleDialog> {
     _contextSubscription = widget.contextInvalidations?.listen(
       (_) => model.invalidate(),
     );
+    model.requiresRetryConfirmation = widget.uncertain;
     unawaited(model.load());
   }
 
@@ -112,7 +119,7 @@ class _CommunityMemberRoleDialogState extends State<CommunityMemberRoleDialog> {
                     ),
                     StarBridgeDialogAction(
                       controlKey: const Key('member-role-confirm-accept'),
-                      kind: StarBridgeActionKind.primary,
+                      kind: StarBridgeActionKind.secondary,
                       label: action,
                       onActivate: (source) => dismissStarBridgeDialog<bool>(
                         context,
@@ -184,6 +191,11 @@ class _CommunityMemberRoleDialogState extends State<CommunityMemberRoleDialog> {
     }
     if (model.snapshot != snapshot || model.selectedKey != chosen) return;
     await model.save(confirmUncertainRetry: retry);
+    if (mounted &&
+        model.error == 'conflict' &&
+        !model.requiresRetryConfirmation) {
+      _previous = chosen;
+    }
     if (mounted && model.saved) {
       dismissStarBridgeDialog(
         context,
@@ -193,42 +205,6 @@ class _CommunityMemberRoleDialogState extends State<CommunityMemberRoleDialog> {
     }
   }
 
-  Widget _option(String key, String name, Color color) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: StarBridgeActionRow(
-      controlKey: ValueKey('assign-option-$key'),
-      semanticLabel: name,
-      semanticSelected: model.selectedKey == key,
-      onActivate: !model.locked && !confirming && model.snapshot!.canAssign
-          ? (_, _) => model.select(key)
-          : null,
-      child: ListTile(
-        enabled: !model.locked && !confirming && model.snapshot!.canAssign,
-        selected: model.selectedKey == key,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(6),
-          side: BorderSide(color: context.tokens.surfaces.panel.border),
-        ),
-        leading: StandardIcon(StandardIconSemantic.badge, color: color),
-        title: StarBridgeTooltip(
-          message: name,
-          child: Text(
-            name,
-            maxLines: 1,
-            overflow: fadeOverflow(context),
-            softWrap: false,
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-        ),
-        trailing: StandardIcon(
-          model.selectedKey == key
-              ? StandardIconSemantic.radioButtonChecked
-              : StandardIconSemantic.radioButtonUnchecked,
-          size: 20,
-        ),
-      ),
-    ),
-  );
   @override
   Widget build(BuildContext context) {
     final activity = model.loading ? _reading : _sending;
@@ -328,23 +304,50 @@ class _CommunityMemberRoleDialogState extends State<CommunityMemberRoleDialog> {
                               style: Theme.of(context).textTheme.labelLarge,
                             ),
                             const SizedBox(height: 8),
-                            _option(
-                              '',
-                              t('baseMember'),
-                              context.tokens.colors.textSecondary,
-                            ),
-                            for (final role in snapshot.roles)
-                              _option(
-                                role.key,
-                                role.name,
-                                Color(
-                                  0xff000000 |
-                                      int.parse(
-                                        role.color.substring(1),
-                                        radix: 16,
-                                      ),
-                                ),
+                            if (_previous != null &&
+                                _previous != snapshot.roleKey &&
+                                !model.locked &&
+                                snapshot.canAssign &&
+                                (_previous == '' ||
+                                    snapshot.roles.any(
+                                      (r) => r.key == _previous,
+                                    )))
+                              StarBridgeActionButton(
+                                controlKey: const Key('member-role-replay'),
+                                onActivate: confirming
+                                    ? null
+                                    : (_) => _choose(_previous!),
+                                child: Text(t('reapplyChoice')),
                               ),
+                            OrganizationRoleAssignDialog(
+                              initial: {snapshot.roleKey},
+                              selected: {?model.selectedKey},
+                              onChanged:
+                                  !model.locked &&
+                                      !confirming &&
+                                      snapshot.canAssign
+                                  ? (keys) => _choose(keys.single)
+                                  : null,
+                              options: [
+                                OrganizationRoleOption(
+                                  '',
+                                  t('baseMember'),
+                                  context.tokens.colors.textSecondary,
+                                ),
+                                for (final role in snapshot.roles)
+                                  OrganizationRoleOption(
+                                    role.key,
+                                    role.name,
+                                    Color(
+                                      0xff000000 |
+                                          int.parse(
+                                            role.color.substring(1),
+                                            radix: 16,
+                                          ),
+                                    ),
+                                  ),
+                              ],
+                            ),
                             if (model.error != null)
                               Text(
                                 t(model.error!),
@@ -375,7 +378,7 @@ class _CommunityMemberRoleDialogState extends State<CommunityMemberRoleDialog> {
                     ),
                     StarBridgeActionButton(
                       controlKey: const Key('member-role-save'),
-                      kind: StarBridgeActionKind.primary,
+                      kind: StarBridgeActionKind.secondary,
                       onActivate: model.canSave && !confirming
                           ? (_) => _save()
                           : null,

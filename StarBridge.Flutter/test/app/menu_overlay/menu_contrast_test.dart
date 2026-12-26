@@ -174,10 +174,11 @@ void main() {
               matching: find.byType(DecoratedBox),
             ),
           );
-          final border = (plate.decoration as BoxDecoration).border! as Border;
+          // D1040 甲: no edge rule normally; strong outlines draw a ring.
+          final border = (plate.decoration as BoxDecoration).border;
           expect(
-            border.bottom.color,
-            system || user ? BridgeInk.text : BridgeInk.line,
+            border,
+            system || user ? Border.all(color: BridgeInk.text) : isNull,
           );
         }
       }

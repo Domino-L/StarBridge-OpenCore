@@ -29,8 +29,15 @@ internal sealed record MarketplacePublicRead(string Operation, long Id, string K
         var options = body.TryGetProperty("options", out var supplied) ? supplied : default;
         if (options.ValueKind != JsonValueKind.Undefined)
         {
-            if (operation is not ("marketItems" or "marketOrders" or "offers")) return null;
-            ScmMarketplaceReader.BrowseOptions(options);
+            if (operation == "search")
+            {
+                // Picking an item to trade: the one option, with its one value.
+                if (options.ValueKind != JsonValueKind.Object || options.EnumerateObject().Count() != 1 ||
+                    !options.TryGetProperty("scope", out var scope) || scope.ValueKind != JsonValueKind.String ||
+                    scope.GetString() != "TRADABLE") return null;
+            }
+            else if (operation is not ("marketItems" or "marketOrders" or "offers")) return null;
+            else ScmMarketplaceReader.BrowseOptions(options);
         }
         return new(operation, id, keyword, category, (int)side, (int)page, language!, options);
     }

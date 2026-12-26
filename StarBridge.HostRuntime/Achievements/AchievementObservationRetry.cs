@@ -10,6 +10,12 @@ internal static class AchievementObservationRetry
         return DelaySeconds(error, failures);
     }
 
+    // A gateway may briefly serve a missing route during rollout. Probe at most five minutes apart.
+    internal static int RouteDelaySeconds(int failures) => failures switch
+    {
+        1 => 4, 2 => 8, 3 => 16, 4 => 30, 5 => 60, 6 => 120, 7 => 240, _ => 300
+    };
+
     // Four-city policy shared by contract observations: 4/8/16/30/30 seconds,
     // or one normal read period for a lasting rejection/unsupported receipt.
     internal static int DelaySeconds(Exception error, int failures)

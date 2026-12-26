@@ -31,7 +31,8 @@ class CommunityEditorAlertSurface extends StatelessWidget {
     super.key,
   });
   final bool embedded;
-  final Widget title, content;
+  final Widget? title;
+  final Widget content;
   final List<Widget> actions;
 
   /// The content takes over the end padding (see [StarBridgeEdgeScroll]) so
@@ -50,13 +51,15 @@ class CommunityEditorAlertSurface extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _inset(
-                DefaultTextStyle.merge(
-                  style: Theme.of(context).textTheme.titleLarge,
-                  child: title,
+              if (title != null) ...[
+                _inset(
+                  DefaultTextStyle.merge(
+                    style: Theme.of(context).textTheme.titleLarge,
+                    child: title!,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
+                const SizedBox(height: 16),
+              ],
               Expanded(child: _scope(20, content)),
               _inset(const Divider(height: 24)),
               _inset(Wrap(spacing: 8, runSpacing: 8, children: actions)),

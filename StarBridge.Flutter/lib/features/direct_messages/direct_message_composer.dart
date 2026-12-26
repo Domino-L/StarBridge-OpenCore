@@ -5,6 +5,7 @@ import 'direct_message_draft_persistence.dart';
 
 import '../../design_system/icons/marketplace_icon.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
+import '../common/user_focus_read_trigger.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 
 import 'package:flutter/services.dart';
@@ -21,10 +22,12 @@ class DirectMessageComposer extends StatefulWidget {
     this.onSend,
     this.connection,
     this.reply,
+    this.onUserFocus,
     super.key,
   });
   final DirectMessagesModule module;
   final VoidCallback? onSend;
+  final VoidCallback? onUserFocus;
 
   /// Todo 60: the "replying to" strip shown above the field.
   final Widget? reply;
@@ -126,32 +129,37 @@ class _DirectMessageComposerState extends State<DirectMessageComposer> {
                 // A2: typing continues while earlier messages are sending.
                 enabled: !module.authorizationExpired,
                 error: module.draft.trim().length > 1000,
-                builder: (_, focus) => TextFormField(
-                  focusNode: focus,
-                  key: ValueKey(
-                    '${module.selected?.ref}:${module.draftRevision}',
+                builder: (_, focus) => UserFocusReadTrigger(
+                  focus: focus,
+                  onUserFocus: widget.onUserFocus ??
+                      UserFocusReadScope.maybeOf(context),
+                  child: TextFormField(
+                    focusNode: focus,
+                    key: ValueKey(
+                      '${module.selected?.ref}:${module.draftRevision}',
+                    ),
+                    controller: _controller,
+                    readOnly: module.authorizationExpired,
+                    minLines: height == null ? 3 : null,
+                    maxLines: height == null ? 4 : null,
+                    expands: height != null,
+                    textAlignVertical: TextAlignVertical.top,
+                    maxLength: 1000,
+                    // Count UTF-16 code units, matching the existing .NET contract.
+                    maxLengthEnforcement: MaxLengthEnforcement.none,
+                    onChanged: module.editDraft,
+                    decoration: InputDecoration(
+                      hintText: t('send.input'),
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      counterText: '${module.draft.length}/1000',
+                      errorText: module.draft.trim().length > 1000
+                          ? t('send.tooLong')
+                          : null,
+                    ),
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
-                  controller: _controller,
-                  readOnly: module.authorizationExpired,
-                  minLines: height == null ? 3 : null,
-                  maxLines: height == null ? 4 : null,
-                  expands: height != null,
-                  textAlignVertical: TextAlignVertical.top,
-                  maxLength: 1000,
-                  // Count UTF-16 code units, matching the existing .NET contract.
-                  maxLengthEnforcement: MaxLengthEnforcement.none,
-                  onChanged: module.editDraft,
-                  decoration: InputDecoration(
-                    hintText: t('send.input'),
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    counterText: '${module.draft.length}/1000',
-                    errorText: module.draft.trim().length > 1000
-                        ? t('send.tooLong')
-                        : null,
-                  ),
-                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
               ),
             ),

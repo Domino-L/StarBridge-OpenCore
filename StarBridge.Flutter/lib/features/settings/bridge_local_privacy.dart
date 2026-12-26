@@ -165,6 +165,7 @@ final class BridgeLocalPrivacy
     required int fields,
     required bool cancelSavedScope,
     OfficialFleetAudience? audience,
+    bool ownChoice = false,
   }) async {
     _requireAvailable();
     final lease = _lease;
@@ -214,6 +215,8 @@ final class BridgeLocalPrivacy
           'fields': fields,
           // Explicit null selects every member; omitted keeps the old shape.
           if (audience != null) 'maximumRankValue': audience.maximumRankValue,
+          // Nothing saved here yet: the Host stores only what he chose himself.
+          if (ownChoice && expectedRevision == 0) 'ownChoice': true,
         },
       );
       _requireCurrent(lease.epoch, lease.generation);

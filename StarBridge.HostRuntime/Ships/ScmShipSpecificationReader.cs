@@ -87,13 +87,15 @@ internal sealed class ScmShipSpecificationReader : IDisposable
     }
 
     private sealed record ModelQuery(string EnglishName, string? RuntimeId, ScmShipSpecificationMapping? Mapping);
-    private sealed record CatalogueEntry(long Id, string Name, string? RuntimeId);
+    private sealed record CatalogueEntry(long Id, string Name, string? RuntimeId, bool Unreadable = false);
     private sealed record Catalogue(DateTimeOffset FetchedAt, IReadOnlyList<CatalogueEntry> Entries);
     private static string NameKey(string value) => string.Concat(value.Where(char.IsLetterOrDigit)).ToUpperInvariant();
+    // Two names without any letter or digit are both empty here, which is no resemblance.
+    private static bool SameName(string left, string right) => NameKey(left) is { Length: > 0 } key && key == NameKey(right);
     private bool RuntimeMatches(string? keyword, string runtime) =>
-        string.Equals(keyword, runtime, StringComparison.OrdinalIgnoreCase) ||
-        _names.Find(keyword)?.RuntimeId == runtime ||
-        keyword is not null && RuntimeAliases.TryGetValue(keyword, out var alias) && alias == runtime;
+        ScmShipKey.Same(keyword, runtime) ||
+        _names.Find(ScmShipKey.Bare(keyword))?.RuntimeId == runtime ||
+        RuntimeAliases.Any(alias => alias.Value == runtime && ScmShipKey.Same(keyword, alias.Key));
 
     private async Task<ShipSpecifications> FetchAsync(ModelQuery model, DateTimeOffset now, bool refresh, CancellationToken token)
     {
@@ -101,38 +103,50 @@ internal sealed class ScmShipSpecificationReader : IDisposable
         // display labels. Build a bounded, shared identity index instead. It contains
         // only public vehicle IDs/names/keywords; detailed facts remain lazy per model.
         var catalogue = await ReadCatalogueAsync(now, refresh, token).ConfigureAwait(false);
-        var candidates = catalogue.Entries.Where(row => model.Mapping is { } mapping
-            ? string.Equals(row.RuntimeId, mapping.SourceRuntime, StringComparison.OrdinalIgnoreCase)
+        var respelled = model.Mapping is null ? ScmShipSpecificationMappings.Respelled(model.RuntimeId) : null;
+        var candidates = catalogue.Entries.Where(row => !row.Unreadable && (model.Mapping is { } mapping
+            ? ScmShipKey.Same(row.RuntimeId, mapping.SourceRuntime)
             : model.RuntimeId is { } runtime
-            ? RuntimeMatches(row.RuntimeId, runtime) || row.RuntimeId is null &&
+            ? RuntimeMatches(row.RuntimeId, runtime) || row.RuntimeId is null && respelled is null &&
                 _names.Find(row.Name)?.RuntimeId == runtime
-            : NameKey(row.Name) == NameKey(model.EnglishName) ||
+            : SameName(row.Name, model.EnglishName) ||
                 _names.Find(row.Name) is { RuntimeId: null } display &&
-                    NameKey(display.EnglishName) == NameKey(model.EnglishName)).ToArray();
+                    SameName(display.EnglishName, model.EnglishName))).ToArray();
+        // The plain key always wins; a pinned record only answers when SCM lists no such key.
+        var pinned = candidates.Length == 0 ? respelled : null;
+        if (pinned is not null) candidates = catalogue.Entries.Where(row =>
+            row.Id == pinned.Id && ScmShipKey.Same(row.RuntimeId, pinned.Keyword)).ToArray();
+        // This very ship may be listed under a key that cannot be read: that is a failure, not an absence.
+        if (candidates.Length == 0 && catalogue.Entries.Any(row => row.Unreadable && (row.Id == pinned?.Id ||
+            row.Id == model.Mapping?.VerifiedId || SameName(row.Name, model.EnglishName) ||
+            model.RuntimeId is { } wanted && _names.Find(row.Name)?.RuntimeId == wanted)))
+            throw new JsonException("Unreadable vehicle identity.");
         if (candidates.Length == 0 || candidates.Length > 8)
             return new(candidates.Length == 0 ? "notFound" : "ambiguous", model.EnglishName, FetchedAt: now);
         if (candidates.Length != 1) return new("ambiguous", model.EnglishName, FetchedAt: now);
         var selected = candidates[0];
         using var detail = await GetAsync("product/items/get?language=EN&id=" + selected.Id, token).ConfigureAwait(false);
         var item = Data(detail);
-        var keyword = ShipSpecificationProjection.Text(item, "keyWord");
+        var keyword = ScmShipKey.OfDetail(item);
         // Recheck identity at the detail boundary: never merge replicas, limited
         // editions or a record changed since the index was read via baseItemKey.
         if (ShipSpecificationProjection.At(item, "id").GetInt64() != selected.Id ||
-            !string.Equals(keyword, selected.RuntimeId, StringComparison.OrdinalIgnoreCase) ||
+            (keyword ?? selected.RuntimeId) is not null && !ScmShipKey.Same(keyword, selected.RuntimeId) ||
             (model.Mapping is { } selectedMapping
-                ? !string.Equals(keyword, selectedMapping.SourceRuntime, StringComparison.OrdinalIgnoreCase)
+                ? !ScmShipKey.Same(keyword, selectedMapping.SourceRuntime)
+                : pinned is not null ? !ScmShipKey.Same(keyword, pinned.Keyword)
                 : model.RuntimeId is { } known && keyword is not null
                 ? !RuntimeMatches(keyword, known)
-                : NameKey(ShipSpecificationProjection.Text(item, "itemNameEn") ?? "") != NameKey(selected.Name)))
+                : !SameName(ShipSpecificationProjection.Text(item, "itemNameEn") ?? "", selected.Name)))
             throw new JsonException("Catalogue model changed.");
-        if (model.Mapping?.RequiredRole is { } role &&
-            !string.Equals(ShipSpecificationProjection.Text(ShipSpecificationProjection.At(item, "extendedAttrs"), "role"),
-                role, StringComparison.OrdinalIgnoreCase))
-            throw new JsonException("Catalogue module changed.");
-        if (model.Mapping?.RequiredOriginalName is { } originalName &&
-            !string.Equals(ShipSpecificationProjection.Text(ShipSpecificationProjection.At(item, "extendedAttrs"), "originalName"),
-                originalName, StringComparison.OrdinalIgnoreCase))
+        // The reshaped reply may drop a fact that told look-alikes apart. Without it only the very
+        // record that was verified by that fact is accepted; a differing one is always refused.
+        bool Proves(string field, string? required) => required is null ||
+            (ScmShipKey.Identity(item, "extendedAttrs." + field) is { } actual
+                ? string.Equals(actual, required, StringComparison.OrdinalIgnoreCase)
+                : selected.Id == model.Mapping?.VerifiedId);
+        if (!Proves("role", model.Mapping?.RequiredRole)) throw new JsonException("Catalogue module changed.");
+        if (!Proves("originalName", model.Mapping?.RequiredOriginalName))
             throw new JsonException("Catalogue reproduction identity changed.");
         return ShipSpecificationProjection.Project(item, model.EnglishName, now) with {
             PaintBaseModel = model.Mapping?.PaintBaseModel,
@@ -175,11 +189,14 @@ internal sealed class ScmShipSpecificationReader : IDisposable
             foreach (var row in rows.EnumerateArray())
             {
                 var name = ShipSpecificationProjection.Text(row, "itemNameEn");
-                var keyword = ShipSpecificationProjection.Text(row, "keyWord");
-                if (!ShipSpecificationProjection.At(row, "id").TryGetInt64(out var id) || !remaining.Remove(id) ||
-                    string.IsNullOrWhiteSpace(name) || name.Length > 240 || keyword?.Length > 240)
+                string? keyword = null;
+                var unreadable = false;
+                try { keyword = ScmShipKey.Identity(row, "keyWord"); }
+                catch (JsonException) { unreadable = true; }
+                if (!ShipSpecificationProjection.At(row, "id").TryGetInt64(out var id) || !remaining.Remove(id))
                     throw new JsonException("Invalid catalogue identity.");
-                entries.Add(new(id, name, keyword));
+                // Without a name the key still identifies the record; without either, only its id is known.
+                entries.Add(new(id, name ?? "", keyword, unreadable || name is null && keyword is null));
             }
         }
         return _catalogue = new(now, entries);

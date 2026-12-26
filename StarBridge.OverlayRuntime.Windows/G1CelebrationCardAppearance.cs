@@ -1,6 +1,7 @@
 namespace StarBridge.OverlayRuntime.Windows;
 
 using System.Globalization;
+using StarBridge.Core.Achievements;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -26,6 +27,8 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
         _content = content;
         _visualTier = content.Progress is null ? (int?)content.Quality ?? 0 : -1;
         _palette = CreatePalette(content.Light, _visualTier);
+        // Red shares every animation phase and effect with gold.
+        if (_visualTier == (int)AchievementQuality.Red) _visualTier = (int)AchievementQuality.Gold;
     }
 
     internal CelebrationCardPalette Palette => _palette;
@@ -52,12 +55,16 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
     private double LifetimeMilliseconds => EntryMilliseconds + HoldDurationMilliseconds + ExitMilliseconds;
 
     internal const double CutWidth = 22, CutHeight = 12;
-    private const double TextX = 114, TextWidth = CardWidth - TextX - 18, ArtSize = 80;
+    private const double ArtSize = 80;
+    // The points pill is wider than the card image, so those cards start their words 2 px later.
+    private double TextX => _content.CitizenPoints.HasValue ? 116 : 114;
+    private double TextWidth => CardWidth - TextX - 18;
     private const double RefractionRun = CardHeight * CutWidth / CutHeight;
     private static readonly Rect Plate = new(0, 0, CardWidth, CardHeight);
     private static readonly Rect Art = new(18, 14, ArtSize, ArtSize);
-    private static readonly Rect ArtAboveBadge = new(24, 10, 68, 68);
-    private static readonly Rect Badge = new(14, 85, 96, 16);
+    // The points pill and the card image share one left edge (the same x as a card without points).
+    private static readonly Rect ArtAboveBadge = new(18, 10, 68, 68);
+    private static readonly Rect Badge = new(18, 85, 94, 16);
     private const double BadgeTextInset = 16, BadgeEndPadding = 4;
     private static readonly Rect Etch = new(CardWidth + 20 - 188, (CardHeight - 188) / 2, 188, 188);
     private static readonly Geometry Outline = Polygon(new(CutWidth, 0), new(CardWidth, 0),
@@ -71,6 +78,8 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
         // D503: in-progress steps are a cool grey, distinct from every quality colour.
         (true, -1) => new(Hex(0x6E7A84), Hex(0x9AA6AF), Hex(0x6E7A84), .45, .35, .06),
         (false, -1) => new(Hex(0xA9B4BC), Hex(0xD7DEE3), Hex(0x76828C), .45, .35, .06),
+        (true, (int)AchievementQuality.Red) => new(Hex(0xA3124A), Hex(0xD32A20), Hex(0x5F1F99), .95, .85, .22),
+        (false, (int)AchievementQuality.Red) => new(Hex(0xC2185B), Hex(0xFF3B30), Hex(0x7B2CBF), .95, .85, .22),
         (true, 2) => new(Hex(0xA8740A), Hex(0xD9A23A), Hex(0xA8740A), .95, .85, .22),
         (true, 1) => new(Hex(0x1580B0), Hex(0x2F6BFF), Hex(0x1580B0), .80, .65, .16),
         (true, _) => new(Hex(0x5E7888), Hex(0x1580B0), Hex(0x1580B0), .55, .40, .08),
@@ -173,7 +182,7 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
             : _content.English ? "ACHIEVEMENT UNLOCKED" : _content.Traditional ? "成就已解鎖" : "成就已解锁";
         Engrave(dc, title, 10.5, true, text.Top, palette.Main, .6, lit, text.Scale);
         if (_content.SummaryCount == 0) DrawName(dc, text, lit, _content.Name);
-        Engrave(dc, _content.Memory, 11.5, false, text.MemoryY, Hex(_content.Light ? 0x536875 : 0xAABCC7), .5, lit, text.Scale, 2);
+        Engrave(dc, ShownMemory(text.Scale), 11.5, false, text.MemoryY, Hex(_content.Light ? 0x536875 : 0xAABCC7), .5, lit, text.Scale, 2);
         Engrave(dc, _content.RarityLine, RaritySize, true, text.RarityY,
             Hex(_content.Light ? 0x536875 : 0x91A5B2),
             .5, lit, text.Scale);
@@ -295,6 +304,18 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
         return new(bounds.X + (bounds.Width - width) / 2, bounds.Y + (bounds.Height - height) / 2, width, height);
     }
 
+    // A signature stands on its own line. When the sentence already takes both lines it follows the sentence instead.
+    internal string ShownMemory(double scale)
+    {
+        var signature = _content.Memory.IndexOf("\n—— ", StringComparison.Ordinal);
+        if (signature < 0 || MemoryFits(_content.Memory, scale)) return _content.Memory;
+        var joined = _content.Memory[..signature] + " " + _content.Memory[(signature + 1)..];
+        return MemoryFits(joined, scale) ? joined : _content.Memory;
+    }
+
+    internal bool MemoryFits(string memory, double scale) =>
+        Format(memory, 11.5, false, Brushes.Black, scale, 3).Height <= Format(memory, 11.5, false, Brushes.Black, scale, 2).Height + .01;
+
     public TextLayout MeasureText(double scale)
     {
         var size = _content.Name.Length > 9 ? 17d : 20d;
@@ -303,7 +324,7 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
         if (width > TextWidth) size = Math.Max(_content.SummaryCount > 0 ? 11.5 : 14, Math.Floor(size * TextWidth / width * 2) / 2);
         var headingHeight = Format("成就已解锁", 10.5, true, Brushes.Black, scale).Height;
         var nameHeight = Format(_content.Name, size, true, Brushes.Black, scale).Height;
-        var memoryHeight = _content.Memory.Length == 0 ? 0 : 2 + Format(_content.Memory, 11.5, false, Brushes.Black, scale, 2).Height;
+        var memoryHeight = _content.Memory.Length == 0 ? 0 : 2 + Format(ShownMemory(scale), 11.5, false, Brushes.Black, scale, 2).Height;
         var rarityHeight = _content.Progress is not null ? 11 :
             _content.RarityLine.Length == 0 ? 0 : 3 + Format(_content.RarityLine, RaritySize, true, Brushes.Black, scale).Height;
         var top = (CardHeight - headingHeight - 3 - nameHeight - memoryHeight - rarityHeight) / 2;
@@ -349,14 +370,14 @@ internal sealed class G1CelebrationCardAppearance : ICelebrationCardAppearance
         dc.Pop();
     }
 
-    private FormattedText Format(string value, double size, bool bold, Brush brush, double scale, int lines = 1, double maxWidth = TextWidth)
+    private FormattedText Format(string value, double size, bool bold, Brush brush, double scale, int lines = 1, double? maxWidth = null)
     {
         var family = _content.English ? "Segoe UI, Microsoft YaHei UI" : "Microsoft YaHei UI, Segoe UI";
         var font = new Typeface(new FontFamily(family), FontStyles.Normal,
             bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal);
         return new(value, CultureInfo.CurrentUICulture, System.Windows.FlowDirection.LeftToRight, font, size, brush, scale)
         {
-            MaxTextWidth = maxWidth, MaxLineCount = lines, Trimming = TextTrimming.CharacterEllipsis
+            MaxTextWidth = maxWidth ?? TextWidth, MaxLineCount = lines, Trimming = TextTrimming.CharacterEllipsis
         };
     }
 

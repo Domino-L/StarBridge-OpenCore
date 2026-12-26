@@ -7,10 +7,16 @@ internal sealed class RealtimeGatewayJournal(string root)
 {
     private static readonly object Gate = new();
 
+    internal static string Format(string kind, string value) =>
+        kind == "retry" ? "retry=1 reason=" + value : kind + "=" + value;
+
     internal void Record(string kind, string value)
     {
-        if (kind is not ("ticket" or "state" or "attempt") || value.Length is 0 or > 48 ||
+        if (kind == "retry" && value is not ("ConnectionError" or "ResponseEnded" or "SecureConnectionError"
+            or "ConnectionReset" or "ConnectionAborted" or "TimedOut" or "ReadTimeout")) return;
+        if (kind is not ("ticket" or "state" or "attempt" or "retry") || value.Length is 0 or > 48 ||
             !value.All(char.IsAsciiLetterOrDigit)) return;
+
         try {
             lock (Gate) {
                 var directory = Path.GetFullPath(root);
@@ -19,7 +25,7 @@ internal sealed class RealtimeGatewayJournal(string root)
                 var path = Path.Combine(directory, "realtime-gateway-diagnostics.log");
                 if (File.Exists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) return;
                 Directory.CreateDirectory(directory);
-                var line = $"{DateTimeOffset.UtcNow:O} {kind}={value}{Environment.NewLine}";
+                var line = $"{DateTimeOffset.UtcNow:O} {Format(kind, value)}{Environment.NewLine}";
                 if (File.Exists(path) && new FileInfo(path).Length >= 128 * 1024) File.WriteAllText(path, line);
                 else File.AppendAllText(path, line);
             }

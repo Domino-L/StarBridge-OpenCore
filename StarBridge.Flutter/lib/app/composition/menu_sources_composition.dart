@@ -106,11 +106,13 @@ composeMenuLabels(AppPreferencesPort preferences) {
 MenuFriendsSession composeMenuFriendsSession({
   required BridgeClientSession? session,
   required AccountModule account,
+  void Function()? openSafety,
   required ManualPresenceController? presence,
   required void Function(Map<String, Object?>) publish,
 }) => MenuFriendsSession(
   session == null ? UnavailableFriendsPort() : BridgeFriendsAdapter(session),
   publish,
+  openSafety: openSafety,
   presence: presence,
   identityChanges: account.projection,
   identity: () {

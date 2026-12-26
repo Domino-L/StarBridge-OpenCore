@@ -42,12 +42,31 @@ Widget buildKeyBindingsNamesLanguage(
       ),
       if (snapshot.localizationFallback && localization != null)
         Text(
-          t(
-            'localization.missing',
-          ).replaceFirst('{0}', keyBindingLocalizationName(localization)),
+          t('localization.missing')
+              .replaceFirst('{0}', keyBindingLocalizationName(localization)),
           key: const Key('key-bindings-localization-missing'),
           style: style.copyWith(color: context.tokens.colors.warning),
         ),
     ],
   );
 }
+
+Widget keyBindingsServer(
+  String label,
+  String value,
+  ValueChanged<String> select,
+) => SizedBox(
+  width: 118,
+  child: StarBridgeCompactSelect<String>(
+    identity: 'key-bindings-server-menu',
+    controlKey: const Key('key-bindings-channel'),
+    semanticLabel: label,
+    isDense: true,
+    options: [
+      for (final id in const ['LIVE', 'PTU'])
+        StarBridgeSelectOption<String>(value: id, label: id),
+    ],
+    value: value,
+    onSelected: (id, _) => select(id),
+  ),
+);

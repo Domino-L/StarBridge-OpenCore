@@ -99,10 +99,13 @@ internal readonly record struct AutoUpdateDirectory(string DataRoot, bool Downlo
 
 // Hold every ancestor while verifying a path or opening a file. All opens below the drive
 // root are relative, single-component opens with reparse processing disabled.
+// The data folder and everything above it also hold other people's files: settings are saved there
+// by renaming, which needs write access to the folder. Share that, never deletion: a held folder can
+// not be moved away, and one that contains a held child can not become a link.
 internal sealed class AutoUpdateDirectoryChain : IDisposable
 {
-    // File.Move needs write access to the parent, which our read-only directory
-    // pins deliberately deny. Serialize short directory operations across stores
+    // File.Move needs write access to the parent, which our pins on the update
+    // folders deliberately deny. Serialize short directory operations across stores
     // and path aliases, including the move after its own pins are released.
     // Never hold this gate over network I/O, package streaming or callbacks.
     internal static readonly object Gate = new();
@@ -135,23 +138,24 @@ internal sealed class AutoUpdateDirectoryChain : IDisposable
         var handle = AutoUpdateFiles.OpenDrive(drive);
         _handles.Add(handle);
         var parent = new AutoUpdateDirectoryHandle(handle, AutoUpdateFiles.CheckDirectory(handle, drive, driveRoot: true));
-        foreach (var part in dataRoot[drive.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries)
-            .Append("auto-update"))
+        foreach (var part in dataRoot[drive.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
         {
-            if (OpenChild(parent, part, create) is not { } child) return false;
+            if (OpenChild(parent, part, create, FileShare.ReadWrite) is not { } child) return false;
             parent = child;
         }
-        Root = parent;
+        if (OpenChild(parent, "auto-update", create) is not { } root) return false;
+        Root = root;
         if (!includeDownloads) return true;
         if (OpenChild(Root, "downloads", create) is not { } downloads) return false;
         Downloads = downloads;
         return true;
     }
 
-    private AutoUpdateDirectoryHandle? OpenChild(AutoUpdateDirectoryHandle parent, string name, bool create)
+    private AutoUpdateDirectoryHandle? OpenChild(AutoUpdateDirectoryHandle parent, string name, bool create,
+        FileShare share = FileShare.Read)
     {
         var child = AutoUpdateFiles.OpenRelative(parent.Handle, name, AutoUpdateFiles.ReadData,
-            FileShare.Read, create ? AutoUpdateFiles.OpenIf : AutoUpdateFiles.OpenExisting, directory: true);
+            share, create ? AutoUpdateFiles.OpenIf : AutoUpdateFiles.OpenExisting, directory: true);
         if (child is null) return null;
         _handles.Add(child);
         return new(child, AutoUpdateFiles.CheckDirectory(child, Path.Combine(parent.Path, name)));
@@ -242,7 +246,7 @@ internal static class AutoUpdateFiles
 
     internal static SafeFileHandle OpenDrive(string drive)
     {
-        var handle = CreateFileW(drive, ReadData | ReadAttributes | Synchronize, FileShare.Read, IntPtr.Zero,
+        var handle = CreateFileW(drive, ReadData | ReadAttributes | Synchronize, FileShare.ReadWrite, IntPtr.Zero,
             3, OpenReparsePoint | BackupSemantics, IntPtr.Zero);
         if (!handle.IsInvalid) return handle;
         var error = Marshal.GetLastWin32Error();

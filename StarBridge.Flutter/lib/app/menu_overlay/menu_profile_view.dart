@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../features/personal_profile/personal_profile_models.dart';
+import '../../features/personal_profile/profile_background_reset_model.dart';
 import '../../features/personal_profile/personal_profile_favorite_modules.dart';
 import 'menu_profile_social.dart';
 
@@ -93,7 +94,8 @@ final class MenuProfileView {
       if (reset != null)
         'backgroundReset': {
           'previousWallpaperId': reset.previousWallpaperId,
-          'setId': reset.setId,
+          'setId': ?reset.setId,
+          'reason': ?reset.reason,
         },
       'visibility': p.visibility.name,
       'intent': p.presenceIntent.name,

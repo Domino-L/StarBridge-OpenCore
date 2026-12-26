@@ -1,8 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
+import 'package:starbridge_flutter/features/achievements/achievement_collection_session.dart';
+import 'package:starbridge_flutter/features/achievements/achievement_hall_view.dart';
+
+import 'achievement_page_test_support.dart';
+
 import 'package:starbridge_flutter/features/onboarding/connection_mode_port.dart';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_collection_controller.dart';
 import 'package:starbridge_flutter/features/achievements/achievement_collection_port.dart';
@@ -88,6 +93,8 @@ class _Harness {
   String cachedAt = '2026-09-04T12:00:30Z';
   String? synchronizedAt;
   bool refreshFailed = false;
+  int revision = 1;
+  String failAt = 'achievements.read';
   BridgeEnvelope? held;
   void respond(BridgeEnvelope request) {
     unawaited(
@@ -109,8 +116,8 @@ class _Harness {
                       ? 'other'
                       : 'synthetic-achievement',
                 ),
-          status: fail && request.name == 'achievements.read' ? 'error' : 'ok',
-          error: fail && request.name == 'achievements.read'
+          status: fail && request.name == failAt ? 'error' : 'ok',
+          error: fail && request.name == failAt
               ? BridgeErrorBody(
                   code: failureCode,
                   message: 'synthetic outage',
@@ -131,8 +138,11 @@ class _Harness {
                 }
               : request.name == 'account.getCurrent'
               ? {'schemaVersion': 1, 'state': state}
+              : request.payload['localRevision'] == revision
+              ? {'schemaVersion': 1, 'unchanged': true, 'revision': revision}
               : {
                   'schemaVersion': schema,
+                  'revision': revision,
                   'earnedAt': earned,
                   if (progress != null) 'progress': progress,
                   if (synchronizedAt != null)
@@ -144,13 +154,16 @@ class _Harness {
     );
   }
 
-  Future<void> changed() => pair.host.send(
+  Future<void> changed([
+    String name = 'achievements.changed',
+    int sequence = 1,
+  ]) => pair.host.send(
     BridgeEnvelope(
       protocolVersion: 1,
       messageType: 'event',
-      name: 'achievements.changed',
+      name: name,
       sessionGeneration: 1,
-      sequence: 1,
+      sequence: sequence,
       payload: const {'schemaVersion': 1},
     ),
   );
@@ -162,6 +175,193 @@ class _Harness {
 }
 
 void main() {
+  const second = Duration(seconds: 1);
+  final award = {'first-entry': '2026-09-04T12:00:30Z'};
+  for (final command in ['account.getCurrent', 'achievements.read']) {
+    testWidgets('only changed, timeout at $command, no second push', (
+      tester,
+    ) async {
+      final h = _Harness();
+      final account = ValueNotifier(achievementTestAccount(1));
+      final shared = AchievementCollectionSession(
+        account: account,
+        port: h.port,
+      );
+      final c = shared.collection..addListener(() {});
+      addTearDown(() async {
+        shared.dispose();
+        account.dispose();
+        await h.close();
+      });
+      await shared.activate();
+      h
+        ..failAt = command
+        ..fail = true
+        ..failureCode = 'bridge.timeout'
+        ..earned = award;
+      await h.changed();
+      await tester.pump();
+      expect(c.value.refreshFailed, isTrue);
+      h.fail = false;
+      await tester.pump(second);
+      expect(c.value.isEarned('first-entry'), isTrue);
+      expect(c.value.refreshFailed, isFalse);
+      final count = h.requests.length;
+      await tester.pump(const Duration(seconds: 60));
+      expect(h.requests, hasLength(count));
+    });
+  }
+
+  testWidgets('first read backoff caps at 30 and stops on detach', (
+    tester,
+  ) async {
+    final h = _Harness()..fail = true;
+    final account = ValueNotifier(achievementTestAccount(1));
+    final c = AchievementCollectionController(account: account, port: h.port);
+    void visible() {}
+    c.addListener(visible);
+    addTearDown(() async {
+      c.dispose();
+      account.dispose();
+      await h.close();
+    });
+    await tester.pump();
+    expect(c.value.isReady, isFalse);
+    for (final seconds in [1, 2, 4, 8, 16, 30, 30]) {
+      final n = h.requests.length;
+      await tester.pump(Duration(milliseconds: 1000 * seconds - 1));
+      expect(h.requests, hasLength(n));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(h.requests, hasLength(n + 2));
+    }
+    c.removeListener(visible);
+    final n = h.requests.length;
+    await tester.pump(const Duration(minutes: 1));
+    expect(h.requests, hasLength(n));
+  });
+
+  testWidgets(
+    'partial receipt retained, invalid shape and owner stop retries',
+    (tester) async {
+      final h = _Harness()
+        ..refreshFailed = true
+        ..earned = award;
+      final account = ValueNotifier(achievementTestAccount(1));
+      final c = AchievementCollectionController(account: account, port: h.port)
+        ..addListener(() {});
+      addTearDown(() async {
+        c.dispose();
+        account.dispose();
+        await h.close();
+      });
+      await tester.pump();
+      expect(c.value.refreshFailed, isTrue);
+      expect(c.value.isEarned('first-entry'), isTrue);
+      h.refreshFailed = false;
+      await tester.pump(second);
+      expect(c.value.refreshFailed, isFalse);
+      for (final wrong in [true, false]) {
+        h
+          ..wrongOwner = wrong
+          ..schema = wrong ? 1 : 2;
+        await c.refresh(user: true);
+        final n = h.requests.length;
+        await tester.pump(const Duration(minutes: 1));
+        expect(h.requests, hasLength(n));
+      }
+    },
+  );
+
+  testWidgets(
+    'lost push: third-second local version reaches hall before five seconds',
+    (tester) async {
+      final h = _Harness();
+      final account = ValueNotifier(achievementTestAccount(1));
+      addTearDown(() async {
+        account.dispose();
+        await h.close();
+      });
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        achievementPageTestApp(account: account, port: h.port),
+      );
+      await tester.pumpAndSettle();
+      bool earned() => tester
+          .widget<AchievementHallView>(find.byType(AchievementHallView))
+          .collection
+          .isEarned('first-entry');
+      expect(earned(), isFalse);
+      final start = tester.binding.clock.now();
+      await h.changed('achievements.recovered');
+      await tester.pump();
+      expect(h.requests.last.payload['localRevision'], 0);
+      h
+        ..earned = award
+        ..revision = 2;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(h.requests.last.payload['localRevision'], 1);
+      expect(earned(), isTrue);
+      expect(
+        tester.binding.clock.now().difference(start).inSeconds,
+        lessThan(5),
+      );
+      await tester.pump(const Duration(minutes: 2));
+      expect(h.requests.last.payload['localRevision'], 2);
+      expect(
+        h.requests.where(
+          (r) =>
+              r.name == 'achievements.read' &&
+              !r.payload.containsKey('localRevision'),
+        ),
+        hasLength(1),
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(h.requests.last.payload['localRevision'], 0);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('ready edge and resume coalesce behind manual read', (
+    tester,
+  ) async {
+    final h = _Harness();
+    final account = ValueNotifier(achievementTestAccount(1));
+    final c = AchievementCollectionController(account: account, port: h.port)
+      ..addListener(() {});
+    addTearDown(() async {
+      c.dispose();
+      account.dispose();
+      await h.close();
+    });
+    await tester.pump();
+    h.hold = true;
+    final task = c.refresh(user: true);
+    await tester.pump();
+    h.session.acceptHostCapabilities([]);
+    h.session.acceptHostCapabilities(['achievements.read']);
+    await tester.pump();
+    c.recover();
+    await h.changed();
+    await tester.pump();
+    h
+      ..hold = false
+      ..earned = award;
+    h.respond(h.held!);
+    await task;
+    await tester.pump();
+    expect(h.requests, hasLength(6));
+    expect(h.requests.last.payload['localRevision'], 0);
+    expect(c.value.isEarned('first-entry'), isTrue);
+    account.value = achievementTestAccount(2);
+    await tester.pump(const Duration(seconds: 4));
+    expect(h.requests, hasLength(6));
+    expect(c.value.isEarned('first-entry'), isFalse);
+  });
+
   test(
     'cached Host display preserves its confirmation time and sync failure',
     () async {

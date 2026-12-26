@@ -55,6 +55,8 @@ public sealed class WallpaperBridge : IBridgeRequestDispatcher
                 "wallpapers.imageStatus" or "wallpapers.downloadImage" => new[] { "imageId", "audience" },
                 "wallpapers.prepareUse" or "wallpapers.retry" => ["imageId"],
                 "wallpapers.packStatus" or "wallpapers.deletePack" => ["packId"],
+                "wallpapers.downloadPack" when body.TryGetProperty("imageIds", out _) =>
+                    ["packId", "reason", "imageIds"],
                 "wallpapers.downloadPack" => ["packId", "reason"],
                 "wallpapers.saveSettings" => ["line", "autoDownloadUnlocked"],
                 "wallpapers.manifest" or "wallpapers.readSettings" => [],
@@ -110,11 +112,17 @@ public sealed class WallpaperBridge : IBridgeRequestDispatcher
                 case "wallpapers.downloadPack":
                     var newlyUnlocked = body.GetProperty("reason").GetString() switch
                     {
-                        "manual" => false,
+                        "manual" when !body.TryGetProperty("imageIds", out _) => false,
+                        "automatic" when body.TryGetProperty("imageIds", out _) => true,
                         "newlyUnlocked" when accountScoped => true,
                         _ => throw new ArgumentException("reason")
                     };
-                    _downloads.DownloadPack(Id("packId"), newlyUnlocked);
+                    var candidates = body.TryGetProperty("imageIds", out var list)
+                        ? list.EnumerateArray().Select(item => item.GetString() ?? throw new ArgumentException("imageIds"))
+                            .ToHashSet(StringComparer.Ordinal) : null;
+                    var skipped = _downloads.DownloadPack(Id("packId"), newlyUnlocked,
+                        accountScoped ? request.SessionGeneration : null, candidates);
+                    if (skipped.Length != 0) result = new { skipped };
                     break;
                 case "wallpapers.deletePack":
                     _downloads.DeletePack(Id("packId"));

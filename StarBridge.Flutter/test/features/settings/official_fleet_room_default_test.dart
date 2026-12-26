@@ -13,7 +13,7 @@ void main() {
     (tester) async {
       final port = OfficialPrivacyFixture()
         ..choiceRequired = true
-        ..firstUseRequired = true
+        ..firstUseRequired = false
         ..publicationStatusError = 'privacy_publication.consent_required'
         ..applyReceipt = const PrivacyPublicationView(
           'inactive',

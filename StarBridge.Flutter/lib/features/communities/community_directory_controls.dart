@@ -1,3 +1,5 @@
+import '../../shared/relay_services.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -23,7 +25,7 @@ List<Widget> communityDirectoryControls({
     children: [
       Expanded(
         child: StarBridgeFieldFrame(
-          enabled: !model.writing,
+          enabled: !model.writing && !RelayService.organizations.blocked,
           builder: (_, focus) => TextField(
             focusNode: focus,
             controller: search,
@@ -32,7 +34,7 @@ List<Widget> communityDirectoryControls({
               labelText: text('search'),
               counterText: '',
             ),
-            enabled: !model.writing,
+            enabled: !model.writing && !RelayService.organizations.blocked,
             onSubmitted: (_) => unawaited(
               runStarBridgeActivation<void>(
                 InteractionSource.keyboard,
@@ -46,7 +48,7 @@ List<Widget> communityDirectoryControls({
       const SizedBox(width: 8),
       StarBridgeActionButton(
         controlKey: const Key('community-directory-search'),
-        onActivate: model.writing
+        onActivate: model.writing || RelayService.organizations.blocked
             ? null
             : (_) => model.refresh(newQuery: search.text),
         child: Text(text('searchButton')),
@@ -63,7 +65,9 @@ List<Widget> communityDirectoryControls({
         if (showFilterButton)
           StarBridgeActionButton(
             controlKey: const Key('community-directory-filters'),
-            onActivate: model.writing ? null : (_) => onFilters(),
+            onActivate: model.writing || RelayService.organizations.blocked
+                ? null
+                : (_) => onFilters(),
             child: Text(text('filters')),
           ),
         SizedBox(
@@ -82,7 +86,7 @@ List<Widget> communityDirectoryControls({
               for (final sort in ['recommended', 'recent', 'members', 'name'])
                 DropdownMenuItem(value: sort, child: Text(text('sort.$sort'))),
             ],
-            onChanged: model.writing
+            onChanged: model.writing || RelayService.organizations.blocked
                 ? null
                 : (sort) {
                     final filters = model.filters == null
@@ -99,7 +103,7 @@ List<Widget> communityDirectoryControls({
           StarBridgeActionButton(
             kind: StarBridgeActionKind.quiet,
             controlKey: const Key('community-directory-reset'),
-            onActivate: model.writing
+            onActivate: model.writing || RelayService.organizations.blocked
                 ? null
                 : (_) => model.refresh(newFilters: '{}'),
             child: Text(text('reset')),

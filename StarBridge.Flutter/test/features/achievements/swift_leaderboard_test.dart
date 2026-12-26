@@ -45,12 +45,18 @@ class _Port implements SwiftLeaderboardPort {
   String state = 'undecided';
   bool supported = true, empty = false, earned = false, failWrite = false;
   int reads = 0;
+  bool asked = false;
+  Map<String, Object?>? sample;
   bool failRead = false, failConsentRead = false;
   Completer<Map<String, Object?>>? boardHeld;
   final writes = <bool>[];
   Completer<Map<String, Object?>>? held;
   @override
-  Future<Map<String, Object?>> call(String action, {bool? optIn}) async {
+  Future<Map<String, Object?>> call(
+    String action, {
+    bool? optIn,
+    bool claimPrompt = false,
+  }) async {
     if (action == 'earned') {
       return {
         'earnedAt': {if (earned) 'contract-tsg-swift': _at},
@@ -71,15 +77,19 @@ class _Port implements SwiftLeaderboardPort {
       if (boardHeld != null) return boardHeld!.future;
       return {
         'supported': true,
-        'board': _board(
-          empty: empty,
-          opted: state == 'opted-in',
-          rank: state == 'opted-in' && !empty ? 1 : null,
-        ),
+        'board':
+            sample ??
+            _board(
+              empty: empty,
+              opted: state == 'opted-in',
+              rank: state == 'opted-in' && !empty ? 1 : null,
+            ),
       };
     }
     if (held != null) return held!.future;
-    return {'supported': true, 'consent': _consent(state)};
+    final claimed = claimPrompt && !asked;
+    if (claimed) asked = true;
+    return {'supported': true, 'claimed': claimed, 'consent': _consent(state)};
   }
 }
 
@@ -107,6 +117,191 @@ Widget _app(
   home: Scaffold(body: child),
 );
 void main() {
+  for (final (track, ms, joined, expected) in [
+    (SwiftTrack.tsg, 624321, true, '我的最佳 10:24.321'),
+    (SwiftTrack.hyperion, 65432, false, '我的最佳 01:05.432'),
+    (SwiftTrack.orison, null, true, '我的最佳 —'),
+  ]) {
+    testWidgets('detail $track loads once and respects visibility', (t) async {
+      final port = _Port()
+        ..state = joined ? 'opted-in' : 'withdrawn'
+        ..sample = {
+          ..._board(),
+          'me': {
+            'optedIn': joined,
+            'bestMs': ms,
+            'rank': joined && ms != null ? 137 : null,
+          },
+        };
+      final root = SwiftLeaderboardController(
+        port,
+        others: [
+          for (final other in SwiftTrack.values.skip(1))
+            SwiftLeaderboardController(port, track: other),
+        ],
+      );
+      addTearDown(root.dispose);
+      for (var i = 0; i < 2; i++) {
+        await t.pumpWidget(
+          _app(SwiftLeaderboardEntry(controller: root, track: track)),
+        );
+        await t.pumpAndSettle();
+        expect(find.text(expected), findsOneWidget);
+        expect(
+          find.text('第 137 名'),
+          joined && ms != null ? findsOneWidget : findsNothing,
+        );
+        expect(
+          root.tracks.singleWhere((c) => c.track == track).board,
+          isNotNull,
+        );
+        if (i == 1) await t.pump(const Duration(seconds: 61));
+        expect(port.reads, 1);
+        await t.pumpWidget(const SizedBox());
+      }
+    });
+  }
+
+  testWidgets('unsupported detail omits personal best', (t) async {
+    final c = SwiftLeaderboardController(_Port()..supported = false);
+    addTearDown(c.dispose);
+    await t.pumpWidget(
+      _app(SwiftLeaderboardEntry(controller: c, track: c.track)),
+    );
+    await t.pumpAndSettle();
+    expect(c.supported, isFalse);
+    expect(find.textContaining('我的最佳'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final rank in [1, 137]) {
+    leaderboardTestWidgets('narrow board pins rank $rank and time after scrolling', (
+      t,
+    ) async {
+      t.view.physicalSize = const Size(360, 640);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final port = _Port()
+        ..state = 'opted-in'
+        ..sample = {
+          ..._board(opted: true, rank: rank),
+          'entries': [
+            for (var i = 1; i <= 100; i++)
+              {
+                'rank': i,
+                'handle': 'Pilot-$i',
+                'bestMs': 3600000,
+                'achievedOn': '2026-11-03',
+              },
+          ],
+        };
+      final c = SwiftLeaderboardController(port);
+
+      await t.pumpWidget(_app(SwiftLeaderboardPage(controller: c)));
+      await t.pumpAndSettle();
+      final time = find.text('我的最佳 60:00.000');
+      final place = find.text('第 $rank 名');
+      final before = t.getRect(time);
+      expect(place.hitTestable(), findsOneWidget);
+      await t.drag(find.byType(ListView), const Offset(0, -800));
+      await t.pumpAndSettle();
+      expect(find.text('Pilot-1'), findsNothing);
+      expect(t.getRect(time), before);
+      expect(time.hitTestable(), findsOneWidget);
+      expect(place.hitTestable(), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+      c.dispose();
+    });
+  }
+
+  test('closing without deciding does not ask again after restart', () async {
+    final p = _Port();
+    for (final first in [true, false]) {
+      final c = SwiftLeaderboardController(p, track: SwiftTrack.orison);
+      await c.checkAward(earned: true);
+      expect(await c.claimPrompt(), first);
+      expect(p.writes, isEmpty);
+      c.dispose();
+    }
+  });
+
+  test('track time bounds and optional avatar', () {
+    final raw = _board();
+    final row = (raw['entries'] as List).first;
+    row['bestMs'] = 1000;
+    row['avatar'] = 'data:image/png;base64,AA==';
+    raw['me'] = {'rank': null, 'optedIn': false, 'bestMs': 1800000};
+    expect(
+      SwiftBoard.parse(raw, SwiftTrack.hyperion).entries.single.avatar,
+      row['avatar'],
+    );
+    expect(() => SwiftBoard.parse(raw), throwsFormatException);
+    row['bestMs'] = 1800001;
+    expect(
+      () => SwiftBoard.parse(raw, SwiftTrack.hyperion),
+      throwsFormatException,
+    );
+    expect(
+      SwiftBoard.parse(raw, SwiftTrack.orison).entries.single.bestMs,
+      1800001,
+    );
+  });
+
+  leaderboardTestWidgets('missing track stays isolated and all 100 results scroll', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1160, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final missing = SwiftLeaderboardController(
+      _Port()..supported = false,
+      track: SwiftTrack.hyperion,
+    );
+    final orison = SwiftLeaderboardController(
+      _Port()
+        ..sample = {
+          ..._board(),
+          'entries': [
+            for (var i = 1; i <= 100; i++)
+              {
+                'rank': i,
+                'handle': 'Pilot-$i',
+                'bestMs': 500000 + i,
+                'achievedOn': '2026-11-03',
+              },
+          ],
+        },
+      track: SwiftTrack.orison,
+    );
+    final c = SwiftLeaderboardController(_Port(), others: [missing, orison]);
+    await tester.pumpWidget(_app(SwiftLeaderboardPage(controller: c)));
+    await tester.pumpAndSettle();
+    expect(find.text('Verified-Pilot'), findsOneWidget);
+    await tester.tap(find.text('海伯利安·疾行'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂不可用'), findsWidgets);
+    expect(missing.failed, isFalse);
+    await tester.tap(find.text('奥里森之围·驰援'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Pilot-100'),
+      400,
+      scrollable: find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(find.text('我的名次'), findsOneWidget);
+    await tester.tap(find.text('打击群·闪击'));
+    await tester.pumpAndSettle();
+    expect(find.text('Verified-Pilot'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    c.dispose();
+  });
+
   const boardTest = 'shared byte fixture validates all board states';
   final boardSample = restrictedAchievementSample('leaderboard-response.json');
   final consentSample = restrictedAchievementSample('leaderboard-consent.json');
@@ -180,25 +375,27 @@ void main() {
     'prompt requires supported undecided state and only claims once',
     () async {
       final p = _Port(), c = SwiftLeaderboardController(_Port());
-      expect(c.claimPrompt(), false);
+      expect(await c.claimPrompt(), false);
       c.dispose();
       final controller = SwiftLeaderboardController(p);
       addTearDown(controller.dispose);
       await controller.load();
-      expect(controller.claimPrompt(), true);
-      expect(controller.claimPrompt(), false);
+      expect(await controller.claimPrompt(), false);
+      await controller.checkAward(earned: true);
+      expect(await controller.claimPrompt(), true);
+      expect(await controller.claimPrompt(), false);
       controller.reset();
       p.state = 'withdrawn';
       await controller.load();
-      expect(controller.claimPrompt(), false);
+      expect(await controller.claimPrompt(), false);
       controller.reset();
       p.state = 'opted-in';
       await controller.load();
-      expect(controller.claimPrompt(), false);
+      expect(await controller.claimPrompt(), false);
       controller.reset();
       p.supported = false;
       await controller.load();
-      expect(controller.claimPrompt(), false);
+      expect(await controller.claimPrompt(), false);
     },
   );
   test('award prompts only after swift earned, choice writes and prevents re-prompt', () async {
@@ -211,7 +408,7 @@ void main() {
     p.earned = true;
     await controller.checkAward(earned: p.earned);
     expect(controller.awardPending, true);
-    expect(controller.claimPrompt(), true);
+    expect(await controller.claimPrompt(), true);
     expect(await controller.choose(false), true);
     await controller.checkAward(earned: p.earned);
     expect(controller.awardPending, false);
@@ -254,19 +451,19 @@ void main() {
       );
     },
   );
-  testWidgets(
+  leaderboardTestWidgets(
     'open page refreshes withdrawal every 60 seconds and reopening revalidates',
     (tester) async {
       final p = _Port()..state = 'withdrawn';
       final c = SwiftLeaderboardController(p);
       await tester.pumpWidget(_app(SwiftLeaderboardPage(controller: c)));
       await tester.pumpAndSettle();
-      expect(find.text('1  Verified-Pilot'), findsOneWidget);
+      expect(find.text('Verified-Pilot'), findsOneWidget);
       p.empty = true;
       await tester.pump(const Duration(seconds: 60));
       await tester.pumpAndSettle();
       expect(p.reads, 2);
-      expect(find.text('1  Verified-Pilot'), findsNothing);
+      expect(find.text('Verified-Pilot'), findsNothing);
       await tester.pumpWidget(const SizedBox());
       p.empty = false;
       await tester.pumpWidget(_app(SwiftLeaderboardPage(controller: c)));
@@ -346,7 +543,7 @@ void main() {
     expect(c.board, isNull);
     expect(c.bestMs, isNull);
   });
-  testWidgets('first leaderboard opening asks once and writes Not now', (
+  leaderboardTestWidgets('opening without an award requires explicit opt-in', (
     tester,
   ) async {
     final p = _Port(), c = SwiftLeaderboardController(_Port());
@@ -358,7 +555,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('排行榜'));
     await tester.pumpAndSettle();
-    expect(find.text('上榜会公开你的已验证游戏呼号、最好用时和达成日期'), findsOneWidget);
+    expect(find.text('暂不加入'), findsNothing);
+    await tester.tap(find.text('加入排行榜'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('头像'), findsOneWidget);
     await tester.tap(find.text('暂不加入'));
     await tester.pumpAndSettle();
     expect(p.writes, [false]);
@@ -395,7 +595,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     controller.dispose();
   });
-  testWidgets('404 hides detail entry and setting', (tester) async {
+  leaderboardTestWidgets('404 keeps the board accessible but hides the setting', (
+    tester,
+  ) async {
     final p = _Port()..supported = false;
     final c = SwiftLeaderboardController(p);
     await tester.pumpWidget(
@@ -409,26 +611,31 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('排行榜'), findsNothing);
-    expect(find.text('打击群·闪击公开排行榜'), findsNothing);
+    expect(find.text('打击群·闪击'), findsNothing);
+    await tester.tap(find.text('排行榜'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂不可用'), findsWidgets);
+    expect(find.text('加入排行榜'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     c.dispose();
   });
-  testWidgets('failed first read hides detail entry until supported', (
+  leaderboardTestWidgets('failed first read offers retry inside the leaderboard', (
     tester,
   ) async {
     final p = _Port()..failConsentRead = true;
     final c = SwiftLeaderboardController(p);
     await tester.pumpWidget(_app(SwiftLeaderboardEntry(controller: c)));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('排行榜'));
+    await tester.pumpAndSettle();
     expect(c.failed, true);
     expect(c.supported, isNull);
-    expect(find.text('排行榜'), findsNothing);
+    expect(find.text('重试'), findsOneWidget);
     p.failConsentRead = false;
-    await c.load(includeBoard: true);
+    await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
     expect(c.supported, true);
-    expect(find.text('排行榜'), findsOneWidget);
+    expect(find.text('加入排行榜'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     c.dispose();
   });
@@ -437,7 +644,7 @@ void main() {
     final c = SwiftLeaderboardController(p);
     await tester.pumpWidget(_app(SwiftLeaderboardSetting(controller: c)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('打击群·闪击公开排行榜'));
+    await tester.tap(find.text('打击群·闪击'));
     await tester.pumpAndSettle();
     expect(p.writes, [false]);
     expect(c.consent!.state, 'withdrawn');
@@ -544,13 +751,16 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.text(strings.text('leaderboard.setting')), findsOneWidget);
+        expect(
+          find.text(strings.text('achievements.contractTsgSwift.name')),
+          findsOneWidget,
+        );
         await tester.pumpWidget(const SizedBox());
         c.dispose();
       },
     );
     for (final empty in [true, false]) {
-      testWidgets('${locale.toLanguageTag()} empty=$empty 320px large text', (
+      leaderboardTestWidgets('${locale.toLanguageTag()} empty=$empty 320px large text', (
         tester,
       ) async {
         tester.view.physicalSize = const Size(320, 1000);
@@ -567,15 +777,12 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        if (!empty) expect(find.text('1  Verified-Pilot'), findsOneWidget);
+        if (!empty) expect(find.text('Verified-Pilot'), findsOneWidget);
         expect(
           find.text(AppStrings.resolve(locale).text('leaderboard.notJoined')),
           findsOneWidget,
         );
-        expect(
-          find.text(AppStrings.resolve(locale).text('leaderboard.basis')),
-          findsOneWidget,
-        );
+
         await tester.pumpWidget(const SizedBox());
         c.dispose();
       });

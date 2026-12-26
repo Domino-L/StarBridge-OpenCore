@@ -1,3 +1,5 @@
+import '../common/sanction_notice.dart';
+import '../common/sanction.dart';
 import 'dart:math' as math;
 
 import '../../design_system/scrolling/starbridge_edge_scroll.dart';
@@ -25,6 +27,7 @@ class CommunityDirectoryDetails extends StatefulWidget {
     this.onAction,
     this.onEnter,
     this.message,
+    this.sanction,
     super.key,
   });
 
@@ -34,6 +37,7 @@ class CommunityDirectoryDetails extends StatefulWidget {
   final void Function(String)? onAction;
   final VoidCallback? onEnter;
   final String? message;
+  final Sanction? sanction;
 
   @override
   State<CommunityDirectoryDetails> createState() =>
@@ -108,7 +112,9 @@ class _CommunityDirectoryDetailsState extends State<CommunityDirectoryDetails> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (widget.message != null) ...[
+                    if (widget.sanction case final restriction?)
+                      SanctionNotice(restriction)
+                    else if (widget.message != null) ...[
                       Text(widget.message!),
                       const SizedBox(height: 8),
                     ],
@@ -366,10 +372,6 @@ class _CommunityDirectoryDetailsState extends State<CommunityDirectoryDetails> {
             ),
             recruiting: true,
           ),
-        if (row.relationship == 'owner') ...[
-          const SizedBox(height: 20),
-          Text(t('ownerHint'), style: secondary),
-        ],
       ],
     );
   }

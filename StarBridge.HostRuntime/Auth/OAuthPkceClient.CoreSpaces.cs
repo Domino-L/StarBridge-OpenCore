@@ -21,7 +21,7 @@ public sealed partial class OAuthPkceClient
         bool? OnlineInRoom, string? Name, string? Avatar);
     internal sealed record CoreSpaceRoster(long ActorId, CoreSpaceMember[] Members);
     internal sealed record CoreSpaceMessage(long Id, long Sequence, long SenderId, string ClientMessageId, string Body,
-        DateTimeOffset CreatedAt, long? ReplyToId, string? SenderName, int? SenderUtcOffsetMinutes);
+        DateTimeOffset CreatedAt, long? ReplyToId, string? SenderName, int? SenderUtcOffsetMinutes, bool Retracted);
     internal sealed record CoreSpaceHistory(long ConversationId, long ActorId, CoreSpaceMessage[] Messages,
         long LatestSequence, long LastReadSequence, CoreSpaceMember[] Members);
     internal sealed record CoreSpaceRequest(long Id, string Kind, long ActorId, long TargetUserId, string State,
@@ -324,24 +324,7 @@ public sealed partial class OAuthPkceClient
             if (body is not null) request.Content = JsonContent.Create(body);
             using var response = await scmHttpClient.SendAsync(request, session.AccessToken, deadline.Token,
                 completionOption: HttpCompletionOption.ResponseHeadersRead);
-            if (!response.IsSuccessStatusCode) throw SpaceResponseError((int)response.StatusCode, read);
-            if (response.Content.Headers.ContentLength > MaximumSpaceResponseBytes) throw new JsonException();
-            using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
-            using var buffer = new MemoryStream();
-            var block = new byte[8192];
-            int length;
-            while ((length = await input.ReadAsync(block, deadline.Token)) != 0)
-            {
-                if (buffer.Length + length > MaximumSpaceResponseBytes) throw new JsonException();
-                buffer.Write(block, 0, length);
-            }
-            buffer.Position = 0;
-            using var payload = await JsonDocument.ParseAsync(buffer, cancellationToken: deadline.Token);
-            var data = payload.RootElement;
-            var code = SpaceLong(data, "code", 0);
-            if (peerVisibilityCheck && code == 1_004_025_001) throw SpaceError("peer_hidden");
-            if (code != 0) throw SpaceResponseError(code, read);
-            var result = data.GetProperty("data").Clone();
+            var result = await ReadCoreSpaceResponseAsync(response, read, peerVisibilityCheck, deadline.Token);
             current();
             return result;
         }
@@ -350,6 +333,57 @@ public sealed partial class OAuthPkceClient
         catch (ScmApiAuthenticationException) { throw; }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw Uncertain(); }
         catch (Exception error) when (error is HttpRequestException or IOException) { throw Uncertain(); }
+    }
+
+    internal static async Task<JsonElement> ReadCoreSpaceResponseAsync(HttpResponseMessage response,
+        bool read, bool peerVisibilityCheck, CancellationToken token)
+    {
+        if (!response.IsSuccessStatusCode)
+        {
+            if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
+            {
+                try
+                {
+                    using var conflict = await ReadSpaceDocumentAsync(response.Content, token);
+                    var root = conflict.RootElement;
+                    if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("code", out var reason) &&
+                        reason.ValueKind == JsonValueKind.String)
+                    {
+                        if (reason.ValueEquals("already_in_room")) throw SpaceError("already_in_room");
+                        if (reason.ValueEquals("already_member")) throw SpaceError("already_member");
+                        if (reason.ValueEquals("invitation_not_pending")) throw SpaceError("invitation_not_pending");
+                    }
+                }
+                catch (Exception error) when (error is JsonException or IOException or HttpRequestException
+                    or OperationCanceledException or InvalidOperationException)
+                {
+                    // The status is definitive even if the optional reason cannot be read.
+                }
+            }
+            throw SpaceResponseError((int)response.StatusCode, read);
+        }
+        using var payload = await ReadSpaceDocumentAsync(response.Content, token);
+        var data = payload.RootElement;
+        var code = SpaceLong(data, "code", 0);
+        if (peerVisibilityCheck && code == 1_004_025_001) throw SpaceError("peer_hidden");
+        if (code != 0) throw SpaceResponseError(code, read);
+        return data.GetProperty("data").Clone();
+    }
+
+    private static async Task<JsonDocument> ReadSpaceDocumentAsync(HttpContent content, CancellationToken token)
+    {
+        if (content.Headers.ContentLength > MaximumSpaceResponseBytes) throw new JsonException();
+        using var input = await content.ReadAsStreamAsync(token);
+        using var buffer = new MemoryStream();
+        var block = new byte[8192];
+        int length;
+        while ((length = await input.ReadAsync(block, token)) != 0)
+        {
+            if (buffer.Length + length > MaximumSpaceResponseBytes) throw new JsonException();
+            buffer.Write(block, 0, length);
+        }
+        buffer.Position = 0;
+        return await JsonDocument.ParseAsync(buffer, cancellationToken: token);
     }
 
     private static Exception SpaceResponseError(long code, bool read) => code switch
@@ -422,11 +456,17 @@ public sealed partial class OAuthPkceClient
         return new(SpaceLong(row, "userId"), row.GetProperty("owner").GetBoolean(), SpaceTime(row, "joinedAt"),
             SpaceKey(row, "membershipVersion"), online, SpaceText(row, "targetName", 200), SpaceText(row, "targetAvatar", 2048));
     }
-    private static CoreSpaceMessage ReadSpaceMessage(JsonElement row) =>
-        new(SpaceLong(row, "id"), SpaceLong(row, "sequence"), SpaceLong(row, "senderId"),
-            SpaceText(row, "clientMessageId", 80, true)!, SpaceText(row, "body", 1000, true)!,
+    // Core keeps a retracted message in the history without its text.
+    private static bool ReadRetracted(JsonElement row) =>
+        row.TryGetProperty("retracted", out var field) && field.ValueKind == JsonValueKind.True;
+    private static CoreSpaceMessage ReadSpaceMessage(JsonElement row)
+    {
+        var retracted = ReadRetracted(row);
+        return new(SpaceLong(row, "id"), SpaceLong(row, "sequence"), SpaceLong(row, "senderId"),
+            SpaceText(row, "clientMessageId", 80, true)!, retracted ? "" : SpaceText(row, "body", 1000, true)!,
             SpaceTime(row, "createdAt"), SpaceOptionalLong(row, "replyToId"), SpaceText(row, "senderName", 200),
-            ReadSenderUtcOffsetMinutes(row));
+            ReadSenderUtcOffsetMinutes(row), retracted);
+    }
     private static CoreSpaceRequest ReadSpaceRequest(JsonElement row, string expectedKind)
     {
         var state = SpaceText(row, "state", 8, true);

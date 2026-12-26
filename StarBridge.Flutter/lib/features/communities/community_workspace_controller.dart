@@ -15,6 +15,8 @@ import 'community_chat_attention.dart';
 import 'community_ship_statistics.dart';
 import 'community_ships_controller.dart';
 import 'community_ships_port.dart';
+import 'community_workspace_portraits.dart';
+import 'community_workspace_visibility.dart';
 
 final class CommunityWorkspaceController extends ChangeNotifier {
   CommunityWorkspaceController(
@@ -27,6 +29,12 @@ final class CommunityWorkspaceController extends ChangeNotifier {
   }) : _now = now ?? DateTime.now {
     _subscription = port.invalidations.listen((_) => invalidate());
     attention?.addListener(_attentionChanged);
+    avatars.watchWithdrawals(_portraitWithdrawn);
+    avatars.onDenied = _portraitDenied;
+    avatars.onPortrait = (ref, bytes) {
+      if (_pendingImages.contains(ref)) return;
+      if (_portraits.adopt(workspace, ref, bytes, _images)) notifyListeners();
+    };
   }
   final CommunityChatAttention? attention;
   final RemoteImageDiskCache? activityImageCache;
@@ -121,7 +129,39 @@ final class CommunityWorkspaceController extends ChangeNotifier {
   String get targetRef => _targetRef;
   String? _nextTargetRef;
   bool get renewingReference => _nextTargetRef != null;
-  final avatars = CommunityAvatarCache();
+  late final avatars = CommunityAvatarCache(now: _now);
+  late final _portraits = CommunityWorkspacePortraits(port, avatars);
+  void _portraitWithdrawn(String memberRef) {
+    if (_closed || _portraits.isOwn(memberRef)) return;
+    _images.remove(memberRef);
+    notifyListeners();
+  }
+
+  /// A refusal ends the page whoever asked. A retired reference in another
+  /// list only asks the roster again: that answer decides.
+  void _portraitDenied(String code, Object? group) {
+    if (_closed || workspace == null) return;
+    if (code != 'refreshRequired') return _revoke(code);
+    if (!busy && group != this) unawaited(refreshFromActivity());
+  }
+
+  void _revoke(String code) {
+    _epoch++;
+    avatars.clear();
+    _clear();
+    error = code;
+    busy = false;
+    notifyListeners();
+  }
+
+  final _views = <Object>{}; // Pages showing this workspace now.
+  void setViewVisible(Object view, bool visible) {
+    visible ? _views.add(view) : _views.remove(view);
+    if (_closed) return;
+    _recovery.hidden = _views.isEmpty;
+    avatars.pausePortraits(this, _views.isEmpty);
+  }
+
   final _preparedSections = <String>{};
   String? _preparationTarget;
   bool _preparingSection = false;
@@ -157,9 +197,8 @@ final class CommunityWorkspaceController extends ChangeNotifier {
       'chat',
       'ships',
     ].firstWhere((section) => !_preparedSections.contains(section));
-    _preparedSections.add(
-      section,
-    ); // A failed speculative read is not a retry loop.
+    // A failed speculative read is not a retry loop.
+    _preparedSections.add(section);
     _preparingSection = true;
     try {
       switch (section) {
@@ -301,8 +340,10 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Uint8List? image(String key) => _images[key] ?? _staleDecorations[key];
-  bool imageLoading(String key) => _pendingImages.contains(key);
+  Uint8List? image(String key) =>
+      _images[key] ?? _staleDecorations[key] ?? _portraits.held(key);
+  bool imageLoading(String key) =>
+      _pendingImages.contains(key) && _portraits.held(key) == null;
   bool imageFailed(String key) => _failedImages.contains(key);
   String query = '';
   String selectedSection = 'members';
@@ -320,32 +361,12 @@ final class CommunityWorkspaceController extends ChangeNotifier {
   bool _closed = false;
   bool _activityPending = false;
 
-  // A transient failure (relay restarting, 502) re-reads by itself while this
-  // workspace is open: 3 s, 6 s, 12 s, 24 s, then every 30 s (user request
-  // 2026-10-23). Authority failures never retry here.
-  static const _recoverySeconds = [3, 6, 12, 24, 30];
-  Timer? _recovery;
-  int _recoveryAttempt = 0;
   bool get _transientReadError =>
       error == 'unavailable' || error == 'readTransient';
-
-  void _scheduleRecovery() {
-    _recovery?.cancel();
-    _recovery = null;
-    if (_closed || !_transientReadError) return;
-    final seconds =
-        _recoverySeconds[_recoveryAttempt.clamp(
-          0,
-          _recoverySeconds.length - 1,
-        )];
-    _recoveryAttempt++;
-    _recovery = Timer(Duration(seconds: seconds), () {
-      _recovery = null;
-      if (!_closed && !busy && _transientReadError) {
-        unawaited(load(silent: true));
-      }
-    });
-  }
+  late final _recovery = CommunityReadRecovery(
+    () => !_closed && !busy && _transientReadError,
+    () => unawaited(load(silent: true)),
+  );
 
   Future<void> refreshFromActivity() async {
     if (_closed || error == 'identityUnavailable' || error == 'notAllowed') {
@@ -389,6 +410,7 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     _deferMemberOrder = false;
     _images.clear();
     _staleDecorations.clear();
+    _portraits.clear();
     _pendingImages.clear();
     _failedImages.clear();
     mediaFailed = false;
@@ -397,14 +419,9 @@ final class CommunityWorkspaceController extends ChangeNotifier {
   /// A containing workflow may also invalidate its organization context.
   void invalidate() {
     if (_closed) return;
-    _epoch++;
     _nextTargetRef = null;
-    avatars.clear();
-    _clear();
-    busy = false;
-    error = 'identityUnavailable';
     query = '';
-    notifyListeners();
+    _revoke('identityUnavailable');
   }
 
   bool _current(int epoch) => !_closed && epoch == _epoch;
@@ -474,6 +491,7 @@ final class CommunityWorkspaceController extends ChangeNotifier {
   Future<void> prepareRemainingMedia() async {
     if (!needsMediaPreparation || busy || _pendingImages.isNotEmpty) return;
     _deferredMedia = false;
+    avatars.pausePortraits(this, false);
     await _loadImages(workspace!, _mediaEpoch, const {});
   }
 
@@ -485,8 +503,8 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     bool prepareMediaOnly = false,
   }) async {
     if (_closed) return;
-    _recovery?.cancel();
-    _recovery = null;
+    _recovery.cancel();
+    if (prepareMediaOnly) avatars.pausePortraits(this, false);
     final epoch = ++_epoch;
     final downloadableEpoch = _downloadableEpoch;
     _lastSuccessfulRead = null;
@@ -518,11 +536,10 @@ final class CommunityWorkspaceController extends ChangeNotifier {
       };
       final retryImages = {
         ...refreshImages,
-        ..._failedImages,
+        // A background refresh keeps the wait after a failed portrait.
+        if (!silent) ..._failedImages,
         if (renewing) ...[
-          'logo',
-          'banner',
-          'background',
+          ..._decorations,
           for (final member in result.members)
             if (member.avatarVersion == null) member.memberRef,
         ],
@@ -551,6 +568,7 @@ final class CommunityWorkspaceController extends ChangeNotifier {
       } else {
         displayMembers = result.members;
       }
+      final previous = workspace;
       _targetRef = requestedTarget;
       _nextTargetRef = null;
       workspace = result;
@@ -558,7 +576,7 @@ final class CommunityWorkspaceController extends ChangeNotifier {
         _downloadableReferencesStale = false;
       }
       _lastSuccessfulRead = _now();
-      final keys = _imageRequests(result).map((request) => request.$1).toSet();
+      final keys = communityImageKeys(port, result);
       _staleDecorations.removeWhere((key, _) => !keys.contains(key));
       if (renewing) {
         for (final key in _decorations) {
@@ -574,12 +592,13 @@ final class CommunityWorkspaceController extends ChangeNotifier {
             retryImages.contains(key) ||
             changedImages.contains(key),
       );
+      _portraits.accept(previous, result, _images);
       _failedImages.clear();
       mediaFailed = false;
       final mediaEpoch = ++_mediaEpoch;
       _pendingImages.clear();
       _deferredMedia = prepareMediaOnly && !_mediaRequestedByView;
-      _recoveryAttempt = 0;
+      _recovery.succeeded();
       busy = false;
       // A refresh that worked earns the ship summary one more read.
       shipSummaryFailed = false;
@@ -597,38 +616,15 @@ final class CommunityWorkspaceController extends ChangeNotifier {
         _clear();
       }
       busy = false;
+      avatars.expireUnconfirmed();
       notifyListeners();
-      _scheduleRecovery();
+      _recovery.schedule();
     } finally {
       if (_current(epoch) && !busy && _activityPending) {
         _activityPending = false;
         unawaited(refreshFromActivity());
       }
     }
-  }
-
-  List<(String, String, String?)> _imageRequests(
-    CommunityWorkspace result, {
-    bool preparing = false,
-  }) {
-    // Self first allows the verified account portrait to be reused immediately.
-    // Speculation is bounded to eight portraits from the already-read page;
-    // never walk member pages or download banners before navigation.
-    final members = [
-      ...result.members.where((member) => member.hasAvatar && member.isSelf),
-      ...result.members.where((member) => member.hasAvatar && !member.isSelf),
-    ];
-    final portraits = (preparing ? members.take(8) : members).toList();
-    return [
-      for (final member in portraits.where((member) => member.isSelf))
-        (member.memberRef, 'avatar', member.memberRef),
-      if (result.hasLogo) ('logo', 'logo', null),
-      for (final member in portraits.where((member) => !member.isSelf))
-        (member.memberRef, 'avatar', member.memberRef),
-      if (!preparing && result.hasBanner) ('banner', 'banner', null),
-      if (!preparing && result.hasBackground)
-        ('background', 'background', null),
-    ];
   }
 
   Future<void> _loadImages(
@@ -664,16 +660,32 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     Set<String> retryImages,
   ) async {
     final downloadableEpoch = _downloadableEpoch;
-    final requests = _imageRequests(result, preparing: _deferredMedia)
-        .where(
-          (request) =>
-              !_images.containsKey(request.$1) &&
-              !_failedImages.contains(request.$1) &&
-              (request.$3 != null ||
-                  (!_downloadablePaused && !_downloadableReferencesStale)),
-        )
-        .toList();
+    final requests = [
+      for (final request in communityImageRequests(
+        port,
+        result,
+        preparing: _deferredMedia,
+      ))
+        if (!_images.containsKey(request.$1) &&
+            !_failedImages.contains(request.$1) &&
+            (request.$3 != null ||
+                (!_downloadablePaused && !_downloadableReferencesStale)))
+          request,
+    ];
     _pendingImages.addAll(requests.map((request) => request.$1));
+    Future<Uint8List?> portrait(String memberRef) => avatars.member(
+      port,
+      targetRef,
+      result.members.firstWhere((member) => member.memberRef == memberRef),
+      retry: retryImages.contains(memberRef),
+      group: this,
+    );
+    // Ask for the page's portraits together, so they travel as one batch.
+    final batched = <String, Future<Uint8List?>>{
+      if (avatars.readsBatches(port))
+        for (final ref in requests.map((request) => request.$3).nonNulls)
+          ref: portrait(ref)..ignore(),
+    };
     // Three workers prevent one slow portrait blocking the entire member page.
     // Avatar reads also share a workspace-wide concurrency limit across tabs.
     Future<void> read((String, String, String?) request) async {
@@ -683,19 +695,10 @@ final class CommunityWorkspaceController extends ChangeNotifier {
           !decoration ||
           (!_downloadablePaused && downloadableEpoch == _downloadableEpoch);
       _checkMedia(epoch);
-      if (!currentDecoration()) return;
-      if (_images.containsKey(key)) return;
+      if (!currentDecoration() || _images.containsKey(key)) return;
       try {
-        final member = result.members
-            .where((v) => v.memberRef == memberRef)
-            .firstOrNull;
-        final image = member != null
-            ? await avatars.member(
-                port,
-                targetRef,
-                member,
-                retry: retryImages.contains(key),
-              )
+        final image = memberRef != null
+            ? await (batched[key] ?? portrait(memberRef))
             : await avatars.readUncachedMedia(
                 () => assembleCommunityMedia(
                   (offset, version) => port.readMedia(
@@ -751,21 +754,17 @@ final class CommunityWorkspaceController extends ChangeNotifier {
       notifyListeners();
     }
 
-    var next = 0;
     void revokeMedia(Object e) {
-      if (!_mediaCurrent(epoch)) return;
-      _epoch++;
-      avatars.clear();
-      _clear();
-      error = e is CommunityFailure ? e.code : 'unavailable';
-      busy = false;
-      notifyListeners();
+      final code = e is CommunityFailure ? e.code : 'unavailable';
+      if (_mediaCurrent(epoch)) _revoke(code);
     }
 
-    Future<void> worker() async {
+    // A batched portrait waits without a slot; other reads share three workers.
+    final single = requests.where((r) => !batched.containsKey(r.$1)).iterator;
+    Future<void> worker(Iterator<(String, String, String?)> work) async {
       try {
-        while (next < requests.length) {
-          await read(requests[next++]);
+        while (work.moveNext()) {
+          await read(work.current);
         }
       } catch (e) {
         // Revoke immediately, but retain the physical batch until peers exit.
@@ -775,7 +774,11 @@ final class CommunityWorkspaceController extends ChangeNotifier {
     }
 
     try {
-      await Future.wait(List.generate(3, (_) => worker()), eagerError: false);
+      await Future.wait([
+        for (final request in requests)
+          if (batched.containsKey(request.$1)) worker([request].iterator),
+        for (var i = 0; i < 3; i++) worker(single),
+      ], eagerError: false);
     } catch (e) {
       revokeMedia(e);
     }
@@ -784,7 +787,7 @@ final class CommunityWorkspaceController extends ChangeNotifier {
   @override
   void dispose() {
     attention?.removeListener(_attentionChanged);
-    _recovery?.cancel();
+    _recovery.cancel();
     _closed = true;
     avatars.dispose();
     _epoch++;

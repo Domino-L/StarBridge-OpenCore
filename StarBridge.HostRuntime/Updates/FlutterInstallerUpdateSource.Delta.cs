@@ -24,37 +24,64 @@ public sealed partial class FlutterInstallerUpdateSource
         return this;
     }
 
+    internal static bool UsableByHand(FlutterInstallerManifestV3 manifest, DateTimeOffset now) =>
+        manifest.ReadIssuedAt() <= now.AddMinutes(5);
+
     private async Task<ApplicationUpdateCheck?> CheckV3Async(CancellationToken token)
     {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var (superseded, check) = await TryCheckV3Async(token);
+            if (superseded) continue;
+            // A newer manifest exists but cannot be read now: the older feeds must not answer for it.
+            if (check is null && attempt > 0) { SetAvailable(null); return new("channel-unavailable"); }
+            return check;
+        }
+        throw new HttpRequestException("Update manifests keep changing.");
+    }
+
+    // Superseded: another check accepted a newer manifest while this one was being read.
+    private async Task<(bool Superseded, ApplicationUpdateCheck? Check)> TryCheckV3Async(CancellationToken token)
+    {
         _v3Release = null; _v3Bytes = null;
-        if (_v3Mirrors.Length == 0 || _deltaStore is null) return null;
+        if (_v3Mirrors.Length == 0 || _deltaStore is null) return default;
         var state = _deltaStore.ReadStateForCheck();
+        var outdated = false;
         var result = await FlutterInstallerUpdateMirrorsV3.ReadV3Async(_http, _v3Mirrors, _readRegion?.Invoke(),
             _platform, _v3Keys, token, accept: manifest =>
             {
                 var time = manifest.ReadIssuedAt();
-                return time <= DateTimeOffset.UtcNow.AddMinutes(5) &&
-                    (state.LastSeenIssuedAt is null || time > state.LastSeenIssuedAt ||
-                    time == state.LastSeenIssuedAt && manifest.PayloadSha256() == state.LastSeenPayloadSha256);
+                var current = state.LastSeenIssuedAt is null || time > state.LastSeenIssuedAt ||
+                    time == state.LastSeenIssuedAt && manifest.PayloadSha256() == state.LastSeenPayloadSha256;
+                outdated |= !current;
+                return UsableByHand(manifest, DateTimeOffset.UtcNow) && current;
             });
-        if (result.Manifest is not { } accepted) return null;
-        // Manual checks retain the existing manual eligibility policy; automatic rollout
-        // and pause eligibility remain owned by the scheduler and silent handoff policy.
+        if (result.Manifest is not { } accepted)
+        {
+            if (!outdated) return default;
+            // Only a manifest older than the one already seen: the older feeds beside it may still
+            // offer what the newer one took back, so nothing can be said now.
+            SetAvailable(null);
+            return (false, new("channel-unavailable"));
+        }
+        // Automatic rollout remains owned by the scheduler and silent handoff policy. A paused or
+        // blocked release is refused at installation, so it is not offered here in the first place.
         _v3ChannelPreference = state.TestChannel;
         _v3TestChannel = FlutterAutoUpdateDecision.SelectChannel(accepted, state.TestChannel) == FlutterUpdateChannel.Test;
         var release = FlutterAutoUpdateDecision.SelectRelease(accepted, state.TestChannel);
         // Use the scheduler's watermark transaction, even when automatic updates are off.
         // A storage write failure must not turn a verified manual check into a failure.
-        try { _deltaStore.AcceptManifest(accepted.ReadIssuedAt(), accepted.PayloadSha256(), release); }
+        try { if (!_deltaStore.AcceptManifest(accepted.ReadIssuedAt(), accepted.PayloadSha256(), release)) return (true, null); }
         catch (Exception error) when (AutoUpdateDiagnostics.IsStorageFailure(error))
         { AutoUpdateDiagnostics.Write($"step=manual-watermark {AutoUpdateDiagnostics.Failure(error)}"); }
-        if (ApplicationUpdateVersion.Parse(release.Version) <= _current) { SetAvailable(null); return new("up-to-date"); }
+        if (ApplicationUpdateVersion.Parse(release.Version) <= _current ||
+            !FlutterAutoUpdateDecision.InstallableByHand(accepted, release)) { SetAvailable(null); return (false, new("up-to-date")); }
         _v3Release = release; _v3Bytes = result.ManifestBytes;
         _availableV2 = null;
         _domestic = _readRegion?.Invoke();
         SetAvailable(new("flutter", _platform, "inno-setup", release.Version, release.DownloadUrls[0].Url,
             release.DownloadSha256, release.Notes, accepted.SignatureKeyId, accepted.Signature), new Uri(_v3Mirrors[0].Url), ManifestProtocol.V2);
-        return new("available", release.Version, release.Notes);
+        return (false, new("available", release.Version, release.Notes));
     }
 
     internal void RequireCurrentChannel(VerifiedInstallerDownload download)

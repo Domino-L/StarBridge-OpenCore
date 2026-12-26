@@ -1,3 +1,5 @@
+import '../../shared/relay_services.dart';
+
 import 'package:flutter/foundation.dart';
 
 import '../../features/onboarding/connection_mode_port.dart';
@@ -15,6 +17,7 @@ class ManualPresenceSnapshot {
     this.automaticKey = 'presence.unknown',
     this.canChange = false,
     this.hasRealtimeAuthority = false,
+    this.networkTakeover = false,
     this.realtimeStatus,
   });
 
@@ -24,9 +27,25 @@ class ManualPresenceSnapshot {
   final String automaticKey;
   final bool canChange;
   final bool hasRealtimeAuthority;
+  final bool networkTakeover;
   final int? realtimeStatus;
 
-  String get selfKey => hasRealtimeAuthority
+  /// The one rule every own-status surface shares (D05): this account has
+  /// confirmed that it is invisible.
+  bool get confirmedInvisible => confirmedMode == PresenceVisibility.invisible;
+
+  /// What this user's own screens show. A confirmed invisible wins over a live
+  /// online, away or in-game value; an observed disconnection stays visible.
+  /// Display only: decisions about counting, receipts or sending read
+  /// [observedKey].
+  String get selfKey =>
+      confirmedInvisible &&
+          (!hasRealtimeAuthority || const {1, 2, 3}.contains(realtimeStatus))
+      ? 'presence.invisible'
+      : observedKey;
+
+  /// The live observation first, the confirmed mode only without one.
+  String get observedKey => hasRealtimeAuthority
       ? switch (realtimeStatus) {
           0 => 'presence.offline',
           1 =>
@@ -51,6 +70,16 @@ class ManualPresenceSnapshot {
         };
 }
 
+String ownShownPresenceKey(ManualPresenceController controller) {
+  final key = controller.selfKey;
+  if (controller.snapshot.hasRealtimeAuthority) return key;
+  return switch (key) {
+    'presence.online' || 'presence.inGame' || 'presence.away' =>
+      'presence.unknown',
+    _ => key,
+  };
+}
+
 /// Shared by avatar menu, top-bar badge and tray. The source owns confirmed
 /// state; this controller neither persists a second value nor publishes status.
 /// The writer must guard the supplied scope before side effects and complete
@@ -63,6 +92,7 @@ class ManualPresenceController extends ChangeNotifier {
   }) {
     _scope = source.value.scope;
     source.addListener(_onSource);
+    relayServices.addListener(_onMode);
     connectionMode?.addListener(_onMode);
   }
 
@@ -73,6 +103,9 @@ class ManualPresenceController extends ChangeNotifier {
   bool _busy = false, _failed = false, _disposed = false;
   int _request = 0;
   bool get busy => _busy || (connectionMode?.busy ?? false);
+
+  /// A change of visibility has been sent and is not confirmed either way.
+  bool get switching => _busy && !isOffline;
   bool get failed => _failed || (connectionMode?.failed ?? false);
   bool get canChange =>
       write != null &&
@@ -86,7 +119,19 @@ class ManualPresenceController extends ChangeNotifier {
       ? 'presence.manualOffline'
       : connectionMode != null && !connectionMode!.allowsOnlineTraffic
       ? 'presence.unknown'
-      : snapshot.selfKey;
+      : accountKey;
+
+  /// The own status without the connection mode. A change still being written
+  /// is not confirmed either way, so nothing is guessed.
+  String get accountKey => _busy ? 'presence.unknown' : snapshot.selfKey;
+
+  /// [ManualPresenceSnapshot.observedKey] under the same connection gates; for
+  /// decisions, never for display.
+  String get observedKey => isOffline
+      ? 'presence.manualOffline'
+      : connectionMode != null && !connectionMode!.allowsOnlineTraffic
+      ? 'presence.unknown'
+      : snapshot.observedKey;
   void _onMode() {
     if (!_disposed) notifyListeners();
   }
@@ -130,6 +175,7 @@ class ManualPresenceController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _request++;
+    relayServices.removeListener(_onMode);
     source.removeListener(_onSource);
     connectionMode?.removeListener(_onMode);
     super.dispose();

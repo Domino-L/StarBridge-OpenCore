@@ -303,6 +303,13 @@ int main() {
     local.wYear = 2026;
     local.wMonth = static_cast<WORD>(holiday.start_month);
     local.wDay = static_cast<WORD>(holiday.start_day);
+    if (holiday.lunar) {
+      // The lunar season only exists for years in kSpringStarts; 2026 is not one of them.
+      const auto& spring = native_holiday::kSpringStarts[0];
+      local.wYear = static_cast<WORD>(spring.year);
+      local.wMonth = static_cast<WORD>(spring.month);
+      local.wDay = static_cast<WORD>(spring.day);
+    }
     native_holiday::loading_test_holiday = native_holiday::ActiveNativeHoliday(FILETIME{}, local);
     Check(native_holiday::loading_test_holiday == &holiday, "loading-calendar-start-date");
     for (int light : {0, 1}) {

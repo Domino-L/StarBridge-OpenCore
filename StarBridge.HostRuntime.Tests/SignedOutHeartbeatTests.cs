@@ -18,7 +18,14 @@ internal static partial class SignedOutHeartbeatTests
         ("Signed-out heartbeat stays silent when sharing disallows", SharingDisallows),
         ("Signed-out heartbeat stops again after sign-out", SignOut),
         ("Signed-out heartbeat rechecks logout before legacy fallback", Fallback),
-        ("Signed-out heartbeat NativeHost uses the sharing authority", Wiring)
+        ("Signed-out heartbeat NativeHost uses the sharing authority", Wiring),
+        ("Heartbeat drops usage from before and while sharing was off between ticks", SharingOffBetweenTicks),
+        ("Heartbeat drops usage from sharing switched off during its own check", SharingOffDuringCheck),
+        ("Heartbeat token is cancelled when sharing is switched off while it is checked", SharingOffWhileTokenIsRead),
+        ("Heartbeat in flight is cancelled when sharing is switched off", SharingOffInFlight),
+        ("Heartbeat does not fall back after sharing was switched off", SharingOffBeforeFallback),
+        ("Heartbeat keeps every second while sharing stays on", SharingKeptOn),
+        ("Heartbeat keeps its usage across an invisible pause", InvisiblePauseUnchanged)
     ];
 
     private static async Task SignedOut()

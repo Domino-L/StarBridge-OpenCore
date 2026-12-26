@@ -1,32 +1,22 @@
-using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using StarBridge.HostRuntime.Lifecycle;
 using StarBridge.NativeBridge;
+using static StarBridge.HostRuntime.HomeFeedHttp;
 
 namespace StarBridge.HostRuntime;
 
-public sealed class OfficialStatusBridgeDispatcher(DeviceNetworkAdmission network, Func<long> generation,
+public sealed class OfficialStatusBridgeDispatcher(Uri? apiBase, DeviceNetworkAdmission network, Func<long> generation,
     HttpMessageHandler? handler = null, TimeProvider? time = null, Func<bool>? connected = null) : IBridgeRequestDispatcher
 {
     public const string Read = "home.officialStatus";
-    private const string Source = "https://status.robertsspaceindustries.com/index.json";
-    private readonly HttpClient _http = new(handler ?? new HttpClientHandler
-    {
-        AllowAutoRedirect = false, UseCookies = false
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(8),
-        MaxResponseContentBufferSize = 1024 * 1024
-    };
+    private readonly HttpClient _http = Create(handler);
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly SemaphoreSlim _refresh = new(1, 1);
     private Summary? _last;
+    private DateTimeOffset _expires;
 
     private sealed record Service(string Key, string Status);
-    private sealed record Summary(Service[] Services,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] DateTime? UpdatedAt,
-        DateTimeOffset FetchedAt, string State = "ok");
+    private sealed record Summary(string State, string? UpdatedAt, string? FetchedAt, Service[] Services);
 
     public event Action<BridgeEnvelope>? EventReady { add { } remove { } }
 
@@ -44,6 +34,7 @@ public sealed class OfficialStatusBridgeDispatcher(DeviceNetworkAdmission networ
                 request.Payload.ValueKind != JsonValueKind.Object || request.Payload.EnumerateObject().Any())
                 return Error();
 
+            if (apiBase is null) return Reply(new { state = "unavailable" });
             using var work = network.Enter(token);
             if (work is null || connected?.Invoke() == false) return Reply(new { state = "offline" });
             await _refresh.WaitAsync(work.Token).ConfigureAwait(false);
@@ -51,19 +42,13 @@ public sealed class OfficialStatusBridgeDispatcher(DeviceNetworkAdmission networ
             {
                 work.RequireCurrent();
                 if (request.SessionGeneration != generation()) return Error();
-                if (_last != null && _time.GetUtcNow() < _last.FetchedAt.AddSeconds(120))
-                    return Reply(_last);
+                if (_last != null && _time.GetUtcNow() < _expires) return Reply(_last);
 
-                Summary next;
+                Summary? next;
                 try
                 {
-                    using var message = new HttpRequestMessage(HttpMethod.Get, Source);
-                    message.Headers.UserAgent.ParseAdd("StarBridge-Status/1.0");
-                    using var response = await _http.SendAsync(message, work.Token).ConfigureAwait(false);
-                    response.EnsureSuccessStatusCode();
-                    using var document = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(work.Token)
-                        .ConfigureAwait(false));
-                    next = Parse(document.RootElement, _time.GetUtcNow());
+                    using var document = await GetAsync(_http, apiBase, "official-status", work.Token).ConfigureAwait(false);
+                    next = Parse(document.RootElement);
                 }
                 catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or OperationCanceledException)
                 {
@@ -73,8 +58,10 @@ public sealed class OfficialStatusBridgeDispatcher(DeviceNetworkAdmission networ
                 }
                 work.RequireCurrent();
                 if (request.SessionGeneration != generation()) return Error();
+                // Java's fetchedAt can already be old. Cache from local receipt instead.
                 _last = next;
-                return Reply(next);
+                _expires = _time.GetUtcNow().AddSeconds(120);
+                return next is null ? Reply(new { state = "unavailable" }) : Reply(next);
             }
             finally { _refresh.Release(); }
         }
@@ -83,44 +70,26 @@ public sealed class OfficialStatusBridgeDispatcher(DeviceNetworkAdmission networ
         catch (BridgeProtocolException) { return Error(); }
     }
 
-    private static Summary Parse(JsonElement root, DateTimeOffset fetchedAt)
+    private static Summary? Parse(JsonElement root)
     {
-        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("systems", out var systems) ||
-            systems.ValueKind != JsonValueKind.Array) throw new JsonException();
+        var state = Field(root, "state");
+        if (state == "unavailable") return null;
+        if (state is not ("ok" or "stale") || !root.TryGetProperty("services", out var services) ||
+            services.ValueKind != JsonValueKind.Array) throw new JsonException();
 
-        static string? Field(JsonElement item, string key) =>
-            item.ValueKind == JsonValueKind.Object && item.TryGetProperty(key, out var value) &&
-            value.ValueKind == JsonValueKind.String ? value.GetString()?.Trim() : null;
-
-        Service[] rows = [new("platform", "unknown"), new("persistentUniverse", "unknown"), new("arenaCommander", "unknown")];
-        foreach (var system in systems.EnumerateArray())
+        var rows = new Dictionary<string, Service>();
+        foreach (var service in services.EnumerateArray())
         {
-            var index = Field(system, "name")?.ToLowerInvariant() switch
+            var key = Field(service, "key");
+            if (key is not ("platform" or "persistentUniverse" or "arenaCommander")) continue;
+            var status = Field(service, "status");
+            rows[key] = new(key, status switch
             {
-                "platform" => 0, "persistent universe" => 1, "arena commander" => 2, _ => -1
-            };
-            if (index < 0) continue;
-            var status = Field(system, "status")?.ToLowerInvariant();
-            rows[index] = rows[index] with { Status = status switch
-            {
-                "operational" or "degraded" or "disrupted" or "down" => status,
-                "maintenance" or "notice" => "maintenance",
+                "operational" or "degraded" or "disrupted" or "down" or "maintenance" or "incident" => status,
                 _ => "unknown"
-            }};
+            });
         }
-
-        DateTime? updated = null;
-        var stamp = $"{Field(root, "buildDate")}T{Field(root, "buildTime")}";
-        var zone = Field(root, "buildTimezone");
-        if (DateTime.TryParseExact(stamp, ["yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd'T'HH:mm:ss"],
-            CultureInfo.InvariantCulture, DateTimeStyles.None, out var wall))
-        {
-            if (string.Equals(zone, "UTC", StringComparison.OrdinalIgnoreCase))
-                updated = DateTime.SpecifyKind(wall, DateTimeKind.Utc);
-            else
-                updated = wall;
-        }
-        return new(rows, updated, fetchedAt);
+        return new(state, Field(root, "updatedAt"), Field(root, "fetchedAt"), rows.Values.ToArray());
     }
 
     public void Dispose() => _http.Dispose();

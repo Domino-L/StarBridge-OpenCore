@@ -113,13 +113,15 @@ internal sealed class OfficialFleetRealtimePrivacyBridge(LocalPrivacyStore store
                     canSave, canCancel = choice is not null && choice.Fields != PlayerSharedStateFields.None, publicationApplied = false }), []);
             }
             if (request.Name != "privacy.officialFleetSave" || body.EnumerateObject().Any(p => p.Name is not
-                ("schemaVersion" or "contextRef" or "expectedRevision" or "operationId" or "fields" or "maximumRankValue")))
+                ("schemaVersion" or "contextRef" or "expectedRevision" or "operationId" or "fields" or "maximumRankValue" or "ownChoice")))
                 throw new LocalPrivacyException("privacy_local.invalid_request");
             Context? context; lock (_gate) _contexts.TryGetValue(body.GetProperty("contextRef").GetString() ?? "", out context);
             var fields = (PlayerSharedStateFields)body.GetProperty("fields").GetInt32();
             var audienceSpecified = body.TryGetProperty("maximumRankValue", out var rank);
             var maximum = audienceSpecified && rank.ValueKind != JsonValueKind.Null ? rank.GetInt32() : (int?)null;
             if (maximum is not (null or >= 1 and <= 4)) throw new LocalPrivacyException("privacy_local.invalid_request");
+            var ownChoice = body.TryGetProperty("ownChoice", out var own);
+            if (ownChoice && own.ValueKind != JsonValueKind.True) throw new LocalPrivacyException("privacy_local.invalid_request");
             // An expired or retired reference needs a fresh read, not a sign-in:
             // the client shows account_changed as "check your sign-in".
             if (context is null) throw new LocalPrivacyException("privacy_local.refresh_required");
@@ -131,6 +133,10 @@ internal sealed class OfficialFleetRealtimePrivacyBridge(LocalPrivacyStore store
             var expected = body.GetProperty("expectedRevision").GetInt64();
             (LocalPrivacySettings Settings, int? Maximum) Merge(LocalPrivacySnapshot saved)
             {
+                // Opening the main fleet page does not answer the first sharing question. Stored,
+                // its default would stand as "on, never asked" and be switched on without him.
+                var unanswered = saved.Settings is null && store.NeedsFirstChoice(owner.Owner);
+                if (unanswered && !ownChoice) throw new LocalPrivacyException("privacy_publication.consent_required");
                 var audience = requested;
                 // A legacy Bridge editor cannot silently erase a newer restrictive
                 // choice while changing its fields. Explicit null selects everyone;
@@ -140,7 +146,9 @@ internal sealed class OfficialFleetRealtimePrivacyBridge(LocalPrivacyStore store
                 if (fields == 0) audience = null;
                 if (!context.Positive && saved.Settings?.OfficialFleet?.Target != context.Target)
                     throw new LocalPrivacyException("privacy_local.changed");
-                return (WithChoice(saved, new(context.Target, fields, context.ExpectedServerRevision, operation, audience)), audience);
+                var merged = WithChoice(saved, new(context.Target, fields, context.ExpectedServerRevision, operation, audience));
+                // What he chose in settings is stored; sharing itself waits until he switches it on.
+                return (unanswered ? merged with { PublicationEnabled = false } : merged, audience);
             }
             var previous = store.Read(owner.Owner);
             (var settings, maximum) = Merge(previous);

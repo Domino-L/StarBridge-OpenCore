@@ -19,7 +19,7 @@ internal sealed partial class HangarMediaClient : IDisposable
         if (!origin.IsAbsoluteUri || origin.UserInfo.Length != 0 || origin.Query.Length != 0 || origin.Fragment.Length != 0 ||
             origin.Scheme != "https" && !(origin.Scheme == "http" && origin.IsLoopback))
             throw new ArgumentException("Trusted origin required.");
-        _http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = origin, Timeout = TimeSpan.FromSeconds(12) };
+        _http = new(new RelayServicePolicy.Guard(handler ?? new HttpClientHandler { AllowAutoRedirect = false })) { BaseAddress = origin, Timeout = TimeSpan.FromSeconds(12) };
         Support.RelayClientVersion.Apply(_http);
     }
 

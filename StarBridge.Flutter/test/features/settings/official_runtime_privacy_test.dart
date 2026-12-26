@@ -334,6 +334,12 @@ final class OfficialPrivacyFixture
   bool lastFirstOfficialDefault = false;
   bool supported = true, lastCancelled = false, failReadAfterSave = false;
   bool choiceRequired = false;
+
+  /// He has not answered here yet: nothing is saved on this computer.
+  bool neverAnswered = false;
+  bool? consentUnasked;
+  bool lastOwnChoice = false;
+  int grants = 0;
   bool audienceSupported = false;
   int? savedAudience;
   OfficialFleetAudience? lastAudience;
@@ -358,11 +364,13 @@ final class OfficialPrivacyFixture
   bool get officialRuntimePrivacySupported => supported;
   @override
   Stream<void> get officialRuntimePrivacyInvalidations => scopeChanges.stream;
-  LocalPrivacySnapshot get snapshot => LocalPrivacySnapshot(
-    revision: revision,
-    settings: settings,
-    savedAt: DateTime.utc(2026),
-  );
+  LocalPrivacySnapshot get snapshot => neverAnswered
+      ? const LocalPrivacySnapshot(revision: 0)
+      : LocalPrivacySnapshot(
+          revision: revision,
+          settings: settings,
+          savedAt: DateTime.utc(2026),
+        );
   @override
   Future<LocalPrivacySnapshot> read() async {
     calls.add('localRead');
@@ -385,6 +393,10 @@ final class OfficialPrivacyFixture
     calls.add('localSave');
     settings = next;
     revision++;
+    if (neverAnswered) {
+      neverAnswered = firstUseRequired = false;
+      consentUnasked = true;
+    }
     return snapshot;
   }
 
@@ -421,8 +433,10 @@ final class OfficialPrivacyFixture
     required int fields,
     required bool cancelSavedScope,
     OfficialFleetAudience? audience,
+    bool ownChoice = false,
   }) async {
     calls.add('officialSave');
+    lastOwnChoice = ownChoice;
     expect(expectedRevision, revision);
     if (!saveStarted.isCompleted) saveStarted.complete();
     if (holdOfficialSave != null) await holdOfficialSave!.future;
@@ -430,6 +444,13 @@ final class OfficialPrivacyFixture
     lastCancelled = cancelSavedScope;
     lastAudience = audience;
     choiceRequired = false;
+    if (neverAnswered) {
+      // What the Host does with it: his own choice leaves sharing off, anything
+      // else used to stand as "on, never asked".
+      settings = settings.copyWith(publicationEnabled: !ownChoice);
+      neverAnswered = firstUseRequired = false;
+      consentUnasked = true;
+    }
     savedFields = fields;
     if (audience != null) savedAudience = audience.maximumRankValue;
     // Like the Host: sharing nothing keeps no audience.
@@ -447,6 +468,18 @@ final class OfficialPrivacyFixture
   }) async {
     calls.add('publication.$action');
     if (anyPublicationError case final error?) throw error;
+    if (action == 'applyGrantingUnasked') {
+      grants++;
+      consentUnasked = false;
+      return PrivacyPublicationView(
+        'applied',
+        revision: this.revision,
+        firstUseRequired: false,
+        consentUnasked: false,
+        consentGranted: true,
+      );
+    }
+    if (action == 'apply') consentUnasked = false;
     if (action == 'apply' || action == 'applyPreservingPause') {
       if (publicationError != null) throw publicationError!;
       expect(revision, this.revision);
@@ -455,11 +488,16 @@ final class OfficialPrivacyFixture
       if (!applyStarted.isCompleted) applyStarted.complete();
       if (holdApply != null) await holdApply!.future;
       return applyReceipt ??
-          PrivacyPublicationView('applied', revision: revision);
+          PrivacyPublicationView(
+            'applied',
+            revision: revision,
+            firstUseRequired: false,
+          );
     }
     return PrivacyPublicationView(
       publicationState,
       firstUseRequired: firstUseRequired,
+      consentUnasked: consentUnasked,
       errorCode: publicationStatusError,
     );
   }

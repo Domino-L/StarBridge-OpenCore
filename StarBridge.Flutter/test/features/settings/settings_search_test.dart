@@ -54,6 +54,7 @@ const conditionalRows = <String, String>{
   'local-records-switch': 'localRecordsBuilder; supported LocalRecordsPort',
   'open-local-records':
       'localRecordsBuilder and available LocalRecordsEntryScope',
+  'wallpaper-storage': 'available ProfileWallpaperScope',
   'settings-wallpaper-line': 'available ProfileWallpaperScope',
   'settings-wallpaper-auto-pack': 'available ProfileWallpaperScope',
 };
@@ -318,7 +319,7 @@ void main() {
       dataRecordsBuilder: content,
       screenReadingBuilder: content,
     ).toList();
-    expect(features, hasLength(7));
+    expect(features, hasLength(8));
     for (final feature in features) {
       await tester.pumpWidget(
         app(

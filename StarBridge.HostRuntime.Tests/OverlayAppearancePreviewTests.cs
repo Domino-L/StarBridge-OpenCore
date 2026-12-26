@@ -16,6 +16,15 @@ internal static class OverlayAppearancePreviewTests
             (await host.DispatchAsync(BridgeEnvelope.Request(name, Guid.NewGuid().ToString("N"), epoch ?? generation, payload))).Response;
         var metadata = await Send("overlay.getWorkspace", new { schemaVersion = 1 });
         Check(metadata.Payload.GetProperty("livePreviewAppearanceIds").EnumerateArray().Single().GetString() == "Default", "Explicit preview identity");
+        foreach (var supported in new[] { true, false })
+        {
+            // D243: the settings page says when Windows cannot listen to one app.
+            using var system = new OverlayBridgeDispatcher(root, () => generation,
+                () => throw new InvalidOperationException("Preview read business data"), runtime) { AppAudioSupported = () => supported };
+            var state = (await system.DispatchAsync(BridgeEnvelope.Request("overlay.getWorkspace", Guid.NewGuid().ToString("N"), generation, new { schemaVersion = 1 }))).Response;
+            Check(state.Payload.GetProperty("appAudioSupported").GetBoolean() == supported && !state.Payload.TryGetProperty("visorSwitchNotice", out _),
+                "The snapshot tells whether one app can be heard and no longer carries the upgrade line");
+        }
         runtime.Ids = ["Default", "Default"];
         Check((await Send("overlay.getWorkspace", new { schemaVersion = 1 })).Payload.GetProperty("livePreviewAppearanceIds").GetArrayLength() == 0, "Duplicate IDs fail closed");
         runtime.Ids = ["Default", "Unknown"];

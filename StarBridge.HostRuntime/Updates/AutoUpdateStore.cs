@@ -156,7 +156,8 @@ internal sealed class AutoUpdateStore(string dataRoot, Action<string>? diagnosti
 
     // Rotate the generation in the same transaction as the replay watermark.
     // This invalidates a ready record even when it cannot be opened or deleted.
-    internal void AcceptManifest(DateTimeOffset issuedAt, string payloadSha, FlutterUpdateChannelRelease? release,
+    // False when a newer one was accepted meanwhile: this one must not be used then.
+    internal bool AcceptManifest(DateTimeOffset issuedAt, string payloadSha, FlutterUpdateChannelRelease? release,
         string? currentVersion = null, bool currentVersionBlocked = false)
     {
         lock (_gate)
@@ -168,7 +169,7 @@ internal sealed class AutoUpdateStore(string dataRoot, Action<string>? diagnosti
             // A newer manifest may have been accepted while this one was in flight;
             // the watermark is only ever moved forward, under the write lock.
             if (state.LastSeenIssuedAt is { } seen && (issuedAt < seen ||
-                issuedAt == seen && state.LastSeenPayloadSha256 != payloadSha)) return;
+                issuedAt == seen && state.LastSeenPayloadSha256 != payloadSha)) return false;
             _ = TryReadReadyRecord(directory, out var ready);
             var revoke = ready is null || release is null || ready.Version != release.Version ||
                 (ready.Patch is null ? ready.Sha256 != release.DownloadSha256 || ready.Bytes != release.DownloadBytes : ready.Patch.FullPackageSha256 != release.DownloadSha256);
@@ -181,6 +182,7 @@ internal sealed class AutoUpdateStore(string dataRoot, Action<string>? diagnosti
                 ReadyGeneration = revoke ? Guid.NewGuid() : state.ReadyGeneration
             });
             if (revoke) DeleteReady(directory);
+            return true;
         }
     }
 

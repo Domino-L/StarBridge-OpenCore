@@ -6,14 +6,17 @@ bool validMenuFriendsAction(Object? args, int? opening) =>
       'run',
       'confirm',
       'refresh',
+      'serviceUpdate',
       'section',
       'search',
       'presence',
+      'accountSafety',
     }.contains(args['action']) &&
     args['key'] is String &&
     (args['key'] as String).length <= 64 &&
     args['value'] is String &&
-    (args['value'] as String).length <= 128;
+    (args['value'] as String).length <= 128 &&
+    (args['action'] != 'accountSafety' || (args['key'] == '' && args['value'] == ''));
 
 bool validMenuCommsCompose(Object? args, int? opening) =>
     args is Map &&

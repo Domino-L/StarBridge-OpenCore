@@ -20,6 +20,7 @@ internal static partial class SharingReviewRegressionTests
             ("visibility architecture rejects discarded or unreviewed reads", VisibilityReadArchitecture),
             ("overlay realtime invisibility survives expiry and explicit online refreshes the source", OverlayRealtimeVisibilityExpiry),
             ("overlay visibility evidence belongs to one account and generation", OverlayVisibilityScope),
+            ("own invisible label follows the confirmed mode without changing publication", OwnInvisibleLabel),
             ("overlay stays isolated after invisible then disconnect during online receipt", OverlayInvisibleDuringOnlineReceipt),
             ("a confirmed invisible receipt isolates even when the observation latch misses it", () => OverlayInvisibleReceiptMissedByLatch(false)),
             ("a confirmed invisible receipt isolates even when the settings save then fails", () => OverlayInvisibleReceiptMissedByLatch(true)),
@@ -102,6 +103,46 @@ internal static partial class SharingReviewRegressionTests
         observed = null;
         scope = (null, 4);
         Check(!bridge.ReadOverlayVisibility(next, 3).Hidden, "logout revokes the old generation");
+    }
+
+    private static async Task OwnInvisibleLabel()
+    {
+        using var f = new Fixture();
+        var modes = new PresenceVisibilityStore(f.Root);
+        (BridgeAccountContext? Owner, long Generation) scope = (f.Owner, 1);
+        int? observed = 1;
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        answer.SetResult();
+        using var bridge = new PresenceVisibilityBridge(modes, () => scope,
+            async (_, _, change, ct) => { await change(ct); return true; },
+            async (_, _, mode, _) => { await answer.Task; return mode; }, () => true, () => observed);
+        Task<BridgeDispatchBatch> Set(string mode) => bridge.DispatchAsync(BridgeEnvelope.Request("presence.set",
+            Guid.NewGuid().ToString("N"), scope.Generation, new { schemaVersion = 1, expectedRevision = modes.Read().Revision, mode },
+            scope.Owner)).AsTask();
+        object Published() => bridge.ReadPublicationSnapshot(wakePublication: false, captureForPublication: false);
+
+        Check((await Set("online")).Response.Status == BridgeResponseStatuses.Ok && !bridge.IsSelfInvisible(f.Owner, 1),
+            "a visible user is not labelled invisible");
+        Check((await Set("invisible")).Response.Status == BridgeResponseStatuses.Ok, "the invisible mode is confirmed");
+        foreach (var status in new int?[] { 1, 2, 3, null })
+        {
+            observed = status;
+            var before = Published();
+            Check(bridge.IsSelfInvisible(f.Owner, 1), $"own label stays invisible while realtime says {status?.ToString() ?? "nothing"}");
+            Check(before.Equals(Published()) && before.ToString()!.Contains("Mode = Invisible", StringComparison.Ordinal),
+                "reading the own label leaves the published visibility as it was");
+        }
+        observed = 1;
+        answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var switching = Set("online");
+        Check(!bridge.IsSelfInvisible(f.Owner, 1), "an unconfirmed switch claims nothing");
+        answer.SetResult();
+        Check((await switching).Response.Status == BridgeResponseStatuses.Ok && !bridge.IsSelfInvisible(f.Owner, 1),
+            "leaving invisible restores the ordinary label");
+        Check((await Set("invisible")).Response.Status == BridgeResponseStatuses.Ok && bridge.IsSelfInvisible(f.Owner, 1), "invisible again");
+        var next = f.Owner with { Subject = "fixture-next" };
+        scope = (next, 2);
+        Check(!bridge.IsSelfInvisible(next, 2) && !bridge.IsSelfInvisible(f.Owner, 1), "another account never inherits the label");
     }
 
     private static async Task OverlayInvisibleDuringOnlineReceipt()

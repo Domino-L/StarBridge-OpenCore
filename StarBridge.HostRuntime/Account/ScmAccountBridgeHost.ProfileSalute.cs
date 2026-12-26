@@ -6,6 +6,8 @@ namespace StarBridge.HostRuntime.Account;
 
 internal sealed partial class ScmAccountBridgeHost
 {
+    private readonly ProfileSaluteTargets _saluteTargets = new();
+
     public async Task<bool> SaluteAsync(BridgeAccountContext context, string businessSubjectId, CancellationToken token)
     {
         var generation = Generation;
@@ -23,6 +25,9 @@ internal sealed partial class ScmAccountBridgeHost
         }
 
         Current();
+        if (ProfileSaluteTargets.IsReference(businessSubjectId))
+            businessSubjectId = _saluteTargets.Resolve(context, businessSubjectId)
+                ?? throw new AccountBridgeHostException("profile.visitor_unavailable");
         bool alreadyToday;
         try
         {

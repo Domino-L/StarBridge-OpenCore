@@ -18,6 +18,9 @@ Object achievementReadBaseScope(
   final snapshot = mode?.snapshot;
   return (
     account.generation,
+    account.route?.environment,
+    account.route?.authority,
+    account.route?.subject,
     account.sessionState,
     account.retainedReadId,
     modeScope ?? snapshot?.scope,

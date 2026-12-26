@@ -188,7 +188,8 @@ internal sealed partial class OverlayCompositionHudWindow
                 row.Group,
                 row.CueStartedAtUtc,
                 row.Presence,
-                row.IsSelf))
+                row.IsSelf,
+                row.SelfInvisible))
             .ToArray();
     }
 
@@ -212,7 +213,7 @@ internal sealed partial class OverlayCompositionHudWindow
                 FromBrush(row.AccentBrush, HudColor.FromRgb(83, 190, 255)))
             {
                 AppearanceActivity = row.AppearanceActivity, Source = row, EventType = row.EventType,
-                NameLength = row.NameLength, Negative = row.Negative, ChatSourceColor = row.ChatSource.Color,
+                ContractMarkup = row.ContractMarkup, NameLength = row.NameLength, Negative = row.Negative, ChatSourceColor = row.ChatSource.Color,
                 IsDirectChat = row.ChatSourceKey == OverlayViewModel.DirectMessageRowKey
             })
             .ToArray();

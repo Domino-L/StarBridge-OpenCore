@@ -83,6 +83,7 @@ internal sealed partial class ScmAccountBridgeHost
         }
         try
         {
+            RelayServicePolicy.Current.Require(Updates.RelayFeature.Friends);
             var result = await SendRelayRequestAsync(session,
                 (active, ct) => query is not null && active.Scm is { } scm
                     ? reader.ReadScmSearchAsync(active.AccessToken, query, (q, cancellation) => _oauth.SearchParticipantsAsync(scm, q, cancellation),
@@ -106,7 +107,8 @@ internal sealed partial class ScmAccountBridgeHost
         { displayOutcome = OfflineFriendsReadOutcome.Rejected; throw new AccountBridgeHostException(AccountBridgeStableErrors.ReauthorizationRequired); }
         catch (AccountBridgeHostException error)
         {
-            displayOutcome = error.Code == "friends.read_transient" && error.Retryable
+            displayOutcome = RelayServicePolicy.IsUnavailable(error.Code) ||
+                error.Code == "friends.read_transient" && error.Retryable
                 ? OfflineFriendsReadOutcome.Transient : OfflineFriendsReadOutcome.Rejected;
             throw;
         }
@@ -194,6 +196,7 @@ internal sealed partial class ScmAccountBridgeHost
         if (_reauthorizationRequired)
             throw new AccountBridgeHostException(AccountBridgeStableErrors.ReauthorizationRequired);
         var reader = _friends ?? throw new AccountBridgeHostException("friends.read_unavailable");
+        RelayServicePolicy.Current.Require(Updates.RelayFeature.Friends);
         OfflineFriendsReadLease? displayLease;
         try { displayLease = await (FriendsReadStarting?.Invoke(context, generation, false, token) ?? Task.FromResult<OfflineFriendsReadLease?>(null)); }
         catch (AccountBridgeHostException error) when (error.Code == "friends.read_transient" && error.Retryable)
@@ -221,6 +224,9 @@ internal sealed partial class ScmAccountBridgeHost
                 _ => OfflineFriendsReadOutcome.Abandoned
             };
             return result.Result with { Directory = displayResult };
+        } catch (AccountBridgeHostException error) when (RelayServicePolicy.IsUnavailable(error.Code)) {
+            displayOutcome = OfflineFriendsReadOutcome.Unchanged;
+            throw;
         } catch (ScmApiAuthenticationException) {
             displayOutcome = OfflineFriendsReadOutcome.Rejected;
             throw new AccountBridgeHostException(AccountBridgeStableErrors.ReauthorizationRequired);

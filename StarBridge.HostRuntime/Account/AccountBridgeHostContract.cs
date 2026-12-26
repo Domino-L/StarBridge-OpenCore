@@ -101,6 +101,7 @@ internal static class AccountBridgeRequestNames
     internal const string ReadChatFeatures = "communities.chatFeatures";
     internal const string DisbandCommunity = "communities.disband";
     internal const string ReadCommunityMedia = "communities.media";
+    internal const string ReadCommunityMemberAvatars = "communities.memberAvatars";
     internal const string ReadCommunityProfile = "communities.profile";
     internal const string ReadCommunityAdmissions = "communities.admissions";
     internal const string ManageCommunityAdmissions = "communities.manageAdmissions";
@@ -167,6 +168,7 @@ internal static class AccountBridgeStableErrors
     internal const string OperationInProgress = "account.operation_in_progress";
     internal const string ProfileReadUnavailable = "profile.read_unavailable";
     internal const string CredentialTemporarilyUnavailable = "account.credential_temporarily_unavailable";
+    internal const string ScmUnreachable = "account.scm_unreachable";
     internal const string ProfileReadTransient = "profile.read_transient";
     internal const string ProfileReadForbidden = "profile.read_forbidden";
     internal const string ProfileDataInvalid = "profile.data_invalid";
@@ -346,8 +348,6 @@ internal interface IAccountBridgeHost
         Task.FromException<Achievements.ScmAchievementCatalog>(new AccountBridgeHostException("scmAchievements.unavailable"));
     Task TriggerScmAchievementsAsync(BridgeAccountContext context, CancellationToken token) =>
         Task.FromException(new AccountBridgeHostException("scmAchievements.unavailable"));
-    Task<object> SubmitAchievementIdeaAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken token) =>
-        Task.FromException<object>(new AccountBridgeHostException("ideas.unavailable"));
     Task<object> DailySupportAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, bool claim, CancellationToken token) =>
         Task.FromException<object>(new AccountBridgeHostException("support.unavailable"));
     Task<object> UpdateAvatarAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken token) =>
@@ -589,6 +589,8 @@ internal interface IAccountBridgeHost
     Task<object> DisbandCommunityAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken token) =>
         throw new AccountBridgeHostException("communities.unavailable");
     Task<object> ReadCommunityMediaAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken token) =>
+        throw new AccountBridgeHostException("communities.unavailable");
+    Task<object> ReadCommunityMemberAvatarsAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken token) =>
         throw new AccountBridgeHostException("communities.unavailable");
     Task<object> ReadCommunityAdmissionsAsync(BridgeAccountContext context, System.Text.Json.JsonElement payload, CancellationToken token) =>
         Task.FromException<object>(new AccountBridgeHostException("communities.unavailable"));

@@ -441,6 +441,8 @@ class _PreviewPageState extends State<OverlayAppearancePreviewPage>
               // tried on as before the 11-11 regrouping
               (overlayWorkspaceTriedOn(f) || f.group == 'crosshair') &&
               f.field != 'skin' &&
+              // 夜影's own switch follows the look being tried on (D1789)
+              (f.field != 'visorModuleAtmosphere' || _skin == 'NightShadow') &&
               (!(selected?.locksTheme ?? false) ||
                   !const {'theme', 'autoThemeByShip'}.contains(f.field)) &&
               f.userVisible,

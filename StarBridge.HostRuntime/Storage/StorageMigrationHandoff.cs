@@ -11,17 +11,23 @@ internal static class StorageMigrationHandoff
     private const string Prefix = "starbridge-storage-handoff-";
     private sealed record Receipt(int SchemaVersion, string Nonce, int HelperPid);
 
-    internal static async Task<Process> StartAsync(string helper, string planPath, string nonce,
+    internal static Task<Process> StartAsync(string helper, string planPath, string nonce,
+        CancellationToken cancellation) => Path.IsPathFullyQualified(planPath)
+            ? StartHelperAsync(helper, ["--storage-plan", planPath], nonce, cancellation)
+            : Task.FromException<Process>(new InvalidDataException("Invalid storage handoff."));
+
+    // One started helper and its receipt; a helper that does not confirm is ended here.
+    internal static async Task<Process> StartHelperAsync(string helper, string[] arguments, string nonce,
         CancellationToken cancellation)
     {
-        if (!Path.IsPathFullyQualified(helper) || !Path.IsPathFullyQualified(planPath) ||
+        if (!Path.IsPathFullyQualified(helper) ||
             !Guid.TryParseExact(nonce, "N", out _)) throw new InvalidDataException("Invalid storage handoff.");
         var name = Prefix + Guid.NewGuid().ToString("N");
         using var pipe = new NamedPipeServerStream(name, PipeDirection.In, 1,
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         var start = new ProcessStartInfo(helper) { UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(helper)!, WindowStyle = ProcessWindowStyle.Hidden };
-        start.ArgumentList.Add("--storage-plan"); start.ArgumentList.Add(planPath);
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
         start.Environment[PipeVariable] = name; start.Environment[NonceVariable] = nonce;
         var process = Process.Start(start) ?? throw new IOException("Storage helper did not start.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);

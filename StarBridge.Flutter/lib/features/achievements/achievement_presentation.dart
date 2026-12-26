@@ -88,7 +88,8 @@ final class AchievementPresentation {
     if (sourceName.toLowerCase().contains(query)) return true;
     // A translated condition still finds the SCM source wording (review R1).
     final sourceCondition = definition.serverCondition;
-    if (sourceCondition != null &&
+    if (showCondition &&
+        sourceCondition != null &&
         sourceCondition.toLowerCase().contains(query)) {
       return true;
     }
@@ -108,7 +109,10 @@ final class AchievementPresentation {
   String? get status => !collection.isConfirmed(definition.id)
       ? null
       : strings.text(earned ? 'achievements.earned' : 'achievements.locked');
-  String get memory =>
+  String get memory => concealed ? '' : _memory;
+  String? get signature =>
+      concealed || !earned || memory.isEmpty ? null : definition.signature;
+  String get _memory =>
       definition.source == AchievementSource.bridge &&
           definition.groupId == 'contract'
       ? earned
@@ -177,7 +181,7 @@ final class AchievementPresentation {
               .text('achievements.prerequisite.single')
               .replaceAll(
                 '{name}',
-                achievementDisplayName(prerequisite, strings),
+                AchievementPresentation(prerequisite, collection, strings).name,
               );
         }
       }
@@ -185,15 +189,27 @@ final class AchievementPresentation {
     return strings.text('achievements.prerequisite.multiple');
   }
 
-  String? get note =>
-      definition.noteKey == null ? null : strings.text(definition.noteKey!);
-  String get condition => concealed
-      ? strings.text('achievements.revealedLater')
-      : definition.conditionParameters.entries.fold(
-          _baseCondition,
-          (text, parameter) =>
-              text.replaceAll('{${parameter.key}}', parameter.value),
-        );
+  String? get note => concealed || definition.noteKey == null
+      ? null
+      : strings.text(definition.noteKey!);
+
+  String? get conditionNote =>
+      earned || concealed || definition.conditionNoteKey == null
+      ? null
+      : strings.text(definition.conditionNoteKey!);
+
+  bool get showCondition => !earned || !definition.hideConditionWhenEarned;
+
+  String get condition {
+    if (!showCondition) return '';
+    // The same words for every hidden achievement: never a clue (D1903).
+    if (concealed) return strings.text('achievements.hiddenCondition');
+    return definition.conditionParameters.entries.fold(
+      _baseCondition,
+      (text, parameter) =>
+          text.replaceAll('{${parameter.key}}', parameter.value),
+    );
+  }
 
   String get _baseCondition {
     final source = definition.serverCondition;
@@ -246,7 +262,11 @@ final class AchievementPresentation {
     if (markers == null || !collection.isConfirmed(definition.id)) {
       return const [];
     }
-    return journeyReachedStationNames(markers, collection.earnedAt.containsKey);
+    return journeyReachedStationNames(
+      markers,
+      collection.earnedAt.containsKey,
+      locale: strings.locale,
+    );
   }
 
   bool get inProgress => fraction != null && peak! > 0 && !earned;
@@ -256,9 +276,16 @@ final class AchievementPresentation {
       definition.usesCompletedContracts ||
       journeyCollectionMarkers.containsKey(definition.id);
 
+  String _countText(num count, num target) {
+    final text = '${achievementNumber(count)} / ${achievementNumber(target)}';
+    return definition.id == 'collection-weapon-master'
+        ? '${strings.text(definition.metricKey!)} $text'
+        : text;
+  }
+
   String? get progressText {
     if (!collection.isConfirmed(definition.id)) return null;
-    if (concealed) return strings.text('achievements.revealedLater');
+    if (concealed) return null;
     if (earned && !_showEarnedProgress) {
       return null;
     }
@@ -273,7 +300,7 @@ final class AchievementPresentation {
           ? (definition.seriesId == null
                 ? strings.text('achievements.progressPending')
                 : seriesPending)
-          : '${achievementNumber(peak!)} / ${achievementNumber(definition.target!)}';
+          : _countText(peak!, definition.target!);
     }
     return null;
   }

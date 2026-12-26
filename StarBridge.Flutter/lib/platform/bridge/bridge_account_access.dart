@@ -20,8 +20,14 @@ bool accountTemporarilyUnavailable(BridgeEnvelope account) =>
 const credentialTemporarilyUnavailableCode =
     'account.credential_temporarily_unavailable';
 
+/// The SCM server itself cannot be reached. Same handling, its own message.
+const scmUnreachableCode = 'account.scm_unreachable';
+
+bool isTemporaryAccountCode(String code) =>
+    code == credentialTemporarilyUnavailableCode || code == scmUnreachableCode;
+
 /// Same temporary state, reported by a business request instead of
 /// `account.getCurrent`. Treat like a connection problem, not lost identity.
 bool isCredentialTemporarilyUnavailable(Object error) =>
     error is BridgeClientException &&
-    error.code == credentialTemporarilyUnavailableCode;
+    isTemporaryAccountCode(error.code);

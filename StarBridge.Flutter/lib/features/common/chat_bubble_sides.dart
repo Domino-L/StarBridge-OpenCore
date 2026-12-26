@@ -44,6 +44,7 @@ extension ChatBubbleSkinSides on ChatBubbleSkin {
               sweepColor: _scaled(sweep.sweepColor, .6),
               entranceDuration: sweep.entranceDuration,
               hoverLift: sweep.hoverLift,
+              layers: sweep.layers,
               quietOnJoin: sweep.quietOnJoin,
               flowColor: sweep.flowColor == null
                   ? null

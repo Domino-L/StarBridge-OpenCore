@@ -20,6 +20,7 @@ import '../../design_system/interaction/interaction_batch3i_test.dart'
 
 PersonalProfileSnapshot _visitor({
   String zone = '',
+  int? hostOffset,
   int? account,
   int? trade,
   bool restricted = false,
@@ -38,6 +39,7 @@ PersonalProfileSnapshot _visitor({
     affiliations: const [],
     availabilityWindows: const [],
     timeZoneLabel: zone,
+    availabilityUtcOffsetMinutes: hostOffset,
     gameplayMinutes: null,
     activityRhythm: PersonalProfileActivityRhythm.casual,
     roles: const [],
@@ -174,6 +176,36 @@ void main() {
     }
   });
 
+  test('the Host offset covers every zone and wins over the fixed names', () {
+    for (final (zone, minutes) in const [
+      ('America/New_York', -240),
+      ('Europe/London', 60),
+      ('Australia/Sydney', 660),
+      ('Asia/Shanghai', 480),
+      ('Etc/GMT+6', -360),
+    ]) {
+      final page = _visitor(
+        zone: zone,
+        hostOffset: minutes,
+        account: -60,
+        trade: 120,
+      );
+      expect(chatBubbleSenderOffset(page)?.inMinutes, minutes, reason: zone);
+      expect(chatBubbleSkyOffset(page)?.inMinutes, minutes, reason: zone);
+    }
+    expect(
+      chatBubbleSenderOffset(_visitor(zone: 'Asia/Shanghai', hostOffset: 420))
+          ?.inMinutes,
+      420,
+    );
+    expect(
+      chatBubbleSenderOffset(
+        _visitor(restricted: true, zone: 'Europe/London', hostOffset: 60),
+      ),
+      isNull,
+    );
+  });
+
   test('public facts and trade offsets remain exclusive to sky painting', () {
     expect(
       chatBubbleSenderOffset(
@@ -197,6 +229,16 @@ void main() {
       chatBubbleSenderOffset(const PersonalProfileSnapshot.unavailable()),
       isNull,
     );
+  });
+
+  testWidgets('a zone outside the fixed names reaches the bubble', (
+    tester,
+  ) async {
+    final profiles = _Profiles()
+      ..reply = () async =>
+          _visitor(zone: 'America/New_York', hostOffset: -300);
+    await _show(tester, _source(), profiles);
+    expect(find.text('sky: -300'), findsOneWidget);
   });
 
   testWidgets('only visible senders read once using the visitor reference', (

@@ -13,6 +13,7 @@ import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/common/user_avatar_menu.dart';
 import 'package:starbridge_flutter/features/communities/community_admissions_port.dart';
+import 'package:starbridge_flutter/features/communities/community_invite_copy.dart';
 import 'package:starbridge_flutter/features/communities/community_management_dialog.dart';
 import 'package:starbridge_flutter/features/communities/community_management_controller.dart';
 import 'package:starbridge_flutter/features/communities/community_management_copy.dart';
@@ -143,6 +144,60 @@ Widget host(
 
 void main() {
   setUpAll(loadFonts);
+  for (final (locale, inviter, recipient) in const [
+    (
+      Locale('zh', 'CN'),
+      '这个邀请码已失效（已过期、已撤销或次数已用完），请重新生成。',
+      '邀请码不存在、已过期、已撤销或次数已用完，请联系邀请人。',
+    ),
+    (
+      Locale('zh', 'TW'),
+      '這個邀請碼已失效（已過期、已撤銷或次數已用完），請重新產生。',
+      '邀請碼不存在、已過期、已撤銷或次數已用完，請聯絡邀請人。',
+    ),
+    (
+      Locale('en'),
+      'This invite code is no longer valid (expired, revoked or used up). Generate a new one.',
+      'This invite is invalid, expired, revoked or used up. Contact the inviter.',
+    ),
+  ]) {
+    testWidgets('invalid invite distinguishes inviter and recipient ($locale)', (
+      tester,
+    ) async {
+      final port = ManagementTestPort()
+        ..outcome = const CommunityAdmissionOutcome(
+          'unknown',
+          error: 'outcomeUnknown',
+        );
+      addTearDown(port.changes.close);
+      await tester.pumpWidget(host(port, locale, section: 'invites'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      final context = tester.element(find.byType(CommunityManagementDialog));
+      final generate = find.text(managementText(context, 'generateInvite'));
+      Future<void> confirmGeneration() async {
+        await tester.tap(generate);
+        await tester.pumpAndSettle();
+        await tester.tap(generate.last);
+        await tester.pumpAndSettle();
+      }
+
+      await confirmGeneration();
+      await tester.tap(find.text(managementText(context, 'refresh')));
+      await tester.pumpAndSettle();
+      port.outcome = CommunityAdmissionOutcome.parse({
+        'schemaVersion': 1,
+        'status': 'rejected',
+        'error': 'inviteInvalid',
+      });
+      await confirmGeneration();
+      expect(port.intents.last.confirmUncertainRetry, isTrue);
+      expect(find.text(inviter), findsOneWidget);
+      expect(find.text(recipient), findsNothing);
+      expect(inviteText(context, 'inviteInvalid'), recipient);
+    });
+  }
   testWidgets(
     'expired cached invite is labelled and cannot be copied or revoked',
     (tester) async {

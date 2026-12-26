@@ -46,6 +46,7 @@ FeatureDescriptor createPointsShopFeature(
         intro: intro,
         slots: slots,
         readMilestone: controller.readMilestone,
+        readCatalog: controller.readCatalog,
         enabled: available,
         child: child!,
       ),

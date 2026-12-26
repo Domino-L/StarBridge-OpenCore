@@ -1,3 +1,4 @@
+import '../common/sanction.dart';
 import 'dart:async';
 
 import '../common/runtime_name_labels.dart';
@@ -130,6 +131,7 @@ final class BridgePartyRoomsAdapter
           );
         }).toList(),
         error: data['error'] as String?,
+        sanction: Sanction.fromResult(data),
         directory: data['directory'] == null
             ? null
             : parseRoomDirectory(
@@ -151,7 +153,8 @@ final class BridgePartyRoomsAdapter
         'party_rooms.forbidden' => 'forbidden',
         'party_rooms.data_invalid' => 'invalidInput',
         'party_rooms.command_unavailable' ||
-        credentialTemporarilyUnavailableCode => 'unavailable',
+        credentialTemporarilyUnavailableCode ||
+        scmUnreachableCode => 'unavailable',
         'host.capability_missing' => 'hostUnavailable',
         _ => null,
       };

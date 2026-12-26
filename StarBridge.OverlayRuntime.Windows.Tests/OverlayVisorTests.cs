@@ -722,7 +722,7 @@ internal static partial class OverlayVisorTests
                 new { Viewport = viewport, Rows = twelveScene.Members.Count, Height = contentH(twelve) });
         }
 
-        // a narrow members width with a long place: the header stays inside it (the place scrolls)
+        // a narrow members width with a long source: the title scrolls beside the shard
         var k = h / 1080f * OverlayVisorRenderer.Compact;
         using (var window = Window(6, w, h, tweak: s => s with { VisorMembersAutoWidth = false, VisorMembersWidth = 220 }))
         {
@@ -730,13 +730,13 @@ internal static partial class OverlayVisorTests
             scene = scene with
             {
                 ShowEvents = false, ShowChat = false, ShowNotice = false, DirectMessage = null, Style = scene.Style with { Tilt = 0 },
-                YouAt = "派罗小行星群基地遭遇区 A · 美服 #001", TeamTitle = "非常长的组织名字示例舰队联盟", TeamCount = "共 30 人",
+                YouAt = "美服 #001", TeamTitle = "非常长的组织名字示例舰队联盟", TeamCount = "共 30 人",
             };
             using var renderer = new OverlayVisorRenderer(dc, dw);
             renderer.Render(overlay, System.Numerics.Vector2.Zero, scene, w, h, 700);
             var (min, max) = LitColumns(dc, overlay, w, h);
             Check(max - min <= (220 + 32) * k + 4 && renderer.ScrollFields >= 1,
-                "members width 220 with a long title and place: the header stays inside the width and scrolls", new { Width = max - min, Box = (220 + 32) * k, renderer.ScrollFields });
+                "members width 220 with a long title and shard: the header stays inside the width and scrolls", new { Width = max - min, Box = (220 + 32) * k, renderer.ScrollFields });
         }
 
         // a lower maximum width applies at once, not after the wait to narrow

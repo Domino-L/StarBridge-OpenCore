@@ -1,15 +1,16 @@
+import 'community_directory_header.dart';
+import '../../shared/relay_service_banner.dart';
+import '../common/sanction_notice.dart';
 import '../../shared/visible_surface.dart';
 import '../../design_system/theme/classic_font_scope.dart';
 import '../../shared/guide/guide_empty_state.dart';
 import 'community_directory_controls.dart';
 import 'community_initial_read_wait.dart';
-import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:async';
 
 import '../../shared/diagnostics/loading_content_probe.dart';
 import '../../shared/diagnostics/loading_metrics.dart';
-
 import 'community_directory_presentation.dart';
 import 'community_directory_notice.dart';
 
@@ -20,11 +21,10 @@ import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
-import '../../design_system/controls/semantic_action_style.dart';
-
 import '../../app/localization/app_strings.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../common/organization_workspace_frame.dart';
+import '../common/relay_migrated_page.dart';
 import '../common/social_read_activity.dart';
 import '../common/chat_reconnect_recovery.dart';
 import 'community_activity_port.dart';
@@ -36,32 +36,29 @@ import 'community_filter_panel.dart';
 import 'community_visible_refresh.dart';
 import 'community_creation_dialog.dart';
 import 'community_creation_port.dart';
-import 'community_creation_copy.dart';
+import 'community_workspace_builder.dart';
 import 'community_workspace_port.dart';
 import 'community_workspace_view.dart';
 import 'community_invite_dialog.dart';
 import 'community_invite_port.dart';
-import 'community_invite_copy.dart';
 import 'community_invitation_send_port.dart';
-import 'community_invitation_send_copy.dart';
 import 'community_invitation_outbox_dialog.dart';
-import '../settings/local_privacy_port.dart';
 
 class CommunitiesPage extends StatefulWidget {
   const CommunitiesPage({
     required this.createPort,
     this.module,
-    this.createAdmissionPrivacy,
+    this.legacyHint,
     this.rereadOnReconnect = false,
     super.key,
   });
   final CommunitiesPort Function() createPort;
   final CommunitiesModule? module;
+  final Widget? legacyHint;
 
   /// TODO 77: off by default; the composition decides (the main window and
   /// the in-game menu both turn it on).
   final bool rereadOnReconnect;
-  final LocalPrivacyPort Function()? createAdmissionPrivacy;
   @override
   State<CommunitiesPage> createState() => _CommunitiesPageState();
 }
@@ -72,7 +69,10 @@ class _CommunitiesPageState extends State<CommunitiesPage>
         CommunityVisibleRefresh<CommunitiesPage> {
   @override
   Future<void> refreshVisibleCommunity() async {
-    if (!model.busy && model.selected == null && model.error != null) {
+    if (!RelayService.organizations.blocked &&
+        !model.busy &&
+        model.selected == null &&
+        model.error != null) {
       await model.refresh();
     }
   }
@@ -116,13 +116,11 @@ class _CommunitiesPageState extends State<CommunitiesPage>
   /// What a recovery does (TODO 77), for tests.
   @visibleForTesting
   Future<void> rereadChatNow() => _rereadChat();
-
   Future<void> _rereadChat() => rereadOpenOrganizationChat(
     model: model,
     view: () => _workspaceKey.currentState,
     mounted: () => mounted,
   );
-
   @override
   void initState() {
     super.initState();
@@ -151,6 +149,7 @@ class _CommunitiesPageState extends State<CommunitiesPage>
     }
     revision = model.accountRevision;
     model.addListener(_changed);
+    relayServices.addListener(_changed);
     search.text = model.query;
     // 全部组织 asked for the joined list; only plain entry defaults to 发现.
     final joinedRequested = model.joinedDirectoryRequested;
@@ -174,22 +173,13 @@ class _CommunitiesPageState extends State<CommunitiesPage>
     if (revision != model.accountRevision) {
       revision = model.accountRevision;
       search.clear();
-      for (final route in [
-        _confirmation,
-        _filterDialog,
-        _outboxDialog,
-        _detailsDialog,
-        _creationDialog,
-        _inviteDialog,
-      ]) {
-        retireStarBridgeDialog(route);
-      }
+      _retireDialogs();
     }
+    if (RelayService.organizations.migrated) _retireDialogs();
     if (mounted) setState(() {});
   }
 
-  @override
-  void dispose() {
+  void _retireDialogs() {
     for (final route in [
       _confirmation,
       _filterDialog,
@@ -200,8 +190,14 @@ class _CommunitiesPageState extends State<CommunitiesPage>
     ]) {
       retireStarBridgeDialog(route);
     }
+  }
+
+  @override
+  void dispose() {
+    _retireDialogs();
     _directoryActivity.dispose();
     _reread.dispose();
+    relayServices.removeListener(_changed);
     model.removeListener(_changed);
     if (model.confirmWorkspaceLeave == _confirmWorkspaceLeave) {
       model.confirmWorkspaceLeave = null;
@@ -262,6 +258,7 @@ class _CommunitiesPageState extends State<CommunitiesPage>
           return CommunityDirectoryDetails(
             row: row,
             text: t,
+            sanction: model.commandSanction,
             message: model.message == null ? null : t(model.message!),
             onClose: () => dismissStarBridgeDialog(
               dialogContext,
@@ -303,7 +300,12 @@ class _CommunitiesPageState extends State<CommunitiesPage>
 
   Future<void> createOrganization() async {
     final port = model.port;
-    if (_creating || model.writing || port is! CommunityCreationPort) return;
+    if (RelayService.organizations.blocked ||
+        _creating ||
+        model.writing ||
+        port is! CommunityCreationPort) {
+      return;
+    }
     final currentRevision = model.accountRevision;
     setState(() => _creating = true);
     final result = await showStarBridgeDialog<CommunityCreationOutcome>(
@@ -339,16 +341,12 @@ class _CommunitiesPageState extends State<CommunitiesPage>
       return;
     }
     final currentRevision = model.accountRevision;
-    final privacy = port is ExampleCommunities
-        ? port.createAdmissionPrivacy()
-        : widget.createAdmissionPrivacy?.call();
     setState(() => _inviting = true);
     await showStarBridgeDialog<CommunityInviteOutcome>(
       context,
       barrierDismissible: false,
       builder: (_) => CommunityInviteDialog(
         port: port as CommunityInvitePort,
-        privacy: privacy,
         example: example,
       ),
       onRouteCreated: (route) => _inviteDialog = route,
@@ -364,7 +362,29 @@ class _CommunitiesPageState extends State<CommunitiesPage>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => RelayMigratedGate(
+    service: RelayService.organizations,
+    read: () {
+      unawaited(model.refresh(newView: 'discover', force: true));
+      unawaited(model.refreshJoined());
+    },
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ?widget.legacyHint,
+        RelayServiceBanner([
+          RelayService.organizations,
+          if (model.selected != null) ...[
+            RelayService.presence,
+            RelayService.shipImages,
+          ],
+        ]),
+        Expanded(child: _page()),
+      ],
+    ),
+  );
+
+  Widget _page() {
     final internal =
         model.selected != null &&
         const {'owner', 'member'}.contains(model.selected!.relationship);
@@ -382,74 +402,17 @@ class _CommunitiesPageState extends State<CommunitiesPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  t('discover'),
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-              ),
-              StarBridgeActionButton(
-                kind: StarBridgeActionKind.quiet,
-                controlKey: const Key('community-directory-refresh'),
-                onActivate: model.busy ? null : (_) => model.refresh(),
-                child: Text(t('refresh')),
-              ),
-              if (model.port is CommunityCreationPort)
-                StarBridgeActionButton(
-                  kind: StarBridgeActionKind.primary,
-                  controlKey: const Key('community-create-open'),
-                  onActivate: model.writing || _creating
-                      ? null
-                      : (_) => createOrganization(),
-                  child: Text(creationText(context, 'title')),
-                ),
-            ],
+          ...communityDirectoryHeader(
+            context,
+            model,
+            t,
+            example: example,
+            creating: _creating,
+            inviting: _inviting,
+            createOrganization: createOrganization,
+            enterInvite: enterInvite,
+            openOutbox: _openInvitationOutbox,
           ),
-          Text(
-            t('subtitle'),
-            style: TextStyle(color: context.tokens.colors.textSecondary),
-          ),
-          if (example)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                t('example'),
-                style: TextStyle(color: context.tokens.colors.warning),
-              ),
-            ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (model.port is CommunityInvitePort)
-                StarBridgeActionButton(
-                  controlKey: const Key('community-admission-open'),
-                  onActivate: model.writing || _creating || _inviting
-                      ? null
-                      : (_) => enterInvite(),
-                  child: Text(inviteText(context, 'title')),
-                ),
-              if (model.port is CommunityInvitationSendPort &&
-                  (model.port as CommunityInvitationSendPort)
-                      .invitationSendingAvailable)
-                StarBridgeActionButton(
-                  controlKey: const Key('community-outbox-open'),
-                  onActivate: (_) => _openInvitationOutbox(),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const StandardIcon(StandardIconSemantic.outbox),
-                      const SizedBox(width: 8),
-                      Text(invitationSendText(context, 'records')),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -528,40 +491,13 @@ class _CommunitiesPageState extends State<CommunitiesPage>
 
   Widget _workspaceView(CommunityCard selected, {bool holo = false}) {
     _handOverSettings(selected.key);
-    return CommunityWorkspaceView(
+    return buildCommunityWorkspace(
+      model: model,
+      selected: selected,
       holo: holo,
-      key: _workspaceKey,
-      port: model.port as CommunityWorkspacePort,
-      targetRef: selected.targetRef,
-      organizationKey: selected.key,
-      logo: selected.logo,
-      activityOpen: model.activityDestination?.$1 == selected.key
-          ? model.activityDestination?.$2
-          : null,
-      consumeActivityDestination: model.consumeActivityDestination,
-      opening: model.activityDestination?.$1 == selected.key
-          ? model.activityDestination?.$3
-          : null,
-      session: model.workspaceSession,
-      onFocused: model.onWorkspaceFocused,
-      onGovernanceChanged: model.refreshCurrentMembership,
-      onNameConfirmed: (code, name) =>
-          model.applyOrganizationName(selected.key, code, name),
-      actions: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final action in selected.actions)
-            StarBridgeActionButton(
-              controlKey: ValueKey('community-workspace-command-$action'),
-              tone: action == 'leave' ? ActionTone.warning : null,
-              onActivate: !model.canExecute(selected)
-                  ? null
-                  : (_) => act(selected, action),
-              child: Text(t('action.$action')),
-            ),
-        ],
-      ),
+      workspaceKey: _workspaceKey,
+      act: act,
+      t: t,
     );
   }
 
@@ -597,7 +533,9 @@ class _CommunitiesPageState extends State<CommunitiesPage>
               showFilterButton: showFilterButton,
               onFilters: _showFilters,
             ),
-            if (model.message != null)
+            if (model.commandSanction case final restriction?)
+              SanctionNotice(restriction)
+            else if (model.message != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
@@ -652,7 +590,9 @@ class _CommunitiesPageState extends State<CommunitiesPage>
                           StarBridgeActionButton(
                             kind: StarBridgeActionKind.quiet,
                             controlKey: const Key('community-directory-retry'),
-                            onActivate: (_) => model.refresh(),
+                            onActivate: RelayService.organizations.blocked
+                                ? null
+                                : (_) => model.refresh(),
                             child: Text(t('retry')),
                           ),
                         ],
@@ -662,6 +602,7 @@ class _CommunitiesPageState extends State<CommunitiesPage>
                         model.view == 'mine' &&
                         model.query.isEmpty &&
                         model.directory?.cachedAtUtc == null &&
+                        !RelayService.organizations.blocked &&
                         GuideEmptyState.active(context)
                   ? GuideEmptyState(
                       'communities',
@@ -734,7 +675,10 @@ class _CommunitiesPageState extends State<CommunitiesPage>
                   StarBridgeActionButton(
                     kind: StarBridgeActionKind.quiet,
                     controlKey: const Key('community-directory-previous'),
-                    onActivate: model.busy || !model.canPrevious
+                    onActivate:
+                        RelayService.organizations.blocked ||
+                            model.busy ||
+                            !model.canPrevious
                         ? null
                         : (_) => model.previous(),
                     child: Text(t('previous')),
@@ -742,7 +686,10 @@ class _CommunitiesPageState extends State<CommunitiesPage>
                   StarBridgeActionButton(
                     kind: StarBridgeActionKind.quiet,
                     controlKey: const Key('community-directory-next'),
-                    onActivate: model.busy || model.directory?.next == null
+                    onActivate:
+                        RelayService.organizations.blocked ||
+                            model.busy ||
+                            model.directory?.next == null
                         ? null
                         : (_) => model.next(),
                     child: Text(t('next')),

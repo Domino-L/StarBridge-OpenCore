@@ -5,6 +5,17 @@ internal static class NotificationEnvironmentPolicyTests
     internal static void RunAll()
     {
         foreach (var state in new[] { 2, 3, 5, 6, 7 })
+        {
+            if (DesktopNotificationEnvironment.EvaluateStartupHintSuppression(state, () => "") != "")
+                throw new Exception("Startup hint must keep the achievement shell policy");
+            foreach (var reason in new[] { "secure-or-inactive-desktop", "input-desktop-unavailable" })
+                if (DesktopNotificationEnvironment.EvaluateStartupHintSuppression(state, () => reason) != "desktop-" + reason)
+                    throw new Exception("Startup hint must identify the desktop guard");
+        }
+        foreach (var state in new[] { 0, 1, 4, 8, -1 })
+            if (DesktopNotificationEnvironment.EvaluateStartupHintSuppression(state, () => throw new Exception()) != "shell-state-" + state)
+                throw new Exception("Shell refusal precedes the startup hint desktop probe");
+        foreach (var state in new[] { 2, 3, 5, 6, 7 })
         foreach (var game in new[] { "running", "notRunning" }) {
             if (DesktopNotificationEnvironment.EvaluateExecHangarSuppression(state, game, () => "",
                 () => "do-not-disturb", () => "foreground-fullscreen") != "")

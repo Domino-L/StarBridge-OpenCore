@@ -1,3 +1,6 @@
+import '../../shared/relay_services.dart';
+import '../../features/common/sanction_notice.dart';
+import '../../features/common/chat_receipt_scope.dart';
 import '../routing/chat_window_entry.dart';
 import 'window_generation.dart';
 import 'window_drafts.dart';
@@ -330,6 +333,7 @@ class _SocialWindowAppState extends State<SocialWindowApp> {
       _opening = opening;
       _revision = revision;
       _view = view;
+      if(widget.kind=='notifications') relayServices.acceptWindow(view,()=>unawaited(_request(view['scope'] as String,'serviceUpdate',{})));
       _presentation = WindowPresentation.decode(payload['presentation']);
       // This engine has its own frame governor: follow the user's setting.
       performanceModePreference.value = _presentation.performanceMode;
@@ -511,7 +515,11 @@ class _SocialWindowAppState extends State<SocialWindowApp> {
 
   /// Identity notices in this window follow the primary's account facts
   /// (0.7.4 TODO 29); without them the page would keep confirming.
-  Widget _identity(Widget page) {
+  Widget _identity(Widget content) {
+    final page = ChatReceiptScope(
+      allowed: () => _view['allowReceipts'] == true,
+      child: content,
+    );
     final account = _view['account'];
     if (account is! Map) return page;
     final scope = _view['scope'] as String;
@@ -611,12 +619,15 @@ class _SocialWindowAppState extends State<SocialWindowApp> {
   Widget build(BuildContext context) => MaterialApp(
     builder: (context, child) => AuxiliaryWindowScope(
       memory: _memory,
-      child: _drafts != null
-          ? ConversationDraftScope(
-              drafts: _drafts!,
-              child: _windowChild(child!),
-            )
-          : _windowChild(child!),
+      child: SanctionActions(
+        open: (_) => unawaited(_navigate('/account-safety')),
+        child: _drafts != null
+            ? ConversationDraftScope(
+                drafts: _drafts!,
+                child: _windowChild(child!),
+              )
+            : _windowChild(child!),
+      ),
     ),
     scrollBehavior: const StarBridgeScrollBehavior(),
     debugShowCheckedModeBanner: false,

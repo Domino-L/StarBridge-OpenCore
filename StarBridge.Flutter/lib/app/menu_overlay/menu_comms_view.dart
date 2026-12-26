@@ -38,6 +38,7 @@ final class MenuCommsView {
     this.avatar,
     this.ownAvatar,
     this.bubbleItem,
+    this.partnerBubbleItem,
     this.refreshing = false,
     this.readFeedback,
     this.profileKey,
@@ -52,6 +53,7 @@ final class MenuCommsView {
     this.draftRevision = 0,
     this.delivery = 'idle',
     this.receipts = const {},
+    this.focusRead,
     this.readStatus = '',
     this.previews = const {},
     this.avatars = const {},
@@ -78,6 +80,7 @@ final class MenuCommsView {
 
   /// D394: the signed-in user's equipped chat bubble item, drawn static.
   final String? bubbleItem;
+  final String? partnerBubbleItem;
   final bool refreshing;
   final MenuReadFeedback? readFeedback;
   final bool request, hasOlder, olderPage;
@@ -86,6 +89,7 @@ final class MenuCommsView {
   final String draft, delivery;
   final int draftRevision;
   final Map<int, String> receipts;
+  final String? focusRead;
   final String readStatus;
   final Map<String, String> previews, avatars;
   final Map<int, String> attachments;
@@ -248,8 +252,15 @@ final class MenuCommsView {
         }
         receipts[index] = entry.value as String;
       }
+      final focusRead = data['focusRead'];
+      if (focusRead != null &&
+          (focusRead is! String ||
+              !RegExp(r'^r[1-9][0-9]{0,13}$').hasMatch(focusRead))) {
+        throw const FormatException();
+      }
       return MenuCommsView(
         'ready',
+        focusRead: focusRead as String?,
         readFeedback: MenuReadFeedback.parse(data['readFeedback']),
         name: _text(data, 'name', 128),
         rows: directory,
@@ -258,11 +269,8 @@ final class MenuCommsView {
         notice: notice,
         refreshing: data['refreshing'] == true,
         ownAvatar: ownAvatar as String?,
-        bubbleItem: switch (data['bubbleItem']) {
-          final String id when id.startsWith('bubble.') && id.length <= 64 =>
-            id,
-          _ => null,
-        },
+        bubbleItem: _bubble(data['bubbleItem']),
+        partnerBubbleItem: _bubble(data['partnerBubbleItem']),
         busy: data['busy'] == true,
         attachments: attachments,
         attachmentKeys: attachmentKeys,
@@ -312,6 +320,11 @@ final class MenuCommsView {
       return const MenuCommsView('unavailable');
     }
   }
+
+  static String? _bubble(Object? value) =>
+      value is String && value.startsWith('bubble.') && value.length <= 64
+      ? value
+      : null;
 
   static String _text(Map data, String key, int max) {
     final value = data[key];

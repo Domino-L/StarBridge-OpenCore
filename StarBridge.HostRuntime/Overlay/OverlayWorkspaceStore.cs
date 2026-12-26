@@ -411,7 +411,6 @@ internal sealed partial class OverlayWorkspaceStore : IOverlayWorkspaceStore, IO
                 current.Layout,
                 presets,
                 SourcePresetsEnabled: _enableSourcePresets,
-                VisorSwitchNotice: UpgradeNoticePending(),
                 NightShadowNotice: nightShadowNotice, VerdictNotice: verdictNotice);
         }
         catch (OverlaySettingsException)

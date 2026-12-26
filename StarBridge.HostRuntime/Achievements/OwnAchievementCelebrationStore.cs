@@ -21,7 +21,7 @@ internal sealed class OwnAchievementCelebrationStore(string root) : IAchievement
 
     internal static (string Id, int Rank)? Card(string key)
     {
-        if (key == FirstEntryAchievementPolicy.Id || JourneyAchievementPolicy.IsAward(key) || ContractAchievementPolicy.IsAward(key))
+        if (key == FirstEntryAchievementPolicy.Id || JourneyAchievementPolicy.IsAward(key) || CollectionAchievementPolicy.IsAward(key) || ContractAchievementPolicy.IsAward(key))
             return (key, 0);
         if (key.Length >= 3 && key[^2] == '-' && key[^1] is >= '1' and <= '5' &&
             HangarAchievementPolicy.Ids.Contains(key[..^2], StringComparer.Ordinal))

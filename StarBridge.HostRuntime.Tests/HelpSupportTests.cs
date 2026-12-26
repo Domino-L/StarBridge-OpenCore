@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using StarBridge.HostRuntime.Account;
+using StarBridge.HostRuntime.Auth;
 using StarBridge.HostRuntime.Support;
 using StarBridge.NativeBridge;
 
@@ -161,10 +163,11 @@ internal static class HelpSupportTests
             HelpSupportBridgeDispatcher.Capabilities.Contains("helpSupport.openWebsite"), "GitHub and website are advertised");
         var handler = new Transport();
         long generation = 2;
+        long ticks = 0;
         var capability = new AppStatsHeartbeatRuntime.RelayCapability();
         Check(capability.Protocol is null, "relay capability starts unknown");
         using var dispatcher = new HelpSupportBridgeDispatcher(new Uri("https://support.example/"), () => generation, handler,
-            appStatsCapability: capability);
+            appStatsCapability: capability, readFeedback: () => (new Uri("https://java.invalid/"), null)) { TickCount = () => ticks += 16000 };
         BridgeEnvelope Request(string name, object? payload = null) => BridgeEnvelope.Request(name, Guid.NewGuid().ToString(), generation, payload ?? new { schemaVersion = 1 });
         var history = (await dispatcher.DispatchAsync(Request("helpSupport.history"))).Response;
         Check(history.Status == "ok" && history.Payload.GetProperty("edition").GetString() == "starbridge", "embedded product history");
@@ -185,6 +188,9 @@ internal static class HelpSupportTests
         Check(sent.Response.Status == "ok" && handler.Calls == 2 && handler.LastMethod == HttpMethod.Post, "single send");
         using var body = JsonDocument.Parse(handler.LastBody!);
         Check(body.RootElement.EnumerateObject().Count() == 2 && !handler.HadCredentials, "no implicit account or logs");
+        ticks -= 16000;
+        Check((await dispatcher.DispatchAsync(Request("helpSupport.feedback", feedback))).Response.Error?.Code ==
+            "helpSupport.rateLimited" && handler.Calls == 2, "burst stays local");
         handler.Fail = true;
         var failed = await dispatcher.DispatchAsync(Request("helpSupport.feedback", feedback));
         Check(failed.Response.Status == "error" && handler.Calls == 3, "uncertain send not retried");
@@ -224,6 +230,8 @@ internal static class HelpSupportTests
         handler.ProtocolJson = null;
         await dispatcher.DispatchAsync(Request("helpSupport.stats"));
         Check(capability.Protocol == 1, "old GET revokes shared modern capability");
+        await FeedbackReceiptsAsync();
+        await ExpiredSessionFeedbackAsync();
         await ColdStartEndpointAsync();
         Console.WriteLine("PASS help support offline history, stats, feedback validation and no implicit upload/retry");
     }
@@ -232,7 +240,8 @@ internal static class HelpSupportTests
         var origin = new Uri("https://support.invalid/");
         var help = new Transport();
         var stats = new Transport();
-        using var support = new HelpSupportBridgeDispatcher(origin, () => 1, help, network: network);
+        using var support = new HelpSupportBridgeDispatcher(origin, () => 1, help, network: network,
+            readFeedback: () => (new Uri("https://java.invalid/"), null));
         using var heartbeat = new AppStatsHeartbeatRuntime(origin, null, network, null, TimeProvider.System, root, stats);
         BridgeEnvelope Request(string name, object body) => BridgeEnvelope.Request(name, Guid.NewGuid().ToString("N"), 1, body);
 
@@ -260,6 +269,112 @@ internal static class HelpSupportTests
         }
     }
 
+    private static async Task FeedbackReceiptsAsync()
+    {
+        var relay = new Uri("https://relay.invalid/");
+        var java = new Uri("https://resource.invalid/");
+        var handler = new Transport();
+        string? scm = null;
+        long ticks = 0;
+        using var dispatcher = new HelpSupportBridgeDispatcher(relay, () => 1, handler,
+            readFeedback: () => (java, scm)) { TickCount = () => ticks += 16000 };
+        async Task<BridgeEnvelope> Send()
+        {
+            var before = handler.Calls;
+            var result = await dispatcher.DispatchAsync(BridgeEnvelope.Request("helpSupport.feedback",
+                Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 1, contact = "", message = "test" }));
+            Check(handler.Calls == before + 1 && handler.LastMethod == HttpMethod.Post &&
+                handler.LastUri == new Uri(java, "app-api/starbridge/v1/feedback"), "one Java POST per submission");
+            Check(!handler.LastUri!.AbsolutePath.Contains("public-api", StringComparison.OrdinalIgnoreCase),
+                "feedback is never sent to /public-api (Hong Kong does not forward it to Java)");
+            return result.Response;
+        }
+
+        Check((await Send()).Status == "ok" && !handler.HadCredentials, "anonymous submission");
+        scm = "synthetic-first";
+        Check((await Send()).Payload.GetProperty("sent").GetBoolean() && handler.Authorization == "Bearer " + scm,
+            "current SCM bearer only");
+        scm = "synthetic-next";
+        java = new Uri("https://other-resource.invalid/");
+        Check((await Send()).Status == "ok" && handler.Authorization == "Bearer " + scm, "fresh identity and region");
+        await dispatcher.DispatchAsync(BridgeEnvelope.Request("helpSupport.stats", Guid.NewGuid().ToString("N"), 1,
+            new { schemaVersion = 1 }));
+        Check(handler.LastMethod == HttpMethod.Get && handler.LastUri == new Uri(relay, "api/app-stats") &&
+            handler.Authorization is null, "relay stats remain anonymous");
+        scm = null;
+        Check((await Send()).Status == "ok" && handler.Authorization is null, "no cached identity after logout");
+        const string valid = """{"sent":true}""";
+        foreach (var raw in new[] { "", "<html>ok</html>", "{", "[]", "null", "{}", """{"sent":false}""",
+            """{"sent":"true"}""", """{"sent":1}""", """{"code":500,"data":{"sent":true}}""",
+            """{"code":500,"sent":true}""", valid.PadRight(16385) })
+        {
+            handler.Receipt = raw;
+            Check((await Send()).Error?.Code == "helpSupport.unconfirmed", "invalid receipt stays unconfirmed");
+        }
+        handler.Receipt = valid.PadRight(16384);
+        handler.Status = HttpStatusCode.Created;
+        Check((await Send()).Status == "ok", "exact receipt limit");
+        handler.Receipt = valid;
+        handler.Status = HttpStatusCode.NoContent;
+        Check((await Send()).Error?.Code == "helpSupport.unconfirmed", "204 never confirms");
+        handler.Status = HttpStatusCode.TooManyRequests;
+        Check((await Send()).Error?.Code == "helpSupport.rateLimited", "rate limit");
+        scm = "synthetic-current";
+        handler.Status = HttpStatusCode.Unauthorized;
+        Check((await Send()).Error?.Code == "helpSupport.rejected", "no anonymous retry");
+        handler.Status = HttpStatusCode.OK;
+        handler.Timeout = true;
+        Check((await Send()).Error?.Code == "helpSupport.unconfirmed", "timeout retains draft");
+
+        var oldHost = new LocalAccountTestHost();
+        using var account = new StarBridge.HostRuntime.AccountBridgeRuntime(oldHost);
+        var anonymous = new Transport();
+        using var fallback = new HelpSupportBridgeDispatcher(relay, () => 1, anonymous,
+            readFeedback: () => (account.SupportResourceBaseUri ?? java, account.SupportFeedbackBearer));
+        var submitted = await fallback.DispatchAsync(BridgeEnvelope.Request("helpSupport.feedback",
+            Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 1, contact = "", message = "test" }));
+        Check(account.HasSignedInAccount && submitted.Response.Status == "ok" && !anonymous.HadCredentials &&
+            anonymous.LastUri == new Uri(java, "app-api/starbridge/v1/feedback") && oldHost.NetworkCalls == 0,
+            "a signed-in relay owner never supplies credentials to the public Java fallback");
+        Check(!anonymous.LastUri!.AbsolutePath.Contains("public-api", StringComparison.OrdinalIgnoreCase),
+            "the fallback feedback route is /app-api, not /public-api");
+
+        var relayOnly = new Transport();
+        using var legacy = new HelpSupportBridgeDispatcher(relay, () => 1, relayOnly);
+        var missing = await legacy.DispatchAsync(BridgeEnvelope.Request("helpSupport.feedback",
+            Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 1, contact = "", message = "test" }));
+        Check(missing.Response.Status == "error" && relayOnly.Calls == 0, "no fallback to Japan");
+        Console.WriteLine("PASS Java feedback routing, identity, strict receipts, timeout and no retries");
+    }
+
+    private sealed class FeedbackClock(DateTimeOffset now) : TimeProvider
+    {
+        internal DateTimeOffset Now = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static async Task ExpiredSessionFeedbackAsync()
+    {
+        var session = HangarStableKeyTests.Session() with { ExpiresAt = DateTimeOffset.UnixEpoch.AddDays(1) };
+        var clock = new FeedbackClock(session.ExpiresAt.AddTicks(-1));
+        using var auth = new Transport();
+        var oauth = new OAuthPkceClient(new ScmHttpClient(auth), new HangarStableKeyTests.NoVault(),
+            HangarStableKeyTests.Options()) { SessionClock = clock };
+        using var account = new StarBridge.HostRuntime.AccountBridgeRuntime(new ScmAccountBridgeHost(
+            oauth, new ScmProfileCacheStore(), "test", () => null, session, 1));
+        Check(account.HasSignedInAccount && account.SupportFeedbackBearer is not null, "active session before expiry");
+
+        clock.Now = session.ExpiresAt;
+        var feedback = new Transport();
+        using var dispatcher = new HelpSupportBridgeDispatcher(null, () => 1, feedback,
+            readFeedback: () => (account.SupportResourceBaseUri, account.SupportFeedbackBearer));
+        var result = await dispatcher.DispatchAsync(BridgeEnvelope.Request("helpSupport.feedback",
+            Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 1, contact = "test", message = "feedback" }));
+        Check(account.HasSignedInAccount && result.Response.Status == "ok" && feedback.Calls == 1 &&
+            feedback.LastMethod == HttpMethod.Post && feedback.Authorization is null && auth.Calls == 0,
+            "expired signed-in session submits once anonymously without refresh");
+    }
+
     private static async Task ColdStartEndpointAsync()
     {
         var online = false;
@@ -269,7 +384,7 @@ internal static class HelpSupportTests
         var support = new Transport();
         var stats = new Transport();
         using var dispatcher = new HelpSupportBridgeDispatcher(null, () => generation, support,
-            network: network, readOrigin: () => origin);
+            network: network, readOrigin: () => origin, readFeedback: () => (new Uri("https://java.invalid/"), null));
         var root = Path.Combine(Path.GetTempPath(), "starbridge-support-endpoint", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -292,8 +407,8 @@ internal static class HelpSupportTests
             Check((await Send("helpSupport.feedback", feedback)).Status == "ok", "feedback uses the installed origin");
             await heartbeat.HeartbeatAsync();
             Check(support.Calls == 2 && stats.Calls == 1 &&
-                support.LastUri?.Host == origin.Host && stats.LastUri?.Host == origin.Host &&
-                !support.HadCredentials && !stats.HadCredentials, "live origin is shared by anonymous support and heartbeat");
+                support.LastUri?.Host == "java.invalid" && stats.LastUri == new Uri(origin, "api/app-stats/v2/heartbeat") &&
+                !support.HadCredentials && !stats.HadCredentials, "feedback stays on Java while heartbeat uses the live relay");
 
             online = false;
             generation++;
@@ -309,7 +424,10 @@ internal static class HelpSupportTests
     private sealed class Transport : HttpMessageHandler
     {
         internal int Calls;
-        internal bool Fail, HadCredentials;
+        internal bool Fail, HadCredentials, Timeout;
+        internal string? Authorization;
+        internal HttpStatusCode Status = HttpStatusCode.OK;
+        internal string Receipt = """{"sent":true}""";
         internal HttpMethod? LastMethod;
         internal Uri? LastUri;
         internal string? LastBody;
@@ -319,12 +437,14 @@ internal static class HelpSupportTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Calls++; LastMethod = request.Method; LastUri = request.RequestUri;
+            Authorization = request.Headers.Authorization?.ToString();
+            if (Timeout) throw new TaskCanceledException();
             HadCredentials |= request.Headers.Authorization != null || request.Headers.Contains("X-StarBridge-Key");
             if (request.Content != null) LastBody = await request.Content.ReadAsStringAsync(token);
             if (Fail) throw new HttpRequestException("synthetic transport loss");
-            return new(HttpStatusCode.OK) { Content = new StringContent(request.Method == HttpMethod.Get
+            return new(Status) { Content = new StringContent(request.Method == HttpMethod.Get
                 ? "{\"downloadCount\":5,\"onlineUserCount\":2,\"fleetCount\":3,\"overlayUsageSeconds\":3600,\"updatedAt\":\"2026-09-15T12:00:00Z\"" +
-                    (AccountCountJson is null ? "" : ",\"registeredAccountCount\":" + AccountCountJson) + (ScmUserCountJson is null ? "" : ",\"scmUserCount\":" + ScmUserCountJson) + (ProtocolJson is null ? "" : ",\"heartbeatProtocol\":" + ProtocolJson) + "}" : "{}") };
+                    (AccountCountJson is null ? "" : ",\"registeredAccountCount\":" + AccountCountJson) + (ScmUserCountJson is null ? "" : ",\"scmUserCount\":" + ScmUserCountJson) + (ProtocolJson is null ? "" : ",\"heartbeatProtocol\":" + ProtocolJson) + "}" : Receipt) };
         }
     }
 }

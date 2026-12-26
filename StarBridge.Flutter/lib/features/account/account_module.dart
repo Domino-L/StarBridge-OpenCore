@@ -8,7 +8,6 @@ import 'account_port.dart';
 import 'account_login_browser_link.dart';
 import 'legacy_profile_migration.dart';
 import 'password_recovery.dart';
-import 'legacy_password_login.dart';
 import 'account_preferences_draft.dart';
 import 'account_read_preparation.dart';
 import 'account_avatar_read_preparation.dart';
@@ -23,7 +22,6 @@ export 'account_presentation_readiness.dart';
 
 abstract interface class AccountModule {
   AccountPreferencesDraft get preferencesDraft;
-  LegacyPasswordLoginPort? get legacyPasswordLogin;
   PasswordRecoveryPort? get passwordRecovery;
   LegacyProfileMigrationPort? get legacyMigration;
   ValueListenable<AccountProjection> get projection;
@@ -112,12 +110,6 @@ final class _DefaultAccountModule
   late final AccountPreferencesDraft preferencesDraft = AccountPreferencesDraft(
     _projection,
   );
-  @override
-  LegacyPasswordLoginPort? get legacyPasswordLogin =>
-      _port is LegacyPasswordLoginPort &&
-          (_port as LegacyPasswordLoginPort).supportsLegacyPasswordLogin
-      ? _port as LegacyPasswordLoginPort
-      : null;
   @override
   PasswordRecoveryPort? get passwordRecovery =>
       _port is PasswordRecoveryPort &&

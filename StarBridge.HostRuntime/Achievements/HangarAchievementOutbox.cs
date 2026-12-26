@@ -8,6 +8,8 @@ namespace StarBridge.HostRuntime.Achievements;
 /// <summary>Private pending evidence only. Cloud acknowledgement owns the earned collection.</summary>
 internal sealed class HangarAchievementOutbox(string root)
 {
+    internal readonly AchievementUploadCopy<HangarAchievementObservation> Upload =
+        new(root, "achievements-hangar-upload-v1", item => item.IsValid);
     private readonly Support.UnchangedFileCache<HangarAchievementObservation?> _cache = new();
     private readonly string _directory = Path.Combine(Path.GetFullPath(root), "achievements-hangar-pending-v1");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)

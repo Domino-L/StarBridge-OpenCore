@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/points_shop/points_balance.dart';
 import 'package:starbridge_flutter/features/points_shop/points_scope.dart';
@@ -11,7 +12,9 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../design_system/interaction/interaction_batch3i_test.dart'
     show scopedApp;
-import '../friends/social_layout_test.dart' show size;
+import '../friends/social_layout_test.dart' show size, loadFonts;
+import 'points_shop_capacity_fixture.dart';
+import 'points_shop_layout_fixture.dart';
 import 'points_private_media_bundle.dart';
 import 'points_shop_fake_port.dart';
 
@@ -107,16 +110,92 @@ Rect _price(WidgetTester tester, String id) => tester.getRect(
 );
 
 void main() {
-  test('D1041 column thresholds and caps', () {
-    for (final (kind, min, cap) in [
-      (PointsItemKind.visor, 300, 2),
-      (PointsItemKind.chatBubble, 170, 4),
-      (PointsItemKind.background, 230, 3),
-      (PointsItemKind.slot, 230, 3),
+  group('D1210 Windows card names', () {
+    setUpAll(loadFonts);
+    for (final width in [1280, 1920, 2560]) {
+      for (final kind in [
+        PointsItemKind.chatBubble,
+        PointsItemKind.background,
+        PointsItemKind.visor,
+      ]) {
+        testWidgets('${kind.name} at $width', (tester) async {
+          final items = layoutItems.where((item) => item.kind == kind).toList();
+          await mountCapacity(
+            tester,
+            items,
+            tab: kind,
+            window: Size(width.toDouble(), width == 2560 ? 1440 : 1080),
+          );
+          if (kind == PointsItemKind.visor) {
+            final cards = items.map((item) => _card(tester, item.id)).toList();
+            expect(cards, hasLength(3));
+            for (final card in cards) {
+              expect(card.top, closeTo(cards.first.top, .01));
+              expect(card.width, lessThanOrEqualTo(360.01));
+            }
+          }
+          final scroll = tester
+              .widget<CustomScrollView>(shopKey('shop-shelves'))
+              .controller!;
+          final checked = <String>{};
+          Rect painted(RenderBox box) => MatrixUtils.transformRect(
+            box.getTransformTo(null),
+            Offset.zero & box.size,
+          );
+          while (true) {
+            for (final card in tester.widgetList<PointsShopBandCard>(
+              find.byType(PointsShopBandCard),
+            )) {
+              final id = card.item.id;
+              final tile = shopKey('card-$id');
+              final title = find.descendant(
+                of: tile,
+                matching: find.text(card.name),
+              );
+              final paragraph = tester.renderObject<RenderParagraph>(title);
+              final bounds = painted(paragraph);
+              final price = painted(
+                tester.renderObject<RenderBox>(
+                  find.descendant(
+                    of: tile,
+                    matching: find.byType(PointsPriceLine),
+                  ),
+                ),
+              );
+              expect(card.name, isNotEmpty, reason: id);
+              expect(paragraph.didExceedMaxLines, isFalse, reason: id);
+              expect(bounds.width, greaterThan(0), reason: id);
+              expect(_card(tester, id).intersect(bounds), bounds, reason: id);
+              expect(bounds.right, lessThanOrEqualTo(price.left), reason: id);
+              checked.add(id);
+            }
+            final position = scroll.position;
+            if (position.extentAfter <= 0) break;
+            scroll.jumpTo(
+              (position.pixels + position.viewportDimension * .7).clamp(
+                0.0,
+                position.maxScrollExtent,
+              ),
+            );
+            await tester.pumpAndSettle();
+          }
+          expect(checked, unorderedEquals(items.map((item) => item.id)));
+          expect(tester.takeException(), isNull);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+      }
+    }
+  });
+
+  test('D1210 column thresholds and wide layouts', () {
+    for (final (kind, min, wide) in [
+      (PointsItemKind.visor, 320, 6),
+      (PointsItemKind.chatBubble, 220, 9),
+      (PointsItemKind.background, 280, 7),
+      (PointsItemKind.slot, 280, 7),
     ]) {
       expect(PointsShopGrid.columnsFor(kind, min * 2 + 13.0, 14), 1);
       expect(PointsShopGrid.columnsFor(kind, min * 2 + 14.0, 14), 2);
-      expect(PointsShopGrid.columnsFor(kind, 2200, 14), cap);
+      expect(PointsShopGrid.columnsFor(kind, 2200, 14), wide);
     }
   });
 

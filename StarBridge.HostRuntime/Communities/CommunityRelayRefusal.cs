@@ -4,10 +4,8 @@ using System.Text.Json;
 namespace StarBridge.HostRuntime.Communities;
 
 /// <summary>
-/// Two relay refusals of community writes that the client explains instead of reporting an
-/// uncertain or misleading outcome: 428 (the SCM account has not verified its game identity)
-/// and a 409 whose body names <c>IDENTITY_AMBIGUOUS</c> (a name in the organization maps to
-/// several accounts). Only the code is read; the relay's message text is not forwarded.
+/// Recognizes identity refusals and, for leave only, a required ownership transfer.
+/// Only the code is read; the relay's message text is not forwarded.
 /// Any other 409 keeps the caller's existing meaning, and so does a body that cannot be
 /// read within its own short timeout: the status already arrived, so the caller's own
 /// mapping still applies. A cancellation by the caller (user cancel, app exit) is not a
@@ -15,14 +13,23 @@ namespace StarBridge.HostRuntime.Communities;
 /// </summary>
 internal static class CommunityRelayRefusal
 {
+    internal static async Task<CommunityCreationResult> CreationForbiddenAsync(
+        HttpResponseMessage response, CancellationToken token) =>
+        new("rejected", "notAllowed") { Sanction = await Sanction.ReadAsync(response, token) };
+
+    internal static async Task<CommunityCommand> AdmissionForbiddenAsync(
+        HttpResponseMessage response, CancellationToken token, string error = "notAllowed") =>
+        new("rejected", error) { Sanction = await Sanction.ReadAsync(response, token) };
+
     internal const string IdentityRequired = "identityRequired";
     internal const string IdentityAmbiguous = "identityAmbiguous";
+    internal const string OwnerTransferRequired = "ownerTransferRequired";
     private const int BodyLimit = 4096;
     private static readonly TimeSpan BodyTimeout = TimeSpan.FromSeconds(5);
 
     /// <param name="callerToken">The caller's own cancellation, not a deadline derived from it.</param>
     internal static async Task<string?> ReasonAsync(HttpResponseMessage response, CancellationToken callerToken,
-        TimeSpan? bodyTimeout = null)
+        TimeSpan? bodyTimeout = null, bool isLeave = false)
     {
         if (response.StatusCode == HttpStatusCode.PreconditionRequired) return IdentityRequired;
         if (response.StatusCode != HttpStatusCode.Conflict) return null;
@@ -56,11 +63,12 @@ internal static class CommunityRelayRefusal
         {
             using var document = JsonDocument.Parse(body);
             var root = document.RootElement;
-            return root.ValueKind == JsonValueKind.Object &&
-                root.TryGetProperty("code", out var code) &&
-                code.ValueKind == JsonValueKind.String &&
-                code.ValueEquals("IDENTITY_AMBIGUOUS")
-                ? IdentityAmbiguous
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("code", out var code) ||
+                code.ValueKind != JsonValueKind.String) return null;
+            if (code.ValueEquals("IDENTITY_AMBIGUOUS")) return IdentityAmbiguous;
+            return isLeave && code.ValueEquals("communities.ownerTransferRequired")
+                ? OwnerTransferRequired
                 : null;
         }
         catch (JsonException)

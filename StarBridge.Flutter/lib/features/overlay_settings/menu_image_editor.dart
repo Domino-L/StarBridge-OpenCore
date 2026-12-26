@@ -15,9 +15,11 @@ class MenuImageEditor extends StatelessWidget {
     required this.onChanged,
     this.enabled = true,
     this.showTitle = true,
+    this.rowDivider,
   });
   final MenuImagePreferences value;
   final bool showTitle;
+  final Widget? rowDivider;
   final bool enabled;
   final ValueChanged<MenuImagePreferences> onChanged;
   @override
@@ -98,6 +100,7 @@ class MenuImageEditor extends StatelessWidget {
                 ? null
                 : (v) => onChanged(value.change('rememberAdjustments', v)),
           ),
+          ?rowDivider,
           StarBridgeSwitch.tile(
             key: const Key('menu-image-pinned'),
             label: text('pinned'),

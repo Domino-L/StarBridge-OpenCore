@@ -1,6 +1,5 @@
 import 'package:flutter/widgets.dart';
 
-
 const _menuFocusCall = 'AttachThreadInput';
 
 const helpSupportZhCn = <String, String>{
@@ -193,8 +192,7 @@ const helpSupportZhTw = <String, String>{
 };
 
 const helpSupportEnUs = <String, String>{
-  'help.scm.openFailed':
-      'Could not open your browser. Visit {host} manually.',
+  'help.scm.openFailed': 'Could not open your browser. Visit {host} manually.',
   'help.website.tooltip': 'StarBridge website',
   'help.title': 'Help & support',
   'help.description': 'Send feedback, check your version and updates, and learn about game recognition and using StarBridge.',
@@ -205,9 +203,10 @@ const helpSupportEnUs = <String, String>{
   'help.log.scope.title': 'Only the Game.log you select is read',
   'help.log.scope.body': 'StarBridge never reads game memory, injects code into the game or modifies game files.',
   'help.log.troubleshoot.title': 'When information does not update',
-  'help.log.troubleshoot.body': 'Check the Game.log path and its last modified time. If your ship is missing, press F2 while aboard to open the star map. If you still show as aboard after leaving a ship, wait until the game log records the exit. If the issue continues, open Diagnostics & maintenance.',
+  'help.log.troubleshoot.body': 'Check the Game.log path and its last modified time. If your ship is missing, press F2 while aboard to open the star map. If you still show as aboard after leaving a ship, wait until the game log records the exit. If the issue continues, open Diagnostics.',
   'help.log.catalog': 'Topics',
-  'help.log.catalogHint': '10 categories including log reading, identity, servers and ships',
+  'help.log.catalogHint':
+      '10 categories including log reading, identity, servers and ships',
   'help.log.session.title': 'Log reading and game sessions',
   'help.log.session.body': '• Reads Game.log for the game version selected in Account and identity.\n• Startup reads only recent lines near the end to restore state; old entries are not treated as new events.\n• While the game runs, only newly appended complete lines are processed; debug and unknown content is ignored.\n• If the log is replaced or truncated, reading resumes from the new file. Temporary absence is tolerated.\n• Game start and exit come from the local process; unknown sampling gaps over 30 seconds are not counted as play time.',
   'help.log.identity.title': 'Identity, account binding, and presence',
@@ -221,7 +220,7 @@ const helpSupportEnUs = <String, String>{
   'help.log.health.title': 'Incapacitation, death, rescue, and respawn',
   'help.log.health.body': '• Related events are combined so loading and network interruptions are not mistaken for player state.\n• Death requires a recent incapacitation; an ordinary unbind does not count by itself.\n• Rescue requires activity after recovery, while respawn requires a new bind followed by recovery activity.\n• Duplicate events are merged. External visibility follows your event-sharing choices.\n• Play time is recorded locally only after you allow it.',
   'help.log.contracts.title': 'Contracts and mission records',
-  'help.log.contracts.body': '• Accepting, objectives, completion, failure, and abandonment are read from game notifications and mission log lines, including those of the Chinese-language client.\n• These records go to Diagnostics & maintenance › Local event log under the Contracts category and stay on this device.\n• The Mission library in Tools records completed contracts only: how many times you finished each one and your fastest time.\n• Fastest times are split into solo, team, and joined: your own contracts count from acceptance, joined ones from the moment you joined.\n• Mission records can be imported from earlier game logs without double counting. When an old log has no acceptance notice, the mission start time is used.',
+  'help.log.contracts.body': '• Accepting, objectives, completion, failure, and abandonment are read from game notifications and mission log lines, including those of the Chinese-language client.\n• These records go to Diagnostics › Local event log under the Contracts category and stay on this device.\n• The Mission library in Tools records completed contracts only: how many times you finished each one and your fastest time.\n• Fastest times are split into solo, team, and joined: your own contracts count from acceptance, joined ones from the moment you joined.\n• Mission records can be imported from earlier game logs without double counting. When an old log has no acceptance notice, the mission start time is used.',
   'help.log.achievements.title': 'Achievements confirmed by the log',
   'help.log.achievements.body': '• Journey achievements such as cities and stations unlock only after the game log confirms you reached the place. Setting a navigation target is not enough.\n• Places you visited before StarBridge recorded them are not awarded retroactively.\n• Contract achievements follow your local contract records. For example, Open for Business needs you to complete a whole contract yourself; objectives alone do not count.\n• A confirmed place is saved on this device first, so a network outage cannot lose it; it syncs once the connection returns.\n• After switching accounts, new confirmations are credited only to the account signed in at that time.',
   'help.log.records.title': 'Records, sync, privacy, and history import',
@@ -230,7 +229,8 @@ const helpSupportEnUs = <String, String>{
   'help.log.confidence.body': '• Confidence resolves conflicting log evidence. It is not a player rating and does not affect play time.\n• 80–100 is high, 45–79 medium, 15–44 low, and below 15 unknown.\n• Vehicle channels and confirmed areas are strong evidence; navigation context, routes, and arrivals are supporting evidence.\n• Evidence decays over time, and new evidence updates the result only when it belongs to the current session.\n• After reconnecting, last-known values return only at low confidence until fresh game evidence confirms them.',
   'help.legal.title': 'Privacy and usage notes',
   'help.legal.fankitHint': 'StarBridge is an independent fan project and does not represent CIG or RSI.',
-  'help.legal.description': 'How StarBridge uses information and what to know before using it',
+  'help.legal.description':
+      'How StarBridge uses information and what to know before using it',
   'help.legal.operation.title': 'How StarBridge works',
   'help.legal.operation.body': 'StarBridge helps players coordinate fleets and rooms, view member, ship, and location status, and use an in-game overlay. This is community coordination information, not official game data. After you select Game.log, relevant state is detected locally; after sign-in, only necessary and permitted information is used for collaboration sync.',
   'help.legal.data.title': 'Your data and privacy',
@@ -242,14 +242,16 @@ const helpSupportEnUs = <String, String>{
   'help.legal.use.title': 'Usage notice',
   'help.legal.use.body': 'Game updates, network conditions, and compatibility changes may interrupt or delay the app or produce incorrect detections. Follow the rules of the game, platform, and your communities. Do not use StarBridge for unlawful conduct, infringement, harassment, cheating, or disruption.',
   'help.legal.licenses.title': 'Open-source licenses',
-  'help.legal.licenses.body': 'Licenses for open-source components and bundled fonts',
+  'help.legal.licenses.body':
+      'Licenses for open-source components and bundled fonts',
   'help.legal.licenses.legalese':
       'Each project remains governed by its original license terms.',
   'help.version.description': 'If an update installation is interrupted, use the full installer to install the latest version. Do not reinstall an older version. Starting with 0.7.3, preparing another update automatically moves aside unfinished updates that no longer match the installed version, keeping their files so the next update can proceed.',
   'help.version.check': 'Check for updates',
   'help.version.current': 'Current version',
   'help.version.checkUnavailable': 'This build cannot check for updates online. Get updates from your original installation source.',
-  'help.version.historyHint': 'New features, improvements and fixes in each release',
+  'help.version.historyHint':
+      'New features, improvements and fixes in each release',
   'help.version.stats': 'StarBridge usage overview',
   'help.version.statsHint': 'Server totals exclude personal records.',
   'help.feedback.description': 'Describe the steps and expected result. Leave out passwords and other sensitive details.',
@@ -277,13 +279,24 @@ RsiToolNoticeCopy rsiToolNoticeCopy(Locale locale) =>
           const {'TW', 'HK', 'MO'}.contains(locale.countryCode)
     ? rsiToolNoticeZhTw
     : rsiToolNoticeZhCn;
+// D1153. Only the read-only copy applies to this client. Keep the approved
+// export and write disclosures separate until each capability ships.
+const keyBindingsNoticeEnUsRead =
+    """2. Key bindings: when you open the Key bindings page, switch its game version or language, press Read again, or record a rally shortcut, it reads actionmaps.xml in the selected game version's folder to show your keys. The official build also reads the global.ini for the selected language under data\\Localization in that folder, if there is one, and takes only action names from it. So that you can choose the language, it also lists the languages installed in that folder. """;
+const keyBindingsNoticeEnUsExport =
+    '${keyBindingsNoticeEnUsRead}After changing your bindings here, you can export a layout file to a location you choose and import it in the game. StarBridge does not write to the game folder.';
+const keyBindingsNoticeEnUsWrite =
+    '${keyBindingsNoticeEnUsRead}After changing your bindings here, you can export a layout file and import it in the game or select “Write to game settings” to update actionmaps.xml for the selected version. You can only write while the game is closed. StarBridge backs up the original in the same folder so you can restore it at any time. Only the bindings you confirm change.';
+const keyBindingsNoticeEnUsWriteLimit =
+    '- StarBridge does not change game logs. It changes only the bindings in actionmaps.xml after you select “Write to game settings” and confirm. It does not start or close the game or the RSI Launcher, or move, resize or pin the game window.';
+
 const rsiToolNoticeEnUsBody =
     '''Here is what StarBridge does and does not do on your computer. Whether this complies with the RSI terms is for CIG to decide. We cannot decide that for them, so please assess it yourself.
 
 What it does
 
 1. Reads Game.log for the game version you choose. When it detects your local identity or imports past play time, it also reads older logs in the logbackups folder next to it. Read only, never modified.
-2. Key bindings: when you open the Key bindings page, switch its game version or language, press Read again, or record a rally shortcut, it reads actionmaps.xml in the selected game version's folder to show your keys. The official build also reads the global.ini for the selected language under data\\Localization in that folder, if there is one, and takes only action names from it. So that you can choose the language, it also lists the languages installed in that folder. These files are read on this computer only. They are not written to, and your keys and localization files are not changed.
+${keyBindingsNoticeEnUsRead}These files are read on this computer only. They are not written to, and your keys and localization files are not changed.
 3. Checks the Windows process list to see whether the game is running, and opens the game process with limited query rights to read only its program path, start time and whether it has exited.
 4. Receives your shortcuts through Raw Input without blocking keys, so the game still gets them.
 5. Shows the overlay, in-game menu, reference images and alerts in StarBridge's own separate windows.
@@ -316,19 +329,30 @@ const rsiToolNoticeEnUs = RsiToolNoticeCopy(
   'Got it',
 );
 
+// D1153. Only the read-only copy applies to this client. Keep the approved
+// export and write disclosures separate until each capability ships.
+const keyBindingsNoticeZhTwRead =
+    """2. 按鍵設定：開啟「按鍵設定」頁面、切換遊戲版本或語言、點選「重新讀取」，或錄製召集快捷鍵時，會讀取所選遊戲版本資料夾裡的 actionmaps.xml，用來顯示你的按鍵。官方版本還會讀取同一資料夾裡 data\\Localization 下所選語言的 global.ini（如果有），只取操作名稱；為了讓你選擇語言，還會列出這個資料夾下已安裝的語言。""";
+const keyBindingsNoticeZhTwExport =
+    '$keyBindingsNoticeZhTwRead你在這裡改鍵後，可以匯出為配置檔，儲存到你選的位置，再到遊戲裡自行匯入。星海艦橋不會寫入遊戲資料夾。';
+const keyBindingsNoticeZhTwWrite =
+    '$keyBindingsNoticeZhTwRead你在這裡改鍵後，可以匯出為配置檔，在遊戲裡自行匯入；也可以點「寫入遊戲設定」，直接修改所選版本的 actionmaps.xml。只有遊戲未執行時才能寫入，寫入前會將原檔備份到同一資料夾，隨時可以還原。只修改你確認過的按鍵，其他設定不動。';
+const keyBindingsNoticeZhTwWriteLimit =
+    '- 不修改遊戲日誌。只有你點「寫入遊戲設定」並確認後才會修改遊戲設定，只改 actionmaps.xml 裡的按鍵。不啟動或關閉遊戲和 RSI Launcher，不改變遊戲視窗的位置、大小或置頂。';
+
 const rsiToolNoticeZhTwBody =
     '''以下是星海艦橋在你電腦上做的和不做的事。是否符合 RSI 條款由 CIG 判斷，我們無法代為判定，請你自行評估。
 
 會做的事
 
 1. 讀取你選擇的遊戲版本的 Game.log。辨識本機身分或匯入歷史遊玩時間時，也會讀取同目錄 logbackups 裡的舊日誌。唯讀，不修改。
-2. 按鍵查看：開啟「按鍵查看」頁面、切換遊戲版本或語言、點選「重新讀取」，或錄製召集快捷鍵時，會讀取所選遊戲版本資料夾裡的 actionmaps.xml，用來顯示你的按鍵。官方版本還會讀取同一資料夾裡 data\\Localization 下所選語言的 global.ini（如果有），只取操作名稱；為了讓你選擇語言，還會列出這個資料夾下已安裝的語言。這些檔案都只在本機讀取，不寫入，不會修改按鍵或本地化檔案。
+$keyBindingsNoticeZhTwRead這些檔案都只在本機讀取，不寫入，不會修改按鍵或本地化檔案。
 3. 查詢 Windows 程序清單，判斷遊戲是否在執行；以受限查詢權限開啟遊戲程序，只取程式路徑、啟動時間和是否已結束。
 4. 用 Raw Input 接收你設定的快捷鍵，不攔截按鍵，遊戲照常收到。
 5. 浮層、遊戲內選單、參考圖和提醒都是星海艦橋自己的獨立視窗。
 6. 用快捷鍵（預設 Alt+M）開啟選單時，如果 Windows 拒絕切換焦點，會短暫把選單視窗的執行緒接入遊戲視窗的輸入佇列（$_menuFocusCall），切換後立即解除。
 7. 你點擊截圖時，擷取選單所在顯示器的整個畫面，螢幕上其他可見視窗也會被擷取進去。截圖只儲存在本機或複製到剪貼簿，不會自動上傳。
-8. 機庫讀取：在星海艦橋裡開啟 RSI 官方機庫網頁，由你自己在官方頁面登入 RSI；星海艦橋讀取頁面上顯示的 Handle 和艦船。讀取機庫時，你可以選擇是否在這台電腦上記住 RSI 登入；不記住的話（預設不記住），讀完後星橋會清除這次的登入狀態。星橋不會讀取或儲存你的 RSI 密碼，登入狀態也不會儲存到你的帳號。從 RSI 讀到的機庫會儲存到你的帳號。
+8. 機庫讀取：在星海艦橋裡開啟 RSI 官方機庫網頁，由你自己在官方頁面登入 RSI；星海艦橋讀取頁面上顯示的 Handle 和艦船。讀取機庫時，你可以選擇是否在這台電腦上記住 RSI 登入；不記住的話（預設不記住），讀完後星海艦橋會清除這次的登入狀態。星海艦橋不會讀取或儲存你的 RSI 密碼，登入狀態也不會儲存到你的帳號。從 RSI 讀到的機庫會儲存到你的帳號。
 9. 連線時會連接星海艦橋伺服器和 SCM；顯示 RSI 頭像時直接從 RSI 網站下載；機庫讀取存取 RSI 網站；選單裡的瀏覽器存取你開啟的網站；圖片從各自的來源位址載入；檢查更新時存取更新位址。
 10. 允許連線時，會定時向星海艦橋伺服器傳送不含帳號資訊的使用統計（本機隨機產生的用戶端識別碼、版本、浮層是否開啟和使用時間）；依你的分享設定同步遊戲狀態。
 11. 在本機儲存設定和紀錄；你可以匯出資料、更換資料位置、設定開機啟動（寫入目前 Windows 使用者的啟動項目）。
@@ -355,19 +379,30 @@ const rsiToolNoticeZhTw = RsiToolNoticeCopy(
   '我已瞭解',
 );
 
+// D1153. Only the read-only copy applies to this client. Keep the approved
+// export and write disclosures separate until each capability ships.
+const keyBindingsNoticeZhCnRead =
+    """2. 按键设置：打开“按键设置”页面、切换游戏版本或语言、点击“重新读取”，或录制召集快捷键时，会读取所选游戏版本文件夹里的 actionmaps.xml，用来显示你的按键。官方版本还会读取同一文件夹里 data\\Localization 下所选语言的 global.ini（如果有），只取操作名称；为了让你选择语言，还会列出这个文件夹下已安装的语言。""";
+const keyBindingsNoticeZhCnExport =
+    '$keyBindingsNoticeZhCnRead你在这里改键后，可以导出为布局文件，保存到你选的位置，再在游戏里自己导入。星海舰桥不写入游戏文件夹。';
+const keyBindingsNoticeZhCnWrite =
+    '$keyBindingsNoticeZhCnRead你在这里改键后，可以导出为布局文件，在游戏里自己导入；也可以点"写入游戏配置"，直接改所选版本的 actionmaps.xml。写入只在游戏没有运行时可用，写之前会把原文件备份到同一文件夹，可以随时恢复。只改你确认过的按键，其他设置不动。';
+const keyBindingsNoticeZhCnWriteLimit =
+    '- 不修改游戏日志。游戏配置只在你点"写入游戏配置"并确认后才改，只改 actionmaps.xml 里的按键。不启动或关闭游戏和 RSI Launcher，不改变游戏窗口的位置、大小或置顶。';
+
 const rsiToolNoticeZhCnBody =
     '''下面是星海舰桥在你电脑上做的和不做的事。是否符合 RSI 条款由 CIG 判断，我们无法代为判定，请你自行评估。
 
 会做的事
 
 1. 读取你选择的游戏版本的 Game.log。识别本机身份或导入历史游玩时长时，也会读取同目录 logbackups 里的旧日志。只读，不修改。
-2. 按键查看：打开“按键查看”页面、切换游戏版本或语言、点击“重新读取”，或录制召集快捷键时，会读取所选游戏版本文件夹里的 actionmaps.xml，用来显示你的按键。官方版本还会读取同一文件夹里 data\\Localization 下所选语言的 global.ini（如果有），只取操作名称；为了让你选择语言，还会列出这个文件夹下已安装的语言。这些文件都只在本机读取，不写入，不会修改按键或本地化文件。
+$keyBindingsNoticeZhCnRead这些文件都只在本机读取，不写入，不会修改按键或本地化文件。
 3. 查询 Windows 进程列表，判断游戏是否在运行；以受限查询权限打开游戏进程，只取程序路径、启动时间和是否已退出。
 4. 用 Raw Input 接收你设置的快捷键，不拦截按键，游戏照常收到。
 5. 浮层、游戏内菜单、参考图和提醒都是星海舰桥自己的独立窗口。
 6. 用快捷键（默认 Alt+M）打开菜单时，如果 Windows 拒绝切换焦点，会短暂把菜单窗口的线程接入游戏窗口的输入队列（$_menuFocusCall），切换后立即解除。
 7. 你点击截图时，截取菜单所在显示器的整个画面，屏幕上其他可见窗口也会被截进去。截图只保存在本机或复制到剪贴板，不会自动上传。
-8. 机库读取：在星海舰桥里打开 RSI 官方机库网页，由你自己在官方页面登录 RSI；星海舰桥读取页面上显示的 Handle 和舰船。读取机库时，你可以选择是否在这台电脑上记住 RSI 登录；不记住的话（默认不记住），读完后星桥会清除这次的登录状态。星桥不会读取或保存你的 RSI 密码，登录状态也不会保存到你的账号。从 RSI 读到的机库会保存到你的账号。
+8. 机库读取：在星海舰桥里打开 RSI 官方机库网页，由你自己在官方页面登录 RSI；星海舰桥读取页面上显示的 Handle 和舰船。读取机库时，你可以选择是否在这台电脑上记住 RSI 登录；不记住的话（默认不记住），读完后星海舰桥会清除这次的登录状态。星海舰桥不会读取或保存你的 RSI 密码，登录状态也不会保存到你的账号。从 RSI 读到的机库会保存到你的账号。
 9. 联网时会连接星海舰桥服务器和 SCM；显示 RSI 头像时直接从 RSI 网站下载；机库读取访问 RSI 网站；菜单里的浏览器访问你打开的网站；图片从各自的来源地址加载；检查更新时访问更新地址。
 10. 允许联网时，会定时向星海舰桥服务器发送不含账号信息的使用统计（本机随机生成的客户端标识、版本、浮层是否开启和使用时长）；按你的分享设置同步游戏状态。
 11. 在本机保存设置和记录；你可以导出数据、更换数据位置、设置开机启动（写入当前 Windows 用户的启动项）。

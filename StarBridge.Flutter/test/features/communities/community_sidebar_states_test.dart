@@ -212,15 +212,15 @@ void main() {
     );
     await tester.mount(row());
     // User 11-28 ("稍前？"): the age replaces the unclear "earlier" word.
-    expect(find.text('In game 3 · Online 7 · 3 min ago'), findsOneWidget);
+    expect(find.text('In game 3 · online 4 · 3 min ago'), findsOneWidget);
     // The row's own minute tick moves the age on.
     clock = clock.add(const Duration(seconds: 50));
     await tester.pump(const Duration(seconds: 50));
-    expect(find.text('In game 3 · Online 7 · 4 min ago'), findsOneWidget);
+    expect(find.text('In game 3 · online 4 · 4 min ago'), findsOneWidget);
     clock = counted.add(const Duration(hours: 2, minutes: 5));
     await tester.mount(row());
     await tester.pump(const Duration(minutes: 1));
-    expect(find.text('In game 3 · Online 7 · 2 h ago'), findsOneWidget);
+    expect(find.text('In game 3 · online 4 · 2 h ago'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -235,7 +235,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('In game 3 · Online 7'), findsOneWidget);
+    expect(find.text('In game 3 · online 4'), findsOneWidget);
     expect(tester.binding.transientCallbackCount, 0);
     expect(tester.takeException(), isNull);
   });
@@ -295,7 +295,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('In game 3 · Online 7'), findsOneWidget);
+    expect(find.text('In game 3 · online 4'), findsOneWidget);
     expect(await prefs.setShowOrganizationPresence(false), isTrue);
     await tester.pump();
     expect(_status, findsNothing);
@@ -310,7 +310,7 @@ void main() {
       ),
     );
     // User 11-27: an organization with nobody online keeps its row line.
-    expect(find.text('In game 0 · Online 0'), findsOneWidget);
+    expect(find.text('In game 0 · online 0'), findsOneWidget);
     expect(tester.binding.transientCallbackCount, 0);
   });
 
@@ -394,7 +394,7 @@ void main() {
     await tester.mount(frame(rally));
     expect(find.text('Rally · 3 min'), findsOneWidget);
     expect(find.byType(AttentionCount), findsOneWidget);
-    expect(find.text('In game 3 · Online 7'), findsNothing);
+    expect(find.text('In game 3 · online 4'), findsNothing);
     expect(_sweep, findsNothing);
     await tester.pump(const Duration(seconds: 4));
     expect(find.text('Rally · 3 min'), findsOneWidget);
@@ -404,11 +404,11 @@ void main() {
     await tester.pump(const Duration(minutes: 1));
     expect(find.text('Rally · 1 min'), findsOneWidget);
     await tester.pump(const Duration(minutes: 1));
-    expect(find.text('In game 3 · Online 7'), findsOneWidget);
+    expect(find.text('In game 3 · online 4'), findsOneWidget);
     expect(_bar, findsNothing);
     expect(tester.binding.transientCallbackCount, 0);
     await tester.mount(frame(null));
-    expect(find.text('In game 3 · Online 7'), findsOneWidget);
+    expect(find.text('In game 3 · online 4'), findsOneWidget);
   });
 
   testWidgets('muted rally obeys override and keeps its unread grey', (
@@ -525,7 +525,7 @@ void main() {
           expect(hints.map((tip) => tip.message), contains(contains('Rally')));
           expect(
             hints.map((tip) => tip.message),
-            contains(contains('Online 7')),
+            contains(contains('online 4')),
           );
         } else {
           expect(_name, findsNWidgets(2));

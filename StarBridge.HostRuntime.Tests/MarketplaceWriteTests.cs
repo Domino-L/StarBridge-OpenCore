@@ -21,10 +21,10 @@ internal static partial class MarketplaceWriteTests
         const string listing = "marketplace.trade_rejected";
         yield return new("listings", "create", "POST", "sc/orders/create",
             """{"itemId":17,"side":"sell","quantity":2,"price":12.5,"expiryDays":7,"visible":true,"location":"31"}""",
-            """{"creatorType":1,"locationId":31,"remainingQuantity":2,"status":1,"expireTimeType":0,"items":[{"itemId":17,"quantity":1,"price":12.5,"qualityData":null}],"exchangeItemsList":null,"manifestId":null}""", listing);
+            """{"creatorType":1,"locationId":31,"remainingQuantity":2,"status":1,"expireTimeType":0,"items":[{"itemId":17,"quantity":1,"price":12.5}],"exchangeItemsList":null,"manifestId":null}""", listing);
         yield return new("listings", "update", "PUT", "sc/orders/update",
             """{"id":"O1","quantity":3,"price":14.5,"expiryDays":14,"visible":false}""",
-            """{"orderNumber":"O1","unitPrice":14.5,"remainingQuantity":3,"status":0,"expireTimeType":1,"qualityData":null}""", listing);
+            """{"orderNumber":"O1","unitPrice":14.5,"remainingQuantity":3,"status":0,"expireTimeType":1}""", listing);
         foreach (var visible in new[] { true, false })
             yield return new("listings", "visibility", "PUT", "sc/orders/orderStatus?orderNumber=O1&status=" + (visible ? 1 : 0),
                 JsonSerializer.Serialize(new { id = "O1", visible }), null, listing, false, visible ? "publish" : "withdraw");
@@ -33,7 +33,7 @@ internal static partial class MarketplaceWriteTests
         foreach (var update in new[] { false, true })
             yield return new("listings", update ? "listUpdate" : "listCreate", update ? "PUT" : "POST", "sc/item-list/" + (update ? "update" : "create"),
                 """{"id":5,"name":"Kit","remark":"Note","items":[{"itemId":17,"quantity":2,"price":3},{"itemId":18,"quantity":1,"price":4}]}""",
-                "{\"id\":" + (update ? "5" : "null") + ",\"title\":\"Kit\",\"remark\":\"Note\",\"items\":[{\"itemId\":17,\"quantity\":2,\"unitPrice\":3,\"qualityData\":null},{\"itemId\":18,\"quantity\":1,\"unitPrice\":4,\"qualityData\":null}]}", listing);
+                "{\"id\":" + (update ? "5" : "null") + ",\"title\":\"Kit\",\"remark\":\"Note\",\"items\":[{\"itemId\":17,\"quantity\":2,\"unitPrice\":3},{\"itemId\":18,\"quantity\":1,\"unitPrice\":4}]}", listing);
         yield return new("listings", "listDelete", "DELETE", "sc/item-list/delete?id=5", """{"id":5}""", null, listing);
         yield return new("trade", "create", "POST", "sc/order-transactions/create",
             """{"orderNumber":"O1","number":2,"locationId":31,"deliveryMethod":1,"shippingFee":12.5}""",
@@ -332,6 +332,8 @@ internal static partial class MarketplaceWriteTests
                     },
                     // Update refuses an order whose side is unknown (buy-order tag R5), so the fixture is a sell order.
                     "/app-api/sc/orders/get?orderNumber=O1&language=CN" => new { displayType = 1, creatorType = 1 },
+                    // A checklist edit replaces every line, so the stored qualities are read first.
+                    "/app-api/sc/item-list/get?id=5" => new { id = 5, itemDetails = new[] { new { itemId = 17 }, new { itemId = 18 } } },
                     "/app-api/sc/orders/get?orderNumber=O1" => new { orderNumber = "O1", orderOwnerId = 909 },
                     "/app-api/member/user/get" => new { id = 12345, email = "must-not-forward", tradeTime = "[1,1,1,1,1,1,1]",
                         tradeStartTime = "18:00", tradeEndTime = "22:00", timezoneId = 1, userMobile = "fixture-contact" },

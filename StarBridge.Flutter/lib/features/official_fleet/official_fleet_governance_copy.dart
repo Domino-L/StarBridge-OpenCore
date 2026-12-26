@@ -1,9 +1,12 @@
+import '../common/organization_member_management_shell.dart';
+
 import 'package:flutter/widgets.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../common/organization_activity_copy.dart';
 
 String fleetGovernanceText(BuildContext context, String key) {
+  if (key == memberManagement) return memberManagementText(context, key);
   if (key == 'polls.create') return activityText(context, 'createPoll');
   if (key == 'events.create') return activityText(context, 'createEvent');
   final value = _copy[key] ?? _copy['unavailable']!;
@@ -19,11 +22,23 @@ String fleetGovernanceText(BuildContext context, String key) {
 
 const _copy = <String, (String, String, String)>{
   'roleEdit.self': ('不能设置自己的角色', '無法設定自己的角色', 'You cannot edit your own roles'),
-  'roleEdit.fixedRank': ('此等级的角色固定', '此等級的角色固定', 'Roles are fixed for this rank'),
+  'roleEdit.fixedRank': (
+    '此等级的角色固定',
+    '此等級的角色固定',
+    'Roles are fixed for this rank',
+  ),
   'roleEdit.rankInsufficient': ('军衔不够', '軍階不足', 'Insufficient rank'),
   'roleEdit.evidenceStale': ('等级待刷新', '等級待重新整理', 'Rank refresh needed'),
-  'roleEdit.noManagementPermission': ('没有管理权限', '沒有管理權限', 'No management permission'),
-  'roleEdit.managementInactive': ('舰队未启用管理', '艦隊未啟用管理', 'Fleet management is not enabled'),
+  'roleEdit.noManagementPermission': (
+    '没有管理权限',
+    '沒有管理權限',
+    'No management permission',
+  ),
+  'roleEdit.managementInactive': (
+    '舰队未启用管理',
+    '艦隊未啟用管理',
+    'Fleet management is not enabled',
+  ),
   'activityPermissions': ('活动权限设置', '活動權限設定', 'Activity permissions'),
   'activityPermissionsHelp': (
     '勾选的职级可以在舰队活动里发起投票和日程。所有舰员都能查看、投票和报名。',
@@ -47,8 +62,6 @@ const _copy = <String, (String, String, String)>{
     'Confirmed members ({count})',
   ),
   'roleMembersUnknown': ('人数待读取', '人數待讀取', 'Member count pending'),
-  'roleReadMembers': ('读取本页成员角色', '讀取本頁成員角色', 'Check roles for loaded members'),
-  'roleOtherMembers': ('设置其他成员的角色', '設定其他成員的角色', 'Set roles for other members'),
   'roleDeleteImpact': (
     '{count} 位成员将失去此角色的授权。',
     '{count} 位成員將失去此角色的授權。',
@@ -67,9 +80,6 @@ const _copy = <String, (String, String, String)>{
   'roleUnsaved': ('有未保存的角色修改', '有未儲存的角色修改', 'Unsaved role changes'),
   'roleStay': ('继续编辑', '繼續編輯', 'Keep editing'),
   'roleClose': ('结束编辑', '結束編輯', 'Close editor'),
-  'roleRevokeStale': ('撤销旧指派', '撤銷舊指派', 'Revoke outdated grant'),
-  'roleOnline': ('在线', '在線', 'Online'),
-  'roleOffline': ('离线', '離線', 'Offline'),
   'ranks': ('星级权限', '星級權限', 'Star permissions'),
   'rankColumn': ('星级', '星級', 'Star rank'),
   'ranksHelp': (
@@ -167,6 +177,11 @@ const _copy = <String, (String, String, String)>{
     '登录状态已变化，请重新打开设置。',
     '登入狀態已變化，請重新開啟設定。',
     'Sign-in changed. Reopen settings.',
+  ),
+  'roleReadFailed': (
+    '主舰队服务暂时没有回应，稍后可以重新读取。',
+    '主艦隊服務暫時沒有回應，稍後可以重新讀取。',
+    'The main fleet service is not answering. You can read again shortly.',
   ),
   'unavailable': (
     '暂时无法完成，请稍后重试。',

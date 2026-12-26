@@ -7,6 +7,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import '../../design_system/appearance/appearance_scope.dart';
 import '../../design_system/scrolling/starbridge_scroll_behavior.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
+import '../../design_system/styles/menu_bridge_theme.dart';
 import '../../platform/window/menu_interaction_presentation.dart';
 import '../localization/app_strings.dart';
 import 'menu_holiday.dart';
@@ -79,7 +80,10 @@ class MenuSurfaceAppFrame extends StatelessWidget {
       child: StarBridgeInteractionConfiguration(
         suite: interactionSuiteFromName(interaction.style.name),
         reduceMotion: interaction.reduceMotion,
-        child: MenuToolPageScope(opener: toolPages, child: child!),
+        // D1052: auxiliary in-game menu surfaces are see-through too.
+        child: MenuBridgeThemeScope(
+          child: MenuToolPageScope(opener: toolPages, child: child!),
+        ),
       ),
     ),
     home: child,

@@ -28,6 +28,7 @@ internal static partial class AccountDispatchConcurrencyTests
         await LoadingReadScheduling();
         await MenuPreferencesDoNotQueueBehindOrdinaryWorkers();
         await ForegroundReadsPassQueuedBackgroundMedia();
+        await MemberAvatarBatchesShareTheReadLane();
         await PriorityKeepsWriteFence();
         await RepeatedCurrentSkipsReadQueueButNotMutations();
         await StartupBurstDoesNotStarveLocalReads();
@@ -427,6 +428,7 @@ internal static partial class AccountDispatchConcurrencyTests
                 case "ReadCommunitiesAsync": Interlocked.Increment(ref Reads); return ReadRelease.Task.WaitAsync((CancellationToken)args![^1]!);
                 case "WaitSocialActivityAsync":
                 case "WaitCommunityActivityAsync": Interlocked.Increment(ref ActivityWaits); return ActivityRelease.Task.WaitAsync((CancellationToken)args![^1]!);
+                case "ReadCommunityMemberAvatarsAsync":
                 case "ReadCommunityMediaAsync": Interlocked.Increment(ref MediaStarted); return MediaRelease.Task.WaitAsync((CancellationToken)args![^1]!);
                 case "ReadAvatarAsync": Interlocked.Increment(ref Avatars); return Task.FromResult<object>(new { schemaVersion = 1 });
                 case "ReadFriendsAsync": Interlocked.Increment(ref Friends); return Task.FromResult(new FriendsView(null, DateTimeOffset.UtcNow, [], [], [], [], []));

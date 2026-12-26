@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import 'catalog_port.dart';
 import 'mission_records_port.dart';
@@ -73,21 +73,73 @@ List<MissionRecordGroup> sortedMissionRecords(
     return comparison == 0 ? a.key.compareTo(b.key) : comparison;
   });
 
+abstract interface class RecordScanController implements Listenable {
+  bool get busy;
+  bool get cancelling;
+  CatalogRow? get progress;
+  String? get error;
+  Future<void> cancelImport();
+}
+
+/// The catalogue and its full records route share the same controller.
+mixin MissionRecordsVisibility<T extends StatefulWidget> on State<T> {
+  MissionRecordsController get records;
+  bool recordsRouteOpen = false;
+  bool _onStage = false;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onStateChange: (_) => _syncRecords());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _onStage =
+        TickerMode.valuesOf(context).enabled &&
+        (ModalRoute.isCurrentOf(context) ?? true);
+    _syncRecords();
+  }
+
+  void _syncRecords() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    records.setActive(
+      (_onStage || recordsRouteOpen) &&
+          (state == null || state == AppLifecycleState.resumed),
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+}
+
 /// One route owns one summary and scan. Retiring its port clears account data.
-final class MissionRecordsController extends ChangeNotifier {
-  MissionRecordsController(this.port, {this.onImported}) {
-    port?.addListener(_retire);
+final class MissionRecordsController extends ChangeNotifier
+    implements RecordScanController {
+  MissionRecordsController(this.port, {this.onImported, this._active = true}) {
+    port?.addListener(_portChanged);
   }
   final MissionRecordsPort? port;
   final void Function()? onImported;
   List<MissionRecordGroup> groups = [];
-  bool loaded = false, loading = false, busy = false, cancelling = false;
+  bool loaded = false, loading = false;
+  @override
+  bool busy = false, cancelling = false;
   bool importAvailable = false;
 
   /// Timed records saved before roles were tracked; a reimport classifies them.
   int unclassified = 0;
-  String? reason, error, scanId;
-  CatalogRow? progress, result;
+  String? reason, scanId;
+  @override
+  String? error;
+  @override
+  CatalogRow? progress;
+  CatalogRow? result;
   Timer? _poll;
   int _epoch = 0, _readEpoch = 0;
   bool _disposed = false;
@@ -111,7 +163,27 @@ final class MissionRecordsController extends ChangeNotifier {
     return null;
   }
 
-  void _retire() {
+  bool _active, _dirty = false;
+
+  void setActive(bool active) {
+    if (_disposed || _active == active) return;
+    _active = active;
+    if (active && !loaded && !loading) _dirty = true;
+    _refreshIfNeeded();
+  }
+
+  void _refreshIfNeeded() {
+    if (_dirty && _active && visible && !busy && !loading) unawaited(load());
+  }
+
+  void _portChanged() {
+    if (visible && port!.recordsVersion > 0) {
+      // A data event neither changes ownership nor cancels a scan.
+      _dirty = true;
+      _refreshIfNeeded();
+      return;
+    }
+    _dirty = false;
     if (_disposed) return;
     _epoch++;
     _readEpoch++;
@@ -127,12 +199,24 @@ final class MissionRecordsController extends ChangeNotifier {
 
   Future<void> load() async {
     if (!visible) return;
+    if (!_active || busy) {
+      _dirty = true;
+      return;
+    }
+    _dirty = false;
     final epoch = _epoch, readEpoch = ++_readEpoch;
     loading = true;
     notifyListeners();
     try {
       final data = await port!.request('summary');
       if (!_current(epoch) || readEpoch != _readEpoch) return;
+      final version = data['recordsVersion'];
+      if (version is int && version >= port!.recordsVersion) {
+        _dirty = false;
+      } else if (_dirty) {
+        // A newer commit arrived while this snapshot was in flight.
+        return;
+      }
       if (data['groups'] is! List ||
           data['importAvailable'] is! bool ||
           (data['groups'] as List).any((g) => g is! Map) ||
@@ -163,6 +247,7 @@ final class MissionRecordsController extends ChangeNotifier {
       if (_current(epoch) && readEpoch == _readEpoch) {
         loading = false;
         notifyListeners();
+        _refreshIfNeeded();
       }
     }
   }
@@ -202,7 +287,10 @@ final class MissionRecordsController extends ChangeNotifier {
         // the up-to-date gate reason, including consent changed after opening.
         await load();
       }
-      if (_current(epoch)) notifyListeners();
+      if (_current(epoch)) {
+        notifyListeners();
+        _refreshIfNeeded();
+      }
     }
   }
 
@@ -256,6 +344,7 @@ final class MissionRecordsController extends ChangeNotifier {
         progress = null;
         error = 'importError';
         notifyListeners();
+        _refreshIfNeeded();
         return;
       }
       // The scan lives independently of a polling RPC. Retain its ID so the
@@ -265,9 +354,13 @@ final class MissionRecordsController extends ChangeNotifier {
         unawaited(_readProgress(epoch));
       });
     }
-    if (_current(epoch)) notifyListeners();
+    if (_current(epoch)) {
+      notifyListeners();
+      _refreshIfNeeded();
+    }
   }
 
+  @override
   Future<void> cancelImport() async {
     if (!busy || cancelling) return;
     cancelling = true;
@@ -295,7 +388,7 @@ final class MissionRecordsController extends ChangeNotifier {
     _disposed = true;
     _epoch++;
     _poll?.cancel();
-    port?.removeListener(_retire);
+    port?.removeListener(_portChanged);
     if (scanId != null && port?.importSupported == true) {
       unawaited(
         port!

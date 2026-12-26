@@ -239,21 +239,31 @@ public sealed class KeyBindingsBridgeDispatcher : IBridgeRequestDispatcher
         {
             ["name"] = map.Name,
             ["localizedName"] = map.LocalizedName,
-            ["actions"] = map.Actions.Select(action => new Dictionary<string, object?>
-            {
-                ["name"] = action.Name,
-                ["localizedName"] = action.LocalizedName,
-                ["bindings"] = action.Bindings.Select(binding => new Dictionary<string, object?>
-                {
-                    ["device"] = binding.Device,
-                    ["instance"] = binding.Instance,
-                    ["input"] = binding.Input,
-                    ["customized"] = binding.Customized,
-                    ["multiTap"] = binding.MultiTap,
-                    ["mode"] = binding.Mode,
-                }).ToArray(),
-            }).ToArray(),
+            ["actions"] = map.Actions.Select(WireAction).ToArray(),
         }).ToArray(),
+    };
+
+    private static Dictionary<string, object?> WireAction(KeyBindingAction action)
+    {
+        var result = new Dictionary<string, object?>
+        {
+            ["name"] = action.Name,
+            ["localizedName"] = action.LocalizedName,
+            ["bindings"] = action.Bindings.Select(WireBinding).ToArray(),
+        };
+        if (action.DefaultBindings is { } defaults)
+            result["defaultBindings"] = defaults.Select(WireBinding).ToArray();
+        return result;
+    }
+
+    private static Dictionary<string, object?> WireBinding(KeyBinding binding) => new()
+    {
+        ["device"] = binding.Device,
+        ["instance"] = binding.Instance,
+        ["input"] = binding.Input,
+        ["customized"] = binding.Customized,
+        ["multiTap"] = binding.MultiTap,
+        ["mode"] = binding.Mode,
     };
 
     public void Dispose() => _disposed = true;

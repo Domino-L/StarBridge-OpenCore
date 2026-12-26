@@ -71,6 +71,8 @@ const simplifiedGeneralSettingsStrings = <String, String>{
   'settings.general.background.dim': '压得更暗',
   'settings.screenReading': '屏幕读取',
   'settings.screenReading.description': '只在你打开时才读取，读到的内容只留在这台电脑上。',
+  'settings.gameTelemetry': '游戏遥测',
+  'settings.gameTelemetry.description': '推荐开启。量子航行剩余时间、更准的记录，还有开启后才会出现的隐藏成就。',
   'settings.general.ownHealth.title': '读取自己的血量（实验版）',
   'settings.general.ownHealth.summary.off': '读取画面左下角自己的血量，显示在面罩里。开启前需要阅读并同意风险说明。',
   'settings.general.ownHealth.summary.on': '正在读取画面左下角自己的血量，显示在面罩里。关掉开关会立刻停止读取。',
@@ -219,6 +221,8 @@ const traditionalGeneralSettingsStrings = <String, String>{
   'settings.general.background.dim': '壓得更暗',
   'settings.screenReading': '螢幕讀取',
   'settings.screenReading.description': '只在你打開時才讀取，讀到的內容只留在這台電腦上。',
+  'settings.gameTelemetry': '遊戲遙測',
+  'settings.gameTelemetry.description': '推薦開啟。量子航行剩餘時間、更準的紀錄，還有開啟後才會出現的隱藏成就。',
   'settings.general.ownHealth.title': '讀取自己的血量（實驗版）',
   'settings.general.ownHealth.summary.off': '讀取畫面左下角自己的血量，顯示在面罩裡。開啟前需要閱讀並同意風險說明。',
   'settings.general.ownHealth.summary.on': '正在讀取畫面左下角自己的血量，顯示在面罩裡。關掉開關會立刻停止讀取。',
@@ -317,7 +321,7 @@ const englishGeneralSettingsStrings = <String, String>{
   'settings.notifications': 'Notifications',
   'settings.notifications.description':
       'In-app, sound, Windows, and overlay alerts',
-  'settings.diagnostics': 'Diagnostics & maintenance',
+  'settings.diagnostics': 'Diagnostics',
   'settings.diagnostics.description':
       'Runtime status, logs, updates, and repair',
   'settings.deferred.status': 'Not available yet',
@@ -374,6 +378,8 @@ const englishGeneralSettingsStrings = <String, String>{
   'settings.general.background.dim': 'Darken more',
   'settings.screenReading': 'Screen reading',
   'settings.screenReading.description': 'Only while you turn it on; what is read stays on this computer.',
+  'settings.gameTelemetry': 'Game telemetry',
+  'settings.gameTelemetry.description': 'Recommended. Quantum time left, more accurate records, and a hidden achievement that only appears with telemetry on.',
   'settings.general.ownHealth.title': 'Read my own health (experimental)',
   'settings.general.ownHealth.summary.off':
       'Reads your own health from the bottom left of the screen and shows it in the visor. Before turning it on you need to read and agree to the risk notes.',

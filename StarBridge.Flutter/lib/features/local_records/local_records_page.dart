@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../design_system/components/starbridge_page_state.dart';
 import '../../app/localization/app_strings.dart';
 import '../../app/routing/local_records_entry.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
@@ -111,28 +112,42 @@ class _LocalRecordsPageState extends State<LocalRecordsPage> {
     }
     return ListenableBuilder(
       listenable: _controller,
-      builder: (context, _) => SingleChildScrollView(
-        key: const Key('local-records-scroll'),
-        padding: EdgeInsets.all(space.lg),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1040),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  copy.text('title'),
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                for (final section in _sections(copy)) ...[
-                  SizedBox(height: space.md),
-                  section,
+      builder: (context, _) {
+        final sections = _sections(copy).toList();
+        final title = Text(
+          copy.text('title'),
+          style: Theme.of(context).textTheme.headlineSmall,
+        );
+        if (sections.firstOrNull is StarBridgePageState) {
+          return Column(
+            key: const Key('local-records-scroll'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(padding: EdgeInsets.all(space.lg), child: title),
+              Expanded(child: sections.single),
+            ],
+          );
+        }
+        return SingleChildScrollView(
+          key: const Key('local-records-scroll'),
+          padding: EdgeInsets.all(space.lg),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1040),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  title,
+                  for (final section in sections) ...[
+                    SizedBox(height: space.md),
+                    section,
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -226,18 +241,26 @@ class _LocalRecordsPageState extends State<LocalRecordsPage> {
     }
     if (state == null || state == LocalRecordsState.unavailable) {
       final loading = state == null && !controller.failed;
-      yield _card(
-        children: [
-          Text(copy.text(loading ? 'loading' : 'unavailable')),
-          if (!loading)
-            _RecordsButton(copy.text('retry'), onPressed: controller.load),
-        ],
-      );
+      final size = widget.embedded
+          ? StarBridgePageStateSize.inline
+          : StarBridgePageStateSize.page;
+      yield loading
+          ? StarBridgePageState.loading(title: copy.text('loading'), size: size)
+          : StarBridgePageState.failed(
+              size: size,
+              body: copy.text('unavailable'),
+              actionLabel: copy.text('retry'),
+              onAction: (_) => controller.load(),
+            );
       return;
     }
     final data = summary!.data;
     if (state == LocalRecordsState.empty) {
-      yield _card(children: [Text(copy.text('empty'))]);
+      // The journal above the embedded records already says it is empty.
+      if (!widget.embedded) {
+        yield _emptyState(copy, summary.canImport);
+        return;
+      }
     } else {
       yield _playtime(copy, _map(data['playtime']));
       final month = _map(data['month']);
@@ -405,6 +428,76 @@ class _LocalRecordsPageState extends State<LocalRecordsPage> {
               Text('${row['model']} · ${copy.wireDate(row['date'] as String)}'),
           ],
       ],
+    );
+  }
+
+  /// The import, its progress and its result all stay with the empty state.
+  Widget _emptyState(_RecordsCopy copy, bool canImport) {
+    final status = _controller.importStatus;
+    if (canImport && status?.running == true) {
+      final total = status?.filesTotal ?? 0;
+      final done = status?.filesDone ?? 0;
+      // Polling stops after a failure, so the bar alone would look stuck.
+      final failed = _controller.importFailed;
+      Widget button(String label, LocalRecordsImportAction action) =>
+          StarBridgeActionButton(
+            onActivate: _controller.busy
+                ? null
+                : (_) => _controller.changeImport(action),
+            child: Text(copy.text(label)),
+          );
+      return StarBridgePageState.empty(
+        title: copy.text('importing'),
+        body: failed ? copy.text('importError') : null,
+        note: total > 0
+            ? copy.fill('progress', {
+                'done': copy.number(done),
+                'total': copy.number(total),
+              })
+            : null,
+        extra: SizedBox(
+          width: 320,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              LinearProgressIndicator(
+                value: total > 0 ? (done / total).clamp(0.0, 1.0) : null,
+              ),
+              SizedBox(height: context.tokens.space.lg),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: context.tokens.space.sm,
+                runSpacing: context.tokens.space.xs,
+                children: [
+                  if (failed) button('retry', LocalRecordsImportAction.status),
+                  button('cancel', LocalRecordsImportAction.cancel),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final consent = status?.refused == 'consentMissing';
+    final failed = _controller.importFailed || status?.refused != null;
+    return StarBridgePageState.empty(
+      title: copy.text('empty'),
+      body: !canImport || !failed
+          ? null
+          : copy.text(consent ? 'importConsent' : 'importError'),
+      note: switch (status?.lastFinished) {
+        final String date when canImport => copy.dated('lastFinished', date),
+        _ => null,
+      },
+      actionLabel: canImport ? copy.text('import') : null,
+      actionDisabledReason: _controller.busy ? copy.text('loading') : null,
+      onAction: canImport
+          ? (_) => _controller.changeImport(LocalRecordsImportAction.start)
+          : null,
+      secondaryLabel: canImport && consent ? copy.text('settings') : null,
+      onSecondary: canImport && consent
+          ? (_) => openLocalRecordsDestination(context, '/settings/data')
+          : null,
     );
   }
 

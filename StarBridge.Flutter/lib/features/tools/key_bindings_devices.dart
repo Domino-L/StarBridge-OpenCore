@@ -377,7 +377,7 @@ final class _Card extends StatelessWidget {
                 final refs = refsFor(row.$1);
                 final names = refs
                     .take(2)
-                    .map((r) => keyCapShortened(r.name ?? r.action.name))
+                    .map((r) => keyCapShortened(r.name ?? t('noName')))
                     .join(' / ');
                 final extra = refs.length > 2
                     ? t('card.more').replaceFirst('{0}', '${refs.length}')
@@ -395,7 +395,7 @@ final class _Card extends StatelessWidget {
                         style: TextStyle(
                           color: refs.isEmpty
                               ? tokens.colors.textDisabled
-                              : tokens.colors.accent,
+                              : tokens.colors.stateAccent,
                         ),
                       ),
                       if (refs.any((r) => r.entry.customized))
@@ -461,6 +461,14 @@ final class _DevicePainter extends CustomPainter {
   void _part(Canvas canvas, Path path) {
     canvas.drawPath(path, _partFill);
     canvas.drawPath(path, _partEdge);
+  }
+
+  void _boundPart(Canvas canvas, Path path) {
+    canvas.drawPath(path, Paint()..color = colors.stateAccentSoft);
+    canvas.drawPath(
+      path,
+      _partEdge..color = colors.stateAccent.withValues(alpha: .68),
+    );
   }
 
   Path _rrect(double x, double y, double w, double h, double r) =>
@@ -667,7 +675,7 @@ final class _DevicePainter extends CustomPainter {
     );
     final slider = _rrect(-24, 488, 48, 13, 3);
     if (sliderBound) {
-      _part(canvas, slider);
+      _boundPart(canvas, slider);
     } else {
       canvas.drawPath(slider, _detail);
     }
@@ -675,7 +683,7 @@ final class _DevicePainter extends CustomPainter {
       final on = buttons.contains(n);
       final rect = _rrect(x, y, 25, 19, 2);
       if (on) {
-        _part(canvas, rect);
+        _boundPart(canvas, rect);
       } else {
         canvas.drawPath(rect, _detail);
       }
@@ -738,7 +746,7 @@ final class _DevicePainter extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..color = on
-              ? colors.accent.withValues(alpha: .7)
+              ? colors.stateAccent.withValues(alpha: .7)
               : colors.textDisabled.withValues(alpha: .45),
       );
       canvas.drawCircle(

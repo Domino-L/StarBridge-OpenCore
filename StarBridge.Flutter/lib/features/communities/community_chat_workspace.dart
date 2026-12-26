@@ -22,6 +22,7 @@ import 'community_workspace_image.dart';
 import 'community_workspace_copy.dart';
 import 'community_visible_refresh.dart';
 import 'community_avatar_cache.dart';
+import 'community_own_avatar.dart';
 import '../../design_system/surfaces/light_visual_text.dart';
 
 class CommunityChatWorkspace extends StatefulWidget {
@@ -206,6 +207,10 @@ class _OnlineMembersState extends State<CommunityOnlineMembersPane>
   @override
   void didUpdateWidget(covariant CommunityOnlineMembersPane oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.avatars != widget.avatars) {
+      oldWidget.avatars?.releasePortraits(this);
+      widget.avatars?.pausePortraits(this, !isCommunityVisible);
+    }
     if (oldWidget.port != widget.port) {
       _readActivity.dispose();
       model.dispose();
@@ -217,9 +222,19 @@ class _OnlineMembersState extends State<CommunityOnlineMembersPane>
   }
 
   @override
-  Future<void> refreshVisibleCommunity() => model.refresh(silent: true);
+  void communityVisibilityChanged(bool visible, bool initial) =>
+      widget.avatars?.pausePortraits(this, !visible);
+
+  @override
+  Future<void> refreshVisibleCommunity() async {
+    final reading = model, avatars = widget.avatars;
+    await reading.refresh(silent: true);
+    if (reading.error != null) avatars?.expireUnconfirmed();
+  }
+
   @override
   void dispose() {
+    widget.avatars?.releasePortraits(this);
     _readActivity.dispose();
     model.dispose();
     super.dispose();
@@ -325,6 +340,7 @@ class _OnlineMembersState extends State<CommunityOnlineMembersPane>
                             children: [
                               _OnlineAvatar(
                                 avatars: widget.avatars,
+                                group: this,
                                 key: ValueKey(member.memberRef),
                                 port: widget.port,
                                 targetRef: widget.targetRef,
@@ -429,6 +445,7 @@ extension on _OnlineMembersState {
               : colors.stateAccent,
           avatar: _OnlineAvatar(
             avatars: widget.avatars,
+            group: this,
             key: ValueKey(member.memberRef),
             port: widget.port,
             targetRef: widget.targetRef,
@@ -517,12 +534,16 @@ class _OnlineAvatar extends StatefulWidget {
     required this.port,
     required this.targetRef,
     required this.member,
+    required this.group,
     this.avatars,
     super.key,
   });
   final CommunityWorkspacePort port;
   final String targetRef;
   final CommunityWorkspaceMember member;
+
+  /// The list that asks; its reads wait while it is hidden.
+  final Object group;
   final CommunityAvatarCache? avatars;
   @override
   State<_OnlineAvatar> createState() => _OnlineAvatarState();
@@ -530,7 +551,10 @@ class _OnlineAvatar extends StatefulWidget {
 
 class _OnlineAvatarState extends State<_OnlineAvatar> {
   late CommunityAvatarCache avatars;
-  late Future<Uint8List?> image;
+  late Future<Uint8List?> _read;
+  late void Function() _stopWatching;
+  Uint8List? _bytes;
+  bool _loading = false, _failed = false;
 
   /// The bound read delivered a portrait; only such a read survives a
   /// renewed reference (review 2026-10-29: a pending or failed read would
@@ -538,14 +562,40 @@ class _OnlineAvatarState extends State<_OnlineAvatar> {
   bool _delivered = false;
   void _bind() {
     avatars = widget.avatars ?? CommunityAvatarCache();
-    _delivered = false;
-    final read = widget.member.hasAvatar
-        ? avatars.member(widget.port, widget.targetRef, widget.member)
+    _stopWatching = avatars.watchWithdrawals((memberRef) {
+      if (!mounted || memberRef != widget.member.memberRef) return;
+      setState(() {
+        _bytes = null;
+        _delivered = false;
+      });
+    });
+    _delivered = _failed = false;
+    _loading = memberHasPortrait(widget.port, widget.member);
+    if (!_loading) _bytes = null;
+    final read = _read = _loading
+        ? avatars.member(
+            widget.port,
+            widget.targetRef,
+            widget.member,
+            group: widget.group,
+          )
         : Future<Uint8List?>.value(null);
-    image = read;
-    read.then((bytes) {
-      if (identical(image, read) && bytes != null) _delivered = true;
-    }, onError: (_) {});
+    void settle(Uint8List? bytes, {bool failed = false}) {
+      if (!mounted || !identical(_read, read)) return;
+      setState(() {
+        _bytes = bytes;
+        _loading = false;
+        _failed = failed;
+        _delivered = bytes != null;
+      });
+    }
+
+    read.then(settle, onError: (Object _) => settle(null, failed: true));
+  }
+
+  void _unbind(CommunityAvatarCache? shared) {
+    _stopWatching();
+    if (shared == null) avatars.dispose();
   }
 
   @override
@@ -558,32 +608,45 @@ class _OnlineAvatarState extends State<_OnlineAvatar> {
   void didUpdateWidget(covariant _OnlineAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
     // A renewed reference alone keeps a portrait that already arrived (the
-    // cache entry is the member's version); one still pending or failed is
-    // read again on the new reference.
+    // cache entry is the member's version); one still pending, failed or
+    // without a version is read again on the new reference.
     if (oldWidget.port != widget.port ||
         oldWidget.avatars != widget.avatars ||
         oldWidget.member.memberRef != widget.member.memberRef ||
         oldWidget.member.avatarVersion != widget.member.avatarVersion ||
         oldWidget.member.hasAvatar != widget.member.hasAvatar ||
-        oldWidget.targetRef != widget.targetRef && !_delivered) {
-      if (oldWidget.avatars == null) avatars.dispose();
+        oldWidget.targetRef != widget.targetRef &&
+            (!_delivered || (widget.member.avatarVersion ?? '').isEmpty) ||
+        !_loading &&
+            avatars.due(widget.member.memberRef, widget.member.avatarVersion)) {
+      if (oldWidget.port != widget.port ||
+          oldWidget.avatars != widget.avatars ||
+          oldWidget.member.memberRef != widget.member.memberRef) {
+        _bytes = null;
+      }
+      _unbind(oldWidget.avatars);
       _bind();
     }
   }
 
   @override
   void dispose() {
-    if (widget.avatars == null) avatars.dispose();
+    _unbind(widget.avatars);
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 32,
-    height: 32,
-    child: FutureBuilder<Uint8List?>(
-      future: image,
-      builder: (_, snapshot) => UserAvatarMenu(
+  Widget build(BuildContext context) {
+    // Same frame: a held or shared picture shows before this read settles,
+    // and a withdrawn one is gone even while the read is still open.
+    final pictured = memberHasPortrait(widget.port, widget.member);
+    final bytes = pictured
+        ? avatars.portrait(widget.port, widget.member) ?? _bytes
+        : null;
+    return SizedBox(
+      width: 32,
+      height: 32,
+      child: UserAvatarMenu(
         name: widget.member.displayName,
         listPresenceKey: 'presence.${widget.member.publicPresence}',
         isSelf: widget.member.isSelf,
@@ -592,19 +655,18 @@ class _OnlineAvatarState extends State<_OnlineAvatar> {
           widget.member.memberRef,
           query: widget.member.gameName,
         ),
-        avatarBytes: snapshot.data,
+        avatarBytes: bytes,
         child: CommunityWorkspaceImage(
           decoder: avatars.images.decode,
           peek: avatars.images.peek,
-          bytes: snapshot.data,
-          loading:
-              snapshot.connectionState != ConnectionState.done &&
-              widget.member.hasAvatar,
-          loadFailed: snapshot.hasError,
+          bytes: bytes,
+          loading: _loading && bytes == null,
+          loadFailed: _failed,
+          fadeOnChange: true,
           icon: StandardIconSemantic.person,
           maxWidth: 96,
         ),
       ),
-    ),
-  );
+    );
+  }
 }

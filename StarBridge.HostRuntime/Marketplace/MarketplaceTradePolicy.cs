@@ -33,10 +33,11 @@ internal static class MarketplaceTradePolicy
         foreach (var key in new[] { "transactionNumber", "orderId", "creatorType", "actorRole", "actorTradeType", "orderType",
             "itemsId", "itemsName", "thumbnailUrl", "displayType", "number", "amount", "transactionStatus", "deliveryStatus",
             "locationName", "transactionLocationName", "receiptDeadline", "createTime",
-            "completionTime", "cancellationTime", "deliveryProof", "deliveryMethod", "shippingFee", "qualityData",
+            "completionTime", "cancellationTime", "deliveryProof", "deliveryMethod", "shippingFee",
             "buyerCommentId", "buyerRating", "buyerContent", "buyerCommentTime", "sellerCommentId", "sellerRating",
             "sellerContent", "sellerCommentTime", "hasReported", "reportHandleStatus", "itemCount" })
             if (row.TryGetProperty(key, out var value)) result[key] = value.Clone();
+        MarketplaceQuality.Copy(row, result);
         if ((Auth.ScmHallProjection.Version(row, "updateTime") ?? Auth.ScmHallProjection.Version(row, "timestamp")) is { } version)
             result["updateTime"] = version;
         if (Text(row, "itemsName") is { } name)

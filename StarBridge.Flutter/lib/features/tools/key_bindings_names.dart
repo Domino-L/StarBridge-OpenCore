@@ -54,7 +54,7 @@ v_ifcs_speed_limiter_increment|提高速度限制|提高速度限制|Raise speed
 v_ifcs_speed_limiter_decrement|降低速度限制|降低速度限制|Lower speed limit
 v_space_brake|空间刹车|空間煞車|Space brake
 v_lock_rotation|锁定旋转|鎖定旋轉|Lock rotation
-v_toggle_landing_system|开关起落架|開關起落架|Toggle landing gear
+v_toggle_landing_system|收放起落架|收放起落架|Toggle landing gear
 v_vtol_toggle|开关垂直起降|開關垂直起降|Toggle VTOL
 v_autoland|自动降落|自動降落|Auto land
 v_atc_request|呼叫空管|呼叫航管|Call air traffic control

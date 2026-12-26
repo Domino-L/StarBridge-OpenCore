@@ -6,6 +6,29 @@ internal sealed partial class PrivacyPublication
     private readonly object _exitGate = new();
     private Task? _exit;
 
+    // The main fleet moved to the new version: nothing can be sent and nothing is reported. The
+    // saved choice and an unsent withdrawal stay; both continue by themselves, the withdrawal
+    // first and without delay, once the service answers.
+    private bool LaneMoved()
+    {
+        if (_lane != PrivacyPublicationLane.Official ||
+            !RelayServicePolicy.Current.Migrated(Updates.RelayFeature.OfficialFleet)) return false;
+        _recovery = null;
+        _publicationFailure = null;
+        ResetRetry();
+        ResetClearRetry();
+        Set(new("inactive"));
+        return true;
+    }
+
+    private bool KeepClearWhileMoved(PrivacyPublicationInput active)
+    {
+        if (!LaneMoved()) return false;
+        // The account may have changed while the send was under way; its withdrawal is not carried over.
+        _pendingClear = _active = Same(active, _currentOwner()) ? active : null;
+        return true;
+    }
+
     internal Task RetireAsync()
     {
         TaskCompletionSource completion;

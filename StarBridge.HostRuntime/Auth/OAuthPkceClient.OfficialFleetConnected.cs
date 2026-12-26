@@ -124,29 +124,30 @@ public sealed partial class OAuthPkceClient
     }
 
     internal Task<(OfficialFleetConnectedResult Result, ScmOAuthSession ActiveSession)> WaitOfficialFleetConnectedActivityAsync(
-        ScmOAuthSession session, string sourceRef, long after, int waitSeconds, CancellationToken token)
+        ScmOAuthSession session, string sourceRef, long after, int waitSeconds, CancellationToken token, Action<string>? reopening = null)
     {
         RequireConnectedScopes(session);
         if (!OfficialFleetConnectedContract.IsSourceRef(sourceRef) || after < 0 ||
             waitSeconds is < 0 or > OfficialFleetConnectedContract.MaximumWaitSeconds)
             throw new AccountBridgeHostException("official_fleet.connected_unavailable");
-        return SendResourceRequestWithRefreshAndSessionAsync(session, async (active, ct) =>
-        {
-            // The request is held up to waitSeconds; the shared 15 s default would cut it.
-            var budgetTime = TimeSpan.FromSeconds(waitSeconds + 15);
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            budget.CancelAfter(budgetTime);
-            using var request = new HttpRequestMessage(HttpMethod.Get, ConnectedUri("/activity?sourceRef=" + Uri.EscapeDataString(sourceRef) +
-                "&after=" + after.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                "&waitSeconds=" + waitSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-            request.Headers.CacheControl = new() { NoCache = true, NoStore = true };
-            using var response = await scmHttpClient.SendAsync(request, active.AccessToken, budget.Token, budgetTime,
-                HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
-            if (ClassifyConnected(response) is { } failure) return failure;
-            if (response.StatusCode != HttpStatusCode.OK) return new OfficialFleetConnectedResult(OfficialFleetConnectedStatus.Failed, (int)response.StatusCode);
-            using var json = await LegacyPasswordRecoveryClient.ReadBoundedJsonAsync(response.Content, budget.Token, 4096).ConfigureAwait(false);
-            var version = OfficialFleetConnectedList.ParseActivity(json.RootElement, sourceRef);
-            return new OfficialFleetConnectedResult(OfficialFleetConnectedStatus.Accepted, 200, Version: version);
-        }, token);
+        // Retry only the GET, never a session refresh. Keep one allowance across auth replays.
+        var retry = new Realtime.LongPollRetry(reopening ?? (reason =>
+            Support.IdentityGateJournal.Event("official-connected", "retry=1 reason=" + reason)));
+        var budgetTime = TimeSpan.FromSeconds(waitSeconds + 15);
+        return SendResourceRequestWithRefreshAndSessionAsync(session, (active, ct) =>
+            retry.ReadAsync(async readToken =>
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, ConnectedUri("/activity?sourceRef=" + Uri.EscapeDataString(sourceRef) +
+                    "&after=" + after.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                    "&waitSeconds=" + waitSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                request.Headers.CacheControl = new() { NoCache = true, NoStore = true };
+                using var response = await scmHttpClient.SendAsync(request, active.AccessToken, readToken, budgetTime,
+                    HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                if (ClassifyConnected(response) is { } failure) return failure;
+                if (response.StatusCode != HttpStatusCode.OK) return new OfficialFleetConnectedResult(OfficialFleetConnectedStatus.Failed, (int)response.StatusCode);
+                using var json = await LegacyPasswordRecoveryClient.ReadBoundedJsonAsync(response.Content, readToken, 4096).ConfigureAwait(false);
+                var version = OfficialFleetConnectedList.ParseActivity(json.RootElement, sourceRef);
+                return new OfficialFleetConnectedResult(OfficialFleetConnectedStatus.Accepted, 200, Version: version);
+            }, ct, budgetTime), token);
     }
 }

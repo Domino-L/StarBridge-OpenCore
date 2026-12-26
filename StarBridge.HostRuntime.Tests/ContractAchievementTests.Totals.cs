@@ -16,7 +16,7 @@ internal static partial class ContractAchievementTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var present = request.Headers.TryGetValues("X-StarBridge-Achievement-Sets", out var values);
-            Require(present == Expected && (!present || values!.SequenceEqual(["contract-totals,contract-orison"])),
+            Require(present == Expected && (!present || values!.SequenceEqual(["contract-totals,contract-orison,collected-items"])),
                 "achievement set header on " + request.RequestUri!.AbsolutePath);
             Seen++;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));

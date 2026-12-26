@@ -203,6 +203,17 @@ internal static class RallyReminderTests
             "slot: a notice borrows the slot and marks the rally");
         Check(Read(Apply(State(false), rally, item: false, queued: 1), "NoticeMeta") is "+1 · Ctrl+Alt+Y 马上到",
             "slot: queued notices still count while the rally holds the slot");
+        // D1506 排法一: a top-100 notice cuts in with its own lines; when it is done the rally holds the slot again
+        var rankState = State(true);
+        Put(rankState, "NoticeRankPlace", 8); Put(rankState, "NoticeMeta", "用时 18 分 42 秒");
+        var cutIn = Apply(rankState, rally, item: true, queued: 2);
+        Check(Read(cutIn, "NoticeRankPlace") is 8 && Read(cutIn, "NoticeMeta") is "用时 18 分 42 秒" && Read(cutIn, "NoticeMetaAccent") is false,
+            "slot: a top-100 notice cuts in front of the rally with its own lines (no rally mark)");
+        var rankDone = State(false);
+        Put(rankDone, "NoticeRankPlace", 8);
+        var back = Apply(rankDone, rally, item: false);
+        Check(Read(back, "FleetNoticeTitle") is "舰队召集" && Read(back, "NoticeRankPlace") is 0,
+            "slot: after the top-100 notice the rally is back in the slot");
         Check(Read(Apply(State(false), rally, item: true), "FleetNoticeTitle") is "舰队召集",
             "slot: a notice hidden by its own switch never borrows the rally slot");
         Check(Read(Apply(State(true), rally with { ExpiresAt = now }, item: true, queued: 2), "NoticeMeta") is "+2",

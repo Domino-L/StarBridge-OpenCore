@@ -76,6 +76,7 @@ internal static partial class DeltaUpdateTests
             await ResumePatch();
             await ReadyGuards();
             await ManualAndBackgroundContract();
+            await ReadyIsKeptWhenLaterCheckStepFails();
             await ManualChannelAndReplay();
             Console.WriteLine($"SUMMARY DELTA passed={_passed} failed=0");
         }
@@ -325,6 +326,8 @@ internal static partial class DeltaUpdateTests
         Check(download.Patch is null && Hash(File.ReadAllBytes(download.Path)) == f.Full.DownloadSha256, "manual uses full with older helper");
         Check(paths.Contains("/StarBridge-flutter-delta-v1.json") && !paths.Contains("/patch.exe"), "manual shares delta discovery with older helper guard");
         var backgroundPaths = new List<string>();
+        var trace = new List<string>();
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var scheduler = new AutoUpdateScheduler(f.Data, "0.7.4.1", "windows-x64", [new("jp", "https://offline.invalid/v3.json")],
             f.Keys, new DeviceNetworkAdmission(() => true), new Wire((request, _) =>
             {
@@ -333,11 +336,49 @@ internal static partial class DeltaUpdateTests
             }), new Wire((request, _) => { backgroundPaths.Add(request.RequestUri!.AbsolutePath); return Task.FromResult(Ok(f.FullBytes)); }),
             _ => new FlutterInstallerUpdateSource(new Uri("https://offline.invalid/legacy.json"), "windows-x64", "0.7.4.1", f.Keys,
                 new Wire((_, _) => throw new Exception("unexpected legacy fallback"))), () => false, () => GameNetworkObservation.NotRunning,
-            () => long.MaxValue, (_, _, _) => Task.CompletedTask, diagnostic: _ => { }, markCurrentBlocked: _ => { });
+            () => long.MaxValue, (_, _, _) => Task.CompletedTask, diagnostic: line => { lock (trace) trace.Add(line); }, markCurrentBlocked: _ => { });
+        scheduler.Changed += snapshot =>
+        {
+            lock (trace) trace.Add("state=" + snapshot.State);
+            if (snapshot.State is "ready" or "failed" or "idle" or "lowDisk") settled.TrySetResult();
+        };
+        // Wait on the scheduler's own completion signals (state change, then the transfer task); a loaded machine only makes them later.
         await scheduler.CheckOnceAsync(); await scheduler.WaitForDownloadAsync();
+        await settled.Task.WaitAsync(TimeSpan.FromMinutes(5));
         Check(scheduler.Snapshot.State == "ready" && f.Store.ReadReady() is { Patch: null, Sha256: var sha } && sha == f.Full.DownloadSha256,
-            "background and manual choose same full bytes");
+            scheduler.Snapshot.State == "ready" ? "background and manual choose same full bytes" : "background and manual choose same full bytes; trace: " + string.Join(" | ", trace.ToArray()));
         Check(backgroundPaths.Contains("/StarBridge-flutter-delta-v1.json") && !backgroundPaths.Contains("/patch.exe"), "background discovers same delta and honors helper guard");
+    }
+
+    // The package is already verified and stored (state ready) when a later step of the same check round fails.
+    // That must not turn a finished download into "failed": the next round would download it again.
+    private static async Task ReadyIsKeptWhenLaterCheckStepFails()
+    {
+        using var f = new Fixture();
+        var v3 = new FlutterInstallerManifestV3(3, "flutter", "windows-x64", "inno-setup", f.Delta.IssuedAt, new(f.Full, null), [], f.Keys.Keys.Single(), "");
+        v3 = v3 with { Signature = Convert.ToBase64String(f.Rsa.SignData(Encoding.UTF8.GetBytes(v3.BuildPayload()), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) };
+        var trace = new List<string>();
+        AutoUpdateScheduler? scheduler = null;
+        await using var owner = scheduler = new AutoUpdateScheduler(f.Data, "0.7.4.1", "windows-x64", [new("jp", "https://offline.invalid/v3.json")],
+            f.Keys, new DeviceNetworkAdmission(() => true), new Wire(async (request, _) =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (path == "/v3.json") return Ok(JsonSerializer.SerializeToUtf8Bytes(v3, Json));
+                if (path.EndsWith(FlutterServiceNotice.FileName, StringComparison.Ordinal))
+                {
+                    // Fail only after the download finished and its worker retired.
+                    await scheduler!.WaitForDownloadAsync();
+                    throw new Exception("late check step failure");
+                }
+                return Ok(Bytes(f.Delta));
+            }), new Wire((_, _) => Task.FromResult(Ok(f.FullBytes))),
+            _ => new FlutterInstallerUpdateSource(new Uri("https://offline.invalid/legacy.json"), "windows-x64", "0.7.4.1", f.Keys,
+                new Wire((_, _) => throw new Exception("unexpected legacy fallback"))), () => false, () => GameNetworkObservation.NotRunning,
+            () => long.MaxValue, (_, _, _) => Task.CompletedTask, diagnostic: line => { lock (trace) trace.Add(line); }, markCurrentBlocked: _ => { });
+        await scheduler.CheckOnceAsync(); await scheduler.WaitForDownloadAsync();
+        Check(trace.Any(line => line.Contains("step=check")), "later check step failure was reported as a diagnostic");
+        Check(scheduler.Snapshot.State == "ready" && f.Store.ReadReady() is { Sha256: var sha } && sha == f.Full.DownloadSha256,
+            "finished download stays ready when a later check step fails; trace: " + string.Join(" | ", trace.ToArray()));
     }
 
     private static async Task ResumePatch()

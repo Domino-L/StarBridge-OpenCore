@@ -21,11 +21,13 @@ internal static class MarketplaceImagelessCategoryTests
         await CacheCapacity();
         await BackoffCapacity();
         await PartialDeadline();
+        await QueuedCancellation();
+        await RetryAfterRejection();
         await UncooperativeTransport();
         await Cancellation();
         await LatestSides();
         await Pending();
-        Console.WriteLine("PASS CX-T05 imageless categories: 20 scenarios, fake transport only");
+        Console.WriteLine("PASS CX-T05 imageless categories: 22 scenarios, fake transport only");
     }
 
     // User 10-29: the hall's latest-listings filter can be cleared; side 3 asks SCM for every type.
@@ -319,27 +321,144 @@ internal static class MarketplaceImagelessCategoryTests
         Check(entries.Count == 0, "reads prune expired backoff records");
     }
 
+    private sealed class BatchTime : TimeProvider
+    {
+        private readonly List<Action> _timers = new();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Check(dueTime == TimeSpan.FromSeconds(2) && period == Timeout.InfiniteTimeSpan, "two-second one-shot deadline");
+            _timers.Add(() => callback(state));
+            return new Timer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+
+        internal void ExpireBatch()
+        {
+            Check(_timers.Count == 1, "all lookups and the page share a single deadline timer");
+            _timers[0]();
+        }
+    }
+
     private static async Task PartialDeadline()
     {
+        var active = new ConcurrentQueue<CancellationToken>();
         var handler = new Handler
         {
             Trending = JsonSerializer.Serialize(Enumerable.Range(1, 15).Select(id => new { id })),
             Detail = async (id, ct) =>
             {
-                if (id != 1) await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                if (id != 1)
+                {
+                    active.Enqueue(ct);
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                }
                 return Envelope("{\"categoryId\":101}");
             }
         };
-        using var reader = Reader(handler);
+        var time = new BatchTime();
+        using var reader = new ScmMarketplaceReader(new("https://catalog.invalid/"), handler) { MonotonicTime = time };
         var timer = Stopwatch.StartNew();
-        var rows = Rows(await Read(reader, "trending"));
+        var page = Read(reader, "trending");
+        Check(handler.Ids.Count == 4 && Stored(reader, "_categoryReads") == 9, "deadline fires with six queued lookups");
+        time.ExpireBatch();
+        Check(active.Count == 3 && active.All(ct => ct.IsCancellationRequested), "batch deadline cancels every active lookup");
+        var rows = Rows(await page.WaitAsync(TimeSpan.FromSeconds(3)));
         Check(timer.Elapsed < TimeSpan.FromSeconds(3), "deadline covers queued work, not two seconds per wave");
         Check(Category(rows[0]) == 101 && rows.EnumerateArray().Skip(1).All(r => !HasCategory(r)), "deadline returns completed subset");
-        Check(handler.Ids.Count <= 4 && handler.MaxActive <= 3, "cancelled queued lookups never reach handler");
+        Check(handler.Ids.Count <= 4 && handler.MaxActive <= 3,
+            $"cancelled queued lookups never reach handler (Ids.Count={handler.Ids.Count}, MaxActive={handler.MaxActive})");
         handler.Detail = (id, _) => Task.FromResult(Envelope("{\"categoryId\":" + (id + 100) + "}"));
         await WaitForIdle(reader);
         rows = Rows(await Read(reader, "trending"));
         Check(rows.EnumerateArray().Take(11).All(HasCategory), "lookups still queued at the deadline are asked again on the next read");
+    }
+
+    private static async Task QueuedCancellation()
+    {
+        foreach (var shared in new[] { false, true })
+        {
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var handler = new Handler
+            {
+                Trending = Items(1, 10),
+                Detail = async (id, _) =>
+                {
+                    if (id != 1) await release.Task;
+                    return Envelope("{\"categoryId\":101}");
+                }
+            };
+            using var reader = Reader(handler);
+            using var cancel = new CancellationTokenSource();
+            var page = reader.ReadAsync("trending", 0, "", 0, 1, 1, cancel.Token);
+            // The fake page completes synchronously. IDs 2–4 occupy all slots, 5–10 wait.
+            Check(handler.Ids.Count == 4 && Stored(reader, "_categoryReads") == 9, "queue established");
+            handler.Trending = Items(5, 1);
+            var survivor = shared ? Read(reader, "trending") : null;
+            cancel.Cancel();
+            try { await page; throw new Exception("Expected caller cancellation"); }
+            catch (OperationCanceledException) { }
+            finally { release.TrySetResult(); }
+            if (survivor != null) Check(Category(Rows(await survivor)[0]) == 101, "shared queued lookup survives");
+            await WaitForIdle(reader);
+            Check(handler.Ids.SequenceEqual(Enumerable.Range(1, shared ? 5 : 4).Select(i => (long)i)) && handler.MaxActive <= 3,
+                $"cancelled queued lookups never reach handler (Ids.Count={handler.Ids.Count}, MaxActive={handler.MaxActive}, shared={shared})");
+        }
+    }
+
+    private static async Task RetryAfterRejection()
+    {
+        var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new Handler
+        {
+            Trending = Items(5, 1),
+            Detail = async (_, ct) =>
+            {
+                sent.TrySetResult();
+                await release.Task.WaitAsync(ct);
+                return Envelope("""{"categoryId":105}""");
+            }
+        };
+        using var reader = Reader(handler);
+        using var cancel = new CancellationTokenSource();
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var gate = (SemaphoreSlim)typeof(ScmMarketplaceReader).GetField("_categoryGate", flags)!.GetValue(reader)!;
+        for (var i = 0; i < 3; i++) await gate.WaitAsync();
+        var page = reader.ReadAsync("trending", 0, "", 0, 1, 1, cancel.Token);
+        Check(Stored(reader, "_categoryReads") == 1 && handler.Ids.IsEmpty, "queued before cancellation");
+        cancel.Cancel();
+        try { await page; throw new Exception("Expected caller cancellation"); }
+        catch (OperationCanceledException) { }
+
+        // Get throws synchronously after admission returns false, before FetchItemCategory's
+        // finally releases the only available slot. Insert the retry at that exact boundary.
+        var inserted = new TaskCompletionSource<Task<JsonElement>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rejection = typeof(ScmMarketplaceReader).GetNestedType("CategoryBudgetUnavailableException", flags);
+        void OnThrow(object? sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs args)
+        {
+            if (args.Exception.GetType() == rejection && !inserted.Task.IsCompleted)
+                inserted.TrySetResult(Read(reader, "trending"));
+        }
+        AppDomain.CurrentDomain.FirstChanceException += OnThrow;
+        try
+        {
+            gate.Release();
+            var retry = await inserted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            await Task.WhenAny(sent.Task, retry).WaitAsync(TimeSpan.FromSeconds(1));
+            Check(sent.Task.IsCompleted, "valid retry after rejection sends a new detail request");
+            Check(Stored(reader, "_categoryReads") == 1, "old cleanup preserves the replacement");
+            var shared = Read(reader, "trending");
+            release.TrySetResult();
+            Check(Category(Rows(await retry)[0]) == 105 && Category(Rows(await shared)[0]) == 105 &&
+                handler.Ids.SequenceEqual([5L]), "retry and subsequent page share one successful request");
+            await WaitForIdle(reader);
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= OnThrow;
+            release.TrySetResult();
+            gate.Release(2);
+        }
     }
 
     private static async Task UncooperativeTransport()

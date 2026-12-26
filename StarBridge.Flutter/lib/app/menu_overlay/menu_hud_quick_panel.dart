@@ -167,10 +167,9 @@ class _MenuHudQuickPanelState extends State<MenuHudQuickPanel> {
     key: const ValueKey('menu-hud-quick-status'),
     padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
     decoration: BoxDecoration(
+      // D1040 甲: the dot says on/off; the plate needs no side bar.
       color: ink.ground.withValues(alpha: .55),
-      border: Border(
-        left: BorderSide(color: on ? ink.green : ink.line, width: 2),
-      ),
+      borderRadius: BorderRadius.circular(BridgeRadius.plate),
     ),
     child: Row(
       children: [
@@ -224,8 +223,9 @@ class _MenuHudQuickPanelState extends State<MenuHudQuickPanel> {
     margin: const EdgeInsets.only(top: 10),
     padding: const EdgeInsets.all(10),
     decoration: BoxDecoration(
-      color: ink.amber.withValues(alpha: .08),
-      border: Border(left: BorderSide(color: ink.amber, width: 2)),
+      color: ink.amber.withValues(alpha: .1),
+      borderRadius: BorderRadius.circular(BridgeRadius.plate),
+      border: Border.all(color: ink.amber.withValues(alpha: .35)),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -287,11 +287,7 @@ class _MenuHudQuickPanelState extends State<MenuHudQuickPanel> {
                       color: preset.active
                           ? ink.selected
                           : ink.ground.withValues(alpha: .55),
-                      border: Border(
-                        top: BorderSide(
-                          color: preset.active ? ink.blue : Colors.transparent,
-                        ),
-                      ),
+                      borderRadius: BorderRadius.circular(BridgeRadius.control),
                     ),
                     child: BridgeMenuAction(
                       key: ValueKey('menu-hud-quick-preset-${preset.id}'),
@@ -387,14 +383,7 @@ class _MenuHudQuickPanelState extends State<MenuHudQuickPanel> {
                 color: !fixed && option.id == source.current
                     ? ink.blue.withValues(alpha: .16)
                     : ink.ground.withValues(alpha: .55),
-                border: Border(
-                  left: BorderSide(
-                    width: 2,
-                    color: !fixed && option.id == source.current
-                        ? ink.blue
-                        : Colors.transparent,
-                  ),
-                ),
+                borderRadius: BorderRadius.circular(BridgeRadius.control),
               ),
               child: BridgeMenuAction(
                 key: ValueKey('menu-hud-quick-source-${option.id}'),

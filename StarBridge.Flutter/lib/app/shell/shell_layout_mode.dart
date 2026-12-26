@@ -113,6 +113,8 @@ class _ShellNavigationLayoutState extends State<ShellNavigationLayout> {
   var _collapsed = false;
   var _hoverPeek = false;
   var _narrow = false;
+  // The last width the window really had; see build.
+  double? _width;
   var _topBarPointerInside = false;
   var _hover = false;
   // After a manual collapse the pointer has to leave before hover opens it.
@@ -296,7 +298,12 @@ class _ShellNavigationLayoutState extends State<ShellNavigationLayout> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final width = constraints.maxWidth;
+      // A minimised window lays out at 0 px on Windows. Keep the width it
+      // had, so restoring does not fold the sidebar and play it open again.
+      if (constraints.maxWidth > 0 || _width == null) {
+        _width = constraints.maxWidth;
+      }
+      final width = _width!;
       final resolved = ShellLayoutResolver.resolve(width);
       final narrow = resolved == ShellLayoutMode.iconOnly;
       if (_narrow != narrow) {

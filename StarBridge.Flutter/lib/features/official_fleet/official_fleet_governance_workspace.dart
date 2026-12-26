@@ -1,16 +1,17 @@
+import 'official_fleet_members_port.dart';
+import 'official_fleet_member_management.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../design_system/icons/standard_icon.dart';
 import '../../platform/bridge/activity_protocol.dart';
 import '../communities/communities_module.dart';
 import '../communities/community_activity_permissions_editor.dart';
 import '../common/organization_governance_port.dart';
 import '../common/organization_governance_settings.dart';
-import '../common/organization_settings_surface.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 import 'official_fleet_activity_section.dart';
 import 'official_fleet_governance_copy.dart';
 import 'official_fleet_governance_management.dart';
@@ -23,9 +24,11 @@ class OfficialFleetGovernanceWorkspace extends StatefulWidget {
     required this.port,
     required this.source,
     required this.onAuthorityRead,
+    this.summary,
     required this.builder,
     super.key,
   });
+  final OfficialFleetMembersSummaryPort? summary;
   final OrganizationGovernancePort port;
   final String source;
   final ValueChanged<OrganizationGovernanceContext> onAuthorityRead;
@@ -188,9 +191,15 @@ class _WorkspaceState extends State<OfficialFleetGovernanceWorkspace> {
   Widget _section(String id, Widget content) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      OrganizationSettingsHeading(
-        fleetGovernanceText(context, id),
-        fleetGovernanceText(context, '${id}Help'),
+      Padding(
+        padding: EdgeInsets.only(bottom: id == 'ranks' ? 4 : 16),
+        child: Text(
+          fleetGovernanceText(context, '${id}Help'),
+          style: TextStyle(
+            fontSize: 14,
+            color: context.tokens.colors.textSecondary,
+          ),
+        ),
       ),
       content,
     ],
@@ -229,120 +238,95 @@ class _WorkspaceState extends State<OfficialFleetGovernanceWorkspace> {
     final activity = port == null ? null : fleetGovernanceActivityGate(port);
     Widget buildPanes({required bool activityVisible}) => widget.builder(
       [
-        if (port != null && rolesVisible)
-          OrganizationGovernancePane(
-            id: 'roles',
-            retainState: true,
-            group: 'teamGroup',
-            icon: StandardIconSemantic.adminPanelSettings,
-            builder: (_) => _section(
-              'roles',
-              OfficialFleetRoleSettings(
-                key: ValueKey((port, widget.source, 'roles')),
-                port: port,
-                source: widget.source,
-                viewerIsLeader: true,
-                onAuthorityRead: _refreshAuthority,
-                onWritePending: (pending) {
-                  _roleWritePending = pending;
-                  _writeSettled();
-                },
-              ),
-            ),
-          ),
-        if (rolesVisible &&
-            activity != null &&
-            activityVisible &&
-            activity.session.hostCapabilities.contains(
-              activityPermissionRead,
-            ) &&
-            activity.session.hostCapabilities.contains(
-              activityFleetPermissionsCapability,
-            ))
-          OrganizationGovernancePane(
-            id: 'activityPermissions',
-            group: 'teamGroup',
-            icon: StandardIconSemantic.adminPanelSettings,
-            builder: (_) {
-              final target = officialFleetActivityTarget(widget.source);
-              return _section(
-                'activityPermissions',
-                CommunityActivityPermissionsEditor(
-                  key: ValueKey((activity.session, target)),
-                  session: activity.session,
-                  code: target.id,
-                  scopeType: target.type,
-                  canManage: true,
-                ),
-              );
-            },
-          ),
-        if (port != null &&
-            port.supports('readRankPolicy') &&
-            !rankVisible &&
-            _ranksFailed &&
-            delegate)
-          OrganizationGovernancePane(
-            id: 'ranks',
-            group: 'teamGroup',
-            icon: StandardIconSemantic.adminPanelSettings,
-            builder: (_) => _section(
-              'ranks',
-              Column(
-                key: const Key('rank-read-failed'),
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(fleetGovernanceText(context, 'ranksUnavailable')),
-                  const SizedBox(height: 8),
-                  StarBridgeActionButton(
-                    kind: StarBridgeActionKind.quiet,
-                    controlKey: const Key('rank-reload'),
-                    onActivate: (_) => unawaited(_readRanks()),
-                    child: Text(fleetGovernanceText(context, 'reload')),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        if (port != null && port.supports('readRankPolicy') && rankVisible)
-          OrganizationGovernancePane(
-            id: 'ranks',
-            retainState: true,
-            group: 'teamGroup',
-            icon: StandardIconSemantic.adminPanelSettings,
-            builder: (_) => _section(
-              'ranks',
-              OfficialFleetRankSettings(
-                key: ValueKey((port, widget.source, 'ranks')),
-                port: port,
-                source: widget.source,
-                initial: ranks,
-                onAuthorityRead: _refreshAuthority,
-                onWritePending: (pending) {
-                  _rankWritePending = pending;
-                  _writeSettled();
-                },
-              ),
-            ),
-          ),
-        if (port != null &&
-            relayConfirmed &&
-            audit &&
-            port.supports('readGovernanceAudit'))
-          OrganizationGovernancePane(
-            id: 'audit',
-            retainState: true,
-            group: 'teamGroup',
-            icon: StandardIconSemantic.history,
-            builder: (_) => _section(
-              'audit',
-              OfficialFleetAuditSettings(
-                key: ValueKey((port, widget.source, 'audit')),
-                port: port,
-                source: widget.source,
-                onAuthorityRead: _refreshAuthority,
-              ),
-            ),
+        if (port != null)
+          ...fleetMemberManagement(
+            identity: (port, widget.source),
+            roles: rolesVisible
+                ? (members) => OfficialFleetRoleSettings(
+                    key: ValueKey((port, widget.source, 'roles')),
+                    port: port,
+                    source: widget.source,
+                    summary: widget.summary,
+                    showMembers: members,
+                    onAuthorityRead: _refreshAuthority,
+                    onWritePending: (pending) {
+                      _roleWritePending = pending;
+                      _writeSettled();
+                    },
+                  )
+                : null,
+            ranks: !port.supports('readRankPolicy')
+                ? null
+                : rankVisible
+                ? () => _section(
+                    'ranks',
+                    OfficialFleetRankSettings(
+                      key: ValueKey((port, widget.source, 'ranks')),
+                      port: port,
+                      source: widget.source,
+                      initial: ranks,
+                      onAuthorityRead: _refreshAuthority,
+                      onWritePending: (pending) {
+                        _rankWritePending = pending;
+                        _writeSettled();
+                      },
+                    ),
+                  )
+                : _ranksFailed && delegate
+                ? () => _section(
+                    'ranks',
+                    Column(
+                      key: const Key('rank-read-failed'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(fleetGovernanceText(context, 'ranksUnavailable')),
+                        const SizedBox(height: 8),
+                        StarBridgeActionButton(
+                          kind: StarBridgeActionKind.secondary,
+                          controlKey: const Key('rank-reload'),
+                          onActivate: (_) => unawaited(_readRanks()),
+                          child: Text(fleetGovernanceText(context, 'reload')),
+                        ),
+                      ],
+                    ),
+                  )
+                : null,
+            activity:
+                rolesVisible &&
+                    activity != null &&
+                    activityVisible &&
+                    activity.session.hostCapabilities.contains(
+                      activityPermissionRead,
+                    ) &&
+                    activity.session.hostCapabilities.contains(
+                      activityFleetPermissionsCapability,
+                    )
+                ? () {
+                    final target = officialFleetActivityTarget(widget.source);
+                    return _section(
+                      'activityPermissions',
+                      CommunityActivityPermissionsEditor(
+                        key: ValueKey((activity.session, target)),
+                        session: activity.session,
+                        code: target.id,
+                        scopeType: target.type,
+                        canManage: true,
+                      ),
+                    );
+                  }
+                : null,
+            audit:
+                relayConfirmed && audit && port.supports('readGovernanceAudit')
+                ? () => _section(
+                    'audit',
+                    OfficialFleetAuditSettings(
+                      key: ValueKey((port, widget.source, 'audit')),
+                      port: port,
+                      source: widget.source,
+                      onAuthorityRead: _refreshAuthority,
+                    ),
+                  )
+                : null,
           ),
       ],
       _accept,

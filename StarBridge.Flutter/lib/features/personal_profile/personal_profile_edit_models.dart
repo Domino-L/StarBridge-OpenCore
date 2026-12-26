@@ -56,6 +56,8 @@ final class PersonalProfileLocalView {
     this.accountCallSign = false,
     this.localOnlyEdits = false,
     this.autoImportPending = false,
+    this.heldGroups = const {},
+    this.savedLayout = const {},
     this.showLocalFavoriteShips = false,
     this.confirmedModuleLayout,
   });
@@ -67,6 +69,14 @@ final class PersonalProfileLocalView {
   final bool accountCallSign;
   final bool localOnlyEdits;
   final bool autoImportPending;
+
+  /// Groups an automatic save left on this device because part of them still
+  /// comes from the linked old page.
+  final Set<String> heldGroups;
+
+  /// The layout fields of the local file as stored, before the server page is
+  /// projected into them.
+  final Map<String, Object?> savedLayout;
   final bool showLocalFavoriteShips;
 
   /// The owner's saved layout before projecting local edits or defaults.

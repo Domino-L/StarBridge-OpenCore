@@ -7,7 +7,7 @@ import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../points_shop/points_scope.dart';
-import 'personal_profile_models.dart';
+import 'profile_background_reset_model.dart';
 
 class ProfileBackgroundResetNotice extends StatefulWidget {
   const ProfileBackgroundResetNotice({required this.reset, super.key});

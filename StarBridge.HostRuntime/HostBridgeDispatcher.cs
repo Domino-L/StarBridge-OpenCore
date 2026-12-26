@@ -138,7 +138,7 @@ public sealed class HostBridgeDispatcher : IBridgeRequestDispatcher
             throw new BridgeStaleGenerationException(request.SessionGeneration, generation);
         if (_gamePresence is null || !_capabilities.Contains("host.gamePresence"))
             throw new BridgeProtocolException(BridgeErrorCodes.CapabilityUnavailable, "Game observation unavailable.");
-        return BridgeEnvelope.Response(request, _gamePresence.Read(), preserveRequestAccountContext: false);
+        return BridgeEnvelope.Response(request, _gamePresence.ReadForDisplay(), preserveRequestAccountContext: false);
     }
 
     private BridgeEnvelope DispatchHello(BridgeEnvelope request)

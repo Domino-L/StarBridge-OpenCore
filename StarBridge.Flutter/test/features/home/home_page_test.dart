@@ -243,6 +243,20 @@ void main() {
     expect(heroTexts(), isNot(contains('应用在线')));
     expect(heroTexts(), isNot(contains('游戏中')));
     expect(heroDot(), colors.offline);
+    // D05：服务器还回在线或游戏中时，首页仍只写隐身。
+    for (final status in [1, 2]) {
+      source.value = ManualPresenceSnapshot(
+        scope: 1,
+        confirmedMode: PresenceVisibility.invisible,
+        automaticKey: 'presence.inGame',
+        hasRealtimeAuthority: true,
+        realtimeStatus: status,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(badge).data, '隐身');
+      expect(heroTexts(), contains('隐身'));
+      expect(heroTexts(), isNot(contains('游戏中')));
+    }
     await show('presence.online');
     expect(tester.widget<Text>(badge).data, '应用在线');
     expect(heroTexts(), contains('应用在线'));

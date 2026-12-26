@@ -365,7 +365,7 @@ void main() {
       of: sidebar,
       matching: find.byType(AchievementHallSceneCard),
     );
-    expect(cards, findsNWidgets(5));
+    expect(cards, findsNWidgets(7));
     expect(
       tester.getSize(cards.first).width,
       AchievementHallDensity.medium.rail,

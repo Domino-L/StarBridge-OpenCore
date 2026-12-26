@@ -47,7 +47,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWithVisorArt('without private media it falls back to Visor', (tester) async {
+  testWidgets('without private media it falls back to Visor', (tester) async {
     await _pump(tester, present: false);
     await tester.pumpAndSettle();
     final fallback = _image('assets/overlay-appearances/Visor.png');

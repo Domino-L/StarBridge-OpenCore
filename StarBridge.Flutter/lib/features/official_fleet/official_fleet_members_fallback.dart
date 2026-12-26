@@ -1,3 +1,5 @@
+import '../../shared/relay_services.dart';
+
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -18,7 +20,7 @@ mixin OfficialFleetMembersFallback<T extends StatefulWidget>
     // Resume starts a fresh fallback interval. Identity refresh already owns
     // member reconciliation on app resume; do not add a second roster read.
     _membersFallback = Timer.periodic(const Duration(minutes: 5), (_) {
-      unawaited(refreshMembers());
+      if (!RelayService.officialFleet.blocked) unawaited(refreshMembers());
     });
   }
 

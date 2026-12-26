@@ -56,6 +56,7 @@ class UserAvatarMenu extends StatefulWidget {
     required this.child,
     this.isSelf = false,
     this.hoverName = false,
+    this.onPrimary,
     this.onViewProfile,
     this.profileDisabledReason,
     this.target,
@@ -71,6 +72,7 @@ class UserAvatarMenu extends StatefulWidget {
   final String name;
   final Widget child;
   final bool isSelf, hoverName;
+  final VoidCallback? onPrimary;
   final VoidCallback? onViewProfile;
   final String? profileDisabledReason;
   final UserTarget? target;
@@ -569,7 +571,9 @@ class _UserAvatarMenuState extends State<UserAvatarMenu>
                 child: StarBridgeActionRow(
                   controlKey: const Key('user-avatar-menu-anchor'),
                   focusNode: focus,
-                  onActivate: (_, source) => openProfile == null
+                  onActivate: (_, source) => widget.onPrimary != null
+                      ? widget.onPrimary!()
+                      : openProfile == null
                       ? toggle(source)
                       : unawaited(
                           runStarBridgeActivation<void>(source, openProfile),

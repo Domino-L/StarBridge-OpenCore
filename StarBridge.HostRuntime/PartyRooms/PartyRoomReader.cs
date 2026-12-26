@@ -107,10 +107,10 @@ internal sealed partial class PartyRoomReader : IDisposable
             (baseUri.Scheme != "https" && !(baseUri.Scheme == "http" && baseUri.IsLoopback)))
             throw new ArgumentException("A trusted HTTPS or loopback Relay origin is required.", nameof(baseUri));
         _endpoint = new Uri(baseUri, "/api/party-rooms");
-        _http = new HttpClient(handler ?? new HttpClientHandler {
+        _http = new HttpClient(new RelayServicePolicy.Guard(handler ?? new HttpClientHandler {
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        })
+        }, unavailableAsNetworkError: true))
             { Timeout = TimeSpan.FromSeconds(12) };
         Support.RelayClientVersion.Apply(_http);
     }
@@ -181,7 +181,7 @@ internal sealed partial class PartyRoomReader : IDisposable
                         ArrivalPendingConfirmation = ReadArrivalPending(member, joined),
                         ArrivalTargetCode = ReadArrivalPending(member, joined) &&
                             member.TryGetProperty("arrivalTargetCode", out var arrivalTarget) && arrivalTarget.ValueKind == JsonValueKind.String
-                            ? Text(member, "arrivalTargetCode") : null,
+                            ? StarBridge.Core.Locations.QuantumPointNumber.Named(Text(member, "arrivalTargetCode")) : null,
                         LocationHiddenReason = joined && member.TryGetProperty("locationHiddenReason", out var reason) &&
                             reason.ValueKind == JsonValueKind.String
                             ? StarBridge.Core.Presence.SharedLocationVisibility.NormalizeReason(reason.GetString(),

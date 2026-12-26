@@ -389,14 +389,14 @@ void main() {
         Text(marketTextN(context, 'onSale', 3)),
         Text(marketTextN(context, 'onSaleTotal', 3)),
         Text(listingText(context, '设置交易时段')),
-        Text(recordsText(context, '黑名单是空的。拉黑从交易单发起。')),
+        Text(recordsText(context, '黑名单是空的')),
       ])), locale));
       await tester.pumpAndSettle();
       expect(find.text(['3 条挂单', '3 條掛單', '3 orders'][index]), findsOneWidget);
       expect(find.text(['共 3 条挂单', '共 3 條掛單', '3 orders in total'][index]), findsOneWidget);
       expect(find.text(['设置交易时段', '設定交易時段', 'Set trading hours'][index]), findsOneWidget);
-      expect(find.text(['黑名单是空的。拉黑从交易单发起。', '黑名單是空的。封鎖請從交易單發起。',
-        'Nobody is blocked. Block from a trade.'][index]), findsOneWidget);
+      expect(find.text(['黑名单是空的', '黑名單是空的',
+        'Nobody is blocked'][index]), findsOneWidget);
     }
   });
 

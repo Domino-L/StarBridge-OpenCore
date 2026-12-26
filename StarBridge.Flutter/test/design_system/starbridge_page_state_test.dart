@@ -112,6 +112,116 @@ void main() {
     });
   }
 
+  for (final size in StarBridgePageStateSize.values) {
+    Future<List<Rect>> show(
+      WidgetTester t,
+      void Function() onTap, {
+      Widget? extra,
+      String? reason,
+    }) async {
+      await t.pumpWidget(
+        scopedApp(
+          StarBridgePageState.empty(
+            title: '还没有记录',
+            actionLabel: '补录',
+            onAction: (_) => onTap(),
+            secondaryLabel: '清除筛选',
+            onSecondary: (_) {},
+            extra: extra,
+            actionDisabledReason: reason,
+            size: size,
+          ),
+          InteractionSuite.standard,
+        ),
+      );
+      await t.pumpAndSettle();
+      return [
+        t.getRect(find.text('还没有记录')),
+        t.getRect(find.byKey(const Key('page-state-empty-action'))),
+        t.getRect(find.byKey(const Key('page-state-empty-secondary'))),
+      ];
+    }
+
+    testWidgets('${size.name}: extra adds one control and nothing by default', (
+      t,
+    ) async {
+      final plain = await show(t, () {});
+      final state = find.byType(StarBridgePageState);
+      Finder inState(Type type) =>
+          find.descendant(of: state, matching: find.byType(type));
+      expect(t.widgetList<Wrap>(inState(Wrap)).single.children, hasLength(2));
+      expect(inState(Tooltip), findsNothing);
+
+      await show(t, () {}, extra: const Text('更多'));
+      expect(
+        find.descendant(of: state, matching: find.text('更多')),
+        findsOneWidget,
+      );
+      expect(t.widgetList<Wrap>(inState(Wrap)).single.children, hasLength(3));
+      expect(await show(t, () {}), plain);
+    });
+
+    testWidgets('${size.name}: a greyed action keeps its place and says why', (
+      t,
+    ) async {
+      var taps = 0;
+      final plain = await show(t, () => taps++);
+      final action = find.byKey(const Key('page-state-empty-action'));
+      await t.tap(action);
+      await t.pumpAndSettle();
+      expect(taps, 1);
+
+      expect(await show(t, () => taps++, reason: '正在读取…'), plain);
+      await t.tap(action, warnIfMissed: false);
+      await t.pumpAndSettle();
+      expect(taps, 1);
+      expect(
+        find.ancestor(of: action, matching: find.byTooltip('正在读取…')),
+        findsOneWidget,
+      );
+    });
+  }
+
+  // The home cards scale the state in a FittedBox, which gives it no height.
+  for (final size in StarBridgePageStateSize.values) {
+    testWidgets('${size.name}: without a height the actions follow the text', (
+      t,
+    ) async {
+      await t.pumpWidget(
+        scopedApp(
+          Center(
+            child: FittedBox(
+              child: SizedBox(
+                width: 440,
+                child: StarBridgePageState.empty(
+                  title: '还没有记录',
+                  actionLabel: '补录',
+                  onAction: (_) {},
+                  secondaryLabel: '清除筛选',
+                  onSecondary: (_) {},
+                  extra: TextButton(onPressed: () {}, child: const Text('更多')),
+                  size: size,
+                ),
+              ),
+            ),
+          ),
+          InteractionSuite.standard,
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      final words = t.getRect(find.text('还没有记录'));
+      for (final action in [
+        find.byKey(const Key('page-state-empty-action')),
+        find.byKey(const Key('page-state-empty-secondary')),
+        find.widgetWithText(TextButton, '更多'),
+      ]) {
+        expect(action, findsOneWidget);
+        expect(t.getRect(action).top - words.bottom, inInclusiveRange(0, 60));
+      }
+    });
+  }
+
   testWidgets('loading breathes, and holds still under reduced motion', (
     t,
   ) async {

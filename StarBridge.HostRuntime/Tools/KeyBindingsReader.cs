@@ -10,7 +10,8 @@ using StarBridge.HostRuntime.Presence;
 namespace StarBridge.HostRuntime.Tools;
 
 internal sealed record KeyBinding(string Device, int Instance, string Input, bool Customized, int? MultiTap = null, string? Mode = null);
-internal sealed record KeyBindingAction(string Name, IReadOnlyList<KeyBinding> Bindings, string? LabelKey = null, string? LocalizedName = null, string? EnglishName = null);
+internal sealed record KeyBindingAction(string Name, IReadOnlyList<KeyBinding> Bindings, string? LabelKey = null, string? LocalizedName = null, string? EnglishName = null,
+    IReadOnlyList<KeyBinding>? DefaultBindings = null);
 internal sealed record KeyBindingMap(string Name, IReadOnlyList<KeyBindingAction> Actions, string? LabelKey = null, string? LocalizedName = null, string? EnglishName = null);
 internal sealed record KeyBindingDefaults(string Version, IReadOnlyList<KeyBindingMap> Maps, string? Release = null);
 internal sealed record KeyBindingsSnapshot(string State, string Channel, string? Path, DateTimeOffset? ModifiedAt,
@@ -395,6 +396,7 @@ internal sealed class KeyBindingsReader(Func<string?> selectedGameLog, Func<IRea
                 // Clearing a device that had no default changes nothing, and the game writes many of these.
                 actions.Add(action with
                 {
+                    DefaultBindings = action.Bindings.Where(b => replaced.Contains(b.Device)).ToArray(),
                     Bindings = [.. action.Bindings.Where(b => !replaced.Contains(b.Device)),
                         .. own.Where(b => b.Input.Length > 0 || bound.Contains(b.Device))
                             .Select(b => b with { Mode = b.Mode ?? InheritedMode(action, b.Device) })],

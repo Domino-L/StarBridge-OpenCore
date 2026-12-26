@@ -194,9 +194,10 @@ class _ListingItemPickerState extends State<ListingItemPicker> {
                           },
                           child: GridView.builder(
                             gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
+                                SliverGridDelegateWithFixedCrossAxisCount(
                                   crossAxisCount: 2,
-                                  mainAxisExtent: 58,
+                                  // 58 at the normal text size; the two lines grow with it.
+                                  mainAxisExtent: 20 + MediaQuery.textScalerOf(context).scale(38),
                                   crossAxisSpacing: 8,
                                   mainAxisSpacing: 8,
                                 ),

@@ -109,6 +109,13 @@ internal sealed class ContractRecordStore(string root)
             .Select(p => (p.Key, Lines: p.Value.Run.Lines(p.Key))).Where(p => p.Lines is not null)
             .ToDictionary(p => p.Key, p => p.Lines!);
     }
+    /// <summary>The day the contract was finished for awards this account still holds; the grant can come later.</summary>
+    internal Dictionary<string, DateTimeOffset> ReadCompletions(BridgeAccountContext owner, AchievementSnapshot snapshot)
+    {
+        using var lease = Open(owner);
+        return lease.Read().Awards.Where(p => snapshot.EarnedAt.GetValueOrDefault(p.Key) == p.Value.EarnedAt)
+            .ToDictionary(p => p.Key, p => p.Value.Run.CompletedAt);
+    }
     internal static bool IsStorageError(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException;
     private static string Hash(byte[] value) => Convert.ToHexString(SHA256.HashData(value));
     private static string Integrity(string owner, State state) => Hash(JsonSerializer.SerializeToUtf8Bytes(new { schemaVersion = 1, owner, state }, Json));

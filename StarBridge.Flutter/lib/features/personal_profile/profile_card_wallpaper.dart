@@ -6,7 +6,7 @@ import 'personal_profile_wallpaper_backdrop.dart';
 import 'profile_wallpaper_decoration.dart';
 import 'profile_wallpaper_credit.dart';
 
-/// The mini card reads verified thumbnails only. Hover never downloads a pack.
+/// The mini card reads verified files only. Hover never downloads a pack.
 class ProfileCardWallpaper extends StatelessWidget {
   const ProfileCardWallpaper({
     required this.id,
@@ -18,7 +18,7 @@ class ProfileCardWallpaper extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shown = PersonalProfileWallpaperCatalog.cardWallpaperId(id);
-    if (!PersonalProfileWallpaperCatalog.isPackWallpaper(shown)) {
+    if (PersonalProfileWallpaperCatalog.resolve(shown).hasImage) {
       return PersonalProfileWallpaperBackdrop(
         wallpaperId: shown,
         quietFailure: true,
@@ -28,11 +28,12 @@ class ProfileCardWallpaper extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         WallpaperPickerThumbnail(id: shown, visitor: visitor),
-        Positioned(
-          top: context.tokens.space.xs,
-          left: context.tokens.space.xs,
-          child: const ProfileWallpaperCredit(small: true),
-        ),
+        if (showsWallpaperCredit(shown))
+          Positioned(
+            top: context.tokens.space.xs,
+            left: context.tokens.space.xs,
+            child: const ProfileWallpaperCredit(small: true),
+          ),
       ],
     );
   }

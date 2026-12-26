@@ -1,3 +1,4 @@
+import '../../features/common/sanction.dart';
 import 'dart:convert';
 
 import '../../features/common/last_online_days.dart';
@@ -16,6 +17,8 @@ final class MenuFriendsView {
   const MenuFriendsView(
     this.state, {
     this.incoming = 0,
+    this.services = const {},
+    this.syncedAt,
     this.retrying = false,
     this.identityUnavailable = const {},
     this.rows = const [],
@@ -30,6 +33,7 @@ final class MenuFriendsView {
     this.section = 'friends',
     this.query = '',
     this.feedback = '',
+    this.sanction,
     this.actions = const {},
     this.chatKeys = const {},
     this.notMigratedChatKeys = const {},
@@ -46,6 +50,8 @@ final class MenuFriendsView {
   final String state;
   final String scope;
   final int incoming;
+  final Map services;
+  final DateTime? syncedAt;
   final bool retrying;
   final Set<MenuFriend> identityUnavailable;
   final List<MenuFriend> rows;
@@ -73,6 +79,7 @@ final class MenuFriendsView {
   final bool refreshing;
   final MenuReadFeedback? readFeedback;
   final String section, query, feedback;
+  final Sanction? sanction;
   final Map<String, List<String>> actions;
   final Set<String> chatKeys;
   final Set<String> notMigratedChatKeys;
@@ -338,6 +345,13 @@ final class MenuFriendsView {
       }
       return MenuFriendsView(
         data['state'] as String,
+        syncedAt: data['syncedAt'] is String
+            ? DateTime.tryParse(data['syncedAt'] as String)?.toLocal()
+            : null,
+        services: {
+          'serviceModes': data['serviceModes'],
+          'offerUpdate': data['offerUpdate'],
+        },
         incoming: incoming,
         retrying: retrying,
         identityUnavailable: Set.unmodifiable(identityUnavailable),
@@ -363,6 +377,7 @@ final class MenuFriendsView {
         section: section as String,
         query: query,
         feedback: feedback,
+        sanction: feedback == 'rejected' ? Sanction.parse(data['sanction']) : null,
         busy: busy,
         refreshing: data['refreshing'] == true,
         readFeedback: MenuReadFeedback.parse(data['readFeedback']),

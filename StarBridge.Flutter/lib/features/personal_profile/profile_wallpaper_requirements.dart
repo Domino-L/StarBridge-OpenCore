@@ -32,37 +32,6 @@ String _localized(AppStrings strings, (String, String, String) name) {
       : name.$1;
 }
 
-// Display copy from the 0.7.4 decoration catalog. The self-only unlock
-// response remains the source for whether any wallpaper can be selected.
-String wallpaperRequirement(AppStrings strings, String packId) {
-  if (packId == 'v5-stanton') {
-    return strings.text('profile.wallpaper.journeyStanton');
-  }
-  if (packId == 'p09') return strings.text('profile.wallpaper.ownCarrack');
-  // Board D423: Grim HEX follows its journey achievement.
-  if (packId == 'v3-grimhex') {
-    return strings
-        .text('profile.wallpaper.completeAchievement')
-        .replaceAll('{name}', strings.text('achievements.grimhex.name'));
-  }
-  // User 12-04: no longer the journey full-set reward, and no way to get it is
-  // announced until the 0.8.0 shop. Owners keep it (the unlock response).
-  if (packId == 'v3-qv-logistics') {
-    return strings.text('profile.wallpaper.notOffered');
-  }
-  if (_achievementNames[packId] case final name?) {
-    return strings
-        .text('profile.wallpaper.completeAchievement')
-        .replaceAll('{name}', _localized(strings, name));
-  }
-  if (_shipNames[packId] case final names?) {
-    return strings
-        .text('profile.wallpaper.ownShip')
-        .replaceAll('{name}', names);
-  }
-  return strings.text('profile.wallpaper.unlockUnknown');
-}
-
 const _achievementNames = {
   'p02': ('初次踏入宇宙', '初次踏入宇宙', 'First Entry'),
   'p03': ('巡礼新巴贝奇', '巡禮新巴貝奇', 'New Babbage Pilgrimage'),

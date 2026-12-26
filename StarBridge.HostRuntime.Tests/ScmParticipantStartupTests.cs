@@ -84,8 +84,49 @@ internal static partial class LegacyPasswordLoginTests
                 DateTimeOffset.UtcNow.AddHours(1), ["profile.read"]), compatibilityReader: reader);
     }
 
+    internal static async Task RootDoesNotWaitOnRelay()
+    {
+        using var transport = new EnrollmentTransport();
+        var coordinator = new StartupOwnerCoordinator { Linked = true };
+        coordinator.ReleaseBackground.TrySetResult();
+        var relay = new HeldStartupRelay();
+        using var reader = new S2CompatibilityReader(coordinator, relay);
+        using var host = StartupParticipantHost(transport, reader);
+        host.EnableParticipantSynchronization();
+        try
+        {
+            await relay.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            var current = await host.GetCurrentAsync(default).WaitAsync(TimeSpan.FromSeconds(2));
+            Check(current.Context is not null && current.Context == host.CurrentContext && coordinator.Reads == 1,
+                "Relay delay must not invalidate SCM authentication");
+            try { host.ResolveLocalDataOwner(current.Context!); throw new Exception("Unconfirmed owner accepted"); }
+            catch (StarBridge.HostRuntime.Privacy.LocalPrivacyOwnerUnavailableException) { }
+        }
+        finally
+        {
+            relay.Release.TrySetResult(LegacyRelayAccessState.Unavailable);
+            host.Dispose();
+            await host.ParticipantLoopCompletion.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    private sealed class HeldStartupRelay : ILegacyRelayAccountPort
+    {
+        internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<LegacyRelayAccessState> Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<LegacyRelayAccessState> EstablishAsync(ScmOAuthSession session, string id, CancellationToken token)
+        {
+            Started.TrySetResult();
+            return Release.Task.WaitAsync(token);
+        }
+        public Task<LegacyRelayProfileReadResult> ReadOwnProfileAsync(ScmOAuthSession session, string id, CancellationToken token) =>
+            throw new InvalidOperationException();
+        public void Reset() { }
+    }
+
     private sealed class StartupOwnerCoordinator : IAccountCompatibilityCoordinator
     {
+        internal bool Linked;
         internal int Reads;
         internal readonly TaskCompletionSource BackgroundStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource ReleaseBackground = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -96,6 +137,7 @@ internal static partial class LegacyPasswordLoginTests
                 BackgroundStarted.TrySetResult();
                 await ReleaseBackground.Task.WaitAsync(token);
             }
+            if (Linked) return new("linked", "unavailable", false, false, [], "fixture");
             return new("unlinked", "notApplicable", false, false, ["linkExistingAccount"], null);
         }
         public Task<AccountBridgeCompatibilityProjection> LinkExistingAsync(ScmOAuthSession session,

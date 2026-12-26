@@ -43,7 +43,6 @@ String journalMonthKey(DateTime month) =>
 final class JournalMonth {
   JournalMonth._(LocalRecordsData wire, bool empty)
     : month = _month(wire['month']),
-      backfillWaitingForGame = wire['backfill'] == 'waitingForGame',
       today = _date(wire['today']),
       firstRecordedDate = wire.optionalDate('firstRecordedDate'),
       shipHoursSince = wire.optionalDate('shipHoursSince'),
@@ -102,7 +101,6 @@ final class JournalMonth {
       JournalResult._parse(wire, (empty) => JournalMonth._(wire, empty));
 
   final DateTime month;
-  final bool backfillWaitingForGame;
   final DateTime today;
   final DateTime? firstRecordedDate;
   final DateTime? shipHoursSince;

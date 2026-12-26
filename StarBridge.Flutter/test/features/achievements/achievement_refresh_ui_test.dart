@@ -115,7 +115,9 @@ void main() {
     await settleAchievementHall(tester);
     final entry = hallCard('first-entry');
     await tester.ensureVisible(entry);
-    await tester.tap(entry);
+    // The card is taller than the 800x600 test window: press its visible top
+    // part, not its centre (English now wraps the toolbar, which moves it down).
+    await tester.tapAt(tester.getRect(entry).topLeft + const Offset(40, 40));
     await tester.pumpAndSettle();
     expect(
       tester

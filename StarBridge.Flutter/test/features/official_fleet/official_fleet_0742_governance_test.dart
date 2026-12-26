@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_menu_anchor.dart';
 import 'package:starbridge_flutter/features/common/organization_governance_port.dart';
 import 'package:starbridge_flutter/features/common/organization_governance_settings.dart';
 import 'package:starbridge_flutter/features/common/organization_identity_card.dart';
@@ -136,25 +136,24 @@ void main() {
       await tester.pumpWidget(
         app(
           OfficialFleetRoleSettings(
+            summary: port,
+            showMembers: true,
             port: port,
             source: source,
-            viewerIsLeader: true,
             onAuthorityRead: () async {},
           ),
         ),
       );
       await tester.pump();
       await tester.pump();
+      await tester.pumpAndSettle();
       final action = tester
-          .widgetList<StarBridgeActionButton>(
-            find.byType(StarBridgeActionButton),
-          )
-          .singleWhere(
-            (button) =>
-                button.child is Text && (button.child as Text).data == '设置角色',
-          );
+          .widgetList<StarBridgeMenuAnchor>(find.byType(StarBridgeMenuAnchor))
+          .expand((menu) => menu.entries)
+          .singleWhere((e) => e.id == 'assign');
+      expect(action.disabledReason, text);
       expect(action.onActivate == null, reason != null);
-      if (text != null) expect(find.text(text), findsOneWidget);
+
       expect(port.writes, isEmpty);
       await tester.pumpWidget(const SizedBox());
     });

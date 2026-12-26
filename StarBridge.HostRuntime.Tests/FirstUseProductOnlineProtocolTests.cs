@@ -45,6 +45,15 @@ internal static partial class FirstUseBusinessOwnerTests
         await Case("local account login commits the original online graph", () => DirectAccountSignIn(false));
         await Case("failed account installation keeps signed-out local game status", () => DirectAccountSignIn(true));
         await Case("account can sign in after completing setup with no log", () => DirectAccountSignIn(false, skipLog: true));
+        foreach (var (status, code) in new[] { ("UNVERIFIED", "firstUse.verification_required"),
+            ("PENDING", "firstUse.verification_pending"), ("REVERIFY_REQUIRED", "firstUse.reverification_required"),
+            ("REVOKED", "firstUse.reverification_required") })
+            await Case($"D1726 sign-in names a {status} identity and continues after verification", () => SignInNamesIdentityStop(status, code));
+        await Case("D1726 sign-in keeps listening the user stopped", SignInKeepsStoppedListening);
+        await Case("D1726 selected log, unverified identity, verified and signed in", () => SignInFinishesSetupItConfirmed(false));
+        await Case("D1726 confirming again keeps listening the user stopped", () => SignInFinishesSetupItConfirmed(true));
+        await Case("D1726 sign-in never applies an unowned statistics choice", SignInKeepsOtherIdentityStatistics);
+        await Case("D1726 a verification code stays with the identity it was requested for", SignInCodeStaysWithItsIdentity);
         await RunReturningUsageMode();
         await Case("product online guide carries explicit identity review through one installation and completion", () => ProductOnlineProtocol(false));
         await Case("completed local setup switches online without replacing its historical receipt", () => ProductOnlineProtocol(false, true));

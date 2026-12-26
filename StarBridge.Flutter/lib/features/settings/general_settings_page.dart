@@ -35,6 +35,7 @@ import 'settings_models.dart';
 import 'v2/settings_layout.dart';
 import '../personal_profile/profile_wallpaper_packs.dart';
 import '../personal_profile/profile_wallpaper_settings.dart';
+import 'wallpaper_storage_row.dart';
 
 /// The three preference-backed settings pages (0.7.4.2 settings v2):
 /// 常规 ([SettingsSection.generalData]), 个性化 and 数据与记录. They share
@@ -382,9 +383,11 @@ class _PreferencePage {
           ),
         SettingsGroup(
           title: strings.text('settings.v2.group.localData'),
-          rows: const [
-            SettingsCapabilityRow(id: 'local-data-management'),
-            SettingsCapabilityRow(id: 'local-data-storage'),
+          rows: [
+            const SettingsCapabilityRow(id: 'local-data-management'),
+            const SettingsCapabilityRow(id: 'local-data-storage'),
+            if (ProfileWallpaperScope.of(context) case final port? when port.available)
+              WallpaperStorageRow(port: port, key: ValueKey(port.generation)),
           ],
         ),
         if (ProfileWallpaperScope.of(context) case final port?

@@ -11,10 +11,12 @@ import '../../features/daily_sign/daily_sign_home.dart';
 import '../../features/direct_messages/chat_avatar.dart';
 import '../../features/direct_messages/direct_messages_contract.dart';
 import '../../features/friends/friends_module.dart';
+import '../../features/game_log/game_telemetry_port.dart';
 import '../../features/gameplay_time/gameplay_account_total.dart';
 import '../../features/gameplay_time/gameplay_time_controller.dart';
 import '../../features/home/home_feature.dart';
 import '../../features/home/home_live_data.dart';
+import '../../features/home/home_news.dart';
 import '../../features/home/home_official_status.dart';
 import '../../features/marketplace/marketplace_controller.dart';
 import '../../features/marketplace/marketplace_copy.dart' show marketLocale;
@@ -51,6 +53,7 @@ FeatureDescriptor createAppHomeFeature(
   ShellChromePort chrome,
   ManualPresenceController? presence, {
   bool coreSpaces = false,
+  GameTelemetryPort? telemetry,
 }) {
   final binding = _dailySigns[data];
   final sign = binding?.attach();
@@ -60,6 +63,7 @@ FeatureDescriptor createAppHomeFeature(
     chrome,
     presence: presence,
     liveData: data,
+    telemetry: telemetry,
     coreSpaces: coreSpaces,
     dailySign: sign == null
         ? null
@@ -167,6 +171,7 @@ HomeLiveData createAppHomeData({
     officialStatus: session == null
         ? null
         : BridgeOfficialStatus(session, mode),
+    news: session == null ? null : BridgeHomeNews(session, mode),
     accountChanges: account.projection,
     accountKind: () {
       final value = account.projection.value;

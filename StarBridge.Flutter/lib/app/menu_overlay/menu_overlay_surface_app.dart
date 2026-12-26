@@ -1,3 +1,4 @@
+import '../../shared/relay_services.dart';
 import 'menu_surface_presentation.dart';
 import 'menu_surface_tool_ports.dart';
 import '../runtime/frame_governor.dart';
@@ -142,6 +143,17 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
         liveFriends: _labels['liveFriends'] == true,
         update: (apply) => setState(apply),
         preferencesFailed: () => _preferencesFailed = true,
+        services: (data) => relayServices.acceptWindow(
+          data,
+          () => unawaited(
+            _notify('friendsAction', {
+              'opening': _opening,
+              'action': 'serviceUpdate',
+              'key': '',
+              'value': '',
+            }),
+          ),
+        ),
         websiteRoot: (root) {
           final current = _preferences;
           if (MenuWindowPreferences.scmWebsiteRoots.contains(root)) {
@@ -321,7 +333,8 @@ class _MenuOverlaySurfaceAppState extends State<MenuOverlaySurfaceApp> {
         argument['visible'] == false) {
       _friendsAck?.cancel();
     }
-    if (method == 'friendsAction') {
+    if (method == 'friendsAction' &&
+        !(argument is Map && argument['action'] == 'serviceUpdate')) {
       _friendsAck?.cancel();
       _friendsAck = Timer(
         const Duration(seconds: 5),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import 'chat_bubble_flow.dart';
+import 'chat_bubble_layers.dart';
 import 'chat_bubble_skin.dart';
 import 'chat_bubble_visibility.dart';
 
@@ -50,7 +51,19 @@ class ChatBubbleMotion extends StatefulWidget {
 
 class _ChatBubbleMotionState extends State<ChatBubbleMotion>
     with TickerProviderStateMixin {
-  late final _entrance = AnimationController(vsync: this, value: 1);
+  late final _entrance = AnimationController(vsync: this, value: 1)
+    ..addListener(_finishLayeredEntry);
+
+  // Flutter's linear simulation finishes strictly after its duration. Do
+  // not schedule another tick when the exact last frame has already landed.
+  void _finishLayeredEntry() {
+    if (widget.description.layers != null &&
+        _entrance.isAnimating &&
+        _entrance.value == 1) {
+      _entrance.stop(canceled: false);
+    }
+  }
+
   late final _hover = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 150),
@@ -218,19 +231,25 @@ class _ChatBubbleMotionState extends State<ChatBubbleMotion>
       },
       child: AnimatedBuilder(
         animation: _hover,
-        child: _withFlow(
-          CustomPaint(
-            foregroundPainter: _BubbleSweep(
-              _entrance,
-              widget.description.sweepColor,
-              widget.borderRadius,
-              widget.paintAccent,
-              widget.cornerCut,
-              widget.shape,
-            ),
-            child: widget.child,
-          ),
-        ),
+        child: widget.description.layers != null
+            ? BubbleTimeline(
+                entry: _entrance,
+                phase: _flow!,
+                child: widget.child,
+              )
+            : _withFlow(
+                CustomPaint(
+                  foregroundPainter: _BubbleSweep(
+                    _entrance,
+                    widget.description.sweepColor,
+                    widget.borderRadius,
+                    widget.paintAccent,
+                    widget.cornerCut,
+                    widget.shape,
+                  ),
+                  child: widget.child,
+                ),
+              ),
         builder: (context, child) => Transform.translate(
           offset: Offset(
             0,

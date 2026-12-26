@@ -16,6 +16,7 @@ if (args is ["--inspect-wpf-migration"])
     return 0; // Read-only classification; inspect the state, not exit code, for eligibility.
 }
 if (args is ["--storage-plan", var productionStoragePlan]) return await StorageMigration.Run(productionStoragePlan);
+if (args is [ClientRestartPlan.Mode, var restartPlan]) return await RestartClient.Run(restartPlan);
 if (args is ["--isolated-storage-plan", var storagePlan]) return await IsolatedStorageMigration.Run(storagePlan);
 if (args.Length != 2 || args[0] is not ("--isolated-plan" or "--isolated-recover")) return 2;
 try

@@ -20,6 +20,7 @@ final class OverlayWorkspaceAppearance {
     required this.isReleased,
     required this.isAvailable,
     bool? isPreviewAvailable,
+    this.isOwnershipPending = false,
   }) : _previewAvailable = isPreviewAvailable;
 
   final String id;
@@ -39,6 +40,10 @@ final class OverlayWorkspaceAppearance {
   final bool isReleased;
   final bool isAvailable;
   final bool? _previewAvailable;
+
+  /// The host has not read this account's points ownership yet (0.7.5.1).
+  /// Optional field: older hosts never send it.
+  final bool isOwnershipPending;
 
   bool get isPreviewAvailable => _previewAvailable ?? isReleased;
 
@@ -61,8 +66,10 @@ final class OverlayWorkspaceAppearance {
       'isReleased',
       'isAvailable',
     };
-    if (!setEquals(source.keys.toSet(), fields) &&
-        !setEquals(source.keys.toSet(), {...fields, 'isPreviewAvailable'})) {
+    const optional = {'isPreviewAvailable', 'isOwnershipPending'};
+    final keys = source.keys.toSet();
+    if (!keys.containsAll(fields) ||
+        !optional.containsAll(keys.difference(fields))) {
       throw const FormatException('Invalid overlay appearance fields.');
     }
     final id = source['id'];
@@ -82,6 +89,7 @@ final class OverlayWorkspaceAppearance {
     final isReleased = source['isReleased'];
     final isAvailable = source['isAvailable'];
     final isPreviewAvailable = source['isPreviewAvailable'];
+    final isOwnershipPending = source['isOwnershipPending'] ?? false;
     final color = RegExp(r'^#[0-9A-Fa-f]{6}$');
     if (id is! String ||
         id.isEmpty ||
@@ -108,6 +116,8 @@ final class OverlayWorkspaceAppearance {
         isAvailable is! bool ||
         (source.containsKey('isPreviewAvailable') &&
             isPreviewAvailable is! bool) ||
+        isOwnershipPending is! bool ||
+        (isOwnershipPending && (isAvailable || !requiresEntitlement)) ||
         (isAvailable && !isReleased) ||
         (isReleased && !requiresEntitlement && !isAvailable)) {
       throw const FormatException('Invalid overlay appearance values.');
@@ -130,6 +140,7 @@ final class OverlayWorkspaceAppearance {
       isReleased: isReleased,
       isAvailable: isAvailable,
       isPreviewAvailable: isPreviewAvailable as bool?,
+      isOwnershipPending: isOwnershipPending,
     );
   }
 
@@ -137,6 +148,7 @@ final class OverlayWorkspaceAppearance {
     bool? isReleased,
     bool? isAvailable,
     bool? isPreviewAvailable,
+    bool? isOwnershipPending,
   }) => OverlayWorkspaceAppearance(
     id: id,
     displayNameZh: displayNameZh,
@@ -155,6 +167,9 @@ final class OverlayWorkspaceAppearance {
     isReleased: isReleased ?? this.isReleased,
     isAvailable: isAvailable ?? this.isAvailable,
     isPreviewAvailable: isPreviewAvailable ?? _previewAvailable,
+    isOwnershipPending: isAvailable == true
+        ? false
+        : isOwnershipPending ?? this.isOwnershipPending,
   );
 }
 

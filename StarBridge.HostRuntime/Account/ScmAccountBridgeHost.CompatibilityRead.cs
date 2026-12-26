@@ -6,7 +6,35 @@ namespace StarBridge.HostRuntime.Account;
 internal sealed partial class ScmAccountBridgeHost
 {
     private sealed record LocalOwnerRead(BridgeAccountContext Context, long Generation, ScmOAuthSession Session,
-        long Sequence, TaskCompletionSource<AccountBridgeCompatibilityProjection> Completion);
+        long Sequence, TaskCompletionSource<AccountBridgeCompatibilityProjection> Completion)
+    {
+        internal TaskCompletionSource EnteringRelay { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    // SCM link verification still gates the root. A slow relay must not hold the
+    // account dispatch barrier. Only ObserveLocalDataOwner can grant storage access.
+    private async Task EnsureRootOwnerAsync(CancellationToken token)
+    {
+        var confirmation = EnsureLocalDataOwnerAsync(token);
+        LocalOwnerRead? read;
+        lock (_localOwnerGate) read = _localOwnerRead;
+        if (!confirmation.IsCompleted && read is not null && read.Generation == Generation &&
+            ReferenceEquals(read.Session, _session) && Volatile.Read(ref _participantLoopEnabled) &&
+            await Task.WhenAny(confirmation, read.EnteringRelay.Task) != confirmation)
+        {
+            _ = ObservePendingConfirmationAsync(confirmation);
+            token.ThrowIfCancellationRequested();
+            return;
+        }
+        await confirmation;
+    }
+
+    private static async Task ObservePendingConfirmationAsync(Task confirmation)
+    {
+        try { await confirmation.ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
+        catch (Exception) { /* The owner flight records failure and retains the identity gate. */ }
+    }
     private LocalOwnerRead? _localOwnerRead;
 
     private Task<AccountBridgeCompatibilityProjection> ReadLocalDataOwnerSingleFlightAsync(
@@ -63,7 +91,7 @@ internal sealed partial class ScmAccountBridgeHost
         try
         {
             token.ThrowIfCancellationRequested();
-            result = await _compatibilityReader!.ReadAsync(read.Session, token).ConfigureAwait(false);
+            result = await _compatibilityReader!.ReadAsync(read.Session, token, () => read.EnteringRelay.TrySetResult()).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
@@ -72,14 +100,20 @@ internal sealed partial class ScmAccountBridgeHost
         {
             // Some transports report IO/HTTP failure while observing cancellation.
             token.ThrowIfCancellationRequested();
-            Support.IdentityGateJournal.Event("owner-compat", $"code=compat-unavailable exception={Support.IdentityGateJournal.Type(error)}");
-            // A timed-out identity-link read leaves no http-response line; name it
-            // in the auth log next to the sign-in it follows.
-            Auth.ScmAuthDiagnostics.Write("account-handoff", "owner-compat", "failed",
-                $"exceptionType={Support.IdentityGateJournal.Type(error)}" +
-                (error is HttpRequestException { StatusCode: { } code } ? $" status={(int)code}" : ""));
+            var blocked = ScmUpstreamBlockedException.Find(error);
+            // Nothing was sent: the brake writes one summary for all of these.
+            if (blocked is not { Local: true })
+            {
+                Support.IdentityGateJournal.Event("owner-compat", $"code=compat-unavailable exception={Support.IdentityGateJournal.Type(error)}");
+                // A timed-out identity-link read leaves no http-response line; name it
+                // in the auth log next to the sign-in it follows.
+                Auth.ScmAuthDiagnostics.Write("account-handoff", "owner-compat", "failed",
+                    $"exceptionType={Support.IdentityGateJournal.Type(error)}" +
+                    (error is HttpRequestException { StatusCode: { } code } ? $" status={(int)code}" : ""));
+            }
             ObserveLocalDataOwnerFailure(read.Context, read.Generation, read.Sequence, read.Session);
             _compatibilityReader!.Reset();
+            if (blocked is not null) throw new AccountBridgeHostException(AccountBridgeStableErrors.ScmUnreachable, true);
             // Same retry set as the sign-in route: a transport failure without a
             // status, or 407/502/503/504. Every other HTTP answer is final.
             var retryable = error is not HttpRequestException { StatusCode: { } status } ||

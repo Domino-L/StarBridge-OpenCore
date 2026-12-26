@@ -69,7 +69,7 @@ void main() {
       roomOn: false,
     ),
     (
-      description: 'JOIN-SHARING FIX6: publishes a missing event row once while publication is on',
+      description: '0751-ASKS: a missing event row stays missing while publication is on',
       eventOff: false,
       eventOn: false,
       scopeOff: false,
@@ -111,7 +111,7 @@ void main() {
       roomOn: false,
     ),
     (
-      description: 'CX-074: room-only effective scope adds a missing event row exactly once',
+      description: '0751-ASKS: room-only effective scope adds no missing event row',
       eventOff: false,
       eventOn: false,
       scopeOff: false,
@@ -178,26 +178,14 @@ void main() {
       }
       expect(h.port.writes, 0);
       expect(h.port.applies, 0);
-      if (scenario.eventOff || scenario.eventOn || scenario.scopeOff ||
-          !(scenario.publication && (scenario.otherOn || scenario.roomOn))) {
-        expect(eventHost.writes, isEmpty);
-        expect(eventHost.snapshot['settings'], {
-          'room': room,
-          'communities': originalRows,
-        });
-      } else {
-        final write = eventHost.writes.single.payload;
-        expect(write['expectedRevision'], scenario.revision);
-        expect(write['expectedPublicationRevision'], h.port.revision);
-        expect(write['publicationEnabled'], isTrue);
-        expect(write['settings'], {
-          'room': room,
-          'communities': [
-            ...originalRows,
-            {'code': 'B', 'joinedAt': membershipTime, 'choice': _eventOn},
-          ],
-        });
-      }
+      // Only he turns an activity on.
+      await tester.pump(const Duration(minutes: 5));
+      await h.settle(tester);
+      expect(eventHost.writes, isEmpty);
+      expect(eventHost.snapshot['settings'], {
+        'room': room,
+        'communities': originalRows,
+      });
       await h.dispose(tester);
       await tester.runAsync(eventHost.close);
     });

@@ -16,9 +16,9 @@ public sealed partial class OverlayViewModel
     internal void QueueGameEventNotification(
         OverlayEventNotificationTypes eventType, string title, OverlayEventDetail detail, bool important, bool positive,
         Func<bool>? isCurrent = null, Func<IReadOnlyList<PlayerRow>, OverlayEventDetail>? currentDetail = null,
-        bool isDeviceLocal = false)
+        bool isDeviceLocal = false, string? contractMarkup = null)
     {
         QueueEventNotification(eventType, title, detail.Text, positive ? OnlineBrush : AlertBrush,
-            important, isCurrent, currentDetail, isDeviceLocal, negative: !positive, nameLength: detail.NameLength);
+            important, isCurrent, currentDetail, isDeviceLocal, negative: !positive, nameLength: detail.NameLength, contractMarkup: contractMarkup);
     }
 }

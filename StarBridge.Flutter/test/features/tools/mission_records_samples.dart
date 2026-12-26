@@ -33,6 +33,18 @@ CatalogRow record({
 
 final class RecordsPort extends ChangeNotifier implements MissionRecordsPort {
   @override
+  int recordsVersion = 0;
+  void completeLive(int count) {
+    summary = {
+      ...summary,
+      'total': count,
+      'groups': [record(count: count)],
+      'recordsVersion': ++recordsVersion,
+    };
+    notifyListeners();
+  }
+
+  @override
   bool supported = true;
   bool online = true;
   @override
@@ -82,6 +94,7 @@ final class RecordsPort extends ChangeNotifier implements MissionRecordsPort {
   }
 
   void retire({bool offline = true}) {
+    recordsVersion = 0;
     online = !offline;
     notifyListeners();
   }

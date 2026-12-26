@@ -217,7 +217,7 @@ void main() {
       };
     await t.pumpWidget(terminalApp(ToolsPage(recordsPort: records)));
     await settle(t);
-    for (final text in ['暂无数据', '还没有记录', '打开后显示总数', '打开按键查看后显示绑定数']) {
+    for (final text in ['暂无数据', '还没有记录', '打开后显示总数', '打开按键设置后显示绑定数']) {
       expect(find.text(text), findsOneWidget);
     }
     // Importing and its reasons live inside 任务库, not on the tile.

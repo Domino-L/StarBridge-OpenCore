@@ -16,6 +16,9 @@ internal static class OfficialFleetContextCacheTests
     {
         var root = Path.Combine(Path.GetTempPath(), "sb-official-context-cache-" + Guid.NewGuid().ToString("N"));
         var store = new LocalPrivacyStore(root);
+        // The main fleet is chosen after the first question about sharing was answered.
+        store.Save(Owner, 0, Guid.NewGuid().ToString("N"), new(true, new(PlayerSharedStateFields.None, false, false, []),
+            new(PlayerSharedStateFields.None, false), []), () => true);
         long generation = 1;
         var bridge = new OfficialFleetRealtimePrivacyBridge(store, () => (Owner, generation),
             (_, _, _) => Task.FromResult(new OfficialRealtimeContextWire(4, "officialFleet:7", Target, null, "initial", true)), () => true);

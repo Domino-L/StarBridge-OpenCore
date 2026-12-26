@@ -156,7 +156,6 @@ const communitiesZhCn = <String, String>{
   'communities.empty.discover': '暂无可发现的社区组织。',
   'communities.emptySearch': '没有符合的组织，试试其他名称。',
   'communities.example': '示例场景：操作只影响示例组织。',
-  'communities.ownerHint': '负责人退出需要先完成转让或解散。管理入口将在后续接入。',
   'communities.identityUnavailable': '请检查右上角账号状态，登录后重试。',
   'communities.unavailable': '暂时无法读取社区组织，请检查连接后重试。',
   'communities.readTransient': '暂时无法同步组织，请稍后重试。',
@@ -166,6 +165,7 @@ const communitiesZhCn = <String, String>{
   'communities.dataInvalid': '未能读取有效的组织资料，请重试。',
   'communities.refreshRequired': '组织状态可能已变化，请核对刷新后的资料再操作。',
   'communities.outcomeUnknown': '暂时无法确认操作结果。请核对刷新后的组织状态，不要重复提交。',
+  'communities.ownerTransferRequired': '负责人不能直接退出。可以在成员管理里先转让负责人。',
   'communities.identityRequired':
       '这个 SCM 账号还没有验证游戏身份，这次操作没有执行。请先到 设置 › 账号与识别 点“验证游戏身份”，完成后再试。',
   'communities.identityAmbiguous':
@@ -173,7 +173,7 @@ const communitiesZhCn = <String, String>{
 };
 const communitiesZhTw = <String, String>{
   'communities.sharing.unsavedRetry': '共享設定未儲存，點此重試',
-  'communities.sidebarPresence': '遊戲中 {inGame} · 線上 {online}',
+  'communities.sidebarPresence': '遊戲中 {inGame} · 在線 {online}',
   'communities.sidebarPresenceStale': '{presence} · {age}',
   'communities.sidebarPresenceStaleTooltip': '人數是 {age}的，暫時沒能更新',
   'communities.sidebarPresenceAgeMinutes': '{count} 分鐘前',
@@ -329,7 +329,6 @@ const communitiesZhTw = <String, String>{
   'communities.empty.discover': '暫無可發現的社群組織。',
   'communities.emptySearch': '沒有符合的組織，試試其他名稱。',
   'communities.example': '示例場景：操作只影響示例組織。',
-  'communities.ownerHint': '負責人退出需要先完成轉讓或解散。管理入口將在後續接入。',
   'communities.identityUnavailable': '請檢查右上角帳號狀態，登入後重試。',
   'communities.unavailable': '暫時無法讀取社群組織，請檢查連線後重試。',
   'communities.readTransient': '暫時無法同步組織，請稍後重試。',
@@ -339,6 +338,7 @@ const communitiesZhTw = <String, String>{
   'communities.dataInvalid': '未能讀取有效的組織資料，請重試。',
   'communities.refreshRequired': '組織狀態可能已變更，請核對重新整理後的資料再操作。',
   'communities.outcomeUnknown': '暫時無法確認操作結果。請核對重新整理後的組織狀態，不要重複提交。',
+  'communities.ownerTransferRequired': '負責人不能直接退出。可以在成員管理裡先轉讓負責人。',
   'communities.identityRequired':
       '這個 SCM 帳號還沒有驗證遊戲身分，這次操作沒有執行。請先到 設定 › 帳號與識別 點「驗證遊戲身分」，完成後再試。',
   'communities.identityAmbiguous':
@@ -347,7 +347,7 @@ const communitiesZhTw = <String, String>{
 const communitiesEn = <String, String>{
   'communities.sharing.unsavedRetry':
       'Sharing settings weren\'t saved. Tap to retry.',
-  'communities.sidebarPresence': 'In game {inGame} · Online {online}',
+  'communities.sidebarPresence': 'In game {inGame} · online {online}',
   'communities.sidebarPresenceStale': '{presence} · {age}',
   'communities.sidebarPresenceStaleTooltip':
       'Counts from {age}; not refreshed yet',
@@ -514,7 +514,6 @@ const communitiesEn = <String, String>{
   'communities.emptySearch': 'No matching communities. Try another name.',
   'communities.example':
       'Example scene: actions only affect sample communities.',
-  'communities.ownerHint': 'Owners must transfer ownership or disband before leaving. Management will be available in a later update.',
   'communities.identityUnavailable':
       'Check your account at the top right, sign in, then retry.',
   'communities.unavailable':
@@ -528,6 +527,7 @@ const communitiesEn = <String, String>{
   'communities.dataInvalid': 'Could not read valid community details. Retry.',
   'communities.refreshRequired': 'The community may have changed. Check the refreshed details before acting.',
   'communities.outcomeUnknown': 'The result is unconfirmed. Check the refreshed community state before submitting again.',
+  'communities.ownerTransferRequired': "An owner can't leave directly. You can transfer ownership from member management first.",
   'communities.identityRequired': "This SCM account hasn't verified its game identity, so nothing was changed. Go to Settings › Account & identity, choose Verify game identity, then try again.",
   'communities.identityAmbiguous': "Nothing was changed: different accounts in this organization share the same name, so the person can't be told apart yet. Don't submit again; contact an organization admin.",
 };

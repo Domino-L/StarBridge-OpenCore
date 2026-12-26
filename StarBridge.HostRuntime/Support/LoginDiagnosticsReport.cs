@@ -10,6 +10,7 @@ internal static class LoginDiagnosticsReport
 {
     internal const int TailBytes = 256 * 1024;
     internal const int ReportBytes = 16 * 1024;
+    internal const string IdentityStep = "game-identity";
     private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
     {
         "step", "outcome", "status", "elapsedMs", "exceptionType", "reason", "source",
@@ -48,6 +49,17 @@ internal static class LoginDiagnosticsReport
             }
         }
         if (start < 0) return report.Append("没有记录：未找到最近一次登录。\n").ToString();
+        // The last identity result decides; a later success clears an earlier stop.
+        var identity = lines.Skip(start).Select(Parse).LastOrDefault(fields => fields.GetValueOrDefault("step") == IdentityStep);
+        if (identity?.GetValueOrDefault("outcome") == "blocked")
+            report.Append("登录结果: SCM 已授权，").Append(identity.GetValueOrDefault("reason") switch
+            {
+                "verificationRequired" => "被游戏身份验证拦下（账号还没有绑定游戏身份）",
+                "reverifyRequired" or "revoked" => "被游戏身份验证拦下（需要重新验证）",
+                "verificationPending" => "被游戏身份验证拦下（验证等待 SCM 确认）",
+                "mismatch" => "游戏身份与所选日志不一致",
+                _ => "游戏身份没有核对通过"
+            }).Append('\n');
         var selected = new List<string>();
         for (var i = start - 1; i >= 0; i--)
             if (Parse(lines[i]).GetValueOrDefault("step") == "region-routing")

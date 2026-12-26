@@ -1,3 +1,4 @@
+import 'community_management_directory.dart';
 import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:async';
@@ -54,6 +55,13 @@ final class CommunityWorkspaceMembers {
   final Widget? refreshingIndicator;
   CommunityWorkspaceController get model => currentModel();
   String t(String key) => workspaceText(context, key);
+  Widget management() => CommunityManagementDirectory(
+    key: ValueKey((model, model.targetRef)),
+    model: model,
+    port: port,
+    openDialog: openDialog,
+    contextInvalidations: contextInvalidations,
+  );
   Widget build() {
     final workspace = model.workspace!;
     final members = model.displayMembers;
@@ -294,6 +302,7 @@ final class CommunityWorkspaceMembers {
         maxWidth: 96,
         loading: model.imageLoading(member.memberRef),
         loadFailed: model.imageFailed(member.memberRef),
+        fadeOnChange: true,
         icon: StandardIconSemantic.person,
       ),
     );

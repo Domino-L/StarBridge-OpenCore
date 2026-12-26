@@ -1,3 +1,5 @@
+import '../../shared/relay_services.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -277,6 +279,11 @@ final class _DefaultOfficialFleetModule implements OfficialFleetModule {
     if (_disposed) {
       return Future<void>.value();
     }
+    if (!discardContext &&
+        RelayService.officialFleet.blocked &&
+        _projection.value.availability != OfficialFleetAvailability.loading) {
+      return Future.value();
+    }
     if (!discardContext && _readTask != null) return _readTask!;
     ++_requestRevision;
     unawaited(_cancelProfileRead());
@@ -352,7 +359,9 @@ final class _DefaultOfficialFleetModule implements OfficialFleetModule {
           _availableAt != null &&
           DateTime.now().difference(_availableAt!) < _retainFor;
       if (snapshot.availability == OfficialFleetAvailability.unavailable &&
-          (snapshot.transientFailure || recent) &&
+          (RelayService.officialFleet.blocked ||
+              snapshot.transientFailure ||
+              recent) &&
           !snapshot.discardContext &&
           previous.availability == OfficialFleetAvailability.available) {
         communication.retainReadOnly();
@@ -361,7 +370,9 @@ final class _DefaultOfficialFleetModule implements OfficialFleetModule {
           failureKey: snapshot.failureKey ?? 'officialFleet.error.transient',
         );
         _completedRevision = revision;
-        if (!snapshot.transientFailure && _retainExpiryAt == null) {
+        if (!RelayService.officialFleet.blocked &&
+            !snapshot.transientFailure &&
+            _retainExpiryAt == null) {
           _retainExpiryAt = _availableAt!.add(_retainFor);
           _syncRetainExpiry();
         }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/design_system/components/starbridge_page_state.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_interaction_theme.dart';
 import 'package:starbridge_flutter/features/marketplace/marketplace_contract_detail.dart';
@@ -156,10 +157,17 @@ void main() {
     expect(find.textContaining('本页 0 个（共 40 个）'), findsOneWidget);
     expect(find.text('这一页没有符合条件的合约'), findsOneWidget);
     expect(find.text('已报名'), findsNothing);
+    // Paging belongs to the empty state, not alone at the page's bottom.
+    final state = find.byType(StarBridgePageState);
+    final more = find.byKey(const Key('market-contracts-more'));
+    expect(find.descendant(of: state, matching: more), findsOneWidget);
+    final clear = tester.getRect(find.byKey(const Key('page-state-empty-secondary')));
+    expect(tester.getRect(more).center.dy, closeTo(clear.center.dy, 8));
+    expect(tester.getRect(more).left - clear.right, inInclusiveRange(0, 40));
     await tester.tap(find.byKey(const Key('market-contracts-more')));
     await tester.pumpAndSettle();
     expect(port.calls.where((x) => x.$1 == 'list').last.$2['page'], 2);
-    await tester.tap(find.byKey(const Key('market-contracts-clear')));
+    await tester.tap(find.byKey(const Key('page-state-empty-secondary')));
     await tester.pumpAndSettle();
     expect(find.text('这一页没有符合条件的合约'), findsNothing);
   });

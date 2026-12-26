@@ -13,6 +13,8 @@ public sealed class LocalMissionRecords(string dataRoot) : IAsyncDisposable
     private readonly Dictionary<(BridgeAccountContext, string), MissionEvidence> _live = [];
     private Task _writer = Task.CompletedTask;
     private bool _stopping;
+    private long _version;
+    internal event Action<BridgeAccountContext, long>? RecordsChanged;
     internal int WriteFailures { get; private set; }
 
     public string? DirectoryFor(BridgeAccountContext? owner)
@@ -28,21 +30,32 @@ public sealed class LocalMissionRecords(string dataRoot) : IAsyncDisposable
     internal async Task<MissionRecordsSnapshot> ReadAsync(BridgeAccountContext owner, CancellationToken token = default)
     {
         await _gate.WaitAsync(token).ConfigureAwait(false);
-        try { using var store = new LocalMissionRecordsStore(DirectoryFor(owner)!); return store.Read(); }
+        try { using var store = new LocalMissionRecordsStore(DirectoryFor(owner)!); return store.Read() with { Version = _version }; }
         finally { _gate.Release(); }
     }
     public async Task<MissionRecordsMergeResult> MergeAsync(BridgeAccountContext owner,
         IEnumerable<LocalMissionRecord> records, Func<bool> current, CancellationToken token = default)
     {
         await _gate.WaitAsync(token).ConfigureAwait(false);
+        long committed = 0;
         try
         {
             token.ThrowIfCancellationRequested();
             if (!current()) throw new OperationCanceledException();
             using var store = new LocalMissionRecordsStore(DirectoryFor(owner)!);
-            return store.Merge(records, () => !token.IsCancellationRequested && current());
+            var result = store.Merge(records, () => !token.IsCancellationRequested && current());
+            if (store.RecordsChanged) committed = ++_version;
+            return result;
         }
-        finally { _gate.Release(); }
+        finally
+        {
+            _gate.Release();
+            if (committed != 0)
+            {
+                // Notification failure cannot undo an already committed import.
+                try { RecordsChanged?.Invoke(owner, committed); } catch { }
+            }
+        }
     }
 
     public static IReadOnlyList<LocalMissionGroup> Summarize(IEnumerable<LocalMissionRecord> records) => records

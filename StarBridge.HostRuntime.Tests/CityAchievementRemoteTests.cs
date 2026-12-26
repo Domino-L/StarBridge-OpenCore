@@ -29,6 +29,45 @@ internal static class CityAchievementRemoteTests
         {
             if (request.Method == HttpMethod.Get)
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { schemaVersion = 1, earnedAt = new Dictionary<string, string>() }) };
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath ==
+                "/app-api/starbridge/v1/achievements/observations/fatal-collision")
+            {
+                using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(HostTestSource.Root,
+                    "contracts", "achievements", "fatal-collision-observation.json")));
+                using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                var sent = payload.RootElement;
+                var expected = fixture.RootElement.GetProperty("request");
+                Require(sent.EnumerateObject().Count() == 3 && sent.GetProperty("schemaVersion").GetInt32() == 1 &&
+                    sent.GetProperty("handleHash").GetString() == FirstEntryObservation.HashHandle("Pilot_A") &&
+                    sent.GetProperty("evidence").GetString() == expected.GetProperty("evidence").GetString(), "minimal collision payload");
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(fixture.RootElement.GetProperty("response").Clone()) };
+            }
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath ==
+                "/app-api/starbridge/v1/achievements/observations/narrow-escape")
+            {
+                using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(HostTestSource.Root,
+                    "contracts", "achievements", "narrow-escape-observation.json")));
+                using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                var sent = payload.RootElement;
+                var expected = fixture.RootElement.GetProperty("request");
+                Require(sent.EnumerateObject().Count() == 3 && sent.GetProperty("schemaVersion").GetInt32() == 1 &&
+                    sent.GetProperty("handleHash").GetString() == FirstEntryObservation.HashHandle("Pilot_A") &&
+                    sent.GetProperty("evidence").GetString() == expected.GetProperty("evidence").GetString(), "minimal escape payload");
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(fixture.RootElement.GetProperty("response").Clone()) };
+            }
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath ==
+                "/app-api/starbridge/v1/achievements/observations/first-death")
+            {
+                using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(HostTestSource.Root,
+                    "contracts", "achievements", "first-death-observation.json")));
+                using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                var sent = payload.RootElement;
+                var expected = fixture.RootElement.GetProperty("request");
+                Require(sent.EnumerateObject().Count() == 3 && sent.GetProperty("schemaVersion").GetInt32() == 1 &&
+                    sent.GetProperty("handleHash").GetString() == FirstEntryObservation.HashHandle("Pilot_A") &&
+                    sent.GetProperty("evidence").GetString() == expected.GetProperty("evidence").GetString(), "minimal first death payload");
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(fixture.RootElement.GetProperty("response").Clone()) };
+            }
             Require(request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath ==
                 "/app-api/starbridge/v1/achievements/observations/city", "city route");
             Require(request.Headers.Authorization?.Parameter == "synthetic-access", "existing authenticated transport");
@@ -70,6 +109,12 @@ internal static class CityAchievementRemoteTests
             var remote = (IAchievementRemote)host;
             var observation = new CityObservation(1, FirstEntryObservation.HashHandle("Pilot_A"), "orison", "PLAYER_LOCATION");
             var owner = host.CurrentContext!;
+            var crash = await remote.ObserveCrashAsync(owner, 1, new(1, FirstEntryObservation.HashHandle("Pilot_A"), "player-pilot"), default);
+            Require(crash.NewlyEarned && crash.EarnedAt.ContainsKey("journey-fatal-collision"), "single collision receipt");
+            var escape = await remote.ObserveEscapeAsync(owner, 1, new(1, FirstEntryObservation.HashHandle("Pilot_A"), "medbed-t1x3"), default);
+            Require(escape.NewlyEarned && escape.EarnedAt.ContainsKey("journey-narrow-escape"), "single escape receipt");
+            var firstDeath = await remote.ObserveFirstDeathAsync(owner, 1, new(1, FirstEntryObservation.HashHandle("Pilot_A"), "player-died"), default);
+            Require(firstDeath.NewlyEarned && firstDeath.EarnedAt.ContainsKey("journey-first-death"), "single first death receipt");
             var receipt = await remote.ObserveCityAsync(owner, 1, observation, default);
             Require(receipt.NewlyEarned.SequenceEqual(new[] { "journey-orison", "journey-stanton" }), "decode new-grant list");
             foreach (var city in StarBridge.Core.Achievements.JourneyAchievementPolicy.Tokens)

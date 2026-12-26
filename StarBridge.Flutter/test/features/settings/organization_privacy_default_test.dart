@@ -176,7 +176,7 @@ void main() {
       expect(port.stored, 9);
     },
   );
-  test('missing scope gets default with one scoped save', () async {
+  test('missing scope stays missing until he chooses', () async {
     final port = DefaultFixture()
       ..stored = 9
       ..settings = LocalPrivacySettings.editorDefaults.copyWith(
@@ -188,11 +188,8 @@ void main() {
     c.organizationPrivacy.initialize();
     await Future<void>.delayed(Duration.zero);
     await c.organizationPrivacy.settled;
-    expect(
-      port.settings.communities!.where((s) => s.code == 'B').single.fields,
-      9,
-    );
-    expect(port.writes, 1);
+    expect(port.settings.communities!.map((s) => s.code), ['A']);
+    expect(port.writes, 0);
   });
   test('device store is durable and rejects malformed preference', () async {
     final dir = await Directory.systemTemp.createTemp('org-default-test-');

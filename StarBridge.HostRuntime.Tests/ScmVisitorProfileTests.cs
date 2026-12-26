@@ -357,7 +357,7 @@ internal static partial class LegacyPasswordLoginTests
 
     private sealed class ScmVisitorTransport : HttpMessageHandler
     {
-        internal int Calls;
+        internal int Calls, Salutes;
         internal bool AllowFriendIdentity;
         internal bool AllowOwnProfile;
         internal bool WrongTarget;
@@ -374,6 +374,12 @@ internal static partial class LegacyPasswordLoginTests
         {
             var target = "scm-v1:" + new string('a', 64);
             var path = Uri.UnescapeDataString(request.RequestUri!.AbsolutePath);
+            if (request.Method == HttpMethod.Post && path == "/app-api/starbridge/v1/personal-profile/visitor/" + target + "/salute")
+            {
+                Salutes++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content = new StringContent("{\"alreadyToday\":false}", System.Text.Encoding.UTF8, "application/json") });
+            }
             if (path.Contains("/account-facts/", StringComparison.Ordinal))
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             if (AllowOwnProfile && path == "/app-api/starbridge/v1/personal-profile")

@@ -1,4 +1,5 @@
 import 'menu_overlay_text.dart';
+import 'menu_chat_bubble_feed.dart';
 import '../localization/app_strings.dart';
 import 'package:flutter/widgets.dart' show Locale;
 import 'dart:async';
@@ -40,7 +41,9 @@ final class MenuCommsSession
   MenuCommsSession(
     this.port,
     this._sendView, {
+    this.bubbles,
     this.archive,
+    this.mayPublishReceipt,
     this.locale,
     this.ownAvatar,
     this.identityChanges,
@@ -76,12 +79,19 @@ final class MenuCommsSession
   final _attachmentCodes = <String, String>{};
   int _attachmentSerial = 0;
   final void Function(Map<String, Object?>) _sendView;
-  void _publish(Map<String, Object?> view) => _sendView(
-    resolveMenuOverlayValue(
+  final MenuChatBubbleFeed? bubbles;
+  void _publish(Map<String, Object?> view) {
+    final display = resolveMenuOverlayValue(
       _avatars.enabled ? view : withoutMenuAvatars(view),
       AppStrings.resolve(locale?.call() ?? const Locale('zh', 'CN')),
-    ) as Map<String, Object?>,
-  );
+    ) as Map<String, Object?>;
+    final feed = bubbles;
+    if (feed == null) return _sendView(display);
+    final partner = shown && !identityRefused && view['messages'] is List
+        ? selectedRow?.ref
+        : null;
+    feed.publish(display, partner, _sendView);
+  }
   @override
   set showAvatars(bool value) {
     if (isDisposed || _avatars.enabled == value) return;
@@ -113,6 +123,11 @@ final class MenuCommsSession
   String historyIdentity(Conversation row) => row.conversationKey ?? row.ref;
   bool _sending = false;
   int _receiptSerial = 0;
+  @override
+  final bool Function()? mayPublishReceipt;
+  (String, int)? _focusRead;
+  bool _transportUnavailable = false;
+  bool _loadedLatest = false;
   @override
   void openChat(MenuChatTarget? target) {
     if (isDisposed || !shown || _sending) return;
@@ -180,6 +195,9 @@ final class MenuCommsSession
         'invitation': _invitations?.opened == true ? _invitationView : null,
         'inviteAvailable': !identityRefused && _invitations?.supportsSend == true,
         if (identityRefused) 'receipts': <String, String>{},
+        if (!identityRefused && _focusRead != null &&
+            (permissionAt != null || _transportUnavailable))
+          'focusRead': _focusRead!.$1,
         'archiveAvailable': archive != null,
         'busy': _sending,
         'rows': menuConversationRows(targets, _portraits),
@@ -316,7 +334,7 @@ final class MenuCommsSession
     _invitationView = null;
     _attachmentCodes.clear();
     _cancel();
-    receipting = false;
+    _focusRead = null;
     receipts.clear();
     readRef = null;
     readThrough = 0;
@@ -385,19 +403,27 @@ final class MenuCommsSession
       }
     }
     if (action == 'read') {
-      final through = receipts[key];
-      // A visible receipt beats directory supplementation; cancel first (no concurrent bridge operations).
-      if (through != null && supplementing) _cancel();
-      if (through != null &&
-          !reading &&
-          !receipting &&
-          permissionFresh &&
-          selectedRow != null &&
-          port is DirectReadReceiptPort &&
-          (port as DirectReadReceiptPort).supportsReadReceipts &&
-          (readRef != selectedRow!.ref || through > readThrough)) {
-        unawaited(markRead(selectedRow!.ref, through, readEpoch));
+      final focused = key == _focusRead?.$1;
+      final through = focused ? _focusRead?.$2 : receipts[key];
+      final target = selectedRow;
+      if (through == null ||
+          target == null ||
+          identityRefused ||
+          (permissionAt == null && !_transportUnavailable) ||
+          _invitations?.opened == true) {
+        return;
       }
+      final row = targets[_selectedKey];
+      if (focused && (row == null || row.unread == 0)) return;
+      final local = focused && _loadedLatest;
+      if (_transportUnavailable || mayPublishReceipt?.call() == false) {
+        if (local) clearDisplayedUnread(target.ref);
+        return;
+      }
+      if (!permissionFresh) return;
+      // A visible receipt beats directory supplementation; cancel first (no concurrent bridge operations).
+      if (supplementing) _cancel();
+      queueReceipt(target.ref, through, local: local);
       return;
     }
     if (action == 'select') {
@@ -434,6 +460,10 @@ final class MenuCommsSession
     final cached = selected == null
         ? null
         : historyPages[(historyIdentity(selected), _before)];
+    // A retry can retain the same displayed page, never its send permission.
+    if (action != 'retry' || cached == null || identityRefused) _focusRead = null;
+    _transportUnavailable = false;
+    receipts.clear();
     emit(
       cached == null
           ? (targets.isEmpty
@@ -549,8 +579,18 @@ final class MenuCommsSession
               'request_outgoing',
             }.contains(page.state);
         permissionAt = DateTime.now();
+        _transportUnavailable = false;
         receipts.clear();
         final receiptKeys = <String, String>{};
+        // Separate from viewport receipts so automatic visibility cannot
+        // impersonate an explicit focus. Only the opaque key leaves this engine.
+        _focusRead = null;
+        final incoming = page.messages.where((m) => m.incoming).lastOrNull;
+        _loadedLatest = _before == 0 &&
+            (page.messages.lastOrNull?.sequence ?? 0) >= page.latest;
+        if (incoming != null && incoming.sequence > 0) {
+          _focusRead = ('r${++_receiptSerial}', incoming.sequence);
+        }
         if (port is DirectReadReceiptPort &&
             (port as DirectReadReceiptPort).supportsReadReceipts) {
           for (var i = 0; i < page.messages.length; i++) {
@@ -673,6 +713,7 @@ final class MenuCommsSession
           error.code == 'unavailable' &&
           selectedRow != null &&
           currentView['state'] == 'ready') {
+        _transportUnavailable = true;
         // An unavailable transport is not a permission denial. Existing grants
         // still expire after 30 seconds; the server rechecks every actual send.
         receipts.clear();
@@ -696,6 +737,7 @@ final class MenuCommsSession
       _hasOlder = false;
       canSend = false;
       permissionAt = null;
+      _focusRead = null;
       receipts.clear();
       emit(
         restricted
@@ -706,6 +748,7 @@ final class MenuCommsSession
       if (isCurrentRead(epoch)) {
         reading = false;
         supplementing = false;
+        drainReceipts(transportAvailable: !_transportUnavailable);
       }
     }
   }
@@ -742,6 +785,7 @@ final class MenuCommsSession
     identityChanges?.removeListener(_identityChanged);
     show(false);
     isDisposed = true;
+    bubbles?.dispose();
     drafts.clear();
     historyPages.clear();
     _avatars.dispose();

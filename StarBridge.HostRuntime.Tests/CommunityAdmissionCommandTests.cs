@@ -90,6 +90,8 @@ internal static class CommunityAdmissionCommandTests
             var result = await client.ManageAdmissionsAsync("bearer", body, "account:1", () => { }, default);
             var expected = mode == "accepted" ? "accepted" : mode == "unavailable" ? "rejected" : "unknown";
             Check(result.Status == expected && handler.Writes == 1, "receipt outcome validated: " + mode);
+            if (mode == "unavailable")
+                Check(result.Error == "inviteInvalid", "unavailable generation receipt identifies an invalid invite");
             Check(await client.ManageAdmissionsAsync("bearer", body, "account:1", () => { }, default) == result &&
                 handler.Writes == 1, "receipt retry cannot replay write");
         }

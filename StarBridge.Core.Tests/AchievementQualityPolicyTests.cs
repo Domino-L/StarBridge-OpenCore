@@ -7,6 +7,10 @@ internal static class AchievementQualityPolicyTests
 {
     internal static void RunAll()
     {
+        if (System.Text.Json.JsonSerializer.Serialize(AchievementQuality.Red) != "\"red\"" ||
+            AchievementQualityPolicy.PointsFor(AchievementQuality.Red) != 3000)
+            throw new InvalidOperationException("Red must serialize as red and award 3000 points.");
+
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "StarBridge.sln")))
             directory = directory.Parent;
@@ -14,13 +18,22 @@ internal static class AchievementQualityPolicyTests
         var source = File.ReadAllText(Path.Combine(directory.FullName,
             "StarBridge.Flutter/lib/features/achievements/achievement_points.dart"));
 
-        var aliases = Regex.Matches(source, @"\b(_[a-zA-Z]\w*)\s*=\s*AchievementQuality\.(steel|cyan|gold)\b")
+        var aliases = Regex.Matches(source, @"\b(_[a-zA-Z]\w*)\s*=\s*AchievementQuality\.(steel|cyan|gold|red)\b")
             .ToDictionary(match => match.Groups[1].Value,
                 match => Enum.Parse<AchievementQuality>(match.Groups[2].Value, ignoreCase: true), StringComparer.Ordinal);
         AchievementQuality Quality(string token) => aliases.TryGetValue(token.Trim(), out var quality)
             ? quality : throw new InvalidOperationException($"Unrecognized Dart quality alias {token}.");
 
-        Compare("_ownQuality", Parse(source, "_ownQuality", "AchievementQuality", Quality), AchievementQualityPolicy.Own);
+        // Only these four may exist on one side: the 0.8.0 pair achievements have no judging in Core yet.
+        // 0.8.0 补齐判定后删：adding them to Core must also remove them from this list.
+        var dartOwn = Parse(source, "_ownQuality", "AchievementQuality", Quality);
+        foreach (var id in new[] { "partners-man", "partners-legend-captain", "partners-medic", "partners-revived" })
+            if (!dartOwn.Remove(id) || AchievementQualityPolicy.Own.ContainsKey(id))
+                throw new InvalidOperationException($"{id} is no longer a Dart-only quality.");
+        Compare("_ownQuality", dartOwn, AchievementQualityPolicy.Own);
+        foreach (var quality in Enum.GetValues<AchievementQuality>())
+            if (!Regex.IsMatch(source, $@"(?m)^  AchievementQuality\.{quality.ToString().ToLowerInvariant()} => {AchievementQualityPolicy.PointsFor(quality)},"))
+                throw new InvalidOperationException($"Dart and Core award different points for {quality}.");
         var scm = Regex.Match(source, @"(?ms)^const _scmQuality = <String, Map<String, AchievementQuality>>\{(.*?)^\};");
         if (!scm.Success) throw new InvalidOperationException("Dart SCM quality groups are missing.");
         var groups = Regex.Matches(scm.Groups[1].Value, @"(?m)^  '([^']+)': \{([^{}]*)\},");
@@ -79,6 +92,8 @@ internal static class AchievementQualityPolicyTests
             !ContractAchievementPolicy.IsAward(ContractAchievementPolicy.GauntletGraduate))
             throw new InvalidOperationException("Unexpected Gauntlet bounds or graduation mapping.");
         Check("first-entry", 0, null, AchievementQuality.Steel, 250);
+        Check(CollectionAchievementPolicy.GunsId, 0, null, AchievementQuality.Red, 3000);
+        Check("journey-narrow-escape", 0, null, AchievementQuality.Red, 3000);
         Check("journey-stanton", 0, null, AchievementQuality.Cyan, 600);
         Check("journey-pyro-all", 0, null, AchievementQuality.Gold, 1500);
         Check("hangar-home", 3, null, AchievementQuality.Cyan, 600);
@@ -99,7 +114,10 @@ internal static class AchievementQualityPolicyTests
 
     private static void CheckPrerequisites(string root)
     {
-        var catalog = File.ReadAllText(Path.Combine(root, "StarBridge.Flutter/lib/features/achievements/achievement_catalog.dart"));
+        // The definition class (default prerequisite mode) and the catalog entries live in two files.
+        var achievements = Path.Combine(root, "StarBridge.Flutter/lib/features/achievements");
+        var catalog = File.ReadAllText(Path.Combine(achievements, "achievement_definition.dart")) + "\n" +
+            File.ReadAllText(Path.Combine(achievements, "achievement_catalog.dart"));
         var defaultMode = Regex.Match(catalog, @"this\.prerequisiteMode\s*=\s*AchievementPrerequisiteMode\.(\w+)");
         var dartRules = new Dictionary<string, AchievementPrerequisite>(StringComparer.Ordinal);
         foreach (Match definition in Regex.Matches(catalog, @"(?ms)^  AchievementDefinition\((.*?)^  \),"))

@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -19,11 +21,8 @@ import 'package:starbridge_flutter/features/achievements/achievement_points.dart
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_achievement_showcase.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_showcases.dart';
 
-import '../../_support/solid_png.dart';
 import '../friends/social_layout_test.dart' show chatVisualFile, loadFonts;
 import 'profile_picker_test_support.dart' show carry, drop;
-
-final _pickerArt = TestArtBundle({'assets/achievements/'});
 
 const _limit = PersonalProfileShowcases.maximumAchievements;
 const _first = 'first-entry';
@@ -37,6 +36,71 @@ Finder _control(String suffix) =>
 Finder _tile(String id) => find.byKey(Key('profile-achievement-pick-$id'));
 Finder _number(String id, int order) =>
     find.descendant(of: _tile(id), matching: find.text('$order'));
+
+/// The open-source export has no achievement card art. Any asset the bundle
+/// cannot serve under assets/achievements/ is answered with a solid-colour PNG
+/// made here, so these tests check picker behaviour, not the private pictures.
+class _FallbackArtBundle extends PlatformAssetBundle {
+  static final _png = _solidPng(8, 8, 0x3A, 0x6E, 0x9E);
+
+  @override
+  Future<ByteData> load(String key) async {
+    try {
+      return await super.load(key);
+    } catch (_) {
+      if (!key.startsWith('assets/achievements/')) rethrow;
+      return ByteData.sublistView(_png);
+    }
+  }
+
+  @override
+  Future<ui.ImmutableBuffer> loadBuffer(String key) async {
+    try {
+      return await super.loadBuffer(key);
+    } catch (_) {
+      if (!key.startsWith('assets/achievements/')) rethrow;
+      return ui.ImmutableBuffer.fromUint8List(_png);
+    }
+  }
+}
+
+final _fallbackArt = _FallbackArtBundle();
+
+Uint8List _solidPng(int width, int height, int r, int g, int b) {
+  final raw = BytesBuilder();
+  for (var y = 0; y < height; y++) {
+    raw.addByte(0);
+    for (var x = 0; x < width; x++) {
+      raw.add([r, g, b]);
+    }
+  }
+  final out = BytesBuilder()..add([137, 80, 78, 71, 13, 10, 26, 10]);
+  void chunk(String type, List<int> data) {
+    final body = [...ascii.encode(type), ...data];
+    out
+      ..add(_u32(data.length))
+      ..add(body)
+      ..add(_u32(_crc32(body)));
+  }
+
+  chunk('IHDR', [..._u32(width), ..._u32(height), 8, 2, 0, 0, 0]);
+  chunk('IDAT', zlib.encode(raw.takeBytes()));
+  chunk('IEND', const []);
+  return out.takeBytes();
+}
+
+List<int> _u32(int v) => [v >> 24 & 255, v >> 16 & 255, v >> 8 & 255, v & 255];
+
+int _crc32(List<int> bytes) {
+  var crc = 0xFFFFFFFF;
+  for (final byte in bytes) {
+    crc ^= byte;
+    for (var i = 0; i < 8; i++) {
+      crc = crc & 1 == 1 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+    }
+  }
+  return crc ^ 0xFFFFFFFF;
+}
 
 String _slotId(WidgetTester tester, int index) => tester
     .widget<AchievementArt>(
@@ -79,7 +143,7 @@ Future<({Future<List<String>?> result})> _open(
         locale,
       ),
       builder: (_, child) => DefaultAssetBundle(
-        bundle: _pickerArt,
+        bundle: _fallbackArt,
         child: RepaintBoundary(key: _boundary, child: child),
       ),
       home: Scaffold(

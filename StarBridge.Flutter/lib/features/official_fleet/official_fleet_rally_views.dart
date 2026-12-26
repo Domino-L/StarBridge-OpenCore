@@ -1,3 +1,4 @@
+import '../../shared/relay_services.dart';
 import '../../shared/visible_surface.dart';
 import '../../design_system/interaction/starbridge_alert_dialog.dart';
 
@@ -7,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../app/localization/quote_title.dart';
 import '../../app/presence/account_presence_scope.dart';
 import '../../design_system/appearance/appearance_scope.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
@@ -14,6 +16,7 @@ import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_snack_bar.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'official_fleet_rally.dart';
+import 'official_fleet_rally_frame.dart';
 import 'official_fleet_activity_rally.dart';
 import 'official_fleet_rally_compose.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
@@ -41,7 +44,7 @@ class OfficialFleetRallyStartButton extends StatelessWidget {
         child: StarBridgeActionButton(
           kind: StarBridgeActionKind.primary,
           controlKey: const Key('official-fleet-rally-start'),
-          onActivate: controller.busy
+          onActivate: RelayService.officialFleet.blocked || controller.busy
               ? null
               : (source) => showStarBridgeDialog<void>(
                   context,
@@ -240,7 +243,10 @@ class _OfficialFleetRallyDialogState extends State<OfficialFleetRallyDialog> {
                                   controlKey: const Key(
                                     'official-fleet-rally-send',
                                   ),
-                                  onActivate: !valid || controller.busy
+                                  onActivate:
+                                      RelayService.officialFleet.blocked ||
+                                          !valid ||
+                                          controller.busy
                                       ? null
                                       : _send,
                                   child: Text(rallyCopy(strings, 'send')),
@@ -426,46 +432,49 @@ class _OfficialFleetRallyStripState extends State<OfficialFleetRallyStrip>
       if (rally == null || (!rally.activeAt(now) && !owner)) {
         return const SizedBox.shrink();
       }
-      final strings = AppStrings.of(context), tokens = context.tokens;
-      final text = Theme.of(context).textTheme;
+      final strings = AppStrings.of(context);
       final live = rally.activeAt(now);
-      Widget count(int value, String key) => Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(
-              text: '$value ',
-              style: text.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-            ),
-            TextSpan(
-              text: strings.text(key),
-              style: text.bodySmall?.copyWith(
-                color: tokens.colors.textSecondary,
-              ),
-            ),
-          ],
-        ),
-      );
-      Widget answer(OfficialFleetRallyAnswer value, String key) =>
-          StarBridgeActionButton(
-            controlKey: Key('official-fleet-rally-answer-${value.name}'),
-            kind:
-                rally.answer == value ||
-                    (widget.activityStage &&
-                        rally.answer == null &&
-                        value == OfficialFleetRallyAnswer.coming)
-                ? StarBridgeActionKind.primary
-                : StarBridgeActionKind.secondary,
-            onActivate: controller.busy
-                ? null
-                : (source) => _run(source, () => controller.respond(value)),
-            child: Text(strings.text(key)),
+      String count(int value, String key) => '$value ${strings.text(key)}';
+      Widget action(
+        Key key,
+        String label,
+        StarBridgeActionKind kind,
+        Future<String?> Function() run,
+      ) {
+        void activate(InteractionSource source) => _run(source, run);
+        final disabled = RelayService.officialFleet.blocked || controller.busy;
+        if (widget.activityStage) {
+          return StarBridgeActionButton(
+            controlKey: key,
+            kind: kind,
+            onActivate: disabled ? null : activate,
+            child: Text(label),
           );
-      Widget end() => StarBridgeActionButton(
-        controlKey: const Key('official-fleet-rally-end'),
-        onActivate: controller.busy
-            ? null
-            : (source) => _run(source, controller.end),
-        child: Text(strings.text('officialFleet.rally.end')),
+        }
+        return rallyAction(
+          context,
+          controlKey: key,
+          kind: kind,
+          onActivate: disabled ? null : activate,
+          label: label,
+        );
+      }
+
+      Widget answer(OfficialFleetRallyAnswer value, String key) => action(
+        Key('official-fleet-rally-answer-${value.name}'),
+        strings.text(key),
+        rally.answer == value ||
+                (rally.answer == null &&
+                    value == OfficialFleetRallyAnswer.coming)
+            ? StarBridgeActionKind.primary
+            : StarBridgeActionKind.secondary,
+        () => controller.respond(value),
+      );
+      Widget end() => action(
+        const Key('official-fleet-rally-end'),
+        strings.text('officialFleet.rally.end'),
+        StarBridgeActionKind.secondary,
+        controller.end,
       );
       if (widget.activityStage && live) {
         return OfficialFleetActivityRally(
@@ -488,66 +497,38 @@ class _OfficialFleetRallyStripState extends State<OfficialFleetRallyStrip>
           ],
         );
       }
-      return Container(
+      return RallyFrame(
         key: const Key('official-fleet-rally-strip'),
-        margin: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: live ? tokens.colors.warningSoft : null,
-          border: Border.all(
-            color: live ? tokens.colors.warning : tokens.colors.textDisabled,
-          ),
+        tone: live ? RallyTone.live : RallyTone.ended,
+        title: strings.text(
+          live ? 'officialFleet.rally.live' : 'officialFleet.rally.closed',
         ),
-        child: Wrap(
-          spacing: 18,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              strings.text(
-                live
-                    ? 'officialFleet.rally.live'
-                    : 'officialFleet.rally.closed',
-              ),
-              style: text.labelLarge?.copyWith(
-                color: live
-                    ? tokens.colors.warning
-                    : tokens.colors.textSecondary,
-                fontWeight: FontWeight.w700,
-              ),
+        event: quoteTitle(strings.locale, rally.text),
+        details: [
+          count(rally.coming, 'officialFleet.rally.coming'),
+          count(rally.cannot, 'officialFleet.rally.cannot'),
+          if (rally.pending case final int pending)
+            count(pending, 'officialFleet.rally.pending'),
+          if (live)
+            rallyCount(
+              strings,
+              'officialFleet.rally.left',
+              rally.minutesLeft(now),
             ),
-            Text(
-              '「${rally.text}」',
-              key: const Key('official-fleet-rally-text-shown'),
+        ],
+        actions: [
+          if (live && owner) end(),
+          if (controller.canRespond) ...[
+            answer(
+              OfficialFleetRallyAnswer.coming,
+              'officialFleet.rally.coming',
             ),
-            count(rally.coming, 'officialFleet.rally.coming'),
-            count(rally.cannot, 'officialFleet.rally.cannot'),
-            if (rally.pending case final int pending)
-              count(pending, 'officialFleet.rally.pending'),
-            if (live)
-              Text(
-                rallyCount(
-                  strings,
-                  'officialFleet.rally.left',
-                  rally.minutesLeft(now),
-                ),
-                style: text.bodySmall?.copyWith(
-                  color: tokens.colors.textSecondary,
-                ),
-              ),
-            if (live && owner) end(),
-            if (controller.canRespond) ...[
-              answer(
-                OfficialFleetRallyAnswer.coming,
-                'officialFleet.rally.coming',
-              ),
-              answer(
-                OfficialFleetRallyAnswer.cannot,
-                'officialFleet.rally.cannot',
-              ),
-            ],
+            answer(
+              OfficialFleetRallyAnswer.cannot,
+              'officialFleet.rally.cannot',
+            ),
           ],
-        ),
+        ],
       );
     },
   );

@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'marketplace_change_text.dart';
+import '../../design_system/components/starbridge_page_state.dart';
 
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/styles/marketplace_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import 'marketplace_controller.dart';
 import 'marketplace_refresh.dart';
+import 'marketplace_contracts_copy.dart' show contractText;
 import 'marketplace_copy.dart';
 import 'marketplace_details.dart' show MarketQualityBadge;
 import 'marketplace_port.dart';
@@ -366,25 +368,22 @@ class _WarehouseState extends State<MarketplaceWarehousePage> {
         child: LinearProgressIndicator(minHeight: 2),
       );
     }
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: failed
-          ? marketTextAction(
-              key: const Key('market-warehouse-retry'),
-              onPressed: retry,
-              child: Text(
-                _t(
-                  context,
-                  error == 'marketplace.reauthorize_required'
-                      ? 'needsScm'
-                      : 'failed',
-                ),
-              ),
-            )
-          : Text(
-              _t(context, 'empty'),
-              style: TextStyle(color: context.tokens.colors.textSecondary),
-            ),
+    if (failed) {
+      return StarBridgePageState.failed(
+        body: contractText(context, '交易服务暂时没有回应，稍后可以重新读取。'),
+        onAction: (_) => retry(),
+      );
+    }
+    final open = widget.market.openScm;
+    return StarBridgePageState.empty(
+      title: _t(context, 'empty'),
+      body: _t(context, switch (view) {
+        1 => 'ledgerBody',
+        2 => 'escrowBody',
+        _ => 'inventoryBody',
+      }),
+      actionLabel: open == null ? null : _t(context, 'openScm'),
+      onAction: open == null ? null : (_) => open(context),
     );
   }
 
@@ -701,11 +700,21 @@ const _copy = <String, List<String>>{
   'stockOut': ['出库', '出庫', 'Out'],
   'stockIn': ['入库', '入庫', 'In'],
   'adjust': ['调整', '調整', 'Adjust'],
-  'empty': ['这里还没有东西。', '這裡還沒有東西。', 'Nothing here yet.'],
-  'failed': [
-    '暂时读不到仓储，点此重试。',
-    '暫時讀不到倉儲，點此重試。',
-    'Could not load storage. Tap to retry.',
+  'empty': ['这里还没有东西', '這裡還沒有東西', 'Nothing here yet'],
+  'inventoryBody': [
+    '仓位里的物品和可用数量会列在这里。',
+    '倉位裡的物品和可用數量會列在這裡。',
+    'Items in storage and their available quantities appear here.',
+  ],
+  'ledgerBody': [
+    '最近 30 天的库存变动会列在这里。',
+    '最近 30 天的庫存變動會列在這裡。',
+    'Stock changes from the last 30 days appear here.',
+  ],
+  'escrowBody': [
+    '交易中托管的物品会列在这里。',
+    '交易中託管的物品會列在這裡。',
+    'Items held in escrow for trades appear here.',
   ],
   'needsScm': [
     '仓储需要 SCM 授权更新后才能使用。',

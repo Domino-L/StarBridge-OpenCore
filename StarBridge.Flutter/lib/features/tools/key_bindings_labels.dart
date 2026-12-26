@@ -1,4 +1,5 @@
 import '../../app/localization/app_strings.dart';
+import 'key_bindings_layouts.dart';
 import 'key_bindings_port.dart';
 
 /// Our own words for the game's input names. Anything unknown stays as written.
@@ -12,45 +13,6 @@ String _pick(AppStrings strings, (String, String, String) copy) {
 }
 
 const _keys = <String, (String, String, String)>{
-  'lalt': ('左 Alt', '左 Alt', 'Left Alt'),
-  'ralt': ('右 Alt', '右 Alt', 'Right Alt'),
-  'lctrl': ('左 Ctrl', '左 Ctrl', 'Left Ctrl'),
-  'rctrl': ('右 Ctrl', '右 Ctrl', 'Right Ctrl'),
-  'lshift': ('左 Shift', '左 Shift', 'Left Shift'),
-  'rshift': ('右 Shift', '右 Shift', 'Right Shift'),
-  'space': ('空格', '空白鍵', 'Space'),
-  'enter': ('回车', 'Enter', 'Enter'),
-  'escape': ('Esc', 'Esc', 'Esc'),
-  'tab': ('Tab', 'Tab', 'Tab'),
-  'backspace': ('退格', '退格', 'Backspace'),
-  'capslock': ('大写锁定', '大寫鎖定', 'Caps Lock'),
-  'insert': ('Insert', 'Insert', 'Insert'),
-  'delete': ('Delete', 'Delete', 'Delete'),
-  'home': ('Home', 'Home', 'Home'),
-  'end': ('End', 'End', 'End'),
-  'pgup': ('Page Up', 'Page Up', 'Page Up'),
-  'pgdn': ('Page Down', 'Page Down', 'Page Down'),
-  'up': ('方向键上', '方向鍵上', 'Up'),
-  'down': ('方向键下', '方向鍵下', 'Down'),
-  'left': ('方向键左', '方向鍵左', 'Left'),
-  'right': ('方向键右', '方向鍵右', 'Right'),
-  'minus': ('-', '-', '-'),
-  'equals': ('=', '=', '='),
-  'comma': ('逗号', '逗號', 'Comma'),
-  'period': ('句号', '句號', 'Period'),
-  'slash': ('斜杠', '斜線', 'Slash'),
-  'backslash': ('\\', '\\', '\\'),
-  'semicolon': (';', ';', ';'),
-  'apostrophe': ("'", "'", "'"),
-  'lbracket': ('[', '[', '['),
-  'rbracket': (']', ']', ']'),
-  'grave': ('`', '`', '`'),
-  'np_add': ('小键盘 +', '數字鍵 +', 'Numpad +'),
-  'np_subtract': ('小键盘 -', '數字鍵 -', 'Numpad -'),
-  'np_multiply': ('小键盘 *', '數字鍵 *', 'Numpad *'),
-  'np_divide': ('小键盘 /', '數字鍵 /', 'Numpad /'),
-  'np_period': ('小键盘 .', '數字鍵 .', 'Numpad .'),
-  'np_enter': ('小键盘回车', '數字鍵 Enter', 'Numpad Enter'),
   'mouse1': ('鼠标左键', '滑鼠左鍵', 'Left mouse button'),
   'mouse2': ('鼠标右键', '滑鼠右鍵', 'Right mouse button'),
   'mouse3': ('鼠标中键', '滑鼠中鍵', 'Middle mouse button'),
@@ -91,7 +53,6 @@ const _gamepad = <String, (String, String, String)>{
 };
 
 final _mouseButton = RegExp(r'^mouse(\d+)$');
-final _numpadDigit = RegExp(r'^np_(\d)$');
 final _function = RegExp(r'^f\d{1,2}$');
 final _button = RegExp(r'^button(\d+)$');
 final _hat = RegExp(r'^hat(\d+)_(up|down|left|right)$');
@@ -119,9 +80,12 @@ String _token(AppStrings strings, String device, String token) {
     if (_axis.hasMatch(t)) return text('axis', t.toUpperCase());
     if (t == 'throttlez') return text('throttle');
   }
+  if (device == 'keyboardMouse' &&
+      keyboardLayouts.values.any((layout) => layout.tokens.contains(t))) {
+    return keyCapLegend(strings, t);
+  }
   if (_keys[t] case final copy?) return _pick(strings, copy);
   if (_mouseButton.firstMatch(t) case final m?) return text('mouse', m[1]!);
-  if (_numpadDigit.firstMatch(t) case final m?) return text('numpad', m[1]!);
   if (_function.hasMatch(t) || t.length == 1) return t.toUpperCase();
   return token;
 }
@@ -140,8 +104,12 @@ String _device(AppStrings strings, KeyBindingEntry binding) {
   };
 }
 
-/// One binding in words, such as "左 Alt + F8" or "摇杆 1：按钮 3，双击".
-String keyBindingLabel(AppStrings strings, KeyBindingEntry binding) {
+/// One binding in words, such as "LAlt + F8" or "摇杆 1：按钮 3，双击".
+String keyBindingLabel(
+  AppStrings strings,
+  KeyBindingEntry binding, {
+  bool includeMode = true,
+}) {
   if (binding.device == 'unknown') return binding.input;
   final device = _device(strings, binding);
   if (binding.cleared) {
@@ -160,17 +128,18 @@ String keyBindingLabel(AppStrings strings, KeyBindingEntry binding) {
   final keys = tokens
       .map((token) => _token(strings, binding.device, token))
       .join(' + ');
-  final mode = _mode(strings, binding);
+  final mode = includeMode ? keyBindingMode(strings, binding) : null;
   return '${device.isEmpty ? '' : '$device${strings.text('keyBindings.colon')}'}'
       '$keys${mode == null ? '' : '${strings.text('keyBindings.comma')}$mode'}';
 }
 
-String? _mode(AppStrings strings, KeyBindingEntry binding) {
+String? keyBindingMode(AppStrings strings, KeyBindingEntry binding) {
   if ((binding.multiTap ?? 1) == 2) {
     return strings.text('keyBindings.mode.double');
   }
   final mode = binding.mode;
   if (mode == null) return null;
+  if (mode == 'tap') return strings.text('keyBindings.mode.tap');
   if (mode.startsWith('double_tap')) {
     return strings.text('keyBindings.mode.double');
   }

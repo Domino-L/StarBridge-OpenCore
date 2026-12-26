@@ -6,6 +6,12 @@ import 'starbridge_icons_v2_spec.dart';
 // StarBridge graphic-design award-cup geometry, selected by the user.
 // Retains the delivered 24-unit coordinates and compact-detail rule.
 final List<IconSpec> achievementIconsV2 = [
+  IconSpec('squadLeader', '小队队长', iconGroups[3], ['SB.squadLeader'], (g) {
+    g.fp([
+      12, 2, 15, 8.5, 22, 9.5, 17, 14.5, 18.2, 21,
+      12, 17.7, 5.8, 21, 7, 14.5, 2, 9.5, 9, 8.5,
+    ]);
+  }),
   IconSpec('achievement', '成就中心', iconGroups[0], ['SB.achievement'], (g) {
     g.p([6.83, 5.7, 3, 5.7, 3, 8.6, 5.2, 10.8, 7.6, 10.8]);
     g.p([17.17, 5.7, 21, 5.7, 21, 8.6, 18.8, 10.8, 16.4, 10.8]);

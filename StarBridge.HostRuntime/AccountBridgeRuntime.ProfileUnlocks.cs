@@ -5,7 +5,7 @@ using StarBridge.NativeBridge;
 namespace StarBridge.HostRuntime;
 
 internal sealed record ProfileUnlocksObservation(
-    BridgeAccountContext Context, long Generation, long Refresh, long Archive, long Achievement)
+    BridgeAccountContext Context, long Generation, long Refresh, long Archive, long Achievement, long Redemption = 0)
 {
     internal (BridgeAccountContext Context, long Generation) Owner => (Context, Generation);
 }
@@ -18,7 +18,8 @@ public sealed partial class AccountBridgeRuntime
     internal ProfileUnlocksObservation? ProfileUnlocksState =>
         !_disposed && !_firstUseCandidate && !_requestRetirement.IsClosed &&
         _host is ScmAccountBridgeHost scm && scm.ProfileUnlocksOwner is { } owner
-            ? new(owner.Context, owner.Generation, owner.Refresh, owner.Archive, _dispatcher.ProfileUnlockAchievementRevision)
+            ? new(owner.Context, owner.Generation, owner.Refresh, owner.Archive,
+                _dispatcher.ProfileUnlockAchievementRevision, owner.Redemption)
             : null;
 
     internal Task<ProfileUnlockedItem[]?> ReadProfileUnlocksAsync(ProfileUnlocksObservation observation, CancellationToken token)

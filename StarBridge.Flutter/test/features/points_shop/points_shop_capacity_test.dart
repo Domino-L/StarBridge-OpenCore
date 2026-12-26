@@ -54,7 +54,7 @@ void main() {
     }
   });
 
-  testWidgets('one overview row resizes and opens the full category', (
+  testWidgets('two overview rows resize and open the full category', (
     tester,
   ) async {
     final items = capacityItems()
@@ -66,8 +66,8 @@ void main() {
       items,
       window: const Size(1280, 1200),
     );
-    expect(find.byType(PointsShopBandCard), findsNWidgets(4));
-    tester.view.physicalSize = const Size(520, 1200);
+    expect(find.byType(PointsShopBandCard), findsNWidgets(5));
+    tester.view.physicalSize = const Size(460, 2000);
     await tester.pumpAndSettle();
     expect(find.byType(PointsShopBandCard), findsNWidgets(2));
     await tester.tap(shopKey('view-all-chatBubble'));

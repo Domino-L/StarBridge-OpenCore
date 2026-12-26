@@ -15,14 +15,14 @@ internal sealed record LocalLogEvidenceObservation(string State, string? SourceK
 /// </summary>
 internal sealed class LocalLogEvidenceOwner(LocalFirstUseStore store,
     Func<GameProcessSession>? processProbe = null, TimeProvider? time = null, Func<bool>? current = null,
-    Func<bool>? setupComplete = null)
+    Func<bool>? setupComplete = null, Action? afterHistoryVerification = null)
 {
     private readonly object _gate = new();
     private readonly TimeProvider _clock = time ?? TimeProvider.System;
     private readonly Func<GameProcessSession> _probe = processProbe ?? GameLogIdentityReader.Probe;
     private readonly Func<bool> _current = current ?? (() => true);
     private readonly FreshGameEvidenceReader _fresh = new(processProbe, time);
-    private readonly LocalIdentityDiscovery _history = new(time);
+    private readonly LocalIdentityDiscovery _history = new(time, afterHistoryVerification);
     private LocalLogEvidenceObservation? _cached;
     private LocalFirstUseSource? _cachedSource;
     private string? _stamp;
@@ -57,6 +57,33 @@ internal sealed class LocalLogEvidenceOwner(LocalFirstUseStore store,
             var path = _fresh.CheckSelection(logPath, version);
             var saved = store.SelectSource(revision, Op(), path, version, _current);
             return Refresh(saved.SelectedSourceKey!);
+        }
+    }
+
+    internal string BlockReason(string sourceKey, string state)
+    {
+        lock (_gate)
+        {
+            if (!_current()) return "firstUse.context_changed";
+            var source = Selected(store.Read());
+            if (source is null || source.SourceKey != sourceKey) return "firstUse.source_changed";
+            var process = _probe();
+            return process.State switch
+            {
+                "notRunning" => "firstUse.game_not_running",
+                "running" when !string.Equals(process.LogPath, source.LogPath, StringComparison.OrdinalIgnoreCase)
+                    => "firstUse.game_other_folder",
+                "running" => state switch
+                {
+                    "changed" or "incomplete" => "firstUse.log_changing",
+                    "limit" => "firstUse.log_too_large",
+                    "unavailable" or "unsafe" => "firstUse.log_unreadable_scan",
+                    "conflict" => "firstUse.multiple_game_accounts",
+                    "missing" => "firstUse.log_no_identity",
+                    _ => "firstUse.game_not_ready"
+                },
+                _ => "firstUse.game_process_unreadable"
+            };
         }
     }
 

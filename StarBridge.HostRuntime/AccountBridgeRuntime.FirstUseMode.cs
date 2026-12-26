@@ -422,6 +422,12 @@ public sealed partial class AccountBridgeRuntime
             {
                 if (!ReceiptCurrent()) return false;
                 if (_gameLog is not null) _gameLog.CityArrival -= ObserveCityArrival;
+                if (_gameLog is not null) _gameLog.FatalCollision -= ObserveCrash;
+                if (_gameLog is not null) _gameLog.NarrowEscape -= ObserveEscape;
+                if (_gameLog is not null) _gameLog.CollectionPickup -= ObserveCollection;
+                if (_gameLog is not null) _gameLog.ItemCollected -= ObserveCollectionItem;
+                if (_gameLog is not null) _gameLog.FirstDeath -= ObserveFirstDeath;
+                if (_gameLog is not null) _gameLog.LastDrink -= ObserveLastDrink;
                 if (_gameLog is not null) _gameLog.ContractQueued -= WakeContractAchievements;
                 if (_gameLog is not null) _gameLog.PublicationChanged -= WakeGamePublication;
                 _gameLog = sampler;

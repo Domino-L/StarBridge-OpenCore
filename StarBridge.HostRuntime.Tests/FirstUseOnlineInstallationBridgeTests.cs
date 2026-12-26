@@ -74,7 +74,7 @@ internal static partial class FirstUseBusinessOwnerTests
         Check(result.Response.SessionGeneration == request.SessionGeneration && result.Response.CorrelationId == request.CorrelationId &&
             payload.GetProperty("controlGeneration").GetInt64() == native.Generation && native.Generation > request.SessionGeneration &&
             payload.GetProperty("phase").GetString() == "completed" && payload.GetProperty("modeState").GetString() == "online" &&
-            payload.GetProperty("modeRevision").GetInt64() == 4 && c.Images.Count == 3 && c.Observers.Count == 1 && f.Original.Clock.Timers == 7,
+            payload.GetProperty("modeRevision").GetInt64() == 4 && c.Images.Count == 2 && c.Observers.Count == 1 && f.Original.Clock.Timers == 7,
             "Real Composite route bypasses the retired lease and consumes real composition once, preserving original response generation.");
         Check((await composite.DispatchAsync(InstallationRequest(native, FirstUseOnlineInstallationBridgeDispatcher.InstallRequest)))
             .Response.Status != BridgeResponseStatuses.Ok, "Completed installation cannot replay old confirmation.");
@@ -105,7 +105,7 @@ internal static partial class FirstUseBusinessOwnerTests
         var joined = route.DispatchAsync(InstallationRequest(native, request.Name)).AsTask();
         Check(!joined.IsCompleted && c.Images.Count == 0 && f.Coordinator.Reads == 1, "Duplicate observer joins one physical attempt.");
         f.Coordinator.Release.TrySetResult();
-        Check(InstallationPayload(await Finish(joined)).GetProperty("modeState").GetString() == "online" && c.Images.Count == 3,
+        Check(InstallationPayload(await Finish(joined)).GetProperty("modeState").GetString() == "online" && c.Images.Count == 2,
             "One actual composition after original IO exit.");
         await native.DisposeAsync();
     }

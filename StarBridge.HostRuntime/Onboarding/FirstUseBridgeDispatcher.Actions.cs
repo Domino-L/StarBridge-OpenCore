@@ -164,7 +164,7 @@ public sealed partial class FirstUseBridgeDispatcher
                     checkpoint["sourceKey"] is not string retrySource || retrySource != view.Local.SelectedSourceKey ||
                     view.Facts["localIdentityConfirmed"] is not true)
                     throw new LocalFirstUseException("firstUse.context_changed");
-                FinishLogSetup(view.Local, view, token);
+                FinishLogSetup(view.Local, view, token, keepStopped: true);
                 break;
             case "reviewLocalSettings":
                 if (step != "local" || (await _completion.ReadAsync(token).ConfigureAwait(false)).State is not ("ready" or "completed"))
@@ -213,7 +213,11 @@ public sealed partial class FirstUseBridgeDispatcher
         finally { _gate.Release(); }
     }
 
-    private void FinishLogSetup(LocalFirstUseSnapshot snapshot, View view, CancellationToken token)
+    // Confirming a Handle on the log page turns listening on. Finishing what was
+    // left pending only stores the statistics setting: listening the user stopped
+    // stays stopped (keepStopped).
+    private void FinishLogSetup(LocalFirstUseSnapshot snapshot, View view, CancellationToken token,
+        bool keepStopped = false)
     {
         var source = snapshot.Sources.SingleOrDefault(s => s.SourceKey == snapshot.SelectedSourceKey);
         var mode = view.Mode;
@@ -237,7 +241,11 @@ public sealed partial class FirstUseBridgeDispatcher
             revision++;
         }
         if (!Current()) throw new LocalFirstUseException("firstUse.context_changed");
-        if (source.ListeningEnabled != true || snapshot.LogSetupPending)
+        if (keepStopped && source.ListeningEnabled == false)
+        {
+            if (snapshot.LogSetupPending) _local.CompleteLogSetup(revision, Op(), Current);
+        }
+        else if (source.ListeningEnabled != true || snapshot.LogSetupPending)
             _local.SetListening(revision, Op(), source.SourceKey, true, Current);
     }
 

@@ -13,7 +13,11 @@ namespace StarBridge.HostRuntime.Communities;
 
 internal sealed partial class CommunityClient
 {
-    private sealed record ChatSendResult(string Status, string? Error = null, long? Sequence = null);
+    internal sealed record ChatSendResult(string Status, string? Error = null, long? Sequence = null) : CommandRefusal
+    {
+        internal static async Task<ChatSendResult> ForbiddenAsync(HttpResponseMessage response, CancellationToken token) =>
+            new("rejected", "notAllowed") { Sanction = await HostRuntime.Sanction.ReadAsync(response, token) };
+    }
     private sealed record ChatAttempt(string Code, string Scope, string RequestId, string Fingerprint, string TextHash, bool HasAttachment,
         ChatSendResult Result, DateTimeOffset CreatedAt)
     {
@@ -29,7 +33,9 @@ internal sealed partial class CommunityClient
         var extensionKeys = ChatExtensionKeys(body);
         var fingerprint = ChatSendFingerprint(text, attachment, extensionRequest);
         var baseFingerprint = ChatSendFingerprint(text, attachment, ChatSendExtensionRequest.Empty);
-        object Receipt(ChatSendResult result) => new
+        object Receipt(ChatSendResult result) => result.Sanction is { } sanction
+            ? new { schemaVersion = 1, targetRef, requestId, status = result.Status, error = result.Error, sequence = result.Sequence, sanction }
+            : new
             { schemaVersion = 1, targetRef, requestId, status = result.Status, error = result.Error, sequence = result.Sequence };
         if (!await _write.WaitAsync(0, token)) return Receipt(new("rejected", "busy"));
         string? key = null;
@@ -75,7 +81,7 @@ internal sealed partial class CommunityClient
                 {
                     HttpStatusCode.BadRequest => new("rejected", "dataInvalid"),
                     HttpStatusCode.Unauthorized => new("rejected", "identityUnavailable"),
-                    HttpStatusCode.Forbidden => new("rejected", "notAllowed"),
+                    HttpStatusCode.Forbidden => await ChatSendResult.ForbiddenAsync(response, deadline.Token),
                     HttpStatusCode.NotFound => new("rejected", "refreshRequired"),
                     HttpStatusCode.Conflict => new("rejected", "intentConflict"),
                     HttpStatusCode.TooManyRequests => new("rejected", "rateLimited"),

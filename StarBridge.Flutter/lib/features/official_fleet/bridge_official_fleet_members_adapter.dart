@@ -537,7 +537,14 @@ OfficialFleetMemberDirectorySnapshot parseOfficialFleetMembers(
         profileTargetRef: target as String?,
         profileEntryAllowed: profileEntryAllowed,
         isSelf: self == true,
-        officialRankName: wire.optionalString(row, 'officialRankName'),
+        officialFleetRoleEditable: row['officialFleetRoleEditable'] as bool?,
+        officialFleetRoleEditReason: wire.optionalString(
+          row,
+          'officialFleetRoleEditReason',
+        ),
+        officialRankName:
+            wire.optionalString(row, 'organizationRank') ??
+            wire.optionalString(row, 'officialRankName'),
         officialRankValue: null,
         presence: runtime
             ? OfficialFleetMemberPresence.values.byName(

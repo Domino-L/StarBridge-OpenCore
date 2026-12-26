@@ -38,7 +38,9 @@ void bindOfficialFleetSelfPresence(
       }
     }
     return OfficialFleetSelfPresence(
-      key: presence.selfKey,
+      // Decides the own row's presence, the online counts and a roster reread,
+      // so it keeps the live observation (D05 changes display only).
+      key: presence.observedKey,
       sharingAllowed: allowed,
     );
   });

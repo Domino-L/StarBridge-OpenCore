@@ -1,6 +1,20 @@
 import 'achievement_catalog.dart';
 import 'achievement_collection_port.dart';
 
+/// The achievements that exist for this player (D1647). Everything that lists
+/// or counts achievements starts here: a telemetry achievement not yet earned
+/// is left out entirely while [telemetry] cannot judge it.
+List<AchievementDefinition> availableAchievements(
+  List<AchievementDefinition> catalog,
+  AchievementCollection collection, {
+  required bool telemetry,
+}) => telemetry
+    ? catalog
+    : [
+        for (final d in catalog)
+          if (!d.requiresTelemetry || collection.isEarned(d.id)) d,
+      ];
+
 /// Presentation only. Each source retains its own replacement/cache policy.
 AchievementCollection combineAchievementSources(
   AchievementCollection bridge,

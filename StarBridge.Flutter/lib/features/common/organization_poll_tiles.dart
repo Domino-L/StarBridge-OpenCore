@@ -256,7 +256,7 @@ class PollTile extends StatelessWidget {
               text: activityString(locale, 'activity.poll.selectedBadge'),
               style: TextStyle(
                 fontSize: s(ActivityPx.selectedText),
-                color: colors.accent,
+                color: colors.stateAccent,
               ),
             ),
         ],
@@ -555,7 +555,7 @@ class PollTile extends StatelessWidget {
                 key: ValueKey(
                   'poll-selected:${option.id}${uncertain ? ':pending' : ''}',
                 ),
-                painter: PollVoteMark(colors.accent, uncertain),
+                painter: PollVoteMark(colors.stateAccent, uncertain),
               ),
             ),
           content,

@@ -6,14 +6,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_field_frame.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/starbridge_tokens.dart';
-import 'package:starbridge_flutter/features/achievements/achievements_page.dart';
+import 'package:starbridge_flutter/features/party_rooms/party_rooms_module.dart';
+import 'package:starbridge_flutter/features/party_rooms/room_commands.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import '../../features/achievements/achievement_collection_controller_test.dart'
-    show achievementTestAccount;
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
-import 'interaction_batch3eo_test.dart'
-    show IdeasProbe, activate, key, settleAchievementHall;
+import 'interaction_batch3eo_test.dart' show key;
+import 'interaction_batch3et_test.dart'
+    show
+        RoomFormPort,
+        activate,
+        chooseTags,
+        formData,
+        openRoomForm,
+        password,
+        primary,
+        roomFormHome;
 import 'interaction_batch3i_test.dart' show scopedApp;
 
 Finder fieldFrame(Finder editor) =>
@@ -214,45 +222,43 @@ void main() {
         '$suite $locale validation text is not ellipsized at 380px and 1.5x text',
         (t) async {
           size(t, const Size(380, 1000));
-          final account = ValueNotifier(achievementTestAccount(7));
-          final ideas = IdeasProbe();
+          final port = RoomFormPort()..result = await formData();
+          final module = PartyRoomsModule(port);
+          addTearDown(module.dispose);
+          await module.refresh();
           try {
             await t.pumpWidget(
               validationApp(
-                AchievementsPage(account: account, ideas: ideas),
+                roomFormHome(module, 'create'),
                 suite,
                 scale: 1.5,
                 locale: locale,
               ),
             );
             await t.pumpAndSettle();
-            await settleAchievementHall(t);
-            await activate(t, key('achievement-contribute'), 'pointer');
+            await activate(t, key('room-form-open'), 'pointer');
             await t.pumpAndSettle();
-            await activate(t, key('achievement-idea-submit'), 'pointer');
+            await activate(t, key('room-password-toggle'), 'pointer');
             await t.pumpAndSettle();
-            for (final name in [
-              'achievement-idea-name',
-              'achievement-idea-condition',
-            ]) {
-              final error = t
-                  .state<FormFieldState<String>>(key(name))
-                  .errorText!;
+            await activate(t, primary(), 'pointer');
+            await t.pumpAndSettle();
+            for (final target in [key('room-create-title'), password()]) {
+              final error = t.state<FormFieldState<String>>(target).errorText!;
               final paragraph = t.renderObject<RenderParagraph>(
                 find.text(error),
               );
               expect(paragraph.didExceedMaxLines, isFalse);
-              final frame = t.widget<SuiteFieldFrame>(fieldFrame(key(name)));
+              final frame = t.widget<SuiteFieldFrame>(fieldFrame(target));
               expect(
-                frame.boundsResolver!(t.getSize(fieldFrame(key(name)))).height,
-                lessThan(t.getSize(fieldFrame(key(name))).height),
+                frame.boundsResolver!(t.getSize(fieldFrame(target))).height,
+                lessThan(t.getSize(fieldFrame(target)).height),
               );
             }
-            expect(ideas.receipts, isEmpty);
+            expect(port.calls, 0);
             expect(t.takeException(), isNull);
           } finally {
+            module.stopSession();
             await t.pumpWidget(const SizedBox());
-            account.dispose();
           }
         },
       );
@@ -477,35 +483,26 @@ void main() {
     );
 
     testWidgets(
-      '$suite achievement fields project SDK validation and keep original editors',
+      '$suite room fields project SDK validation and keep original editors',
       (t) async {
-        size(t, const Size(1100, 950));
-        final account = ValueNotifier(achievementTestAccount(7));
-        final ideas = IdeasProbe();
+        final port = RoomFormPort()..result = await formData();
+        final module = await openRoomForm(t, port, suite, 'create');
         try {
-          await t.pumpWidget(
-            scopedApp(AchievementsPage(account: account, ideas: ideas), suite),
-          );
+          await activate(t, key('room-password-toggle'), 'pointer');
           await t.pumpAndSettle();
-          await settleAchievementHall(t);
-          await activate(t, key('achievement-contribute'), 'pointer');
+          final title = key('room-create-title'), secret = password();
+          final titleState = t.state<FormFieldState<String>>(title);
+          final secretState = t.state<FormFieldState<String>>(secret);
+          final titleController = t.widget<TextFormField>(title).controller;
+          final secretController = t.widget<TextFormField>(secret).controller;
+          expect(fieldFrame(title), findsOneWidget);
+          expect(fieldFrame(secret), findsOneWidget);
+          await activate(t, primary(), 'pointer');
           await t.pumpAndSettle();
-          final name = key('achievement-idea-name'),
-              condition = key('achievement-idea-condition');
-          final nameState = t.state<FormFieldState<String>>(name);
-          final conditionState = t.state<FormFieldState<String>>(condition);
-          final nameController = t.widget<TextFormField>(name).controller;
-          final conditionController = t
-              .widget<TextFormField>(condition)
-              .controller;
-          expect(fieldFrame(name), findsOneWidget);
-          expect(fieldFrame(condition), findsOneWidget);
-          await activate(t, key('achievement-idea-submit'), 'pointer');
-          await t.pumpAndSettle();
-          expect(nameState.hasError, isTrue);
-          expect(conditionState.hasError, isTrue);
-          expect(ideas.receipts, isEmpty);
-          for (final target in [name, condition]) {
+          expect(titleState.hasError, isTrue);
+          expect(secretState.hasError, isTrue);
+          expect(port.calls, 0);
+          for (final target in [title, secret]) {
             final frame = fieldFrame(target);
             final bounds = t.widget<SuiteFieldFrame>(frame).boundsResolver!(
               t.getSize(frame),
@@ -518,40 +515,41 @@ void main() {
               );
             }
           }
-          await t.enterText(name, 'My voyage');
-          await t.enterText(condition, 'Visit another system');
-          await activate(t, key('achievement-idea-submit'), 'keyboard');
+          await t.enterText(title, 'My voyage');
+          await t.enterText(secret, 'synthetic-password');
+          await chooseTags(t);
+          await activate(t, primary(), 'keyboard');
           await t.pump();
-          expect(nameState.hasError, isFalse);
-          expect(conditionState.hasError, isFalse);
-          expect(ideas.drafts, [(7, 'My voyage', 'Visit another system')]);
-          expect(t.widget<SuiteFieldFrame>(fieldFrame(name)).enabled, isFalse);
+          expect(titleState.hasError, isFalse);
+          expect(secretState.hasError, isFalse);
+          expect(port.commands.single.data['title'], 'My voyage');
+          expect(port.commands.single.data['password'], 'synthetic-password');
+          expect(t.widget<SuiteFieldFrame>(fieldFrame(title)).enabled, isFalse);
           expect(
-            t.widget<SuiteFieldFrame>(fieldFrame(condition)).enabled,
+            t.widget<SuiteFieldFrame>(fieldFrame(secret)).enabled,
             isFalse,
           );
-          expect(
-            t.widget<TextFormField>(name).controller,
-            same(nameController),
+          port.next.complete(
+            const RoomCommandResult('rejected', error: 'rejected'),
           );
-          expect(
-            t.widget<TextFormField>(condition).controller,
-            same(conditionController),
-          );
-          expect(t.state<FormFieldState<String>>(name), same(nameState));
-          expect(
-            t.state<FormFieldState<String>>(condition),
-            same(conditionState),
-          );
-          ideas.pending.complete();
           await t.pumpAndSettle();
-          expect(nameController!.text, isEmpty);
-          expect(conditionController!.text, isEmpty);
-          expect(t.widget<SuiteFieldFrame>(fieldFrame(name)).enabled, isFalse);
+          expect(
+            t.widget<TextFormField>(title).controller,
+            same(titleController),
+          );
+          expect(
+            t.widget<TextFormField>(secret).controller,
+            same(secretController),
+          );
+          expect(t.state<FormFieldState<String>>(title), same(titleState));
+          expect(t.state<FormFieldState<String>>(secret), same(secretState));
+          expect(titleController!.text, 'My voyage');
+          expect(secretController!.text, 'synthetic-password');
+          expect(t.widget<SuiteFieldFrame>(fieldFrame(title)).enabled, isTrue);
           expect(t.takeException(), isNull);
         } finally {
+          module.stopSession();
           await t.pumpWidget(const SizedBox());
-          account.dispose();
         }
       },
     );

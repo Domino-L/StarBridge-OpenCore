@@ -1,16 +1,16 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../localization/global_quiet_strings.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_choice_chip.dart';
+import '../../design_system/interaction/starbridge_interaction_theme.dart';
 import '../../design_system/interaction/starbridge_segmented_control.dart';
 import '../../design_system/interaction/starbridge_switch.dart';
-import '../../design_system/interaction/starbridge_text_context_menu.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../shared/clock_field.dart';
+import '../../shared/duration_field.dart';
 import 'global_quiet_source.dart';
 import 'global_quiet_ui.dart';
 
@@ -59,7 +59,8 @@ class GlobalQuietCustomForm extends StatefulWidget {
 }
 
 class _GlobalQuietCustomFormState extends State<GlobalQuietCustomForm> {
-  late final TextEditingController _hours, _minutes, _deadline;
+  late int _duration;
+  late final TextEditingController _deadline;
   late bool _byDeadline, _tomorrow;
 
   bool _remember = false;
@@ -70,9 +71,7 @@ class _GlobalQuietCustomFormState extends State<GlobalQuietCustomForm> {
   void initState() {
     super.initState();
     final start = widget.initial;
-    final minutes = start?.minutes ?? 180;
-    _hours = TextEditingController(text: '${minutes ~/ 60}');
-    _minutes = TextEditingController(text: '${minutes % 60}'.padLeft(2, '0'));
+    _duration = start?.minutes ?? 180;
     _byDeadline = !widget.defaultOnly && start?.kind == 'until';
     _tomorrow = start?.day == 'tomorrow';
     final nextHour = widget.now().add(const Duration(hours: 1));
@@ -83,17 +82,13 @@ class _GlobalQuietCustomFormState extends State<GlobalQuietCustomForm> {
 
   @override
   void dispose() {
-    _hours.dispose();
-    _minutes.dispose();
     _deadline.dispose();
     super.dispose();
   }
 
   GlobalQuietSelection? _selection(DateTime now) {
-    final hours = int.tryParse(_hours.text) ?? 0;
-    final minutes = int.tryParse(_minutes.text) ?? 0;
-    final total = hours * 60 + minutes;
-    if (!_byDeadline && (minutes >= 60 || total < 1 || total > 1440)) {
+    final total = _duration;
+    if (!_byDeadline && (total < 1 || total > 1440)) {
       return null;
     }
     if (_byDeadline &&
@@ -138,26 +133,86 @@ class _GlobalQuietCustomFormState extends State<GlobalQuietCustomForm> {
     if (mounted) widget.onConfirm(selection);
   }
 
-  Widget _number(String key, String label, TextEditingController controller) =>
-      SizedBox(
-        width: 66,
-        child: TextField(
-          key: Key(key),
-          controller: controller,
-          contextMenuBuilder: starBridgeTextContextMenu,
-          decoration: InputDecoration(
-            labelText: label,
-            isDense: true,
-            border: const OutlineInputBorder(),
-          ),
-          keyboardType: TextInputType.number,
-          inputFormatters: [
-            FilteringTextInputFormatter.digitsOnly,
-            LengthLimitingTextInputFormatter(2),
-          ],
-          onChanged: (_) => setState(() {}),
-        ),
+  Widget _modeSelector(GlobalQuietCopy copy) {
+    final segments = [
+      StarBridgeSegment(value: false, label: copy.text('byDuration')),
+      StarBridgeSegment(value: true, label: copy.text('byDeadline')),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) => StarBridgeSegmentedControl<bool>(
+        segments: segments,
+        adaptiveDirection: _modeWidth(context, segments) > constraints.maxWidth
+            ? Axis.vertical
+            : Axis.horizontal,
+        value: _byDeadline,
+        onChanged: (next) => setState(() {
+          _byDeadline = next;
+          if (_byDeadline) _remember = false;
+        }),
+      ),
+    );
+  }
+
+  double _modeWidth(
+    BuildContext context,
+    List<StarBridgeSegment<bool>> segments,
+  ) {
+    final theme = Theme.of(context);
+    double width(String label, TextStyle? style) => TextPainter.computeWidth(
+      text: TextSpan(
+        text: label,
+        style: DefaultTextStyle.of(context).style.merge(style),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxLines: 1,
+    ).ceilToDouble();
+
+    var nativeWidth = 0.0;
+    if (resolveStarBridgeInteraction(context).suite ==
+        InteractionSuite.standard) {
+      // Native segments are equal-width TextButtons with a shared outline.
+      final style = SegmentedButtonTheme.of(context).style;
+      final labelStyle =
+          style?.textStyle?.resolve({}) ?? theme.textTheme.labelLarge;
+      final padding =
+          style?.padding?.resolve({}) ??
+          ButtonStyleButton.scaledPadding(
+            EdgeInsets.symmetric(horizontal: theme.useMaterial3 ? 12 : 8),
+            const EdgeInsets.symmetric(horizontal: 8),
+            const EdgeInsets.symmetric(horizontal: 4),
+            MediaQuery.textScalerOf(context)
+                    .scale(theme.textTheme.labelLarge?.fontSize ?? 14) /
+                14,
+          );
+      final widest = segments
+          .map((s) => width(s.label, labelStyle))
+          .reduce((a, b) => a > b ? a : b);
+      nativeWidth = (widest + padding.horizontal) * segments.length;
+      // Native padding shrinks as text grows. For enlarged labels, stack
+      // at least as early as the other suites using the same localized copy.
+      final fontSize = labelStyle?.fontSize ?? 14;
+      if (MediaQuery.textScalerOf(context).scale(fontSize) <= fontSize) {
+        return nativeWidth;
+      }
+    }
+    // SuiteSteadyLabel reserves the wider face even when unselected.
+    var total = 2.0 * (1 + 2); // Track border and inset on both sides.
+    for (final segment in segments) {
+      final style = theme.textTheme.bodySmall ?? const TextStyle();
+      final regular = width(
+        segment.label,
+        style.copyWith(fontWeight: FontWeight.w400),
       );
+      final bold = width(
+        segment.label,
+        style.copyWith(fontWeight: FontWeight.w600),
+      );
+      total += 2 * 12 + (regular > bold ? regular : bold);
+    }
+    return nativeWidth > total ? nativeWidth : total;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -165,9 +220,6 @@ class _GlobalQuietCustomFormState extends State<GlobalQuietCustomForm> {
     final now = widget.now().toLocal();
     final selection = _selection(now);
     final deadline = selection?.deadline(now);
-    final total =
-        (int.tryParse(_hours.text) ?? 0) * 60 +
-        (int.tryParse(_minutes.text) ?? 0);
     final sameDay = deadline != null && DateUtils.isSameDay(now, deadline);
     final form = SingleChildScrollView(
       child: Padding(
@@ -180,54 +232,38 @@ class _GlobalQuietCustomFormState extends State<GlobalQuietCustomForm> {
               children: [
                 const StarBridgeIcon(StarBridgeIconSemantic.quiet, size: 16),
                 const SizedBox(width: 8),
-                Text(
-                  copy.text('dialog'),
-                  style: Theme.of(context).textTheme.titleSmall,
+                Flexible(
+                  child: Text(
+                    copy.text('dialog'),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
                 ),
               ],
             ),
             const Divider(height: 20),
-            if (!widget.defaultOnly)
-              StarBridgeSegmentedControl<bool>(
-                segments: [
-                  StarBridgeSegment(
-                    value: false,
-                    label: copy.text('byDuration'),
-                  ),
-                  StarBridgeSegment(
-                    value: true,
-                    label: copy.text('byDeadline'),
-                  ),
-                ],
-                value: _byDeadline,
-                onChanged: (next) => setState(() {
-                  _byDeadline = next;
-                  if (_byDeadline) _remember = false;
-                }),
-              ),
+            if (!widget.defaultOnly) _modeSelector(copy),
             const SizedBox(height: 10),
             if (!_byDeadline) ...[
-              Wrap(
-                spacing: 5,
-                children: [
+              StarBridgeDurationPresets(
+                fillLoneLastRow: true,
+                value: Duration(minutes: _duration),
+                options: [
                   for (final minutes in [30, 60, 180, 240, 480])
-                    StarBridgeChoiceChip(
+                    (
+                      key: ValueKey('quiet-preset-$minutes'),
+                      value: Duration(minutes: minutes),
                       label: copy.duration(minutes),
-                      selected: total == minutes,
-                      onSelected: (_) => setState(() {
-                        _hours.text = '${minutes ~/ 60}';
-                        _minutes.text = '${minutes % 60}'.padLeft(2, '0');
-                      }),
                     ),
                 ],
+                onChanged: (v) => setState(() => _duration = v.inMinutes),
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  _number('quiet-hours', copy.text('hours'), _hours),
-                  _number('quiet-minutes', copy.text('minutes'), _minutes),
-                ],
+              const SizedBox(height: 12),
+              StarBridgeDurationField(
+                keyPrefix: 'quiet',
+                value: _duration,
+                hoursLabel: copy.text('hours'),
+                minutesLabel: copy.text('minutes'),
+                onChanged: (v) => setState(() => _duration = v),
               ),
             ] else ...[
               Wrap(
@@ -262,7 +298,13 @@ class _GlobalQuietCustomFormState extends State<GlobalQuietCustomForm> {
                 padding: const EdgeInsets.all(8),
                 child: Text(
                   deadline == null
-                      ? copy.text('invalid')
+                      ? copy.text(
+                          _byDeadline
+                              ? 'invalid'
+                              : _duration > 1440
+                              ? 'durationLimit'
+                              : 'durationRange',
+                        )
                       : [
                           copy.text(
                             'ends',

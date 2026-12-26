@@ -9,10 +9,16 @@ import 'points_background_art.dart';
 import 'points_shop_models.dart';
 import 'points_shop_presentation.dart';
 
+const _ingameFiles = [
+  ('visor.nightfall-signal', 'NightfallSignal'),
+  ('visor.verdict-v2', 'Verdict'),
+  ('visor.nightshade-v2', 'NightShadow'),
+];
+
 /// Shipped artwork for known catalog items.
 abstract final class PointsShopArt {
   /// Shop renders from the official visor renderer.
-  static const builtIn = <String, ImageProvider>{
+  static final builtIn = <String, ImageProvider>{
     'visor.nightfall-signal.ingame': AssetImage(
       'assets/overlay-appearances/NightfallSignal-ingame.jpg',
     ),
@@ -22,6 +28,12 @@ abstract final class PointsShopArt {
     'visor.nightshade-v2.ingame': AssetImage(
       'assets/overlay-appearances/NightShadow-ingame.jpg',
     ),
+    // D1167: close-ups cut at native size from the same in-game renders.
+    for (final (id, file) in _ingameFiles)
+      for (final part in ['rally', 'events', 'members', 'chat'])
+        '$id.ingame.$part': AssetImage(
+          'assets/overlay-appearances/$file-ingame-$part.jpg',
+        ),
     // Private card render; falls back to Visor.png.
     'visor.verdict-v2': AssetImage(
       'assets/overlay-appearances/Verdict-card.png',
@@ -70,6 +82,9 @@ abstract final class PointsShopArt {
     'visor.nightshade-v2',
     'visor.nightfall-signal',
   };
+
+  /// Nightfall Signal's in-game frame also shows its music bar (D1075).
+  static bool playsMusic(String itemId) => itemId == 'visor.nightfall-signal';
 
   static ImageProvider? resolve(String itemId) => builtIn[itemId];
 }
@@ -270,6 +285,10 @@ class _CelebrationArt extends StatelessWidget {
         Image.asset(
           'assets/profile-wallpapers/formation-flight.jpg',
           fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => ColoredBox(
+            key: const Key('celebration-flat-background'),
+            color: tokens.surfaces.ground.fill,
+          ),
         ),
         ColoredBox(color: Colors.black.withValues(alpha: 0.55)),
         Center(

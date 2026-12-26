@@ -1,3 +1,7 @@
+import 'dart:ui';
+
+import 'achievement_checklist_data.dart';
+
 // Server-confirmed station awards are progress evidence, never catalog entries.
 // Only the stations in business count (D970): the game marks the rest as closed
 // or has no station there. The server still records markers for the others.
@@ -25,7 +29,6 @@ const journeyCollectionMarkers = <String, Set<String>>{
 };
 
 /// Station names from data/location-names/location-name-pack.json (zh, en).
-/// Chinese is shown first; English only where Chinese is missing.
 const journeyStationNames = <String, (String?, String)>{
   'journey-station-rr-p2-l4': ("死局空间站", "Checkmate"),
   'journey-station-rr-p3-l1': ("星光服务站", "Starlight Service Station"),
@@ -40,15 +43,25 @@ const journeyStationNames = <String, (String?, String)>{
   'journey-station-rr-p6-leo': ("废墟空间站", "Ruin Station"),
 };
 
+final _traditionalStations = {
+  for (final group in achievementChecklists['journey-pyro-all']!)
+    for (final (id, name) in group.items) id: name.$2,
+};
+
 /// Names of the server-confirmed stations, in catalog order.
 List<String> journeyReachedStationNames(
   Set<String> markers,
   bool Function(String id) confirmed, {
+  required Locale locale,
   Map<String, (String?, String)> names = journeyStationNames,
 }) => [
   for (final id in markers)
     if (confirmed(id))
       switch (names[id]) {
+        (_, final en) when locale.languageCode == 'en' => en,
+        (_, final en)
+            when locale.countryCode == 'TW' || locale.scriptCode == 'Hant' =>
+          _traditionalStations[id] ?? en,
         (final zh?, _) when zh.trim().isNotEmpty => zh,
         (_, final en) => en,
         null => id,

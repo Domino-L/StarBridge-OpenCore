@@ -8,6 +8,7 @@ import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../shared/clock_field.dart';
 import 'chat_avatar.dart';
 import '../common/user_avatar_menu.dart';
+import '../common/chat_bubble_layers.dart';
 import '../common/chat_bubble_motion.dart';
 import '../common/chat_bubble_sender_offset.dart';
 import '../common/chat_bubble_sides.dart';
@@ -43,6 +44,7 @@ class ChatMessageBubble extends StatelessWidget {
     this.sentAt,
     this.unconfirmed = false,
     this.legacyLayout = false,
+    this.bodyOnly = false,
   });
 
   /// A follow-up from the same sender within the group window. The bubble
@@ -55,6 +57,9 @@ class ChatMessageBubble extends StatelessWidget {
 
   /// Retains the game menu's existing presentation.
   final bool legacyLayout;
+
+  /// Paint just the message for surfaces with their own metadata and layout.
+  final bool bodyOnly;
 
   /// On organization (holo) surfaces only: shown after the sender's name,
   /// for example the role tag.
@@ -143,6 +148,12 @@ class ChatMessageBubble extends StatelessWidget {
   /// D394: the menu draws the resolved plate and accents without motion.
   Widget _legacySkinned(ChatBubbleSkin? item, Widget bubble) {
     if (item == null) return bubble;
+    if (item.motion?.layers != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: layeredBubble(item, incoming, true, bubble, legacy: true),
+      );
+    }
     final decoration = item.decoration(mine: !incoming, first: true);
     final corners = decoration.borderRadius! as BorderRadius;
     return Padding(
@@ -266,30 +277,37 @@ class ChatMessageBubble extends StatelessWidget {
       final decoration = skin.decoration(mine: mine, first: !continued);
       final corners = decoration.borderRadius! as BorderRadius;
       final customOutline = _customOutline(skin);
+      final body = skin.motion?.layers != null
+          ? LayeredBody(skin.motion!.layers!, child, incoming)
+          : child;
       Widget bubble = Container(
         constraints: const BoxConstraints(maxWidth: 560),
         padding: skin.padding,
         decoration: customOutline ? null : decoration,
         // The bubble hugs its text (time tucked in the bottom corner).
-        child: IntrinsicWidth(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              child,
-              const SizedBox(height: 2),
-              // D392: on another person's item skin the time sits bottom left.
-              Align(
-                alignment: incoming && skin.hasSides
-                    ? Alignment.centerLeft
-                    : Alignment.centerRight,
-                child: _time(context, timeText, offsets?.zone, timeColor),
+        child: bodyOnly
+            ? body
+            : IntrinsicWidth(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    body,
+                    const SizedBox(height: 2),
+                    // D392: on another person's item skin the time sits bottom left.
+                    Align(
+                      alignment: incoming && skin.hasSides
+                          ? Alignment.centerLeft
+                          : Alignment.centerRight,
+                      child: _time(context, timeText, offsets?.zone, timeColor),
+                    ),
+                  ],
+                ),
               ),
-            ],
-          ),
-        ),
       );
-      if (customOutline) {
+      if (skin.motion?.layers != null) {
+        bubble = layeredBubble(skin, incoming, !continued, bubble);
+      } else if (customOutline) {
         bubble = CustomPaint(
           painter: _BubbleOutline(
             corners,
@@ -330,6 +348,7 @@ class ChatMessageBubble extends StatelessWidget {
           child: bubble,
         );
       }
+      if (bodyOnly) return bubble;
       return Padding(
         padding: EdgeInsets.only(top: continued ? 2 : 10, bottom: 0),
         child: Row(

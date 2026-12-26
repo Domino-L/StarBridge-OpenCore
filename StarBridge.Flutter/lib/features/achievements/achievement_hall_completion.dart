@@ -130,7 +130,7 @@ class _AchievementHallCompletionState extends State<AchievementHallCompletion> {
     final textTheme = Theme.of(context).textTheme;
     const gold = AchievementHallPalette.gold;
     final complete = widget.complete;
-    final accent = complete ? gold.frame : context.tokens.colors.accent;
+    final accent = complete ? gold.frame : context.tokens.colors.stateAccent;
     final points = FutureBuilder<int?>(
       future: _amount,
       builder: (context, snapshot) => Text(

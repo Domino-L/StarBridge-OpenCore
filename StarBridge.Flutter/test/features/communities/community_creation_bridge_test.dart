@@ -65,6 +65,7 @@ void main() {
         addTearDown(model.dispose);
         await model.load();
         expect(model.update('name', 'Draft organization'), isTrue);
+        expect(model.update('code', '星海ABC'), isTrue);
         host.requests.clear();
         held.add(beforeDispatch ? 'account.getCurrent' : command);
         final pending = model.submit();

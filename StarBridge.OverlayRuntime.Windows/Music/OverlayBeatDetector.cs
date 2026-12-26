@@ -23,12 +23,22 @@ public sealed class OverlayBeatDetector(
     private readonly float[] mono = new float[FftSize];
     private readonly Complex[] fft = new Complex[FftSize];
     private readonly float[] bands = new float[BandCount];
+    private readonly float[] meterBands = new float[BandCount];
+    private static readonly float MeterRelease = (float)(1 - Math.Exp(-Step / 0.300));
+    private const int MeterSilenceHops = SampleRate / (2 * Hop);
+    private int silentMeterHops;
     private readonly float[] peaks = new float[BandCount];
     private readonly float[] peakHold = new float[BandCount + 2];
     private readonly float[] peakSpeed = new float[BandCount + 2];
     private readonly double[] previous = new double[BandCount];
     private readonly Queue<double> fluxHistory = new(50);
     private readonly Queue<(double Time, float Strength)> beats = new(6);
+    private readonly NightfallPulseClock pulse = new();
+    private readonly Queue<double> kickHistory = new(50);
+    private double kickSum;
+    private double lastKick = double.NegativeInfinity;
+    private double previousKick, earlierKick, kickPeriod;
+    private double lastAudible = double.NegativeInfinity;
     private double fluxSum;
     private double lastBeat = double.NegativeInfinity;
     private double referenceDb = -84;
@@ -40,8 +50,22 @@ public sealed class OverlayBeatDetector(
     public OverlayMusicSnapshot Current { get; private set; } = new();
     internal OverlayTempoEstimator TempoEstimator { get; init; } = new(source);
 
+    internal bool PulseLocked => pulse.Locked;
+
+    internal void ResetPulse()
+    {
+        pulse.Clear();
+        kickHistory.Clear();
+        kickSum = previousKick = earlierKick = kickPeriod = 0;
+        lastKick = lastAudible = double.NegativeInfinity;
+        Array.Clear(meterBands);
+        silentMeterHops = 0;
+        Current = Current with { NightfallPulse = default, AnalysisStopped = true, MeterBands = OverlayMusicSnapshot.SilentBands };
+    }
+
     internal void ResetTempo()
     {
+        ResetPulse();
         TempoEstimator.Reset();
         Current = Current with { Tempo = null, TempoState = OverlayTempoState.Estimating };
     }
@@ -122,6 +146,11 @@ public sealed class OverlayBeatDetector(
             referenceDb = Math.Max(referenceDb, db[band]);
         }
 
+        float leftLevel = (float)Math.Sqrt(leftSquare / Hop);
+        float rightLevel = (float)Math.Sqrt(rightSquare / Hop);
+        bool audible = Math.Max(leftLevel, rightLevel) >= 0.001f;
+        // End the release at half a second of silence, independently of tempo lock.
+        silentMeterHops = audible ? 0 : Math.Min(MeterSilenceHops, silentMeterHops + 1);
         double flux = 0;
         double kickFlux = 0, snareFlux = 0, cymbalFlux = 0, fullFlux = 0;
         for (int band = 0; band < BandCount; band++)
@@ -131,6 +160,9 @@ public sealed class OverlayBeatDetector(
             if (bands[band] < 0.001f)
                 bands[band] = 0;
             peaks[band] = Fall(peaks[band], bands[band], band);
+            float meter = meterBands[band];
+            meterBands[band] = !estimateTempo || silentMeterHops >= MeterSilenceHops ? 0 :
+                meter + (level - meter) * (level > meter ? 0.55f : MeterRelease);
             // Use the same reference for both frames so AGC decay cannot create a beat.
             double rise = Math.Max(0, db[band] - Math.Max(previous[band], referenceDb - 36)) / 36;
             if (IncludesBand(band))
@@ -173,11 +205,32 @@ public sealed class OverlayBeatDetector(
         fluxHistory.Enqueue(flux);
         fluxSum += flux;
 
-        float leftLevel = (float)Math.Sqrt(leftSquare / Hop);
-        float rightLevel = (float)Math.Sqrt(rightSquare / Hop);
         if (estimateTempo)
-            TempoEstimator.Push(kickFlux, snareFlux, cymbalFlux, fullFlux, threshold,
-                Math.Max(leftLevel, rightLevel) >= 0.001f);
+            TempoEstimator.Push(kickFlux, snareFlux, cymbalFlux, fullFlux, threshold, audible);
+        (double Age, float Strength, long Count, bool Predicted) reading = default;
+        if (estimateTempo && audible)
+            lastAudible = now;
+        if (estimateTempo && now - lastAudible <= OverlayTempoEstimator.StopSeconds)
+        {
+            // FullSpectrum remains intact for non-Nightfall consumers. Gate before cooldown.
+            bool kick = kickFlux >= 0.70 && db[3] > -53 && now - lastKick >= 0.2 - 1e-9 &&
+                (kickHistory.Count == 0 || kickFlux * kickHistory.Count > kickSum * threshold);
+            if (kick)
+            {
+                // Display tempo always uses bass evidence, even for an explicit cymbal or snare.
+                kickPeriod = earlierKick > 0 ? NightfallPulseClock.StablePeriod(earlierKick, previousKick, lastKick, now) : 0;
+                (earlierKick, previousKick, lastKick) = (previousKick, lastKick, now);
+            }
+            if (now - lastKick > OverlayTempoEstimator.StopSeconds) kickPeriod = 0;
+            if (kickHistory.Count == 50) kickSum -= kickHistory.Dequeue();
+            kickHistory.Enqueue(kickFlux);
+            kickSum += kickFlux;
+            bool main = source == OverlayBeatSource.FullSpectrum;
+            reading = pulse.Advance(now, main ? kick : lastBeat == now, (float)Math.Min(1, main ? kickFlux : flux));
+        }
+        else if (double.IsFinite(lastAudible))
+            ResetPulse();
+
         leftPeak = Fall(leftPeak, leftSamplePeak, BandCount);
         rightPeak = Fall(rightPeak, rightSamplePeak, BandCount + 1);
         // the newest 16 ms of the signal (every 4th sample at 24 kHz), scaled to its own peak and then to the loudness, so the
@@ -195,6 +248,7 @@ public sealed class OverlayBeatDetector(
         Current = new OverlayMusicSnapshot
         {
             Bands = ImmutableArray.CreateRange(bands),
+            MeterBands = ImmutableArray.CreateRange(meterBands),
             BandPeaks = ImmutableArray.CreateRange(peaks),
             LeftLevel = leftLevel,
             RightLevel = rightLevel,
@@ -203,7 +257,9 @@ public sealed class OverlayBeatDetector(
             Waveform = waveform.MoveToImmutable(),
             RecentBeats = recent.MoveToImmutable(),
             BeatCount = beatCount,
-            Tempo = estimateTempo ? TempoEstimator.Bpm : null,
+            NightfallPulse = reading,
+            AnalysisStopped = !double.IsFinite(lastAudible),
+            Tempo = estimateTempo ? TempoEstimator.DisplayBpm(kickPeriod) : null,
             TempoState = estimateTempo ? TempoEstimator.State : OverlayTempoState.Estimating,
         };
         Array.Copy(mono, Hop, mono, 0, FftSize - Hop);

@@ -7,7 +7,7 @@ import '../../design_system/icons/standard_icon.dart';
 import 'official_fleet_governance_management.dart';
 import 'official_fleet_governance_copy.dart';
 import 'official_fleet_governance_writer.dart';
-import '../../design_system/interaction/panel_dialog_scope.dart';
+import '../../design_system/interaction/starbridge_dialog_scope.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_alert_dialog.dart';
 import '../../design_system/interaction/starbridge_checkbox_tile.dart';
@@ -99,7 +99,6 @@ class OfficialFleetRoleEditor extends StatefulWidget {
     this.role,
     this.writer,
     this.onClose,
-    this.members,
     this.readImpact,
     super.key,
   });
@@ -109,7 +108,6 @@ class OfficialFleetRoleEditor extends StatefulWidget {
   final GovernanceRow? role;
   final Future<void> Function() onChanged;
   final ValueChanged<bool>? onClose;
-  final Widget? members;
   final FleetRoleImpact? Function(GovernanceRow role, Object? revision)?
   readImpact;
 
@@ -277,9 +275,8 @@ class OfficialFleetRoleEditorState extends State<OfficialFleetRoleEditor> {
   }
 
   Future<bool> _askLeave() async {
-    final discard = await showDialog<bool>(
+    final discard = await showOwnedDialog<bool>(
       context: context,
-      useRootNavigator: PanelDialogScope.allowsRoot(context),
       builder: (context) {
         String t(String key) => fleetGovernanceText(context, key);
         return StarBridgeAlertDialog(
@@ -425,9 +422,8 @@ class OfficialFleetRoleEditorState extends State<OfficialFleetRoleEditor> {
     if (role == null) return;
     setState(() => _confirmingDelete = true);
     final impact = widget.readImpact?.call(role, _page['revision']);
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showOwnedDialog<bool>(
       context: context,
-      useRootNavigator: PanelDialogScope.allowsRoot(context),
       builder: (context) {
         String t(String key) => fleetGovernanceText(context, key);
         return StarBridgeAlertDialog(
@@ -664,7 +660,6 @@ class OfficialFleetRoleEditorState extends State<OfficialFleetRoleEditor> {
                   child: Text(t('roleClose')),
                 ),
               ),
-            ?widget.members,
             if (delete != null)
               Align(
                 alignment: Alignment.centerRight,

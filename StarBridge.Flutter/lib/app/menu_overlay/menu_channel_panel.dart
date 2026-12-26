@@ -9,6 +9,7 @@ import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../features/common/social_read_activity.dart';
+import '../../features/common/user_focus_read_trigger.dart';
 import '../../features/communities/community_chat_composer.dart';
 import '../../features/communities/community_local_message_tile.dart';
 import 'menu_chat_widgets.dart';
@@ -190,10 +191,18 @@ class _MenuChannelPanelState extends State<MenuChannelPanel> {
       }
     }
 
+    final readOnly = _restoringKey != null ||
+        outbox == null &&
+            (busy || _submittedAt != null || chat.status == 'unknown');
+    final focusRead = chat.focusRead;
+    final onUserFocus = widget.active && !busy && !readOnly && focusRead != null
+        ? () => widget.onAction(focusRead, '')
+        : null;
     final composer = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!widget.embeddedRoom) const Divider(),
+        // D1040 甲: spacing, no rule above the composer.
+        if (!widget.embeddedRoom) const SizedBox(height: 12),
         if (widget.embeddedRoom)
           RoomChatComposer(
             leadingAction: chat.preset == null
@@ -220,10 +229,7 @@ class _MenuChannelPanelState extends State<MenuChannelPanel> {
                     dispatch: widget.onAction,
                   ),
             controller: _draft,
-            readOnly:
-                _restoringKey != null ||
-                outbox == null &&
-                    (busy || _submittedAt != null || chat.status == 'unknown'),
+            readOnly: readOnly,
             inputKey: const ValueKey('menu-channel-draft'),
             sendKey: const ValueKey('menu-channel-send'),
             onChanged: (_) => setState(() {}),
@@ -231,13 +237,12 @@ class _MenuChannelPanelState extends State<MenuChannelPanel> {
           )
         else if (widget.embeddedOrganization)
           CommunityChatComposer(
+            confirmTapScope: view.scope,
+            onUserFocus: onUserFocus,
             maxLength: send?.limit ?? (widget.embeddedRoom ? 300 : 1000),
             controller: _draft,
             enabled: true,
-            readOnly:
-                _restoringKey != null ||
-                outbox == null &&
-                    (busy || _submittedAt != null || chat.status == 'unknown'),
+            readOnly: readOnly,
             inputKey: const ValueKey('menu-channel-draft'),
             sendKey: const ValueKey('menu-channel-send'),
             onChanged: (_) => setState(() {}),
@@ -248,24 +253,24 @@ class _MenuChannelPanelState extends State<MenuChannelPanel> {
             controller: _draft,
             onSend: canSend ? submit : null,
             child: StarBridgeFieldFrame(
-              builder: (_, focus) => TextField(
-                focusNode: focus,
-                key: const ValueKey('menu-channel-draft'),
-                controller: _draft,
-                readOnly:
-                    _restoringKey != null ||
-                    outbox == null &&
-                        (busy ||
-                            _submittedAt != null ||
-                            chat.status == 'unknown'),
-                minLines: 2,
-                maxLines: 3,
-                inputFormatters: [
-                  LengthLimitingTextInputFormatter(send?.limit ?? 1000),
-                ],
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  hintText: menuText(context, 'menu.overlay.comms.input'),
+              builder: (_, focus) => UserFocusReadTrigger(
+                confirmTapScope: view.scope,
+                focus: focus,
+                onUserFocus: onUserFocus,
+                child: TextField(
+                  focusNode: focus,
+                  key: const ValueKey('menu-channel-draft'),
+                  controller: _draft,
+                  readOnly: readOnly,
+                  minLines: 2,
+                  maxLines: 3,
+                  inputFormatters: [
+                    LengthLimitingTextInputFormatter(send?.limit ?? 1000),
+                  ],
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: menuText(context, 'menu.overlay.comms.input'),
+                  ),
                 ),
               ),
             ),

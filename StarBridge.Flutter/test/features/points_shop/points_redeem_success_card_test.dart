@@ -12,6 +12,7 @@ import 'package:starbridge_flutter/features/points_shop/points_redeem_success_ef
 import 'package:starbridge_flutter/features/points_shop/points_shop_models.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../../_support/solid_png.dart';
 import '../../design_system/interaction/interaction_batch3i_test.dart'
     show scopedApp;
 import 'points_private_media_bundle.dart';
@@ -24,7 +25,7 @@ const bubble = PointsCatalogItem(
 
 const _nightshadeKeyVisual =
     'assets/overlay-appearances/NightShadow-key-visual.png';
-const _publicHero = AssetImage(PrivateMediaBundle.standIn);
+final _publicHero = MemoryImage(solidPng());
 
 PointsRedeemSuccessCard successCard(
   PointsCatalogItem item, {
@@ -109,7 +110,7 @@ Future<bool> _hasArmourFlash(PointsRedeemSuccessPainter painter) async {
   return false;
 }
 
-Future<void> _mount(
+Future<void> mountSuccessCard(
   WidgetTester tester,
   PointsCatalogItem item, {
   VoidCallback? primary,
@@ -145,15 +146,15 @@ Future<void> _mount(
 final _art = find.byType(PointsRedeemSuccessArt);
 final _title = find.byKey(const ValueKey('redeem-success-title'));
 
-Future<void> _cacheArt(WidgetTester tester, ImageProvider image) async {
-  await _mount(tester, showcase);
+Future<void> cacheSuccessArt(WidgetTester tester, ImageProvider image) async {
+  await mountSuccessCard(tester, showcase);
   final context = tester.element(frameLayer);
   await tester.runAsync(() => precacheImage(image, context));
 }
 
 final _modules = find.byKey(const ValueKey('redeem-success-promo'));
 
-void _expectVisibleModules(WidgetTester tester) {
+void expectVisibleModules(WidgetTester tester) {
   expect(_modules, findsOneWidget);
   expect(tester.getSize(_modules).aspectRatio, closeTo(2400 / 920, 0.02));
   expect(
@@ -171,14 +172,14 @@ void _expectVisibleModules(WidgetTester tester) {
 }
 
 void main() {
-  testWithPromoArt('both visor heroes are visible in the completed frame', (
+  testWidgets('both visor heroes are visible in the completed frame', (
     tester,
   ) async {
-    await _cacheArt(tester, _publicHero);
+    await cacheSuccessArt(tester, _publicHero);
     for (final item in [nightshade, verdict]) {
-      await _mount(tester, item, heroImage: _publicHero);
+      await mountSuccessCard(tester, item, heroImage: _publicHero);
       await tester.pump(PointsRedeemSuccessCard.effectDuration);
-      _expectVisibleModules(tester);
+      expectVisibleModules(tester);
       expect(find.text('已兑换'), findsOneWidget);
       expect(find.text('浮层外观 · 已获得'), findsNothing);
       expect(find.text('已加入你的外观中心'), findsNothing);
@@ -188,7 +189,7 @@ void main() {
   testWidgets(
     'missing NightShadow hero leaves only the completed themed card',
     (tester) async {
-      await _mount(
+      await mountSuccessCard(
         tester,
         nightshade,
         systemReduced: true,
@@ -207,27 +208,13 @@ void main() {
     },
   );
 
-  testWithPromoArt('installed NightShadow hero fills the themed card', (
+  testWidgets('reduced motion displays both visor heroes immediately', (
     tester,
   ) async {
-    final hero = ExactAssetImage(
-      _nightshadeKeyVisual,
-      bundle: PrivateMediaBundle(present: true),
-    );
-    await _cacheArt(tester, hero);
-    await _mount(tester, nightshade, systemReduced: true, heroImage: hero);
-    _expectVisibleModules(tester);
-    expect(successPainter(tester).frame, PointsRedeemSuccessFrame.nightshade);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWithPromoArt('reduced motion displays both visor heroes immediately', (
-    tester,
-  ) async {
-    await _cacheArt(tester, _publicHero);
+    await cacheSuccessArt(tester, _publicHero);
     for (final item in [nightshade, verdict]) {
-      await _mount(tester, item, systemReduced: true, heroImage: _publicHero);
-      _expectVisibleModules(tester);
+      await mountSuccessCard(tester, item, systemReduced: true, heroImage: _publicHero);
+      expectVisibleModules(tester);
       expect(successPainter(tester).progress, 1);
       expect(_motionTransform(tester).transform.isIdentity(), isTrue);
     }
@@ -251,7 +238,7 @@ void main() {
       (nightshade, PointsRedeemSuccessEffect.nightshade),
       (verdict, PointsRedeemSuccessEffect.verdict),
     ]) {
-      await _mount(tester, item);
+      await mountSuccessCard(tester, item);
       expect(successPainter(tester).effect, effect);
       expect(successPainter(tester).progress, 0);
       await tester.pump(const Duration(milliseconds: 1300));
@@ -272,7 +259,7 @@ void main() {
     tester,
   ) async {
     for (final (item, drop) in [(nightshade, 0.0), (verdict, 4.0)]) {
-      await _mount(tester, item);
+      await mountSuccessCard(tester, item);
       await tester.pump(const Duration(milliseconds: 1300));
       final painter = successPainter(tester);
       expect(painter.motion.impact, closeTo(1, 0.00001));
@@ -299,10 +286,10 @@ void main() {
     'reduced motion paints the final frame without transform or flash',
     (tester) async {
       for (final item in [nightshade, verdict]) {
-        await _mount(tester, item);
+        await mountSuccessCard(tester, item);
         await tester.pump(PointsRedeemSuccessCard.effectDuration);
         final completed = successPainter(tester);
-        await _mount(tester, item, systemReduced: true);
+        await mountSuccessCard(tester, item, systemReduced: true);
         final reduced = successPainter(tester);
         expect(reduced.progress, 1);
         final transform = _motionTransform(tester).transform;
@@ -332,7 +319,7 @@ void main() {
     tester,
   ) async {
     var equipped = 0;
-    await _mount(tester, nightshade, primary: () => equipped++);
+    await mountSuccessCard(tester, nightshade, primary: () => equipped++);
     final primary = find.text('立即装备');
     await tester.tapAt(tester.getCenter(primary));
     await tester.pump();
@@ -348,7 +335,7 @@ void main() {
     tester,
   ) async {
     var deferred = 0;
-    await _mount(tester, verdict, secondary: () => deferred++);
+    await mountSuccessCard(tester, verdict, secondary: () => deferred++);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     expect(successPainter(tester).progress, 1);
@@ -360,14 +347,14 @@ void main() {
   });
 
   testWidgets('system reduced motion starts at the last frame', (tester) async {
-    await _mount(tester, nightshade, systemReduced: true);
+    await mountSuccessCard(tester, nightshade, systemReduced: true);
     expect(successPainter(tester).progress, 1);
   });
 
   testWidgets('interaction reduced motion starts at the last frame', (
     tester,
   ) async {
-    await _mount(tester, verdict, interactionReduced: true);
+    await mountSuccessCard(tester, verdict, interactionReduced: true);
     expect(successPainter(tester).progress, 1);
   });
 
@@ -375,7 +362,7 @@ void main() {
     tester,
   ) async {
     for (final item in [showcase, bubble]) {
-      await _mount(tester, item);
+      await mountSuccessCard(tester, item);
       final painter = successPainter(tester);
       expect(painter.effect, isNull);
       expect(painter.frame, PointsRedeemSuccessFrame.standard);
@@ -392,7 +379,7 @@ void main() {
       matching: find.byType(StarBridgeIcon),
     );
     for (final item in [nightshade, verdict, showcase, bubble]) {
-      await _mount(tester, item, systemReduced: true);
+      await mountSuccessCard(tester, item, systemReduced: true);
       expect(icons, findsNothing);
     }
   });
@@ -400,7 +387,7 @@ void main() {
   testWidgets(
     'visors start with only their black plate; slot has a normal frame',
     (tester) async {
-      await _mount(tester, showcase);
+      await mountSuccessCard(tester, showcase);
       final standard = successPainter(tester);
       expect(standard.frame, PointsRedeemSuccessFrame.standard);
       expect(
@@ -428,7 +415,7 @@ void main() {
           PointsRedeemSuccessPalette.verdictPlate,
         ),
       ]) {
-        await _mount(tester, item);
+        await mountSuccessCard(tester, item);
         final initial = successPainter(tester);
         expect(initial.progress, 0);
         expect(initial.frame, frame);
@@ -470,7 +457,7 @@ void main() {
       (nightshade, PointsRedeemSuccessFrame.nightshade),
       (verdict, PointsRedeemSuccessFrame.verdict),
     ]) {
-      await _mount(tester, item);
+      await mountSuccessCard(tester, item);
       await tester.pump(PointsRedeemSuccessCard.effectDuration);
       final completed = successPainter(tester);
       expect(completed.progress, 1);

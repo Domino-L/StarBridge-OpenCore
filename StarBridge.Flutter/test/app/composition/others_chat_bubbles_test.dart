@@ -3,17 +3,24 @@
 // by the references the surfaces already hold; a failure stays standard and
 // is not asked again for a minute.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/composition/chat_bubble_composition.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_chat_bubble_feed.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_comms_session.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_comms_view.dart';
 import 'package:starbridge_flutter/features/account/account_models.dart';
+import 'package:starbridge_flutter/features/chat_bubble_appearance/bridge_chat_bubble_appearance.dart';
 import 'package:starbridge_flutter/features/chat_bubble_appearance/bridge_others_chat_bubbles.dart';
 import 'package:starbridge_flutter/features/common/chat_bubble_skin_source.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_connection.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/bridge/in_memory_bridge_connection.dart';
+
+import '../menu_overlay/menu_comms_session_test.dart' show Port, page, peer;
 
 const _owner = BridgeAccountContext(
   environment: 'test',
@@ -56,11 +63,17 @@ final class _Host {
       _reply(request, {'schemaVersion': 1, 'state': 'signedIn'});
       return;
     }
-    expect(request.name, BridgeOthersChatBubbles.capability);
-    expect(request.accountContext?.subject, _owner.subject);
-    expect(request.payload.keys.toSet(), {'schemaVersion', 'refs'});
+    // The menu feed also reads the signed-in user's own look; this fake has
+    // none, so it stays standard and only the partner item is under test.
+    if (request.name == BridgeChatBubbleAppearance.readCapability) {
+      _reply(request, null, error: 'appearance.unavailable');
+      return;
+    }
+    expectSync(request.name, BridgeOthersChatBubbles.capability);
+    expectSync(request.accountContext?.subject, _owner.subject);
+    expectSync(request.payload.keys.toSet(), {'schemaVersion', 'refs'});
     final refs = (request.payload['refs'] as List).cast<String>();
-    expect(refs.length, inInclusiveRange(1, 50));
+    expectSync(refs.length, inInclusiveRange(1, 50));
     reads.add(refs);
     if (fail) {
       _reply(request, null, error: 'appearance.unavailable');
@@ -118,6 +131,41 @@ const _signedIn = AccountProjection(
 );
 
 void main() {
+  testWidgets('primary publishes only the selected DM partner item', (
+    tester,
+  ) async {
+    final host = _Host();
+    addTearDown(host.close);
+    final port = Port(), views = <Map<String, Object?>>[];
+    final lease = MenuCommsSession(
+      port,
+      views.add,
+      bubbles: MenuChatBubbleFeed(host.session),
+    );
+    final first = peer('A'), second = peer('B');
+    host.equipped[first.ref] = ('bubble.carbon', 1);
+    lease.show(true);
+    port.directories.single.complete([first, second]);
+    await tester.pump();
+    final rows = MenuCommsView.parse(jsonEncode(views.last)).rows;
+    lease.act('select', rows.singleWhere((r) => r.name == 'A').key);
+    port.histories.last.reply.complete(page(first.ref));
+    await tester.pump();
+    expect(host.reads.single, [first.ref]);
+    expect(views.last['partnerBubbleItem'], 'bubble.carbon');
+    expect(jsonEncode(views.last), isNot(contains(first.ref)));
+
+    final count = views.length;
+    lease.act('select', rows.singleWhere((r) => r.name == 'B').key);
+    port.histories.last.reply.complete(page(second.ref));
+    await tester.pump();
+    expect(host.reads.last, [second.ref]);
+    expect(views.skip(count).every((v) => v['partnerBubbleItem'] == null), isTrue);
+    // The session's periodic refresh must stop before the test ends.
+    lease.dispose();
+    await tester.pump();
+  });
+
   test('without the capability nothing is asked', () async {
     final host = _Host(advertised: false);
     addTearDown(host.close);

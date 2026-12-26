@@ -3,9 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../design_system/icons/points_coin_mark.dart';
+import '../../design_system/icons/points_sparkle_mark.dart';
 import '../../design_system/icons/standard_icon.dart';
 import '../../design_system/styles/points_shop_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../common/chat_bubble_flow.dart';
 import 'points_background_art.dart';
 import 'points_chat_bubbles.dart';
 import 'points_shop_art.dart';
@@ -33,6 +35,11 @@ class PointsShopBandCard extends StatefulWidget {
 
 class _PointsShopBandCardState extends State<PointsShopBandCard> {
   bool focused = false;
+  // Each card shares one chat clock between its two messages so the chat
+  // three-message quota cannot starve other cards. ChatBubbleVisibility
+  // drops clipped slots. Reduced motion prevents enrollment and the clock
+  // stops its ticker on hidden/inactive (zero animation CPU while hidden).
+  ChatBubbleFlowClock? _previewClock;
 
   @override
   Widget build(BuildContext context) {
@@ -45,14 +52,63 @@ class _PointsShopBandCardState extends State<PointsShopBandCard> {
       PointsItemKind.background => 16 / 10,
       _ => 16 / 9,
     };
+    final moving = item.motion == 'animated';
+    if (item.kind == PointsItemKind.chatBubble && moving) {
+      final enabled = ChatBubbleFlowScope.of(context).enabled;
+      if (_previewClock?.enabled != enabled) {
+        _previewClock = ChatBubbleFlowClock(enabled: enabled);
+      }
+    } else {
+      _previewClock = null;
+    }
+    final theme = Theme.of(context).textTheme;
+    final label = theme.labelMedium?.copyWith(
+      color: tokens.colors.textSecondary,
+    );
+    final title = theme.titleMedium?.copyWith(fontWeight: FontWeight.w700);
     final art = switch (item.kind) {
       PointsItemKind.chatBubble => Padding(
-        padding: EdgeInsets.all(tokens.space.md),
-        child: FittedBox(
-          child: SizedBox(
-            width: 240,
-            child: PointsChatBubblePreview(itemId: item.id),
-          ),
+        padding: EdgeInsets.all(tokens.space.sm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                SizedBox(height: tokens.icons.small + tokens.space.xs),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: moving
+                        ? const _AnimatedLabel()
+                        : Text(
+                            shopText(context, 'static'),
+                            style: label,
+                            maxLines: 1,
+                          ),
+                  ),
+                ),
+                if (state.showsDiscount(item)) PointsDiscountTag(item),
+              ],
+            ),
+            Expanded(
+              child: Center(
+                child: FittedBox(
+                  child: SizedBox(
+                    width: 240,
+                    child: _previewClock == null
+                        ? PointsChatBubblePreview(itemId: item.id)
+                        : ChatBubbleFlowScope(
+                            clock: _previewClock!,
+                            child: PointsChatBubblePreview(
+                              itemId: item.id,
+                              animate: true,
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
       PointsItemKind.background => PointsBackgroundArt(item: item),
@@ -115,7 +171,8 @@ class _PointsShopBandCardState extends State<PointsShopBandCard> {
                             child: art,
                           ),
                         ),
-                        if (state.showsDiscount(item))
+                        if (item.kind != PointsItemKind.chatBubble &&
+                            state.showsDiscount(item))
                           Positioned(
                             top: 10,
                             right: 10,
@@ -133,13 +190,14 @@ class _PointsShopBandCardState extends State<PointsShopBandCard> {
                         spacing: tokens.space.sm,
                         children: [
                           Expanded(
-                            child: Text(
-                              name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
+                            child: FittedBox(
+                              alignment: AlignmentDirectional.centerStart,
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                name,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: title,
                               ),
                             ),
                           ),
@@ -162,6 +220,26 @@ class _PointsShopBandCardState extends State<PointsShopBandCard> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _AnimatedLabel extends StatelessWidget {
+  const _AnimatedLabel();
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final blue = tokens.colors.accent;
+    final style = Theme.of(context).textTheme.labelMedium!
+        .copyWith(color: blue);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: tokens.space.xxs,
+      children: [
+        Text(shopText(context, 'animated'), style: style, maxLines: 1),
+        PointsSparkleMark(size: style.fontSize!, color: blue),
+      ],
     );
   }
 }

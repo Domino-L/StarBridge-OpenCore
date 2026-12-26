@@ -1,3 +1,4 @@
+import '../../shared/relay_service_banner.dart';
 import 'menu_overlay_locale.dart';
 import '../../design_system/components/starbridge_avatar.dart';
 import '../../shared/auxiliary_window_memory.dart';
@@ -116,9 +117,12 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
   @override
   Widget build(BuildContext context) {
     final view = widget.view;
-    final onlineCount = view.rows
-        .where((r) => ['online', 'inGame', 'away'].contains(r.presence))
-        .length;
+    final stale = RelayService.presence.blocked || RelayService.friends.blocked;
+    final onlineCount = stale
+        ? 0
+        : view.rows
+              .where((r) => ['online', 'inGame', 'away'].contains(r.presence))
+              .length;
     final ordered = view.rows.indexed.toList();
     if (view.section == 'friends') {
       int rank(String presence) => switch (presence) {
@@ -128,7 +132,7 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
         _ => 3,
       };
       ordered.sort((a, b) {
-        final status = widget.sort == 'alphabetical'
+        final status = stale || widget.sort == 'alphabetical'
             ? 0
             : rank(a.$2.presence).compareTo(rank(b.$2.presence));
         if (status != 0) return status;
@@ -149,7 +153,11 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
     bool offlineRow(MenuFriend r) =>
         (r.presence == 'offline' || r.presence == 'unknown') &&
         !view.kept.contains(r.key);
+    final showControls = view.interactive && widget.onAction != null;
+    final showSanction = showControls && view.sanction != null;
     final content = <Widget>[
+      if (stale)
+        const RelayServiceBanner([RelayService.friends, RelayService.presence]),
       if (!widget.embedded)
         Row(
           children: [
@@ -177,7 +185,7 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
       if (!widget.embedded) SizedBox(height: 20),
       if (view.state == 'idle' || view.state == 'loading' || view.refreshing)
         MenuLoading(feedback: view.readFeedback),
-      if (view.interactive && widget.onAction != null)
+      if (showControls)
         MenuFriendsControls(
           key: _controlsKey,
           view: view,
@@ -188,11 +196,13 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
           onFilter: (value) =>
               setState(() => query = view.section == 'friends' ? value : ''),
         ),
-      if (view.state != 'ready' || view.refreshing)
+      if ((view.state != 'ready' || view.refreshing) &&
+          !(showSanction && view.requiresRefresh &&
+              view.state == 'unavailable' && !view.retrying))
         BridgeCaption(switch (view.state) {
           'idle' || 'loading' => menuText(context, 'friends.loading'),
           'ready' when view.refreshing => menuText(context, 'friends.loading'),
-          'unavailable' when view.retrying => menuText(
+          'unavailable' when view.retrying && !stale => menuText(
             context,
             'menu.overlay.friends.retrying',
           ),
@@ -202,6 +212,10 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
                 ? menuText(context, 'menu.overlay.friends.checkList')
                 : menuText(context, 'menu.overlay.friends.unavailable'),
         }),
+      if (RelayService.friends.blocked &&
+          view.state == 'ready' &&
+          view.rows.isNotEmpty)
+        LocalServiceStamp(view.syncedAt),
       if (view.retrying)
         for (final row in rows) _person(row),
       if (view.state == 'ready') ...[
@@ -218,15 +232,18 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
                 hintText: menuText(context, 'menu.overlay.friends.filter'),
                 hintStyle: TextStyle(color: ink.muted, fontSize: 14),
                 filled: true,
-                fillColor: ink.ground,
+                fillColor: ink.field,
                 contentPadding: EdgeInsets.all(10),
-                border: UnderlineInputBorder(
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(BridgeRadius.control),
                   borderSide: BorderSide(color: ink.line),
                 ),
-                enabledBorder: UnderlineInputBorder(
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(BridgeRadius.control),
                   borderSide: BorderSide(color: ink.line),
                 ),
-                focusedBorder: UnderlineInputBorder(
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(BridgeRadius.control),
                   borderSide: BorderSide(color: ink.blue),
                 ),
                 isDense: true,
@@ -253,6 +270,7 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
               onPressed:
                   widget.onAction == null ||
                       view.busy ||
+                      RelayService.friends.blocked ||
                       view.refreshing ||
                       view.incoming == 0
                   ? null
@@ -333,7 +351,10 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
           ))
             _person(row),
         ],
-        if (view.section == 'friends' && rows.any(offlineRow)) ...[
+        if (view.section == 'friends' && stale)
+          for (final row in rows.where((r) => !view.kept.contains(r.key)))
+            _person(row),
+        if (!stale && view.section == 'friends' && rows.any(offlineRow)) ...[
           BridgeMenuAction(
             label: menuText(context, 'menu.overlay.friends.toggleOffline'),
             onPressed: () => setState(() => offline = !offline),
@@ -379,6 +400,7 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
         // Keep identity/search reachable in normal windows; very short windows,
         // large text and confirmations use one scrollable surface instead.
         final pinned =
+            !stale &&
             controls >= 0 &&
             bounds.maxHeight >= 440 &&
             MediaQuery.textScalerOf(context).scale(14) <= 21 &&
@@ -437,9 +459,11 @@ class _MenuFriendsPanelState extends State<MenuFriendsPanel> {
         ),
         Container(
           margin: EdgeInsets.only(top: 8),
-          padding: EdgeInsets.only(top: 8),
+          padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          // D1040 甲: the search rule is a raised note, not a ruled-off line.
           decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: ink.line)),
+            color: ink.raised,
+            borderRadius: BorderRadius.circular(BridgeRadius.control),
           ),
           child: BridgeCaption(
             menuText(context, 'menu.overlay.friends.searchRule'),

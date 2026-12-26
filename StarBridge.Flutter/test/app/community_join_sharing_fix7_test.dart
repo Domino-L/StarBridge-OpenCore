@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/runtime/community_join_pending_store.dart';
 import 'package:starbridge_flutter/app/runtime/community_sharing_recovery.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/features/communities/community_hangar_sharing_port.dart';
 import 'package:starbridge_flutter/features/communities/community_organization_sharing_adapter.dart';
 import 'package:starbridge_flutter/features/settings/community_sharing.dart';
@@ -60,8 +61,8 @@ void main() {
           fixture.targets = CommunitySharingTargets(
             communities: [
               target('A'),
-              target('B', time: '2026-10-01T00:00:00Z'),
-              if (rejoined) target('C', time: '2026-10-01T00:00:00Z'),
+              target('B', time: '2026-10-01T00:00:00+00:00'),
+              if (rejoined) target('C', time: '2026-10-01T00:00:00+00:00'),
             ],
           );
           // The fresh host editor omits the old C grant, including after rejoin.
@@ -448,7 +449,7 @@ void main() {
       fixture.targets = CommunitySharingTargets(
         communities: [
           target('A'),
-          target('B', time: '2026-10-01T00:00:00Z'),
+          target('B', time: '2026-10-01T00:00:00+00:00'),
         ],
       );
       final result = await editor.save(draft.editRef, null, null, [
@@ -574,7 +575,7 @@ void main() {
         primaryFleetCode: 'A',
         communities: [
           target('A'),
-          target('B', time: '2026-10-01T00:00:00Z'),
+          target('B', time: '2026-10-01T00:00:00+00:00'),
         ],
       );
       final result = await editor.save(draft.editRef, null, null, [
@@ -736,10 +737,13 @@ void main() {
       recovery.rememberPending(
         _owner,
         joined,
-        const PendingJoinChoice(events: _enabledEvents, hangar: true),
+        const PendingJoinChoice(
+          scopeFields: 0,
+          events: _enabledEvents,
+          hangar: true,
+        ),
       );
-      final scope = joined.choice(fields: 0);
-      expect(await recovery.saveScope(_owner, joined, scope), isFalse);
+      expect((await recovery.refuseScope(_owner, joined)).off, isFalse);
       expect(events.writes, isEmpty);
       expect(hangar.attemptedVersions, isEmpty);
       fixture.failSave = false;
@@ -776,12 +780,13 @@ void main() {
       recovery.rememberPending(
         _owner,
         joined,
-        const PendingJoinChoice(events: _disabledEvents, hangar: false),
+        const PendingJoinChoice(
+          scopeFields: 0,
+          events: _disabledEvents,
+          hangar: false,
+        ),
       );
-      expect(
-        await recovery.saveScope(_owner, joined, joined.choice(fields: 0)),
-        isFalse,
-      );
+      expect((await recovery.refuseScope(_owner, joined)).off, isFalse);
       expect(events.writes, isEmpty);
       expect(hangar.attemptedVersions, isEmpty);
       fixture.failSave = false;
@@ -847,7 +852,7 @@ void main() {
     ('saved snapshot has no scope', null, false),
   ]) {
     testWidgets(
-      '#15 join defaults require a positive saved scope ($scenario)',
+      '#15 a confirmed join requires a positive saved scope ($scenario)',
       (tester) async {
         final port = _GuardedScopeFixture()
           ..saveError = error
@@ -872,7 +877,8 @@ void main() {
           time: DateTime.now()
               .toUtc()
               .add(const Duration(seconds: 1))
-              .toIso8601String(),
+              .toIso8601String()
+              .replaceFirst('Z', '+00:00'),
         );
         events.joinedAt = joined.joinedAt;
         port.targets = CommunitySharingTargets(
@@ -882,14 +888,21 @@ void main() {
         h.memberships.value++;
         await tester.pump(const Duration(milliseconds: 100));
         await h.settle(tester);
+        expect(port.attempts, 0, reason: 'He has not answered yet.');
+        expect(events.writes, isEmpty);
+        expect(hangar.writes, 0);
+        await tester.tap(find.byKey(const Key('community-sharing-confirm')));
+        await h.settle(tester);
 
         final expectedWrites = storesScope ? 1 : 0;
-        expect(port.guardedAttempts, 1);
+        expect(port.attempts, 1);
         expect(
           port.settings.communities!.where(joined.matches).map((s) => s.fields),
           storesScope ? [15] : isEmpty,
         );
-        expect(events.writes, hasLength(expectedWrites));
+        // Not ticked, so it is switched off whatever becomes of the rest.
+        expect(events.writes, hasLength(1));
+        expect(events.controller.choice('B').effectiveTypes, 0);
         expect(hangar.writes, expectedWrites);
         await h.dispose(tester);
         await tester.runAsync(events.close);
@@ -936,7 +949,7 @@ void main() {
       final dialog = tester.widget<CommunitySharingDialog>(
         find.byType(CommunitySharingDialog),
       );
-      expect(dialog.scopeAlreadySaved, fields == 1);
+      expect(dialog.shown().locked, fields == 1);
       if (fields == 0) {
         final presence = find.byKey(const Key('community-sharing-1'));
         await tester.ensureVisible(presence);
@@ -1568,8 +1581,19 @@ Future<void> _deferJoinRefusal(
   final checkbox = find.byKey(Key('community-sharing-$lane'));
   await tester.ensureVisible(checkbox);
   await tester.pumpAndSettle();
-  await tester.tap(checkbox.hitTestable());
+  // Activity is not ticked to begin with; the ship list is.
+  if (lane != 'events') await tester.tap(checkbox.hitTestable());
   await tester.pump();
+  expect(tester.widget<StarBridgeCheckboxTile>(checkbox).value, isFalse);
+  // Ships were shared before he had answered: only they had been ticked.
+  final online = find.byKey(const Key('community-sharing-1'));
+  if (!tester.widget<StarBridgeCheckboxTile>(online).value) {
+    await tester.ensureVisible(online);
+    await tester.pumpAndSettle();
+    await tester.tap(online);
+    await tester.pump();
+    expect(tester.widget<StarBridgeCheckboxTile>(online).value, isTrue);
+  }
   await tester.tap(find.byKey(const Key('community-sharing-confirm')));
   await h.settle(tester);
   await tester.tap(find.byKey(const Key('community-sharing-later')));
@@ -1620,7 +1644,6 @@ Future<CommunitySharingRecovery> _recovery(
     isDisposed: () => false,
     promptMembership: () => null,
     onChanged: () {},
-    defaultAllowed: (_) => true,
   );
   addTearDown(recovery.dispose);
   return recovery;
@@ -1745,14 +1768,19 @@ class _GuardedScopeFixture extends SharingFixture
     implements GuardedLocalPrivacyPort {
   String? saveError;
   bool storesScope = true;
-  int guardedAttempts = 0;
+  int attempts = 0;
 
   @override
   Future<LocalPrivacySnapshot> saveExpectingPublication(
     LocalPrivacySettings settings, {
     required int publicationRevision,
   }) async {
-    guardedAttempts++;
+    return save(settings);
+  }
+
+  @override
+  Future<LocalPrivacySnapshot> save(LocalPrivacySettings settings) async {
+    attempts++;
     if (saveError case final error?) throw BridgeClientException(error);
     return super.save(
       storesScope

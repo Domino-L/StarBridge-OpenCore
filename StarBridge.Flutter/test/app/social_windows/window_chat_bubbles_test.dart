@@ -173,7 +173,7 @@ void main() {
     expect(bubbles.every((bubble) => bubble.skin == null), isTrue);
   });
 
-  testWidgets('the primary resolves and forwards the shown partner', (
+  testWidgets('the primary forwards DM, two trade partners and DM again', (
     tester,
   ) async {
     const channel = MethodChannel('starbridge/messages-primary');
@@ -192,7 +192,7 @@ void main() {
       navigate: (_) async {},
       partnerBubble: (ref) async {
         asked.add(ref);
-        return (itemId: 'bubble.verdict', version: 2);
+        return (itemId: ref == 'p2' ? 'bubble.carbon' : 'bubble.verdict', version: 2);
       },
     );
     addTearDown(binding.dispose);
@@ -208,6 +208,25 @@ void main() {
       'itemId': 'bubble.verdict',
       'version': 2,
     });
+    final window = WindowChatBubbles();
+    addTearDown(window.dispose);
+    for (final ref in ['p1', 'p2', row.ref]) {
+      await native(channel.name, 'rpc', {
+        'opening': binding.snapshot['opening'],
+        'scope': binding.scope,
+        'op': 'viewport',
+        if (ref == row.ref) 'ref': ref else 'tradeRef': ref,
+      });
+      await tester.pump();
+      final view = jsonDecode(binding.snapshot['view'] as String) as Map;
+      window.accept(view['scope'], view['bubble'], view['partnerBubble']);
+      window.source.enter(ref);
+      await tester.pump();
+      expect(window.source.itemFor(ref).value,
+          ref == 'p2' ? 'bubble.carbon' : 'bubble.verdict', reason: ref);
+      window.source.leave(ref);
+    }
+    expect(asked, [row.ref, 'p1', 'p2', row.ref]);
     binding.invalidate();
     expect(partner(), isNull, reason: 'a retired scope drops the partner');
   });

@@ -15,7 +15,13 @@ class PointsBackgroundArt extends StatelessWidget {
     final covers = item.wallpapers.take(3).toList();
     final tokens = context.tokens;
     if (covers.isEmpty) return ColoredBox(color: tokens.surfaces.raised.fill);
-    Widget image(String id) => WallpaperPickerThumbnail(id: id);
+    // Packs can be previewed before download, even without the wallpaper Host.
+    Widget image(String id) => Image.asset(
+      'assets/profile-wallpapers/thumbs/$id.jpg',
+      cacheWidth: 640,
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => WallpaperPickerThumbnail(id: id),
+    );
     return IgnorePointer(
       child: Stack(
         fit: StackFit.expand,

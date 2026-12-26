@@ -13,16 +13,10 @@ const communityInviteCopy = <String, (String, String, String)>{
     '這次操作沒有執行：組織裡有同名的不同帳號，暫時分不清是誰。不用重複提交，請聯絡組織管理員。',
     "Nothing was changed: different accounts in this organization share the same name, so the person can't be told apart yet. Don't submit again; contact an organization admin.",
   ),
-  'administrators': ('组织管理员', '組織管理員', 'Organization administrators'),
   'example': (
     '示例邀请码：EXAMPLE-ORG。只用于预览，不会加入真实组织或修改真实共享设置。',
     '示例邀請碼：EXAMPLE-ORG。僅供預覽，不會加入真實組織或修改真實共享設定。',
     'Example code: EXAMPLE-ORG. Preview only; real memberships and sharing settings stay unchanged.',
-  ),
-  'reloadPrivacy': (
-    '重新读取设置，保留当前选择',
-    '重新讀取設定，保留目前選擇',
-    'Reload settings and keep my choices',
   ),
   'title': ('使用邀请码加入组织', '使用邀請碼加入組織', 'Join an organization by invite'),
   'code': ('邀请码', '邀請碼', 'Invite code'),
@@ -30,8 +24,12 @@ const communityInviteCopy = <String, (String, String, String)>{
   'verify': ('验证邀请码', '驗證邀請碼', 'Verify invite'),
   'cancel': ('取消', '取消', 'Cancel'),
   'close': ('关闭', '關閉', 'Close'),
-  'review': ('确认共享设置', '確認共享設定', 'Review sharing settings'),
-  'join': ('保存选择并加入', '儲存選擇並加入', 'Save choices and join'),
+  'join': ('加入', '加入', 'Join'),
+  'sharingLater': (
+    '加入后会问你要共享哪些。',
+    '加入後會問你要共享哪些。',
+    'You will be asked what to share after you join.',
+  ),
   'working': ('正在处理…', '正在處理…', 'Working…'),
   'owner': ('负责人', '負責人', 'Owner'),
   'members': ('成员', '成員', 'Members'),
@@ -98,42 +96,6 @@ const communityInviteCopy = <String, (String, String, String)>{
     '尚未确认是否加入。请关闭此窗口并刷新“我的组织”，不要重复提交。',
     '尚未確認是否加入。請關閉此視窗並重新整理「我的組織」，不要重複提交。',
     'Joining is not confirmed. Close this window and refresh My organizations. Do not submit again.',
-  ),
-  'privacyUnavailable': (
-    '暂时无法读取共享设置。为避免使用未知设置，请读取成功后再加入。',
-    '暫時無法讀取共享設定。為避免使用未知設定，請讀取成功後再加入。',
-    'Sharing settings are unavailable. Load them before joining.',
-  ),
-  'privacySaveFailed': (
-    '共享设置尚未确认保存，未发送加入请求。请重试或取消。',
-    '共享設定尚未確認儲存，未傳送加入請求。請重試或取消。',
-    'Sharing choices were not confirmed saved. No join request was sent. Retry or cancel.',
-  ),
-  'savedChoices': (
-    '共享选择已保存；加入失败或关闭窗口不会撤销这次保存。',
-    '共享選擇已儲存；加入失敗或關閉視窗不會撤銷這次儲存。',
-    'Sharing choices are saved. Closing or failing to join will not undo this save.',
-  ),
-  'sharing': ('加入前确认共享设置', '加入前確認共享設定', 'Review sharing before joining'),
-  'scopeWarning': (
-    '这里修改当前账号的既有共享设置，并非这个组织的独立设置。房间字段保持原值；共享总开关也影响房间。若当前已应用实时共享，保存会更新其策略。',
-    '這裡修改目前帳號的既有共享設定，並非這個組織的獨立設定。房間欄位保持原值；共享總開關也影響房間。若目前已套用即時共享，儲存會更新其策略。',
-    'These are your existing account sharing settings, not settings just for this organization. Room fields stay unchanged; the master switch also affects rooms. Saving updates an already-active sharing policy.',
-  ),
-  'publicationWarning': (
-    '加入后，本组织的机库和活动事件共享按上方选择生效。实时状态沿用你已保存的共享设置。',
-    '加入後，本組織的機庫和活動事件共享依上方選擇生效。即時狀態沿用你已儲存的共享設定。',
-    'After you join, this organization’s access to your hangar and activity events follows the choices above. Live status follows your saved sharing settings.',
-  ),
-  'acknowledge': (
-    '我已确认以上共享选择及影响范围',
-    '我已確認以上共享選擇及影響範圍',
-    'I have reviewed these choices and their scope',
-  ),
-  'groups': (
-    '已有指定角色：{count} 个，保留原值，不自动迁移。',
-    '已有指定角色：{count} 個，保留原值，不自動遷移。',
-    '{count} existing selected groups retained; no automatic migration.',
   ),
 };
 

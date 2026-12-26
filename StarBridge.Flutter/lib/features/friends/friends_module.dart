@@ -1,3 +1,4 @@
+import '../common/sanction.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -122,11 +123,13 @@ final class FriendCommandResult {
     this.status, {
     this.error,
     this.directory,
+    this.sanction,
     this.directoryUnavailable = false,
   });
   final String status;
   final String? error;
   final FriendsSnapshot? directory;
+  final Sanction? sanction;
   final bool directoryUnavailable;
 }
 
@@ -611,7 +614,7 @@ final class FriendsModule extends ChangeNotifier {
       feedback = 'success.$action';
       outcome = FriendActionOutcome(identity, action, name: name);
     } else if (result.status == 'rejected' &&
-        friendDefiniteRefusals.contains(result.error) &&
+        (result.sanction != null || friendDefiniteRefusals.contains(result.error)) &&
         previous != null) {
       // A definite no-write response keeps presentation, never spent targets.
       // The row explains why until the next refresh renews the references.
@@ -626,6 +629,7 @@ final class FriendsModule extends ChangeNotifier {
         action,
         name: name,
         error: result.error,
+        sanction: result.sanction,
       );
     } else {
       snapshot = null;

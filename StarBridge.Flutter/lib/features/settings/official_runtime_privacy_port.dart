@@ -10,6 +10,9 @@ abstract interface class OfficialRuntimePrivacyPort {
     required int fields,
     required bool cancelSavedScope,
     OfficialFleetAudience? audience,
+
+    /// He chose this himself in settings; false for the page's own default.
+    bool ownChoice = false,
   });
 }
 

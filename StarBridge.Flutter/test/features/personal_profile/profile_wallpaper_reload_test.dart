@@ -28,9 +28,39 @@ Widget _app(
   InteractionSuite.values.first,
 );
 
-Finder _pack(String id) => find.byKey(Key('profile-wallpaper-pack-$id'));
+Finder _pack(String id) => find.byKey(
+  Key(
+    id == 'new'
+        ? 'profile-wallpaper-choice-w121'
+        : 'profile-wallpaper-choice-w54',
+  ),
+);
 
 void main() {
+  testWidgets('hidden decoration stops polls and defers reload', (tester) async {
+    final port = FakeWallpaperPacks()..catalog = [_old];
+    addTearDown(port.events.close);
+    await tester.pumpWidget(_app(port));
+    await tester.pumpAndSettle();
+    final reads = port.statusReads;
+    expect(reads, greaterThan(0));
+    final catalogs = port.packReads;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    try {
+      port.events.add(null);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 12));
+      expect(port.statusReads, reads);
+      expect(port.packReads, catalogs);
+    } finally {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    }
+    await tester.pumpAndSettle();
+    expect(port.statusReads, greaterThan(reads));
+    expect(port.packReads, catalogs + 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'redeeming reloads unlocks in the open picker for this port only',
     (tester) async {
@@ -43,9 +73,7 @@ void main() {
       addTearDown(other.events.close);
       await tester.pumpWidget(_app(port));
       await tester.pumpAndSettle();
-      final label = find.byKey(
-        const Key('profile-wallpaper-unlocked-download-p09'),
-      );
+      final label = find.byKey(const Key('profile-wallpaper-choice-w55'));
       expect(label, findsNothing);
       port.owned = const ProfileWallpaperUnlocks({'w55'});
       ProfileWallpaperRefresh.notify(other);

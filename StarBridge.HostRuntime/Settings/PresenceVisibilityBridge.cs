@@ -19,6 +19,7 @@ internal sealed class PresenceVisibilityBridge(
     Action<PublicationVisibilitySnapshot, bool>? observeVisibility = null)
     : IBridgeRequestDispatcher
 {
+    internal Func<bool>? NetworkTakeover { get; set; }
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _overlayVisibilityGate = new();
     private ((BridgeAccountContext? Owner, long Generation) Scope, bool Hidden) _overlayVisibility;
@@ -30,7 +31,9 @@ internal sealed class PresenceVisibilityBridge(
     private ConfirmedScope? _confirmed;
     private ConfirmedScope? _explicitOnlineResume;
     private ConfirmedScope? _awaitingOnlineObservation;
+    private UncertainScope? _selfInvisible;
     // Deterministic barrier after the one observation read, before projection.
+    internal Func<long, int?>? SelfDisplayFallback { private get; set; }
     internal Action? SnapshotCaptured { get; set; }
     internal bool ConsumeExplicitOnlineResume(BridgeAccountContext owner, long generation)
     {
@@ -57,6 +60,17 @@ internal sealed class PresenceVisibilityBridge(
     {
         var pending = Volatile.Read(ref _uncertain);
         return pending is not null && pending.Owner == scope.Owner && pending.Generation == scope.Generation;
+    }
+    // The user's own local surfaces show invisible from this confirmed mode, also while the
+    // server still reports an earlier online observation. It is never publication input.
+    private void RememberSelf((BridgeAccountContext? Owner, long Generation) scope, bool invisible) =>
+        Volatile.Write(ref _selfInvisible, invisible ? new UncertainScope(scope.Owner, scope.Generation) : null);
+    internal bool IsSelfInvisible(BridgeAccountContext owner, long generation)
+    {
+        var self = Volatile.Read(ref _selfInvisible);
+        var scope = (Owner: (BridgeAccountContext?)owner, Generation: generation);
+        return !_disposed && self is not null && self.Owner == owner && self.Generation == generation &&
+            current() == scope && !IsUncertain(scope);
     }
     public event Action<BridgeEnvelope>? EventReady { add { } remove { } }
     internal void ConfirmObservedModeForExplicitSharing(BridgeAccountContext owner, long generation)
@@ -139,6 +153,7 @@ internal sealed class PresenceVisibilityBridge(
             if (captureForPublication) SnapshotCaptured?.Invoke();
             if (_disposed || current() != scope || store.Read().Revision != saved.Revision)
                 return Result(saved.Revision, observed, invisible, "privacy_publication.account_changed");
+            RememberSelf(scope, saved.Mode == invisible && !uncertain && !needsConfirmation);
             string? error = null;
             var mode = saved.Mode;
             if (mode != invisible)
@@ -251,13 +266,17 @@ internal sealed class PresenceVisibilityBridge(
             }
             Ensure();
             var state = IsUncertain(scope) || NeedsConfirmation(scope, saved.Revision) ? "unconfirmed" : "ready";
+            RememberSelf(scope, state == "ready" && saved.Mode == PlayerPresenceVisibilityMode.Invisible);
             if (realtimeStatus is not null && requiresSessionConfirmation?.Invoke() == true)
             {
                 var snapshot = ReadPublicationSnapshot();
+                var display = snapshot.Observation ?? (setting ? null : SelfDisplayFallback?.Invoke(scope.Generation));
+                Ensure();
                 // The key itself means "SCM realtime authority"; a not-yet-observed
                 // status is null, not absent (null-field audit 11-23).
                 return new(BridgeEnvelope.Response(request, BridgePayload.KeepNulls(new { schemaVersion = 1, state,
-                    revision = saved.Revision, mode = WireMode(saved.Mode), realtimeStatus = snapshot.Observation })), []);
+                    revision = saved.Revision, mode = WireMode(saved.Mode), realtimeStatus = display,
+                    networkTakeover = NetworkTakeover?.Invoke() ?? false })), []);
             }
             return new(BridgeEnvelope.Response(request, new { schemaVersion = 1, state,
                 revision = saved.Revision, mode = WireMode(saved.Mode) }), []);

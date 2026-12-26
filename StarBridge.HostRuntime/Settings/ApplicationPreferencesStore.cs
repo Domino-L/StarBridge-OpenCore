@@ -36,7 +36,7 @@ internal sealed class ApplicationPreferencesStore : IApplicationPreferencesStore
             }
 
             var stored = JsonSerializer.Deserialize<ApplicationPreferencesSnapshot>(
-                File.ReadAllText(_settingsPath),
+                SharedFileRetry.Run(() => File.ReadAllText(_settingsPath)),
                 BridgeProtocol.JsonOptions);
             var normalized = stored?.Normalize();
             if (normalized is null || !normalized.IsSupported())
@@ -141,7 +141,11 @@ internal sealed class ApplicationPreferencesStore : IApplicationPreferencesStore
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(temporaryPath, _settingsPath, overwrite: true);
+            SharedFileRetry.Run(() =>
+            {
+                File.Move(temporaryPath, _settingsPath, overwrite: true);
+                return true;
+            }, _settingsPath);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

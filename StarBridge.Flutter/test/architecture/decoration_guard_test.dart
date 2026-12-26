@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../_support/restricted_files.dart';
+
 const _pendingBaseline = 46;
 const _baseline =
     'test/architecture/component_guard_baseline/decoration_painters.tsv';
@@ -105,6 +107,11 @@ void main() {
         continue;
       }
       final [path, name, category, evidence] = fields;
+      // The telemetry panel is not part of the public source.
+      if (path.startsWith('lib/features/game_log/telemetry_panel/') &&
+          restrictedFileSkip(name, 'source', path) != null) {
+        continue;
+      }
       final key = '$path\t$name';
       if (path.startsWith('lib/design_system/appearance/') &&
           category != 'decoration') {

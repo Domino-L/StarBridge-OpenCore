@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/appearance/dark_surface.dart';
 import '../../platform/bridge/activity_protocol.dart';
 
 import '../common/organization_activity_announcements.dart';
@@ -74,18 +75,21 @@ class _ActivitySectionState extends State<CommunityActivitySection> {
       announcementAction: create,
       announcementReadFeedback: readFeedback,
     );
-    return announcements is CommunityAnnouncementsPort &&
-            announcements.announcementsAvailable
-        ? activityAnnouncements(
-            CommunityAnnouncementEntry(
-              key: ValueKey('activity-announcements:${model.targetRef}'),
-              controller: model.announcements,
-              port: announcements,
-              targetRef: model.targetRef,
-            ),
-            content,
-          )
-        : content(null, null, null, null);
+    return DarkSurface(
+      child:
+          announcements is CommunityAnnouncementsPort &&
+              announcements.announcementsAvailable
+          ? activityAnnouncements(
+              CommunityAnnouncementEntry(
+                key: ValueKey('activity-announcements:${model.targetRef}'),
+                controller: model.announcements,
+                port: announcements,
+                targetRef: model.targetRef,
+              ),
+              content,
+            )
+          : content(null, null, null, null),
+    );
   }
 }
 

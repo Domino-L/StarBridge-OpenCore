@@ -15,11 +15,10 @@ import 'package:starbridge_flutter/features/personal_profile/profile_wallpaper_p
 import 'package:starbridge_flutter/features/personal_profile/profile_wallpaper_picker.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
-import '../../_support/restricted_files.dart';
 import '../../design_system/interaction/interaction_batch3i_test.dart'
     show scopedApp;
 import 'profile_wallpaper_packs_test.dart'
-    show FakeWallpaperPacks, wallpaperProfileSnapshot;
+    show createWallpaperFile, FakeWallpaperPacks, wallpaperProfileSnapshot;
 
 const _officialId = 'w180';
 const _fanKitId = 'formation-flight';
@@ -128,9 +127,10 @@ void main() {
   });
 
   for (final visitor in [false, true]) {
-    restrictedTestWidgets('profile credit follows the wallpaper for visitor=$visitor', (
+    testWidgets('profile credit follows the wallpaper for visitor=$visitor', (
       tester,
     ) async {
+      final fixture = createWallpaperFile();
       final module = createPersonalProfileModule(
         InMemoryPersonalProfileAdapter(initial: wallpaperProfileSnapshot),
       );
@@ -157,7 +157,7 @@ void main() {
       expect(credit, findsNothing);
 
       pending.complete(
-        const WallpaperImageStatus('local', localPath: _fixture),
+        WallpaperImageStatus('local', localPath: fixture),
       );
       await _pumpUntilFound(tester, credit);
       await tester.pumpAndSettle();
@@ -175,16 +175,16 @@ void main() {
       );
 
       await show(
-        (_) async => const WallpaperImageStatus(
+        (_) async => WallpaperImageStatus(
           'withdrawn',
-          localPath: _fixture,
-          thumbnailPath: _fixture,
+          localPath: fixture,
+          thumbnailPath: fixture,
         ),
       );
       expect(fallback, findsOneWidget);
       expect(credit, findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
-    }, kind: 'sample', path: _fixture);
+    });
   }
 
   testWidgets('an undecodable backdrop never reports credit', (tester) async {
@@ -247,14 +247,15 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  restrictedTestWidgets('port change withdraws the open backdrop and picker thumbnail', (
+  testWidgets('port change withdraws the open backdrop and picker thumbnail', (
     tester,
   ) async {
+    final fixture = createWallpaperFile();
     final port = FakeWallpaperPacks()
-      ..statuses[_officialId] = const WallpaperImageStatus(
+      ..statuses[_officialId] = WallpaperImageStatus(
         'local',
-        localPath: _fixture,
-        thumbnailPath: _fixture,
+        localPath: fixture,
+        thumbnailPath: fixture,
       );
     addTearDown(port.events.close);
     final reports = <bool>[];
@@ -301,15 +302,15 @@ void main() {
     expect(find.byType(ProfileWallpaperCreditThumbnail), findsOneWidget);
     port
       ..pending.remove(_officialId)
-      ..statuses[_officialId] = const WallpaperImageStatus(
+      ..statuses[_officialId] = WallpaperImageStatus(
         'withdrawn',
-        localPath: _fixture,
-        thumbnailPath: _fixture,
+        localPath: fixture,
+        thumbnailPath: fixture,
       );
     port.events.add(null);
     await tester.pumpAndSettle();
     stale.complete(
-      const WallpaperImageStatus('local', thumbnailPath: _fixture),
+      WallpaperImageStatus('local', thumbnailPath: fixture),
     );
     await tester.pumpAndSettle();
     expect(credit, findsNothing);
@@ -317,7 +318,7 @@ void main() {
     expect(find.byKey(const Key('profile-wallpaper-fallback')), findsOneWidget);
     expect(reports, [false, true, false]);
     await tester.pumpWidget(const SizedBox.shrink());
-  }, kind: 'sample', path: _fixture);
+  });
 
   for (final (hasPacks, width) in [(true, 700.0), (false, 700.0), (false, 360.0)]) {
     testWidgets('picker shows ownership with packs=$hasPacks at width=$width', (
@@ -327,6 +328,7 @@ void main() {
       addTearDown(port.events.close);
       if (hasPacks) {
         port
+          ..owned = const ProfileWallpaperUnlocks({_officialId})
           ..catalog = [
             const ProfileWallpaperPack('p01', 'Free', [_officialId]),
           ]

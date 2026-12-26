@@ -27,6 +27,16 @@ internal sealed class PointsOverlayAppearanceOwnershipSource : IOverlayAppearanc
         ? _state?.OwnedItemIds
         : _binding.CaptureOverlayScope().ReadPointsOwnership();
 
+    public bool Pending
+    {
+        get
+        {
+            // A standalone PointsOwnershipState does not expose sign-in status.
+            var scope = _binding?.CaptureOverlayScope();
+            return scope is { AllowsOnline: true } && scope.ReadPointsOwnership() is null;
+        }
+    }
+
     private void OnChanged(object? sender, EventArgs args) => QueueRefresh();
 
     private void OnBindingChanged(NativeAccountRuntimeBinding.OverlayScope scope) => QueueRefresh(scope);

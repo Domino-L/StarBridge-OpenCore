@@ -23,6 +23,7 @@ Future<void> showGameIdentityVerificationDialog(
   BuildContext context,
   GameIdentityVerificationPort port, {
   String? initialHandle,
+  bool handleFixed = false,
   VoidCallback? onVerified,
   InteractionSource? source,
   bool Function()? isCurrent,
@@ -51,6 +52,7 @@ Future<void> showGameIdentityVerificationDialog(
           key: ObjectKey(port),
           port: port,
           initialHandle: initialHandle,
+          handleFixed: handleFixed,
           onVerified: onVerified,
           isCurrent: current,
         );
@@ -77,12 +79,16 @@ class GameIdentityVerificationPanel extends StatefulWidget {
   const GameIdentityVerificationPanel({
     required this.port,
     this.initialHandle,
+    this.handleFixed = false,
     this.onVerified,
     this.isCurrent,
     super.key,
   });
   final GameIdentityVerificationPort port;
   final String? initialHandle;
+
+  /// [initialHandle] is the identity from the game log and cannot be edited.
+  final bool handleFixed;
   final VoidCallback? onVerified;
   final bool Function()? isCurrent;
   @override
@@ -188,6 +194,7 @@ class _GameIdentityVerificationPanelState
       GameIdentityOutcome.rejected => 'rejected',
       GameIdentityOutcome.reauthorizationRequired => 'reauthorize',
       GameIdentityOutcome.outcomeUnknown => 'outcomeUnknown',
+      GameIdentityOutcome.identityChanged => 'identityChanged',
       _ => 'unavailable',
     };
     final message = result.message?.trim();
@@ -307,7 +314,7 @@ class _GameIdentityVerificationPanelState
               color: done
                   ? tokens.colors.success
                   : active
-                  ? tokens.colors.accent
+                  ? tokens.colors.stateAccent
                   : tokens.surfaces.panel.border,
             ),
           ),
@@ -335,6 +342,47 @@ class _GameIdentityVerificationPanelState
       ),
     ),
   );
+
+  List<Widget> _fixedHandleStep() {
+    final tokens = context.tokens;
+    final quiet = TextStyle(fontSize: 12, color: tokens.colors.textSecondary);
+    return [
+      Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        decoration: BoxDecoration(
+          border: Border.all(color: tokens.surfaces.panel.border),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(_text('handle'), style: quiet),
+            const SizedBox(height: 4),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Expanded(
+                  child: SelectableText(
+                    _handle.text,
+                    key: const Key('game-identity-handle-fixed'),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    contextMenuBuilder: starBridgeTextContextMenu,
+                  ),
+                ),
+                SizedBox(width: tokens.space.sm),
+                Text(_text('handleFromLog'), style: quiet),
+              ],
+            ),
+          ],
+        ),
+      ),
+      _help(_text('handleHelpFixed')),
+    ];
+  }
 
   List<Widget> _handleStep() => [
     StarBridgeFieldFrame(
@@ -506,7 +554,11 @@ class _GameIdentityVerificationPanelState
                         ],
                       ),
                       SizedBox(height: tokens.space.md),
-                      ...(_submitStep ? _submitPanel() : _handleStep()),
+                      ...(_submitStep
+                          ? _submitPanel()
+                          : widget.handleFixed
+                          ? _fixedHandleStep()
+                          : _handleStep()),
                       if (_notice != null) ...[
                         SizedBox(height: tokens.space.md),
                         Semantics(

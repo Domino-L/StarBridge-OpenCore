@@ -264,7 +264,7 @@ internal sealed partial class CommunityClient
             var serverShard = Optional(row, "serverShard", 512);
             var lastUpdated = Timestamp(row, "lastUpdated");
             var arrivalPending = row.TryGetProperty("arrivalPendingConfirmation", out var pending) && pending.GetBoolean();
-            var arrivalTarget = Optional(row, "arrivalTargetCode", 512);
+            var arrivalTarget = StarBridge.Core.Locations.QuantumPointNumber.Named(Optional(row, "arrivalTargetCode", 512));
             var role = WpfText(row, "roleTitle", 128);
             var color = "#9DAAB3";
             if (fleet.TryGetProperty("roleGroups", out var groups) && groups.ValueKind == JsonValueKind.Array)
@@ -304,13 +304,8 @@ internal sealed partial class CommunityClient
     private async Task<JsonElement> WpfS2Media(string bearer, Target target, string kind, string? memberId,
         int offset, string? version, CancellationToken token)
     {
-        async Task<JsonElement> ReadChunk()
-        {
-            var path = $"/api/fleets/media?code={Uri.EscapeDataString(target.Code)}&kind={kind}&offset={offset}";
-            if (memberId is not null) path += "&memberId=" + Uri.EscapeDataString(memberId);
-            if (version is not null) path += "&version=" + Uri.EscapeDataString(version);
-            return await WorkspaceJson(bearer, path, token);
-        }
+        Task<JsonElement> ReadChunk() =>
+            WorkspaceJson(bearer, MediaPath(target.Code, kind, memberId, offset, version), token);
         if (target.WpfS2Directory && target.WpfS2RemoteMedia && kind == "logo") return await ReadChunk();
         var fleet = (await ReadWpfS2MembershipShared(bearer, target.Scope, token)).SingleOrDefault(row =>
             string.Equals(Text(row, "code", 256), target.Code, StringComparison.OrdinalIgnoreCase));
@@ -354,12 +349,7 @@ internal sealed partial class CommunityClient
     private static JsonElement WpfS2MediaChunk(string? raw, string kind, string? memberId, int offset, string? version)
     {
         if (string.IsNullOrEmpty(raw)) throw new AccountBridgeHostException("communities.notFound");
-        var comma = raw.IndexOf(',');
-        if (comma >= 0 && !raw.StartsWith("data:image/", StringComparison.Ordinal)) throw Invalid();
-        var bytes = Convert.FromBase64String(comma >= 0 ? raw[(comma + 1)..] : raw);
-        if (bytes.Length == 0 || bytes.Length > (kind is "banner" or "background" ? 2 * 1024 * 1024 : 512 * 1024)) throw Invalid();
-        var mimeType = WpfS2Mime(bytes) ?? throw Invalid();
-        var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        var (bytes, mimeType, hash) = WpfS2Image(raw, kind);
         if (version is not null && version != hash) throw new AccountBridgeHostException("communities.mediaChanged");
         if (offset >= bytes.Length) throw Invalid();
         var count = Math.Min(192 * 1024, bytes.Length - offset);
@@ -369,6 +359,16 @@ internal sealed partial class CommunityClient
             next = offset + count < bytes.Length ? (int?)(offset + count) : null,
             data = Convert.ToBase64String(bytes, offset, count)
         });
+    }
+
+    private static (byte[] Bytes, string MimeType, string Version) WpfS2Image(string raw, string kind)
+    {
+        var comma = raw.IndexOf(',');
+        if (comma >= 0 && !raw.StartsWith("data:image/", StringComparison.Ordinal)) throw Invalid();
+        var bytes = Convert.FromBase64String(comma >= 0 ? raw[(comma + 1)..] : raw);
+        if (bytes.Length == 0 || bytes.Length > (kind is "banner" or "background" ? 2 * 1024 * 1024 : 512 * 1024)) throw Invalid();
+        var mimeType = WpfS2Mime(bytes) ?? throw Invalid();
+        return (bytes, mimeType, Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant());
     }
 
     private static string? WpfS2MemberId(JsonElement row)

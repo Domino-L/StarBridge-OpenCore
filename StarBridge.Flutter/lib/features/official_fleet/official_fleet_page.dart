@@ -1,3 +1,5 @@
+import '../../shared/relay_service_banner.dart';
+
 import 'dart:async';
 
 import '../../shared/visible_surface.dart';
@@ -15,6 +17,7 @@ import '../../shared/diagnostics/loading_metrics.dart';
 import '../common/organization_hangar_sharing.dart';
 import '../common/organization_holo_art.dart';
 import '../common/organization_workspace_frame.dart';
+import '../common/relay_migrated_page.dart';
 import '../communities/community_hangar_sharing_dialog.dart';
 import '../communities/community_ships_copy.dart';
 import '../communities/community_ships_port.dart';
@@ -116,10 +119,20 @@ class _OfficialFleetPageState extends State<OfficialFleetPage>
         valueListenable: _visibility,
         builder: (context, visible, child) =>
             TickerMode(enabled: visible, child: child!),
-        child: ListenableBuilder(
-          listenable:
-              widget.activityDestination ?? const AlwaysStoppedAnimation(0),
-          builder: (context, _) => _buildPage(context),
+        child: RelayMigratedGate(
+          service: RelayService.officialFleet,
+          read: () => unawaited(widget.module.refresh()),
+          child: ListenableBuilder(
+            listenable: Listenable.merge([
+              widget.activityDestination,
+              relayServices,
+            ]),
+            builder: (context, _) => ServicePage(const [
+              RelayService.officialFleet,
+              RelayService.presence,
+              RelayService.shipImages,
+            ], child: _buildPage(context)),
+          ),
         ),
       ),
     ),

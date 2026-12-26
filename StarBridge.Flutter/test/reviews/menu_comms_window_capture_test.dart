@@ -111,14 +111,14 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('menu-tool-chat')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      // The drag strip is its own dark band and holds the close button.
+      // D1052 通透: the drag strip is see-through and holds the close button.
       final band = find.byWidgetPredicate(
         (w) =>
             w.key is ValueKey<String> &&
             (w.key! as ValueKey<String>).value.startsWith('menu-title-band-'),
       );
       expect(band, findsOneWidget);
-      expect(tester.widget<Container>(band).color, BridgeInk.ground);
+      expect(tester.widget<Container>(band).color, BridgeInk.titleFill);
       final close = find.descendant(
         of: band,
         matching: find.byWidgetPredicate(

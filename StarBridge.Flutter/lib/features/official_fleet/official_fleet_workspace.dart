@@ -1,3 +1,4 @@
+import '../../shared/relay_services.dart';
 import '../../shared/visible_surface.dart';
 import 'official_fleet_activity_section.dart';
 import '../common/organization_communication.dart';
@@ -98,7 +99,7 @@ class OfficialFleetWorkspaceState extends State<OfficialFleetWorkspace>
   @override
   bool get communityCatchUpOnShow => !communityEventsHealthy;
   @override
-  Future<void> refreshVisibleCommunity() =>
+  Future<void> refreshVisibleCommunity() => RelayService.officialFleet.blocked ? Future.value() :
       widget.module.communication.needsScopeRefresh
       ? widget.module.refresh()
       : widget.module.communication.refreshReadback();
@@ -315,7 +316,7 @@ class OfficialFleetWorkspaceState extends State<OfficialFleetWorkspace>
                       ? setState(() => _detail = false)
                       : _enter(widget.section),
                   onDetails: _openDetails,
-                  onRefresh: widget.projection.isRefreshing
+                  onRefresh: RelayService.officialFleet.blocked || widget.projection.isRefreshing
                       ? null
                       : () => officialFleetRefresh(context, widget.module),
                 );
@@ -713,7 +714,7 @@ class OfficialFleetWorkspaceState extends State<OfficialFleetWorkspace>
               communication: communication,
               rally: widget.module.rally,
               hangarSharingPort: widget.hangarSharingPort,
-              members: widget.module.members.projection,
+              membersModule: widget.module.members,
               onBack: () async => widget.onSectionChanged(
                 OfficialFleetWorkspaceSection.members,
               ),

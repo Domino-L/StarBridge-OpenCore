@@ -44,13 +44,23 @@ Future<ListingDraft> duplicateListing(MarketRow row, MarketOrderFull? orders) as
   final quality = listingCopyQuality(row);
   final draft = ListingDraft(
     item: {'id': row['itemId'], 'name': row['name'], 'thumbnailUrl': row['image'],
-      'hasQuality': quality.isNotEmpty},
+      // What SCM accepts now; the old SCM says nothing, so the copied value decides.
+      'hasQuality': row['hasQuality'] ?? quality.isNotEmpty, 'qualityRule': ?row['qualityRule']},
     side: row['side'] as String? ?? 'sell',
     price: row['side'] == 'barter' ? '' : '${row['price'] ?? ''}',
     quantity: '${row['quantity'] ?? 1}',
     location: '${row['location'] ?? ''}',
     quality: quality,
   );
+  if (draft.item['hasQuality'] != true && quality.isNotEmpty) {
+    draft
+      ..quality = ''
+      ..startNotice = '这件物品现在不能写品质，原来的品质没有带过来';
+  } else if (quality.isNotEmpty && draft.qualityRule.choicesFor(draft.side)?.contains(int.parse(quality)) == false) {
+    draft
+      ..quality = ''
+      ..staleQuality = quality;
+  }
   if (draft.side != 'barter') return draft;
   final full = await orders?.fullOrder({...listingOrderRow(row), 'displayType': 3});
   final wanted = marketRows(full?['wantedItems']);
@@ -64,5 +74,6 @@ Future<ListingDraft> duplicateListing(MarketRow row, MarketOrderFull? orders) as
     draft.wantedQuantity = '${item['quantity'] ?? 1}';
     draft.wantedItem = {...item, 'id': item['itemId'], 'name': item['itemName']};
   }
+  if (draft.wanted.isEmpty) draft.startNotice = '没有读到想要的物品，请重新选择';
   return draft;
 }

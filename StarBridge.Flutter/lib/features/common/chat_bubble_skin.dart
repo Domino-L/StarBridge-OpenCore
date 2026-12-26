@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -181,6 +182,7 @@ class ChatBubbleMotionDescription {
     this.flowShape,
     this.flowPaint,
     this.quietOnJoin = false,
+    this.layers,
   }) : assert(hoverLift >= 0);
 
   final Color sweepColor;
@@ -192,6 +194,8 @@ class ChatBubbleMotionDescription {
   /// D399: a skin's own slow movement in place of the contour light; the
   /// phase runs 0 to 1 on the shared flow clock under the D392 rules.
   final void Function(Canvas canvas, RRect outline, double phase)? flowPaint;
+
+  final ChatBubbleLayers? layers;
 
   /// The flow layer stays blank while a bubble that just started flowing
   /// settles, so a burst never lands on its first frames.
@@ -211,4 +215,18 @@ class ChatBubbleSkinScope extends InheritedWidget {
   @override
   bool updateShouldNotify(ChatBubbleSkinScope oldWidget) =>
       skin != oldWidget.skin;
+}
+
+/// Optional skin rendering behind the content and around the message body.
+/// The menu uses a static plate with both listenables absent.
+abstract interface class ChatBubbleLayers {
+  ({CustomPainter back, CustomPainter surface, CustomPainter front}) plate(
+    ChatBubbleSkin skin,
+    bool incoming,
+    bool first,
+    bool dark,
+    Animation<double>? entry,
+    ValueListenable<double?>? phase,
+  );
+  Widget body(Widget child, bool incoming, double progress);
 }

@@ -371,7 +371,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
   Future<void> _handleCloseRequest({
     bool completelyExit = false,
     bool decliningTerms = false,
-    Future<bool> Function()? beforeExit,
+    ExitApplicationIntent? exit,
   }) => handleApplicationCloseRequest(
     tryStart: () {
       if (_handlingCloseRequest || !mounted) return false;
@@ -392,7 +392,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
     isMounted: () => mounted,
     canExit: () => mounted && !_disposed,
     completelyExit: completelyExit,
-    beforeExit: beforeExit,
+    beforeExit: exit?.beforeExit,
     silentUpdate: () async {
       if (_applicationLifecycle is MethodChannelApplicationLifecycle &&
           !await _applicationLifecycle.beginSilentUpdate()) {
@@ -405,6 +405,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
       if (lifecycle is! MethodChannelApplicationLifecycle ||
           !lifecycle.exitCommitted) {
         AutomaticUpdateGuard.instance.finishExit();
+        exit?.onStayed?.call();
       }
       _handlingCloseRequest = false;
       _scheduleStartupChoice();
@@ -419,10 +420,7 @@ class _StarBridgeRuntimeHostState extends State<StarBridgeRuntimeHost> {
           onInvoke: (intent) {
             unawaited(
               intent.runWithSource(
-                () => _handleCloseRequest(
-                  completelyExit: true,
-                  beforeExit: intent.beforeExit,
-                ),
+                () => _handleCloseRequest(completelyExit: true, exit: intent),
               ),
             );
             return null;

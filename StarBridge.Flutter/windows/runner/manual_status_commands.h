@@ -7,7 +7,7 @@
 inline bool IsMenuFriendAction(std::string_view action) {
   return action == "prepare" || action == "confirm" || action == "dismiss" ||
       action == "refresh" || action == "section" || action == "search" ||
-      action == "presence";
+      action == "presence" || action == "serviceUpdate" || action == "accountSafety";
 }
 inline bool IsTrayPrimaryAction(std::string_view action) {
   return action == "overlaySettings" || action == "toggleOverlay" ||

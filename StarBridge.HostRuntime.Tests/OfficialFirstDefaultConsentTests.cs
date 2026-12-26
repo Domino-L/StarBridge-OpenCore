@@ -7,7 +7,7 @@ internal static class OfficialFirstDefaultConsentTests
 {
     internal static async Task Run()
     {
-        foreach (var scenario in new[] { "unasked", "unasked-room-draft", "revoked", "paused", "invisible", "disabled" })
+        foreach (var scenario in new[] { "new", "new-own", "new-own-none", "new-own-bad", "unasked", "unasked-room-draft", "revoked", "paused", "invisible", "disabled" })
         {
             var root = Path.Combine(Path.GetTempPath(), "consent-b-" + Guid.NewGuid().ToString("N"));
             var store = new LocalPrivacyStore(root);
@@ -20,7 +20,7 @@ internal static class OfficialFirstDefaultConsentTests
                 Check(!store.NeedsFirstChoice(owner) && store.Read(owner).Settings is null,
                     "returning account has no privacy file and no global consent");
             }
-            if (scenario != "unasked")
+            if (scenario != "unasked" && !scenario.StartsWith("new", StringComparison.Ordinal))
             {
                 store.Save(owner, 0, Guid.NewGuid().ToString("N"), new(scenario != "disabled",
                     new(PlayerSharedStateFields.None, false, false, []), scenario == "unasked-room-draft"
@@ -33,18 +33,57 @@ internal static class OfficialFirstDefaultConsentTests
             var first = (await bridge.DispatchAsync(BridgeEnvelope.Request("privacy.officialFleetRead",
                 Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 1 }, owner), default)).Response;
             Check(first.Payload.GetProperty("choiceRequired").GetBoolean(), "never-chosen member");
+            var reference = first.Payload.GetProperty("contextRef").GetString();
+            var operation = Guid.NewGuid().ToString("N");
             var saved = (await bridge.DispatchAsync(BridgeEnvelope.Request("privacy.officialFleetSave",
-                Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 1,
-                    contextRef = first.Payload.GetProperty("contextRef").GetString(), expectedRevision = store.Read(owner).Revision,
-                    operationId = Guid.NewGuid().ToString("N"), fields = 15 }, owner), default)).Response;
-            Check(saved.Status == "ok" && !store.HasPublicationConsent(owner), "default save alone does not consent");
-            var before = store.ReadPublicationMetadata(owner);
+                Guid.NewGuid().ToString("N"), 1, scenario switch
+                {
+                    "new-own" => new { schemaVersion = 1, contextRef = reference, expectedRevision = 0L, operationId = operation, fields = 5, ownChoice = true },
+                    "new-own-none" => new { schemaVersion = 1, contextRef = reference, expectedRevision = 0L, operationId = operation, fields = 0, ownChoice = true },
+                    "new-own-bad" => new { schemaVersion = 1, contextRef = reference, expectedRevision = 0L, operationId = operation, fields = 15, ownChoice = "true" },
+                    _ => (object)new { schemaVersion = 1, contextRef = reference, expectedRevision = store.Read(owner).Revision, operationId = operation, fields = 15 }
+                }, owner), default)).Response;
             var sends = 0;
             var input = new PrivacyPublicationInput(owner, 1, "Synthetic", true, "LIVE",
                 new(new("connected", "US", "synthetic"), new("confirmed", "Test"), new("confirmed", "Test", "Test")),
                 AppPresenceConfirmed: true);
             using var publisher = new PrivacyPublication(store, () => input, (_, _, _) => { sends++; return Task.CompletedTask; },
                 startTimer: false, visibility: () => scenario == "invisible" ? PlayerPresenceVisibilityMode.Invisible : PlayerPresenceVisibilityMode.Online);
+            if (scenario == "new")
+            {
+                // A new installation that has not answered: he went to settings from the question, then opened the main fleet page.
+                // Saved, the choice would count as his answer, and the client would switch sharing on as for a returning account.
+                if (saved.Status == "ok" && !store.NeedsFirstChoice(owner))
+                    await publisher.ApplyAsync(owner, 1, store.Read(owner).Revision, default, grantUnasked: true);
+                Check(!store.HasPublicationConsent(owner) && sends == 0,
+                    "sharing was switched on without an answer, fields " + (int?)store.Read(owner).Settings?.OfficialFleet?.Fields + ", sends " + sends);
+                Check(saved.Error?.Code == "privacy_publication.consent_required", "refused: " + (saved.Error?.Code ?? saved.Status));
+                Check(store.NeedsFirstChoice(owner) && store.Read(owner).Settings is null && !Directory.Exists(root),
+                    "nothing is saved, no file is left and he is still asked");
+                continue;
+            }
+            if (scenario == "new-own-bad")
+            {
+                Check(saved.Status != "ok" && !Directory.Exists(root), "only true marks his own choice");
+                continue;
+            }
+            if (scenario is "new-own" or "new-own-none")
+            {
+                // He chose it himself in settings: stored, but choosing the main fleet does not switch sharing on.
+                var fields = scenario == "new-own" ? 5 : 0;
+                Check(saved.Status == "ok" && (int)store.Read(owner).Settings!.OfficialFleet!.Fields == fields,
+                    "his own main fleet choice is stored: " + (saved.Error?.Code ?? saved.Status));
+                Check(!store.Read(owner).Settings!.PublicationEnabled, "sharing stays off");
+                await publisher.ApplyAsync(owner, 1, store.Read(owner).Revision, default, grantUnasked: true);
+                Check(!store.HasPublicationConsent(owner) && sends == 0, "nothing is shared without his confirmation");
+                // Switched on in settings, the choice he made is what applies.
+                store.Save(owner, 1, Guid.NewGuid().ToString("N"), store.Read(owner).Settings! with { PublicationEnabled = true }, () => true);
+                await publisher.ApplyAsync(owner, 1, 2, default);
+                Check(store.HasPublicationConsent(owner) && (int)store.Read(owner).Settings!.OfficialFleet!.Fields == fields, "switched on later, his choice is kept");
+                continue;
+            }
+            Check(saved.Status == "ok" && !store.HasPublicationConsent(owner), "default save alone does not consent");
+            var before = store.ReadPublicationMetadata(owner);
             // The client does not apply while the saved publication switch is off.
             if (store.Read(owner).Settings!.PublicationEnabled)
                 await publisher.ApplyAsync(owner, 1, store.Read(owner).Revision, default, preservePause: true, firstOfficialDefault: true);

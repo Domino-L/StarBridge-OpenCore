@@ -18,9 +18,8 @@ internal static class IdleHeartbeatTests
         var work = client.HeartbeatLoopAsync(socket, 1, stop.Token);
         try
         {
-            await CelebrationTestClock.Until(() => clock.NextDelay() is not null);
-            // The acknowledgement deadline can be present until the reader runs.
-            await CelebrationTestClock.Until(() => clock.NextDelay() != TimeSpan.FromSeconds(10));
+            // ACK and interval now share a duration. Wait for the second timer.
+            await CelebrationTestClock.Until(() => clock.Waiting(TimeSpan.FromSeconds(15), timersToSkip: 1));
             Check(clock.NextDelay() == TimeSpan.FromSeconds(15), "Heartbeat must sleep directly to its 15-second deadline");
             clock.Advance(TimeSpan.FromSeconds(14));
             Check(socket.Count("member-online-heartbeat") == 1, "No early heartbeat");
@@ -44,7 +43,7 @@ internal static class IdleHeartbeatTests
         }
     }
 
-    internal static async Task AcknowledgementTimeoutUnchanged()
+    internal static async Task AcknowledgementTimeout()
     {
         var clock = new CelebrationTestClock();
         await using var client = Client(clock);
@@ -53,9 +52,9 @@ internal static class IdleHeartbeatTests
         var work = client.HeartbeatLoopAsync(socket, 1, stop.Token);
         try
         {
-            await CelebrationTestClock.Until(() => clock.NextDelay() == TimeSpan.FromSeconds(10));
-            clock.Advance(TimeSpan.FromSeconds(9));
-            Check(!work.IsCompleted, "Acknowledgement must retain its full ten seconds");
+            await CelebrationTestClock.Until(() => clock.NextDelay() == TimeSpan.FromSeconds(15));
+            clock.Advance(TimeSpan.FromSeconds(14));
+            Check(!work.IsCompleted, "Acknowledgement must retain its full fifteen seconds");
             clock.Advance(TimeSpan.FromSeconds(1));
             try { await work.WaitAsync(TimeSpan.FromSeconds(2)); throw new Exception("Missing acknowledgement accepted"); }
             catch (TimeoutException error) { Check(error.Message.Contains("not acknowledged"), "Protocol acknowledgement timeout"); }

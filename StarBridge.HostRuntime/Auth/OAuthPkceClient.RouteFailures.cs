@@ -42,7 +42,8 @@ public sealed partial class OAuthPkceClient
     // Refresh and identity linking retain their domestic-only token observation.
     // Interactive sign-in records the final result once in the account bridge.
     // Callers validate the complete token contract before any vault mutation.
-    private async Task<HttpResponseMessage> SendRouteTokenRequestAsync(Func<Task<HttpResponseMessage>> sendHeaders,
+    private async Task<HttpResponseMessage> SendRouteTokenRequestAsync(ScmRouteState.Observation? observed,
+        Func<Task<HttpResponseMessage>> sendHeaders,
         CancellationToken token, CancellationToken callerToken, bool interactiveLogin = false)
     {
         HttpResponseMessage? response = null;
@@ -50,11 +51,11 @@ public sealed partial class OAuthPkceClient
         {
             response = await sendHeaders();
             if (!interactiveLogin && !callerToken.IsCancellationRequested && (int)response.StatusCode >= 500 &&
-                RouteState?.IsDomestic == true) RouteState.LoginNetworkFailed();
+                observed?.Domestic == true) RouteState!.LoginNetworkFailed(observed);
             await BoundTokenResponseAsync(response, token);
             // Detect domestic HTML/gateway bodies on both success and error statuses.
             // The overseas token parser and its exception behavior remain unchanged.
-            if (RouteState?.IsDomestic == true)
+            if (observed?.Domestic == true)
             {
                 using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
             }
@@ -63,11 +64,14 @@ public sealed partial class OAuthPkceClient
         catch (Exception exception)
         {
             response?.Dispose();
-            if (!interactiveLogin && RouteState?.IsDomestic == true && !callerToken.IsCancellationRequested &&
+            if (!interactiveLogin && observed?.Domestic == true && !callerToken.IsCancellationRequested &&
+                exception is ScmUpstreamBlockedException)
+                RouteState!.DomesticBlocked(observed);
+            else if (!interactiveLogin && observed?.Domestic == true && !callerToken.IsCancellationRequested &&
                 (exception is JsonException or IOException or AuthenticationException ||
                 exception is HttpRequestException http && (http.StatusCode is null || (int)http.StatusCode >= 500) ||
                 exception is OperationCanceledException))
-                RouteState.LoginNetworkFailed();
+                RouteState!.LoginNetworkFailed(observed);
             throw;
         }
     }

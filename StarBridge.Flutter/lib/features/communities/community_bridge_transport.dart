@@ -238,6 +238,7 @@ abstract class CommunityBridgeTransport
             'communities.admissions' => 'communities.admissions',
             'communities.manageAdmissions' => 'communities.manageAdmissions',
             'communities.media' => 'communities.media',
+            'communities.memberAvatars' => 'communities.memberAvatars',
             'communities.previewInvite' ||
             'communities.acceptInvite' => 'communities.invites',
             'communities.sendInvite' ||

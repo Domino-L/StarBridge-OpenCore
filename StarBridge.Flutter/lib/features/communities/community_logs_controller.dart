@@ -13,6 +13,18 @@ final class CommunityLogsController extends ChangeNotifier {
   final String targetRef;
   late final StreamSubscription<void> _subscription;
   CommunityLogPage? snapshot;
+  // Keep the server page intact. Only earlier pages in this query can
+  // contribute additional selectable rows.
+  final _earlier = <String, CommunityLogEntry>{};
+  Iterable<CommunityLogEntry> get visibleEntries sync* {
+    final page = snapshot;
+    if (page == null) return;
+    yield* _earlier.values;
+    yield* page.items;
+  }
+
+  bool Function()? isVisible;
+  bool refreshPending = false;
   CommunityLogEntry? pendingDeletion;
   String type = 'All', query = '';
   String? error, lastOutcome;
@@ -36,14 +48,25 @@ final class CommunityLogsController extends ChangeNotifier {
     String? search,
     int offset = 0,
     bool quiet = false,
+    bool append = false,
   }) async {
     if (_closed || invalidated || submitting) return;
     if (quiet && (loading || pendingDeletion != null)) return;
     final previous = snapshot;
+    final continuing =
+        append &&
+        previous != null &&
+        previous.next == offset &&
+        filter == null &&
+        search == null;
+    if (!continuing && !quiet) {
+      _earlier.clear();
+    }
+    refreshPending = false;
     final epoch = ++_epoch;
     type = filter ?? type;
     query = (search ?? query).trim();
-    if (!quiet) snapshot = null;
+    if (!quiet && !continuing) snapshot = null;
     pendingDeletion = null;
     loading = true;
     error = null;
@@ -58,11 +81,24 @@ final class CommunityLogsController extends ChangeNotifier {
           result.offset != offset) {
         throw const CommunityFailure('dataInvalid');
       }
+      if (continuing) {
+        for (final row in previous.items) {
+          _earlier[row.logRef] = row;
+        }
+      }
+      for (final row in result.items) {
+        _earlier.remove(row.logRef);
+      }
       snapshot = result;
     } catch (e) {
       if (_current(epoch)) {
         _failure(e is CommunityFailure ? e.code : 'unavailable');
-        if (quiet && error == 'unavailable') snapshot = previous;
+        if (error == 'unavailable' && (quiet || continuing)) {
+          snapshot = previous;
+        } else {
+          snapshot = null;
+          _earlier.clear();
+        }
       }
     } finally {
       if (_current(epoch)) {
@@ -73,7 +109,11 @@ final class CommunityLogsController extends ChangeNotifier {
   }
 
   void selectForDeletion(CommunityLogEntry entry) {
-    if (!canDelete || !snapshot!.items.contains(entry)) return;
+    if (!canDelete ||
+        !snapshot!.items.contains(entry) &&
+            !identical(_earlier[entry.logRef], entry)) {
+      return;
+    }
     pendingDeletion = entry;
     notifyListeners();
   }
@@ -107,17 +147,25 @@ final class CommunityLogsController extends ChangeNotifier {
       if (_current(epoch)) {
         // The Host consumes this reference on send. Re-read and explicitly select before any new attempt.
         submitting = false;
+        _earlier.clear();
         pendingDeletion = null;
         snapshot = null;
         notifyListeners();
       }
     }
-    if (_current(epoch) && lastOutcome == 'accepted') await load();
+    if (_current(epoch) && lastOutcome == 'accepted') {
+      if (isVisible?.call() == false) {
+        refreshPending = true;
+      } else {
+        await load();
+      }
+    }
   }
 
   void _failure(String code) {
     error = code;
     if ({'identityUnavailable', 'notAllowed', 'notFound'}.contains(code)) {
+      _earlier.clear();
       invalidated = true;
       snapshot = null;
       pendingDeletion = null;
@@ -130,6 +178,7 @@ final class CommunityLogsController extends ChangeNotifier {
   void invalidate() {
     if (_closed) return;
     _epoch++;
+    _earlier.clear();
     invalidated = true;
     snapshot = null;
     pendingDeletion = null;
@@ -142,6 +191,7 @@ final class CommunityLogsController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _earlier.clear();
     _closed = true;
     _epoch++;
     snapshot = null;

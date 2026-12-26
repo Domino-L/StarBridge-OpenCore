@@ -3,12 +3,28 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_organization_avatars.dart';
+import 'package:starbridge_flutter/features/communities/communities_module.dart'
+    show CommunityFailure;
 import 'package:starbridge_flutter/features/communities/community_workspace_port.dart';
 import 'package:starbridge_flutter/features/communities/community_ships_port.dart';
 import 'package:starbridge_flutter/features/communities/community_image_decoder.dart';
 
 import 'menu_chat_media_test.dart' show photo;
 import 'menu_organization_ships_test.dart' show FleetPort;
+
+class _FailingFleetPort extends FleetPort {
+  @override
+  Future<Map<String, Object?>> readMedia(
+    String targetRef,
+    String kind, {
+    String? memberRef,
+    required int offset,
+    String? version,
+  }) async {
+    avatarReads++;
+    throw const CommunityFailure('unavailable');
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -86,6 +102,63 @@ void main() {
       expect(decodes, 1);
     },
   );
+  test('own menu row uses the account picture without a read', () async {
+    final port = FleetPort()..ownAvatarImageData = photo;
+    final avatars = MenuOrganizationAvatars();
+    addTearDown(avatars.dispose);
+    addTearDown(port.close);
+    final member = CommunityWorkspaceMember.parse({
+      'memberRef': 'b' * 32,
+      'gameName': 'fixture',
+      'callsign': '',
+      'roleTitle': '',
+      'roleColor': '#FFFFFF',
+      'isSelf': true,
+      'isOwner': false,
+      'online': true,
+      'hasAvatar': false,
+      'avatarVersion': null,
+      'liveStatus': 'online',
+      'arrivalPendingConfirmation': false,
+    });
+    final row = avatars.bind({'avatar': null}, port, 'a' * 32, member);
+    final picture = await avatars.read(port, 'a' * 32, member);
+    expect(picture, isNotNull);
+    expect(port.avatarReads, 0);
+    final view = avatars.project({
+      'organization': {
+        'rows': [row],
+      },
+    });
+    expect(
+      ((view['organization'] as Map)['rows'] as List).single['avatar'],
+      picture,
+    );
+  });
+  test('a failed menu portrait is not read again at once', () async {
+    final port = _FailingFleetPort();
+    final avatars = MenuOrganizationAvatars();
+    addTearDown(avatars.dispose);
+    addTearDown(port.close);
+    final member = CommunityWorkspaceMember.parse({
+      'memberRef': 'c' * 32,
+      'gameName': 'fixture',
+      'callsign': '',
+      'roleTitle': '',
+      'roleColor': '#FFFFFF',
+      'isSelf': false,
+      'isOwner': false,
+      'online': true,
+      'hasAvatar': true,
+      'avatarVersion': 'a' * 64,
+      'liveStatus': 'online',
+      'arrivalPendingConfirmation': false,
+    });
+    for (var i = 0; i < 3; i++) {
+      expect(await avatars.read(port, 'a' * 32, member), isNull);
+    }
+    expect(port.avatarReads, 1);
+  });
   test(
     'late member result cannot repopulate a cleared account scope',
     () async {
@@ -113,6 +186,7 @@ void main() {
       });
       final row = avatars.bind(
         <String, Object?>{'avatar': null},
+        port,
         'a' * 32,
         member,
       );

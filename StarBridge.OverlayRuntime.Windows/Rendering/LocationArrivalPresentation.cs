@@ -75,6 +75,7 @@ internal static class LocationArrivalPresentation
     {
         if (!ShouldShowPending(arrivalPendingConfirmation, presence, hasServerSession))
             return ResolveCompactLocation(presence, hasServerSession, confirmedLocation, false, language);
+        arrivalTarget = StarBridge.Core.Locations.QuantumPointNumber.Named(arrivalTarget);
         var zh = language.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
         var traditional = language is "zh-Hant" or "zh-TW";
         if (!PlayerSessionStatePresentation.HasRecognizedValue(arrivalTarget) ||
@@ -97,6 +98,7 @@ internal static class LocationArrivalPresentation
             return ResolveLocation(presence, hasServerSession, confirmedLocation, false);
         }
 
+        arrivalTarget = StarBridge.Core.Locations.QuantumPointNumber.Named(arrivalTarget);
         var zh = language.Equals("zh", StringComparison.OrdinalIgnoreCase);
         var target = PlayerSessionStatePresentation.HasRecognizedValue(arrivalTarget)
             ? LocationNameLocalizer.DisplayName(arrivalTarget, zh ? "zh" : "en")

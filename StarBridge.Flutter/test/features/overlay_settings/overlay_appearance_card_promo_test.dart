@@ -90,7 +90,9 @@ Future<void> _load(WidgetTester tester) async {
 
 void main() {
   for (final installed in [false, true]) {
-    final register = installed ? testWithPromoArt : testWidgets;
+    // PrivateMediaBundle draws a generated image when "installed", so both
+    // states run everywhere, the open-source export included.
+    const register = testWidgets;
     register('cards use the shop art, private media installed=$installed', (
       tester,
     ) async {
@@ -149,7 +151,7 @@ void main() {
     });
   }
 
-  testWithPromoArt('夜影 keeps its still look until the key visual decodes', (
+  testWidgets('夜影 keeps its still look until the key visual decodes', (
     tester,
   ) async {
     await _mount(tester, installed: true, load: false);

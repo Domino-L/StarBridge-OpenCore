@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 
 import '../common/chat_bubble_skin_source.dart';
 import '../common/ordered_send_queue.dart';
+import '../direct_messages/chat_message_bubble.dart';
 import '../direct_messages/direct_message_outgoing_bubble.dart';
 import '../common/chat_reply_widgets.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
@@ -158,11 +159,13 @@ class TradeChatBubble extends StatelessWidget {
   const TradeChatBubble(
     this.message, {
     this.openOrder,
+    this.peerRef,
     this.contextMenu = true,
     this.viewport,
     super.key,
   });
   final MarketRow message;
+  final String? peerRef;
   final ValueChanged<String>? openOrder;
 
   /// The shared right-click menu (copy). The in-game menu overlay keeps the
@@ -177,6 +180,53 @@ class TradeChatBubble extends StatelessWidget {
           message: message,
           child: child,
         );
+
+  Widget _bubble(BuildContext context, bool mine, {required Widget child}) {
+    final t = context.tokens;
+    Widget standard() => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: mine
+            ? t.colors.accent.withValues(alpha: .16)
+            : t.surfaces.panel.fill,
+        border: Border.all(
+          color: mine
+              ? t.colors.accent.withValues(alpha: .35)
+              : t.surfaces.panel.border,
+        ),
+        borderRadius: BorderRadius.only(
+          topLeft: const Radius.circular(8),
+          topRight: const Radius.circular(8),
+          bottomLeft: Radius.circular(mine ? 8 : 2),
+          bottomRight: Radius.circular(mine ? 2 : 8),
+        ),
+      ),
+      child: child,
+    );
+
+    if (mine || peerRef == null) return standard();
+    return ChatBubbleSkinBinding(
+      senderRef: peerRef,
+      builder: (context, skin) {
+        if (skin == null) return standard();
+        final value = message['time'];
+        final millis = value is num ? value.toInt() : int.tryParse('$value');
+        return ChatMessageBubble(
+          bodyOnly: true,
+          incoming: true,
+          sender: '',
+          time: '',
+          skin: skin,
+          motionId: ('trade', peerRef, message['id']),
+          sentAt: millis != null && millis.abs() <= 8640000000000000
+              ? DateTime.fromMillisecondsSinceEpoch(millis)
+              : DateTime.tryParse('$value'),
+          child: child,
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
@@ -191,24 +241,9 @@ class TradeChatBubble extends StatelessWidget {
               ? CrossAxisAlignment.end
               : CrossAxisAlignment.start,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: mine
-                    ? t.colors.accent.withValues(alpha: .16)
-                    : t.surfaces.panel.fill,
-                border: Border.all(
-                  color: mine
-                      ? t.colors.accent.withValues(alpha: .35)
-                      : t.surfaces.panel.border,
-                ),
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(8),
-                  topRight: const Radius.circular(8),
-                  bottomLeft: Radius.circular(mine ? 8 : 2),
-                  bottomRight: Radius.circular(mine ? 2 : 8),
-                ),
-              ),
+            _bubble(
+              context,
+              mine,
               child: _content(
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

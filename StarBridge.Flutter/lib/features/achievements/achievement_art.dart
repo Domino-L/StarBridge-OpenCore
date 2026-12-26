@@ -83,37 +83,15 @@ class AchievementArt extends StatelessWidget {
                       )
               : definition.source == AchievementSource.scm
               ? _scmFallback()
-              : definition.hidden &&
-                    !earned &&
-                    definition.hiddenLockedAsset == null
-              ? const Center(
-                  child: StarBridgeIcon(
-                    StarBridgeIconSemantic.achievement,
-                    size: 32,
-                    color: AchievementArtPalette.fallbackIcon,
-                  ),
-                )
               : Image.asset(
-                  !earned && definition.hidden
-                      ? definition.hiddenLockedAsset!
-                      : definition.artAsset(
-                          earned: earned,
-                          logicalSize: size,
-                          devicePixelRatio: MediaQuery.devicePixelRatioOf(
-                            context,
-                          ),
-                        ),
+                  definition.artAsset(
+                    earned: earned,
+                    logicalSize: size,
+                    devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+                  ),
                   fit: BoxFit.contain,
                   excludeFromSemantics: true,
-                  // Dedicated paired artwork preserves the approved outline and
-                  // hidden visor scene. Never substitute a runtime grayscale filter.
-                  errorBuilder: (_, _, _) => const Center(
-                    child: StarBridgeIcon(
-                      StarBridgeIconSemantic.achievement,
-                      size: 32,
-                      color: AchievementArtPalette.fallbackIcon,
-                    ),
-                  ),
+                  errorBuilder: (_, _, _) => _fallback,
                 ),
         ),
       ),

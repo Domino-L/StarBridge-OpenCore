@@ -110,7 +110,7 @@ internal static class MarketplaceChat
                 orderNo = Value(snapshot, "orderNo", 65) is string number && ValidOrderNumber(number) ? number : null,
                 displayType = Value(snapshot, "displayType"),
                 mainImage = Value(snapshot, "mainImage", 2000),
-                qualityData = Value(snapshot, "qualityData", 4000),
+                qualityData = MarketplaceQuality.FromSpec(snapshot, out var quality) ? quality : Value(snapshot, "qualityData", 4000),
                 itemId = Value(snapshot, "itemId", 60),
                 itemName = Value(snapshot, "itemName", 200),
                 itemNameEn = Value(snapshot, "itemNameEn", 200),

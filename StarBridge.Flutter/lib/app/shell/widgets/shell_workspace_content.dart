@@ -5,6 +5,7 @@ import '../../../design_system/appearance/shell_frame_backdrop.dart';
 import '../../../design_system/appearance/user_backdrop.dart';
 import '../../../design_system/tokens/starbridge_tokens.dart';
 import '../../../design_system/tokens/color_tokens.dart';
+import '../../../shared/relay_service_banner.dart';
 
 import '../../composition/app_composition.dart';
 import '../../composition/global_quiet_ui_composition.dart';
@@ -119,6 +120,7 @@ class ShellWorkspaceContent extends StatelessWidget {
                   brand: brand,
                 ),
               ),
+              const RelayServiceBanner([RelayService.account]),
               Expanded(
                 child: Stack(
                   textDirection: TextDirection.ltr,

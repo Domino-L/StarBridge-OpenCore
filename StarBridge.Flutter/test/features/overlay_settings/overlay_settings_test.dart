@@ -836,15 +836,19 @@ void main() {
       final open = find.byKey(const Key('menu-overlay-open-live'));
       await tester.tap(open);
       await tester.pump();
-      expect(calls.single.method, 'preview');
-      expect((calls.single.arguments as Map)['liveFriends'], isTrue);
+      // A live opening also sends the relay service status (preferencesState)
+      // after the preview reply; only one preview may go out.
+      final previews = calls.where((call) => call.method == 'preview');
+      expect(previews, hasLength(1));
+      final preview = previews.single;
+      expect((preview.arguments as Map)['liveFriends'], isTrue);
       expect(tester.widget<FilledButton>(open).onPressed, isNull);
       await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
         channel.name,
         const StandardMethodCodec().encodeMethodCall(
           MethodCall('state', {
             'state': 'hidden',
-            'request': (calls.single.arguments as Map)['request'],
+            'request': (preview.arguments as Map)['request'],
           }),
         ),
         (_) {},

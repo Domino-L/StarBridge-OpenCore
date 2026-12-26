@@ -68,9 +68,6 @@ abstract final class OfficialFleetRailPreviews {
           member,
     ];
     final inGame = members.visibleInGameCount;
-    final away = online
-        .where((m) => m.publicPresence == OfficialFleetMemberPresence.away)
-        .length;
     final strings = AppStrings.of(context);
     return Column(
       key: const Key('official-fleet-tile-members'),
@@ -131,9 +128,8 @@ abstract final class OfficialFleetRailPreviews {
                 .replaceAll('{inGame}', '$inGame')
                 .replaceAll(
                   '{online}',
-                  '${members.visibleOnlineCount! - inGame - away}',
-                )
-                .replaceAll('{away}', '$away'),
+                  '${members.visibleOnlineCount! - inGame}',
+                ),
             style: text.bodySmall?.copyWith(color: tokens.colors.textSecondary),
           ),
         ],

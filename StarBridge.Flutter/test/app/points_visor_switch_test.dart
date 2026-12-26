@@ -47,4 +47,25 @@ void main() {
     visors.wear('visor.verdict-v2');
     expect(visors.worn, 'visor.default');
   });
+
+  test('an owned visor still being read says 正在读取, not unavailable', () async {
+    final owner = OverlayWorkspaceModule(
+      Workspace(
+        appearances: [
+          appearance('Default'),
+          appearance('Visor'),
+          appearance('NightShadow').copyWith(isOwnershipPending: true),
+          appearance('Verdict'),
+        ],
+      ),
+    );
+    addTearDown(owner.dispose);
+    await owner.initialize();
+    final visors = OverlayPointsVisorSwitch(owner);
+
+    expect(visors.blockedReason('visor.nightshade-v2'), 'mineVisorReading');
+    expect(visors.blockedReason('visor.verdict-v2'), 'mineVisorUnavailable');
+    visors.wear('visor.nightshade-v2');
+    expect(visors.worn, 'visor.default');
+  });
 }

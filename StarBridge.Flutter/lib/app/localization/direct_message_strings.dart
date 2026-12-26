@@ -37,6 +37,7 @@ const directZhCn = <String, String>{
   'direct.identity.syncHint': '账号恢复后会自动同步。',
   'direct.identity.upgradeHint': '更新授权后会自动同步。',
   'direct.select': '选择会话查看历史',
+  'direct.selectBody': '从左边选一个会话，或给好友发起私信。',
   'direct.unread': '未读',
   'direct.refreshMessages': '刷新消息',
   'direct.moreNew': '继续读取新消息',
@@ -117,6 +118,7 @@ const directZhTw = <String, String>{
   'direct.identity.syncHint': '帳號恢復後會自動同步。',
   'direct.identity.upgradeHint': '更新授權後會自動同步。',
   'direct.select': '選擇對話查看歷史',
+  'direct.selectBody': '從左邊選一個對話，或傳送私訊給好友。',
   'direct.unread': '未讀',
   'direct.refreshMessages': '重新整理訊息',
   'direct.moreNew': '繼續讀取新訊息',
@@ -200,6 +202,7 @@ const directEn = <String, String>{
   'direct.identity.upgradeHint':
       'Messages will sync after you update your authorization.',
   'direct.select': 'Select a conversation to view its history',
+  'direct.selectBody': 'Select a conversation on the left or send a direct message to a friend.',
   'direct.unread': 'Unread',
   'direct.refreshMessages': 'Refresh messages',
   'direct.moreNew': 'Load more new messages',

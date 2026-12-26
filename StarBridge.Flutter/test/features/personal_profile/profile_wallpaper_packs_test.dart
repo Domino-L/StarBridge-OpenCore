@@ -29,7 +29,7 @@ import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 import 'package:starbridge_flutter/platform/window/menu_bridge_relay.dart';
 
-import '../../_support/restricted_files.dart';
+import '../../_support/solid_png.dart';
 
 import 'local_personal_profile_test.dart' show Harness, edit;
 
@@ -37,6 +37,16 @@ const _fixtures = 'test/features/personal_profile/fixtures/wallpapers';
 
 typedef _FakeWallpaperPacks = FakeWallpaperPacks;
 const wallpaperProfileSnapshot = _menuOwner;
+
+// Exercise the real FileImage decoder with a unique, absolute local path.
+String createWallpaperFile() {
+  final build = Directory('build')..createSync(recursive: true);
+  final directory = build.createTempSync('wallpaper-');
+  addTearDown(() => directory.deleteSync(recursive: true));
+  final file = File('${directory.path}/wallpaper.png');
+  file.writeAsBytesSync(solidPng());
+  return file.absolute.path;
+}
 
 void main() {
   testWidgets(
@@ -113,7 +123,7 @@ void main() {
     },
   );
 
-  restrictedTestWidgets(
+  testWidgets(
     'menu owner displays the verified original without rendering the page default',
     (tester) async {
       const channel = MethodChannel('test/menu-wallpaper');
@@ -189,7 +199,7 @@ void main() {
       );
 
       // W1 returns an absolute path in production.
-      final localPath = File('$_fixtures/w180.jpg').absolute.path;
+      final localPath = createWallpaperFile();
       response.complete(
         jsonEncode(
           BridgeEnvelope(
@@ -237,8 +247,6 @@ void main() {
       expect(requests, hasLength(1));
       await tester.pumpWidget(const SizedBox.shrink());
     },
-    kind: 'sample',
-    path: '$_fixtures/w180.jpg',
   );
 
   for (final state in ['thumbnailOnly', 'failed']) {
@@ -325,14 +333,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.text('全部'));
+    await tester.pumpAndSettle();
     final choice = find.byKey(const Key('profile-wallpaper-choice-w180'));
     final image = find.descendant(of: choice, matching: find.byType(Image));
     expect(choice, findsOneWidget);
-    expect(image, findsNothing);
+    expect(image, findsOneWidget);
     expect(port.ownerReads, 1);
     pending.complete(const WallpaperImageStatus('thumbnailOnly'));
     await tester.pumpAndSettle();
-    expect(image, findsNothing);
+    expect(image, findsOneWidget);
     expect(bundle.thumbnailReads, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -347,8 +357,12 @@ void main() {
           const ProfileWallpaperPack('p09', 'Carrack', ['w31']),
         ]
         ..owned = const ProfileWallpaperUnlocks({'w31'})
+        ..statuses['w54'] = const WallpaperImageStatus(
+          'local',
+          readyForUse: true,
+        )
         ..packStatuses['p01'] = (
-          downloadedBytes: 0,
+          downloadedBytes: 100,
           totalBytes: 100,
           inUse: false,
         )
@@ -372,75 +386,34 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final list = tester.widget<ListView>(
-        find.byKey(const Key('profile-wallpaper-pack-list')),
-      );
-      final cards = (list.childrenDelegate as SliverChildListDelegate).children
-          .whereType<Card>()
-          .map((card) => card.key)
-          .toList();
-      expect(cards, [
-        const Key('profile-wallpaper-pack-p01'),
-        const Key('profile-wallpaper-pack-p09'),
-        const Key('profile-wallpaper-pack-v5-stanton'),
-      ]);
-      expect(find.text('正在使用'), findsWidgets);
-      expect(
-        tester
-            .widget<OutlinedButton>(
-              find.byKey(const Key('profile-wallpaper-delete-p09')),
-            )
-            .onPressed,
-        isNull,
-      );
-      expect(find.text('完成「巡礼斯坦顿」后可用'), findsOneWidget);
-      // Unlocked but not fully downloaded: say so (scheduler 11-23).
-      expect(
-        find.byKey(const Key('profile-wallpaper-unlocked-download-p09')),
-        findsOneWidget,
-      );
-      expect(find.text('已解锁，点下载'), findsOneWidget);
-      expect(
-        find.byKey(const Key('profile-wallpaper-unlocked-download-p01')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const Key('profile-wallpaper-unlocked-download-v5-stanton')),
-        findsNothing,
-      );
+      await tester.tap(find.text('全部'));
+      await tester.pumpAndSettle();
+      expect(find.text('在兑换商店兑换后可用'), findsOneWidget);
       expect(
         find.byKey(const Key('profile-wallpaper-target-w180')),
         findsNothing,
       );
       await tester.tap(find.byKey(const Key('profile-wallpaper-target-w54')));
       expect(selected, ['w54']);
-      await tester.tap(find.byKey(const Key('profile-wallpaper-download-p01')));
-      await tester.pump();
-      expect(port.commands, ['download:p01']);
-      port.packStatuses['p01'] = (
-        downloadedBytes: 100,
-        totalBytes: 100,
-        inUse: false,
-      );
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('profile-wallpaper-delete-p01')));
-      expect(port.commands, ['download:p01', 'delete:p01']);
+      expect(find.text('使用中'), findsOneWidget);
+      expect(find.byKey(const Key('wallpaper-manage')), findsNothing);
+      expect(port.commands, isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
-  testWidgets('owner can retry a failed download or open disk cleanup', (
+  testWidgets('current failure has just one retry in the group', (
     tester,
   ) async {
-    final port = _FakeWallpaperPacks()
-      ..catalog = [
-        const ProfileWallpaperPack('p01', 'Free', ['w121']),
+    final port = FakeWallpaperPacks()
+      ..catalog = const [
+        ProfileWallpaperPack('p01', 'Free', ['w54']),
       ]
       ..statuses['w54'] = const WallpaperImageStatus(
         'failed',
         error: 'wallpaper.network',
       );
+    addTearDown(port.events.close);
     await tester.pumpWidget(
       _app(
         ProfileWallpaperDecoration(
@@ -452,19 +425,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('原图下载失败，点此重试。'));
-    expect(port.commands, ['retry:w54']);
-    port.statuses['w54'] = const WallpaperImageStatus(
-      'failed',
-      error: 'wallpaper.disk_full',
-      requiredMb: 12,
-    );
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pump();
-    expect(find.text('磁盘空间不足，背景原图暂时无法下载（还需要约 12 MB）'), findsOneWidget);
-    await tester.tap(find.text('去清理已下载的背景包'));
-    await tester.pump();
-    expect(find.text('显示所有背景包'), findsOneWidget);
+    expect(find.text('下载失败 · 网络连接失败'), findsOneWidget);
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(port.commands, ['retry:w54', 'download:p01']);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -538,7 +502,7 @@ void main() {
       expect(notice, findsNothing);
       expect(find.byKey(const Key('legacy-grid')), findsNothing);
       expect(
-        find.byKey(const Key('profile-wallpaper-pack-p01')),
+        find.byKey(const Key('profile-wallpaper-choice-w54')),
         findsOneWidget,
       );
       await tester.pumpWidget(const SizedBox.shrink());
@@ -632,12 +596,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.text('全部'));
+    await tester.pumpAndSettle();
     final notice = find.byKey(
       const Key('profile-wallpaper-unlocks-unavailable'),
     );
     expect(notice, findsOneWidget);
     expect(find.text('解锁记录暂时读不到，已解锁的背景可能显示为锁住。'), findsOneWidget);
-    expect(find.byKey(const Key('profile-wallpaper-pack-p09')), findsOneWidget);
+    expect(
+      find.byKey(const Key('profile-wallpaper-choice-w31')),
+      findsOneWidget,
+    );
     expect(
       find.byKey(const Key('profile-wallpaper-target-w54')),
       findsOneWidget,
@@ -762,10 +731,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.textContaining('新背景已解锁'), findsOneWidget);
-      expect(port.commands, ['newlyUnlocked:v5-stanton']);
+      expect(port.commands, ['automatic:v5-stanton']);
       port.events.add(null);
       await tester.pump();
-      expect(port.commands, ['newlyUnlocked:v5-stanton']);
+      expect(port.commands, ['automatic:v5-stanton']);
       await tester.tap(find.text('装饰'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
@@ -841,8 +810,10 @@ void main() {
         'hk',
         'jp',
         'unlocked',
-        'journeyStanton',
-        'ownCarrack',
+        'redeemSet',
+        'redeem',
+        'unavailable',
+        'goToShop',
       ]) {
         expect(
           strings.text('profile.wallpaper.$key'),
@@ -947,7 +918,9 @@ final class _WallpaperBundle extends CachingAssetBundle {
     if (key == _defaultPath || key == _thumbnail) {
       return SynchronousFuture(
         ByteData.sublistView(
-          File('$_fixtures/${key.split('/').last}').readAsBytesSync(),
+          File(
+            key == _defaultPath ? '$_fixtures/w54.jpg' : '$_fixtures/w180.jpg',
+          ).readAsBytesSync(),
         ),
       );
     }
@@ -955,7 +928,7 @@ final class _WallpaperBundle extends CachingAssetBundle {
   }
 }
 
-final class FakeWallpaperPacks implements ProfileWallpaperPacks {
+final class FakeWallpaperPacks implements ProfileWallpaperPacks, AutomaticWallpaperDownloads {
   List<ProfileWallpaperPack> catalog = [];
   ProfileWallpaperUnlocks? owned;
   final statuses = <String, WallpaperImageStatus>{};
@@ -963,13 +936,14 @@ final class FakeWallpaperPacks implements ProfileWallpaperPacks {
   final packStatuses = <String, WallpaperPackStatus>{};
   final commands = <String>[];
   final events = StreamController<void>.broadcast();
+  int downloadReads = 0;
   int ownerReads = 0, unlockReads = 0;
   WallpaperPreferences preferences = (line: 'auto', autoDownloadUnlocked: true);
 
   @override
   bool get available => true;
   @override
-  int get generation => 1;
+  int generation = 1;
   @override
   Stream<void> get changes => events.stream;
   Object? packsError, unlocksError;
@@ -1002,10 +976,27 @@ final class FakeWallpaperPacks implements ProfileWallpaperPacks {
   Future<WallpaperImageStatus> downloadImage(
     String id, {
     required bool visitor,
-  }) => image(id, visitor: visitor);
+  }) {
+    downloadReads++;
+    return image(id, visitor: visitor);
+  }
+
   @override
-  Future<WallpaperPackStatus> pack(String id) async =>
-      packStatuses[id] ?? (downloadedBytes: 0, totalBytes: 100, inUse: false);
+  Future<WallpaperPackStatus> pack(String id) async {
+    statusReads++;
+    return packStatuses[id] ??
+        (downloadedBytes: 0, totalBytes: 100, inUse: false);
+  }
+
+  int statusReads = 0;
+  final candidates = <String, List<String>>{};
+  Set<String> skipped = {};
+  @override
+  Future<Set<String>> queueAutomatic(String pack, List<String> imageIds) async {
+    candidates[pack] = imageIds;
+    commands.add('automatic:$pack');
+    return skipped;
+  }
   @override
   Future<void> downloadPack(String id, {bool newlyUnlocked = false}) async =>
       commands.add('${newlyUnlocked ? 'newlyUnlocked' : 'download'}:$id');

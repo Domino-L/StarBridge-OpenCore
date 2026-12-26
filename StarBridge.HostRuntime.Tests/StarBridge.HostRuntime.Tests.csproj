@@ -26,6 +26,8 @@
     <Compile Include="$(StarBridgeDesktopSharedSourceRoot)/PendingOverlayChatMessage.cs" Link="PendingOverlayChatMessage.cs" />
     <EmbeddedResource Include="../StarBridge.NativeHost/Program.cs" LogicalName="NativeHost.Program.cs" />
     <EmbeddedResource Include="$(StarBridgeDesktopSharedSourceRoot)/NativeDesktopNotificationRuntime.cs" LogicalName="NativeDesktopNotificationRuntime.cs" />
+    <Compile Include="../shared/test-fixtures/FatalCollisionFixtures.cs" Link="FatalCollisionFixtures.cs" />
+    <Compile Include="../shared/test-fixtures/FirstDeathFixtures.cs" Link="FirstDeathFixtures.cs" />
     <Compile Include="../shared/test-fixtures/CommunityImageFixtures.cs" Link="CommunityImageFixtures.cs" />
     <ProjectReference Include="..\StarBridge.NativeBridge\StarBridge.NativeBridge.csproj" />
   </ItemGroup>
@@ -37,6 +39,8 @@
   <ItemGroup>
     <EmbeddedResource Include="../StarBridge.Flutter/test/fixtures/official_fleet_governance/context-never-activated.relay.json" LogicalName="Governance.never.relay.json" />
     <EmbeddedResource Include="../StarBridge.Flutter/test/fixtures/official_fleet_governance/context-never-activated.bridge.json" LogicalName="Governance.never.bridge.json" />
+    <EmbeddedResource Include="../StarBridge.Flutter/test/fixtures/points_shop/live_catalog.json" LogicalName="Points.live_catalog.json" />
+    <EmbeddedResource Include="Fixtures/scm-vehicle-identities-1223.json" LogicalName="Scm.vehicle-identities.json" />
     <!-- Test processes never resolve the user's configured data root (HostDataRoot). -->
     <RuntimeHostConfigurationOption Include="StarBridge.HostDataRoot.IsolatedTestProcess" Value="true" />
   </ItemGroup>

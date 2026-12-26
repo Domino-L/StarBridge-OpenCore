@@ -11,6 +11,7 @@ import 'package:starbridge_flutter/features/account/account_module.dart';
 import 'package:starbridge_flutter/features/account/account_port.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
 import 'package:starbridge_flutter/features/onboarding/onboarding_copy.dart';
+import 'package:starbridge_flutter/features/onboarding/online_review_failure.dart';
 
 import '../friends/social_layout_test.dart' show loadFonts;
 import 'login_firstuse_harness.dart';
@@ -18,10 +19,26 @@ import 'login_firstuse_harness.dart';
 void main() {
   setUpAll(loadFonts);
   setUpAll(ScmSuccessMotion.verifyArtwork);
-  for (final locale in const [Locale('zh', 'CN'), Locale('en', 'US')]) {
+  const gameReasons = {
+    'firstUse.game_not_running': 'signInGameNotRunning',
+    'firstUse.game_process_unreadable': 'signInGameProcessUnreadable',
+    'firstUse.game_other_folder': 'signInGameOtherFolder',
+    'firstUse.game_not_ready': 'signInGameNotReady',
+    'firstUse.log_changing': 'signInLogChanging',
+    'firstUse.log_too_large': 'signInLogTooLarge',
+    'firstUse.log_unreadable_scan': 'signInLogUnreadableScan',
+    'firstUse.multiple_game_accounts': 'signInMultipleGameAccounts',
+    'firstUse.log_no_identity': 'signInLogNoIdentity',
+  };
+  for (final locale in const [
+    Locale('zh', 'CN'),
+    Locale('zh', 'TW'),
+    Locale('en', 'US'),
+  ]) {
     final strings = AppStrings.resolve(locale);
     final fallback = strings.text('account.error.unavailable');
-    for (final (code, key) in const [
+    for (final (code, key) in [
+      for (final code in gameReasons.keys) (code, null),
       ('firstUse.evidence_required', null),
       ('firstUse.sign_in_not_confirmed', null),
       ('firstUse.new_reason', null),
@@ -33,6 +50,15 @@ void main() {
           : strings.text(key);
 
       testWidgets('sign-in dialog: $locale $code', (tester) async {
+        if (gameReasons[code] case final reason?) {
+          final copy = OnboardingCopy(locale);
+          expect(OnlineReviewFailure.hostCodes, contains(code));
+          expect(expected, startsWith(copy.text(reason)));
+          expect(
+            expected,
+            endsWith(copy.text('errorCode').replaceAll('{code}', code)),
+          );
+        }
         final port = await openFailedLogin(tester, locale, code);
         final dialog = find.byKey(loginDialog);
         Finder inDialog(String text) =>

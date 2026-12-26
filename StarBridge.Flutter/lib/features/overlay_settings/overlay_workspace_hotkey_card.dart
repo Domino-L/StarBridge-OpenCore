@@ -29,8 +29,6 @@ class OverlayWorkspaceHotkeyCard extends StatefulWidget {
   final String? enabledLabel;
   final bool embedded;
 
-
-
   @override
   State<OverlayWorkspaceHotkeyCard> createState() =>
       _OverlayWorkspaceHotkeyCardState();
@@ -120,7 +118,7 @@ class _OverlayWorkspaceHotkeyCardState
                       color: tokens.surfaces.ground.fill,
                       border: Border.all(
                         color: _capturing
-                            ? tokens.colors.accent
+                            ? tokens.colors.stateAccent
                             : tokens.surfaces.panel.border,
                       ),
                       borderRadius: tokens.shape.medium,
@@ -137,7 +135,7 @@ class _OverlayWorkspaceHotkeyCardState
                     Text(
                       _copy(context, 'overlay.workspace.hotkeyCapturing'),
                       key: const Key('overlay-hotkey-capturing'),
-                      style: TextStyle(color: tokens.colors.accent),
+                      style: TextStyle(color: tokens.colors.stateAccent),
                     )
                   else
                     Wrap(

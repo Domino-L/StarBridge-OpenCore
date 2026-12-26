@@ -49,13 +49,18 @@ final class OverlayPointsVisorSwitch implements PointsVisorSwitch {
     if (!view.available || view.snapshot == null) return 'mineVisorBlocked';
     if (view.busy) return 'mineVisorBusy';
     final skin = _skinOf(itemId);
-    final ready =
-        skin != null &&
-        !overlayAppearancesHiddenUntilV2.contains(skin) &&
-        view.snapshot!.appearances.any(
-          (entry) => entry.id == skin && entry.isAvailable && entry.isReleased,
-        );
-    return ready ? null : 'mineVisorUnavailable';
+    if (skin == null || overlayAppearancesHiddenUntilV2.contains(skin)) {
+      return 'mineVisorUnavailable';
+    }
+    final entry = view.snapshot!.appearances
+        .where((entry) => entry.id == skin)
+        .firstOrNull;
+    if (entry != null && entry.isAvailable && entry.isReleased) return null;
+    // Owned visors read as unavailable until the host has the account's
+    // points ownership; say it is still reading instead (0.7.5.1).
+    return entry?.isOwnershipPending == true
+        ? 'mineVisorReading'
+        : 'mineVisorUnavailable';
   }
 
   @override

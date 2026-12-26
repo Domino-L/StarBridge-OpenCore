@@ -715,7 +715,7 @@ internal static partial class OfficialFleetConnectedTests
             Interlocked.Increment(ref WithdrawCompleted);
         }
         public Task<OfficialFleetConnectedResult> WaitActivityAsync(OfficialFleetConnectedTarget target, string sourceRef, long after,
-            int waitSeconds, CancellationToken token)
+            int waitSeconds, CancellationToken token, Action<string> reopening)
         {
             Calls.Add($"ACTIVITY after={after} wait={waitSeconds}");
             return Task.FromResult(Activity!(after));

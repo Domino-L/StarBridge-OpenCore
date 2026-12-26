@@ -11,6 +11,8 @@ import '../../design_system/interaction/starbridge_slider.dart';
 
 import 'menu_bridge_style.dart';
 import 'menu_browser_settings_section.dart';
+import 'menu_settings_navigation.dart';
+import 'menu_settings_search.dart';
 import 'menu_workspace_controller.dart';
 
 import 'menu_local_call.dart';
@@ -656,19 +658,26 @@ class MenuLocalSettings extends StatelessWidget {
   final MenuScreenshotDirectoryPort? screenshotDirectory;
   final MenuExternalBrowserPreferencesPort? externalBrowser;
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: tools,
-    builder: (context, _) => SingleChildScrollView(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (shortcutSettings != null) ...[
-              MenuShortcutSettingsCard(port: shortcutSettings!),
-              const SizedBox(height: 16),
+  Widget build(BuildContext context) {
+    final divider = Divider(height: 1, color: Theme.of(context).dividerColor);
+    return ListenableBuilder(
+      listenable: tools,
+      builder: (context, _) => MenuSettingsNavigation(
+        workspace: workspace,
+        externalBrowser: externalBrowser != null,
+        groups: {
+          if (shortcutSettings != null)
+            MenuSettingsGroup.shortcuts: [
+              MenuShortcutSettingsCard(
+                embedded: true,
+                rowDivider: divider,
+                port: shortcutSettings!,
+              ),
             ],
+          MenuSettingsGroup.window: [
             MenuRestoreEditor(
+              showTitle: false,
+              rowDivider: divider,
               value: tools.restore,
               onChanged: (value) => tools.settings(restoration: value),
             ),
@@ -687,29 +696,45 @@ class MenuLocalSettings extends StatelessWidget {
               onPressed: workspace.resetPlacements,
               child: Text(menuText(context, 'menu.overlay.window.resetLayout')),
             ),
-            const SizedBox(height: 12),
+          ],
+          MenuSettingsGroup.display: [
             MenuDisplayEditor(
+              showTitle: false,
+              rowDivider: divider,
               value: tools.display,
               onChanged: (value) => tools.settings(display: value),
             ),
-            const SizedBox(height: 16),
+          ],
+          MenuSettingsGroup.social: [
             MenuSocialEditor(
+              showTitle: false,
               value: tools.social,
               onChanged: (value) => tools.settings(social: value),
             ),
-            const SizedBox(height: 12),
-            Text(menuText(context, 'menu.overlay.window.dimming')),
-            StarBridgeSlider(
-              controlKey: const Key('menu-local-dimming'),
-              semanticLabel: menuText(context, 'menu.overlay.window.dimming'),
-              valueLabel: (value) => '${(value * 100).round()}%',
-              value: tools.dimming,
-              min: .3,
-              max: .9,
-              onChanged: (value) => tools.settings(dim: value),
+          ],
+          MenuSettingsGroup.dim: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                StarBridgeSlider(
+                  controlKey: const Key('menu-local-dimming'),
+                  semanticLabel: menuText(
+                    context,
+                    'menu.overlay.window.dimming',
+                  ),
+                  valueLabel: (value) => '${(value * 100).round()}%',
+                  value: tools.dimming,
+                  min: .3,
+                  max: .9,
+                  onChanged: (value) => tools.settings(dim: value),
+                ),
+                BridgeCaption(
+                  menuText(context, 'menu.overlay.window.menuOnly'),
+                ),
+              ],
             ),
-            BridgeCaption(menuText(context, 'menu.overlay.window.menuOnly')),
-            const SizedBox(height: 16),
+          ],
+          MenuSettingsGroup.toolbar: [
             MenuToolbarCompactEditor(
               value: tools.toolbar,
               onChanged: (value) => tools.settings(toolbar: value),
@@ -717,35 +742,46 @@ class MenuLocalSettings extends StatelessWidget {
               hangarWidgetShown: hangarWidgetShown,
               onHangarWidget: onHangarWidget,
             ),
-            const SizedBox(height: 16),
+          ],
+          MenuSettingsGroup.browser: [
             MenuBrowserSettingsSection(
               tools: tools,
               externalBrowser: externalBrowser,
             ),
-            const SizedBox(height: 16),
+          ],
+          MenuSettingsGroup.image: [
             MenuImageEditor(
+              showTitle: false,
+              rowDivider: divider,
               value: tools.imagePreferences,
               onChanged: (value) => tools.settings(image: value),
             ),
-            const SizedBox(height: 16),
+          ],
+          MenuSettingsGroup.screenshot: [
             MenuScreenshotEditor(
+              showTitle: false,
+              rowDivider: divider,
               value: tools.screenshotPreferences,
               onChanged: (value) => tools.settings(screenshot: value),
             ),
-            if (browserResume != null) ...[
-              const SizedBox(height: 16),
+          ],
+          if (browserResume != null)
+            MenuSettingsGroup.resume: [
               MenuBrowserResumeCard(
+                embedded: true,
                 port: browserResume!.port,
                 controller: browserResume,
               ),
             ],
-            if (screenshotDirectory != null) ...[
-              const SizedBox(height: 16),
-              MenuScreenshotDirectoryCard(port: screenshotDirectory!),
+          if (screenshotDirectory != null)
+            MenuSettingsGroup.directory: [
+              MenuScreenshotDirectoryCard(
+                embedded: true,
+                port: screenshotDirectory!,
+              ),
             ],
-          ],
-        ),
+        },
       ),
-    ),
-  );
+    );
+  }
 }

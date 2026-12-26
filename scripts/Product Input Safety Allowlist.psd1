@@ -408,7 +408,14 @@
             Symbol = 'SendMessageW'
             Reference = 'SendMessageW(window, WM_CLOSE, 0, 0)'
             Reason = 'Owned test window activation, hit-test, sizing and close assertions; no key/button delivery.'
-            Count = 8
+            Count = 9
+        }
+        @{
+            File = 'StarBridge.Flutter/windows/runner/tests/friends_window_bridge_test.cpp'
+            Symbol = 'SendMessageW'
+            Reference = 'SendMessageW(window, WM_TIMER, kRetiredTimeout, 0)'
+            Reason = 'D725 repeated reclaim stress: fires only the owned fixture window retired-lease timer; no key/button delivery.'
+            Count = 1
         }
         @{
             File = 'StarBridge.Flutter/windows/runner/tests/friends_window_bridge_test.cpp'

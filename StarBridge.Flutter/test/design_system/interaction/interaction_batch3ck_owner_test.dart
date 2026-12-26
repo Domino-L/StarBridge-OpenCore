@@ -8,7 +8,6 @@ import 'package:starbridge_flutter/app/menu_overlay/menu_comms_panel.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_comms_session.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_comms_invitations.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_comms_view.dart';
-import 'package:starbridge_flutter/app/menu_overlay/menu_feature_view.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_module.dart';
 import 'package:starbridge_flutter/features/communities/community_invitation_attachment.dart';
@@ -19,8 +18,6 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_activati
 import '../../app/menu_overlay/menu_comms_session_test.dart' show Port;
 import '../../app/menu_overlay/menu_comms_invitations_test.dart'
     show InvitePort;
-import '../../features/communities/community_admission_test.dart'
-    show AdmissionPrivacy;
 import '../../features/friends/social_layout_test.dart' show size;
 import 'interaction_batch3i_test.dart' show scopedApp;
 import 'interaction_batch3bw_test.dart' show frames;
@@ -81,7 +78,6 @@ class InvitationPort extends InvitePort {
 
 class Owner {
   final port = Port(), invites = InvitationPort();
-  late final privacy = AdmissionPrivacy(invites.calls);
   final view = ValueNotifier(const MenuCommsView('idle'));
   final actions = <(String, String, InteractionSource)>[];
   late MenuCommsSession session;
@@ -91,7 +87,7 @@ class Owner {
       port,
       (raw) => view.value = MenuCommsView.parse(jsonEncode(raw)),
       invitations: (publish) =>
-          MenuCommsInvitations(invites, publish, createPrivacy: () => privacy),
+          MenuCommsInvitations(invites, publish),
     )..show(true);
     port.directories.single.complete([
       peer(firstRef, 'A'),
@@ -142,7 +138,6 @@ class Owner {
     await t.pumpWidget(const SizedBox());
     session.dispose();
     await t.pump(const Duration(seconds: 13));
-    await privacy.events.close();
     view.dispose();
   }
 }
@@ -331,16 +326,15 @@ void main() {
           }
         },
       );
-      for (final result in ['accepted', 'unknown', 'privacy-failure']) {
+      for (final result in ['accepted', 'unknown']) {
         testWidgets(
-          '$suite $source actual attachment review $result saves choices before admission',
+          '$suite $source actual attachment $result joins after one confirmation',
           (t) async {
             final semantics = t.ensureSemantics(), o = Owner();
             try {
               o.invites.result = CommunityInviteOutcome(
                 result == 'accepted' ? 'accepted' : 'unknown',
               );
-              o.privacy.failSave = result == 'privacy-failure';
               await o.open(t, suite);
               await o.select(t, source, 'A', attachment: true);
               expect(o.view.value.attachmentKeys.values.single, isNotEmpty);
@@ -348,34 +342,10 @@ void main() {
               expect(o.invites.previews, 1);
               expect(o.invites.calls, isEmpty);
               expect(o.view.value.invitation!.title, '组织邀请');
-              await action(t, source, '确认共享设置', generic: true);
-              expect(o.invites.calls, ['read']);
-              final toggle = o.view.value.invitation!.rows
-                  .singleWhere((row) => row.title == '实时状态共享')
-                  .buttons
-                  .single;
-              final toggleHost = find.byWidgetPredicate(
-                (w) => w is MenuFeatureAction && w.action.key == toggle.key,
-              );
-              await fire(
-                t,
-                source,
-                find.descendant(
-                  of: toggleHost,
-                  matching: control(toggle.label),
-                ),
-              );
-              await frames(t, 2);
-              await action(t, source, '我已确认共享选择', generic: true);
-              await action(t, source, '保存选择并加入', generic: true);
-              expect(o.invites.calls, ['read']);
-              await action(t, source, '确认保存选择并加入', generic: true);
-              expect(
-                o.invites.calls,
-                result == 'privacy-failure'
-                    ? ['read', 'save']
-                    : ['read', 'save', 'accept'],
-              );
+              await action(t, source, '加入组织', generic: true);
+              expect(o.invites.calls, isEmpty);
+              await action(t, source, '确认加入组织', generic: true);
+              expect(o.invites.calls, ['accept']);
               expect(
                 o.view.value.invitation!.notice.contains('已加入组织'),
                 result == 'accepted',

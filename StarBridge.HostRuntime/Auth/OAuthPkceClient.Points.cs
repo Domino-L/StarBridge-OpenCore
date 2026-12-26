@@ -159,8 +159,24 @@ public sealed partial class OAuthPkceClient
         if (item.TryGetProperty("priceSteps", out _))
             fields["priceSteps"] = PointsRows(item, "priceSteps",
                 step => ProjectPoints(step, integers: ["from", "to", "price"]));
+        // Background sets: their pictures, whether the caller has the whole set, and what lowers the price.
+        if (item.TryGetProperty("wallpapers", out var wallpapers) && IsStringArray(wallpapers))
+            fields["wallpapers"] = wallpapers;
+        if (item.TryGetProperty("owned", out var owned) && owned.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            fields["owned"] = owned;
+        if (item.TryGetProperty("discountCondition", out var condition) && condition.ValueKind == JsonValueKind.Object)
+        {
+            var projected = ProjectPoints(condition, integers: ["rate"], strings: ["kind"], booleans: ["met"]);
+            var ids = PointsField(condition, "ids", JsonValueKind.Array);
+            if (!IsStringArray(ids)) throw new JsonException("Invalid points discount condition.");
+            projected["ids"] = ids;
+            fields["discountCondition"] = projected;
+        }
         return fields;
     }
+
+    private static bool IsStringArray(JsonElement value) => value.ValueKind == JsonValueKind.Array &&
+        value.EnumerateArray().All(entry => entry.ValueKind == JsonValueKind.String);
 
     private static Dictionary<string, object> ProjectDrawRules(JsonElement rules)
     {

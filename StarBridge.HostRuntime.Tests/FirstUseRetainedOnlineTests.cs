@@ -44,14 +44,167 @@ internal static partial class FirstUseBusinessOwnerTests
         await Case("completed cold setup revalidates live identity without another ceremony", () => RetainedBeforeLocalIdentity(true, false, true));
         await Case("installed identity review refreshes an expired original session", () => RetainedBeforeLocalIdentity(false, expire: true));
         await Case("confirmed identity survives installed resource token renewal", () => RetainedBeforeLocalIdentity(false, boundExpire: true));
+        foreach (var race in Enum.GetValues<ReviewRace>())
+            await Case("installed confirmation during resource renewal: " + race,
+                () => RetainedBeforeLocalIdentity(false, race: race));
     }
 
-    private static async Task RetainedBeforeLocalIdentity(bool cold, bool mismatching = false, bool completedCold = false, bool expire = false, bool boundExpire = false, bool completedBeforeResume = false)
+    private enum ReviewRace { LateProfile, LateProfileAfterOAuthPublish, NewRefresh, ChangedSubject, ChangedIdentity, Revoked, Twice }
+
+    private static async Task LateProfileAfterOAuthPublish(Fixture f, FirstUseModeRuntime mode,
+        FirstUseOnlineReturnTests.FrozenSessionTime clock, string key)
+    {
+        var host = f.Original.Host!;
+        var original = HostSession(host);
+        var requests = f.Original.Transport.TokenRequests;
+        var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.BeforeProfileSessionWrite = () =>
+        {
+            published.TrySetResult();
+            return release.Task;
+        };
+        var profile = host.GetProfileAsync(host.CurrentContext!, default);
+        try
+        {
+            await published.Task.WaitAsync(FirstUseTestWait.Bound);
+            host.BeforeProfileSessionWrite = null;
+            Check(ReferenceEquals(original, HostSession(host)) && f.Original.Transport.TokenRequests == requests,
+                "OAuth must have returned the pre-renewal profile before Host adopts it.");
+            clock.Now += TimeSpan.FromHours(2);
+            var result = await mode.ConfirmOnlineIdentityAsync(mode.Current.Revision, key);
+            var renewed = HostSession(host).CredentialVersion;
+            Check(renewed != original.CredentialVersion && f.Original.Transport.TokenRequests == requests + 1 &&
+                result.State == "boundOnlineIdentity" && mode.HasInstalledOnlineForCompletion,
+                "Confirmation must install the renewed session before the profile resumes: " + result.State);
+
+            release.TrySetResult();
+            await profile.WaitAsync(FirstUseTestWait.Bound);
+            Check(HostSession(host).CredentialVersion == renewed,
+                "A profile already published by OAuth must not roll Host back after confirmation.");
+            Check(result.State == "boundOnlineIdentity" && mode.HasInstalledOnlineForCompletion,
+                "The confirmed identity must remain eligible for completion after the late profile.");
+        }
+        finally
+        {
+            host.BeforeProfileSessionWrite = null;
+            release.TrySetResult();
+            await profile.WaitAsync(FirstUseTestWait.Bound);
+        }
+    }
+
+    private static async Task ConfirmDuringRenewal(Fixture f, FirstUseModeRuntime mode,
+        FirstUseOnlineReturnTests.FrozenSessionTime clock, string key, ReviewRace race)
+    {
+        var host = f.Original.Host!;
+        var transport = f.Original.Transport;
+        transport.AllowProfileRead = true;
+        if (race == ReviewRace.LateProfileAfterOAuthPublish)
+        {
+            await LateProfileAfterOAuthPublish(f, mode, clock, key);
+            return;
+        }
+        var original = HostSession(host);
+        var requests = transport.TokenRequests;
+        var callbacks = 0;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? profile = null;
+        if (race == ReviewRace.LateProfile)
+        {
+            // Hold an old resource response. Once confirmation rotates, PublishResourceSession
+            // returns the newer OAuth session to the profile reader without replacing it.
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            transport.BeforeResourceReply = _ => { entered.TrySetResult(); return release.Task; };
+            profile = host.GetProfileAsync(host.CurrentContext!, default);
+            await entered.Task.WaitAsync(FirstUseTestWait.Bound);
+            clock.Now += TimeSpan.FromHours(2);
+        }
+        transport.BeforeIdentityReply = async () =>
+        {
+            // Restoration itself reads /me under the refresh gate. Only interleave
+            // on the subsequent review read, outside that gate.
+            if (profile is not null && ++callbacks == 1) return;
+            transport.BeforeIdentityReply = null;
+            if (profile is not null)
+            {
+                release.TrySetResult();
+                await profile.WaitAsync(FirstUseTestWait.Bound);
+            }
+            else
+            {
+                if (race == ReviewRace.ChangedIdentity)
+                {
+                    transport.Handle = "Other-Example";
+                    transport.NormalizedHandle = "other-example";
+                }
+                clock.Now += TimeSpan.FromHours(2);
+                await host.GetProfileAsync(host.CurrentContext!, default);
+                // A real restore rejects a foreign subject before publication. Inject the
+                // foreign Host snapshot at the boundary to exercise the independent guard.
+                if (race == ReviewRace.ChangedSubject)
+                    host.GetType().GetField("_session", RecoveryFields)!.SetValue(host,
+                        HostSession(host) with { Subject = "other-synthetic-subject" });
+                if (race == ReviewRace.Revoked)
+                    f.Original.Vault.DeleteRefreshToken("synthetic-scm:synthetic-subject");
+                if (race == ReviewRace.Twice && ++callbacks == 1)
+                    transport.BeforeIdentityReply = RenewAgain;
+            }
+        };
+        async Task RenewAgain()
+        {
+            transport.BeforeIdentityReply = null;
+            clock.Now += TimeSpan.FromHours(2);
+            await host.GetProfileAsync(host.CurrentContext!, default);
+        }
+        var reads = transport.IdentityRequests;
+        try
+        {
+            var result = await mode.ConfirmOnlineIdentityAsync(mode.Current.Revision, key);
+            var rotations = race == ReviewRace.Twice ? 2 : 1;
+            Check(!ReferenceEquals(original, HostSession(host)) && transport.TokenRequests == requests + rotations,
+                "The profile lane must publish the expected renewal during confirmation.");
+            if (race is ReviewRace.LateProfile or ReviewRace.NewRefresh)
+                Check(result.State == "boundOnlineIdentity" && mode.HasInstalledOnlineForCompletion &&
+                    transport.IdentityRequests == reads + 3, "Expected one renewal and two review reads: " + result.State);
+            else
+                Check(result.State == "contextChanged" && !mode.HasInstalledOnlineForCompletion &&
+                    transport.IdentityRequests == reads + 2 * rotations, "Unsafe or repeated replacement: " + result.State);
+        }
+        finally
+        {
+            release.TrySetResult();
+            transport.BeforeIdentityReply = null;
+            transport.BeforeResourceReply = null;
+            if (profile is not null) await profile.WaitAsync(FirstUseTestWait.Bound);
+        }
+    }
+
+    private sealed record BindingState(long HostGeneration, int TokenRequests, string? Reason, DateTimeOffset? SessionNow);
+
+    private static BindingState BindingSnapshot(Fixture f, FirstUseModeRuntime mode) =>
+        new(f.Original.Host!.Generation, f.Original.Transport.TokenRequests, FirstUseIdentityDiagnostics.Last,
+            (f.Original.SessionTime as FirstUseOnlineReturnTests.FrozenSessionTime)?.Now);
+
+    // A failure message names which of the binding's conditions moved after confirmation: the host
+    // generation or context (a replaced session), the number of token requests (a background refresh
+    // ran), the mode's own state and the last identity reason code (binding-stale and friends).
+    private static string BindingDiagnostics(Fixture f, FirstUseModeRuntime mode, BindingState atBind, string step)
+    {
+        var host = f.Original.Host!;
+        return $" [diag {step}; hostGeneration {atBind.HostGeneration}->{host.Generation}; " +
+            $"tokenRequests {atBind.TokenRequests}->{f.Original.Transport.TokenRequests}; " +
+            $"identityReason {atBind.Reason ?? "none"}->{FirstUseIdentityDiagnostics.Last ?? "none"}; " +
+            $"hasInstalledOnline={mode.HasInstalledOnlineAccount}; forCompletion={mode.HasInstalledOnlineForCompletion}; " +
+            $"activeMode={mode.Current.ActiveMode}; sessionClockMoved={(f.Original.SessionTime as FirstUseOnlineReturnTests.FrozenSessionTime)?.Now != atBind.SessionNow}]";
+    }
+
+    private static async Task RetainedBeforeLocalIdentity(bool cold, bool mismatching = false, bool completedCold = false, bool expire = false, bool boundExpire = false, bool completedBeforeResume = false, ReviewRace? race = null)
     {
         using var f = new Fixture(); f.Original.Clock.AllowTimers = true;
         // Token expiry follows a frozen session clock, not wall time: under full-suite load the
         // setup alone could outlive a 10 s real token and fail installation before the renewal check.
-        var sessionTime = expire || boundExpire ? new FirstUseOnlineReturnTests.FrozenSessionTime() : null;
+        var sessionTime = expire || boundExpire || race.HasValue ? new FirstUseOnlineReturnTests.FrozenSessionTime() : null;
+        if (race.HasValue) f.Original.Transport.RotateAccessToken = true;
         if (sessionTime is not null) f.Original.SessionTime = sessionTime;
         await f.Original.PrepareOrdinary();
         var local = new LocalFirstUseStore(f.Original.Local.Root);
@@ -155,12 +308,26 @@ internal static partial class FirstUseBusinessOwnerTests
         var identity = await mode.ReadOnlineIdentityAsync(mode.Current.Revision);
         if (expire) Check(f.Original.Transport.TokenRequests > requests, "Installed expired session must refresh its original credential.");
         Check(identity.State == "installedReviewRequired" && identity.ConfirmationKey is not null, "Installed account must support fresh game identity review: " + identity.State);
-        Check((await mode.ConfirmOnlineIdentityAsync(mode.Current.Revision, identity.ConfirmationKey!)).State == "boundOnlineIdentity" &&
-            mode.HasInstalledOnlineForCompletion, "Only actual readback and explicit confirmation admits bound completion.");
-        Check((await mode.ReadOnlineIdentityAsync(mode.Current.Revision)).State == "boundOnlineIdentity", "Rechecking bound identity must remain bound.");
+        if (race is { } scenario)
+        {
+            await ConfirmDuringRenewal(f, mode, sessionTime!, identity.ConfirmationKey!, scenario);
+            return;
+        }
+        var beforeConfirm = BindingSnapshot(f, mode);
+        var confirmed = await mode.ConfirmOnlineIdentityAsync(mode.Current.Revision, identity.ConfirmationKey!);
+        Check(confirmed.State == "boundOnlineIdentity" && mode.HasInstalledOnlineForCompletion,
+            "Only actual readback and explicit confirmation admits bound completion." +
+            BindingDiagnostics(f, mode, beforeConfirm, "confirm=" + confirmed.State));
+        // Test-only diagnostics for the rare load-dependent failure of the two checks below: what the
+        // account host looked like when the binding was published, so a failure shows what changed since.
+        var atBind = BindingSnapshot(f, mode);
+        var recheck = await mode.ReadOnlineIdentityAsync(mode.Current.Revision);
+        Check(recheck.State == "boundOnlineIdentity", "Rechecking bound identity must remain bound." +
+            BindingDiagnostics(f, mode, atBind, "recheck=" + recheck.State));
         var listening = local.Read();
         local.SetListening(listening.Revision, Id(), listening.SelectedSourceKey!, true, () => true);
-        Check(mode.HasInstalledOnlineForCompletion, "Listening preference is not a change of game identity.");
+        Check(mode.HasInstalledOnlineForCompletion, "Listening preference is not a change of game identity." +
+            BindingDiagnostics(f, mode, atBind, "afterListening"));
         if (boundExpire)
         {
             var tokenRequests = f.Original.Transport.TokenRequests;
@@ -169,7 +336,8 @@ internal static partial class FirstUseBusinessOwnerTests
             f.Original.Transport.AllowProfileRead = true;
             await f.Original.Host!.GetProfileAsync(f.Original.Host.CurrentContext!, default);
             Check(f.Original.Transport.TokenRequests > tokenRequests && mode.HasInstalledOnlineForCompletion,
-                "Actual resource renewal must retain the already confirmed same-account game identity.");
+                "Actual resource renewal must retain the already confirmed same-account game identity." +
+                BindingDiagnostics(f, mode, atBind, "profileRenewed=" + (f.Original.Transport.TokenRequests > tokenRequests)));
         }
         var boundSource = local.Read().Sources.Single(s => s.SourceKey == local.Read().SelectedSourceKey);
         Directory.CreateDirectory(Path.GetDirectoryName(boundSource.LogPath)!);

@@ -25,6 +25,8 @@ internal sealed class GameStartupHintCard : FrameworkElement
     private bool _animated,_active;
     private double _time=ReadAt;
     internal double VisibleWidth {get;}
+    /// <summary>Drawing scale over the 62px design size, set by <see cref="ApplyZoom"/> from the game height (D1386).</summary>
+    internal double Zoom {get;private set;}=1;
     internal string Binding {get;}
     internal bool PlaybackActive=>_active;
     internal double PlaybackTime=>_time;
@@ -65,19 +67,29 @@ internal sealed class GameStartupHintCard : FrameworkElement
     }
     internal void Stop(){_active=false;_timer.Stop();_clock.Stop();_completed=null;}
     internal void SeekForTest(double time){Stop();_time=Math.Clamp(time,0,Total);InvalidateVisual();}
-    internal static System.Drawing.Rectangle Placement(System.Drawing.Rectangle game,uint dpi,double visibleWidth)
+    internal void ApplyZoom(double zoom)
     {
-        if(game.Width<=0||game.Height<=0||!double.IsFinite(visibleWidth)||visibleWidth<260)throw new ArgumentException("Invalid startup hint area.");
-        var scale=Math.Clamp(dpi/96d,.5,4);
-        var width=(int)Math.Ceiling((TravelLeft+visibleWidth+OffscreenRight)*scale);
+        if(!double.IsFinite(zoom)||zoom<=0)throw new ArgumentOutOfRangeException(nameof(zoom));
+        Zoom=zoom;Width=(TravelLeft+VisibleWidth+OffscreenRight)*zoom;Height=(TravelTop*2+CardHeight)*zoom;InvalidateVisual();
+    }
+    /// <summary>D1386: physical scale 1.5 x monitor height / 1080 (never below 0.75 of the monitor DPI scale),
+    /// visible card top at 30% of the monitor height, clear of the overlay corners other tools use.</summary>
+    internal static double ScreenScale(System.Drawing.Rectangle screen,uint dpi)=>Math.Max(1.5*screen.Height/1080d,.75*Math.Clamp(dpi/96d,.5,4));
+    /// <summary>D1394: anchored to the right edge of the monitor the game is on, windowed or not. The window ends
+    /// exactly at that edge: the panel's 16px travel overhang is clipped, never drawn onto a neighbouring monitor.</summary>
+    internal static (System.Drawing.Rectangle Window,double Zoom) Layout(System.Drawing.Rectangle screen,uint dpi,double visibleWidth)
+    {
+        if(screen.Width<=0||screen.Height<=0||!double.IsFinite(visibleWidth)||visibleWidth<260)throw new ArgumentException("Invalid startup hint area.");
+        var scale=ScreenScale(screen,dpi);
+        var width=(int)Math.Ceiling((TravelLeft+visibleWidth)*scale);
         var height=(int)Math.Ceiling((TravelTop*2+CardHeight)*scale);
-        // Reserve the top-right corner for driver/recording prompts; all values are client-relative.
-        var cardTop=Math.Min(160*scale,Math.Max(0,game.Height-(CardHeight+16)*scale));
-        return new(game.Right-width+(int)Math.Ceiling(OffscreenRight*scale),game.Top+(int)Math.Round(cardTop-TravelTop*scale),width,height);
+        var cardTop=Math.Min(.30*screen.Height,Math.Max(0,screen.Height-(CardHeight+16)*scale));
+        var window=new System.Drawing.Rectangle(screen.Right-width,screen.Top+(int)Math.Round(cardTop-TravelTop*scale),width,height);
+        return (window,scale/Math.Clamp(dpi/96d,.5,4));
     }
     protected override void OnRender(DrawingContext dc)
     {
-        base.OnRender(dc);dc.PushTransform(new TranslateTransform(TravelLeft,TravelTop));DrawPanel(dc);DrawScan(dc);
+        base.OnRender(dc);dc.PushTransform(new ScaleTransform(Zoom,Zoom));dc.PushTransform(new TranslateTransform(TravelLeft,TravelTop));DrawPanel(dc);DrawScan(dc);
         var positions=new[]{new Point(4,46),new Point(30,38),new Point(-6,24),new Point(52,52)};var widths=new[]{30d,20,26,36};
         for(var i=0;i<4;i++){var state=Timeline.Sample(".c-m"+(i+1),_time);if(state.Opacity<=0)continue;Push(dc,state,positions[i],new(widths[i]/2,.5));dc.DrawRoundedRectangle(TailBrush(),null,new(0,0,widths[i],i==3?1.5:1),.5,.5);Pop(dc);}
         dc.PushTransform(new TranslateTransform(3,3));
@@ -90,13 +102,14 @@ internal sealed class GameStartupHintCard : FrameworkElement
         var glint=Timeline.Sample(".c-glint",_time);
         glint=glint with {Opacity=glint.Opacity*.35};
         if(glint.Opacity>0){Push(dc,glint,new(8,8),new(20,20));dc.DrawRectangle(FlashBrush(0),null,new(0,19.25,40,1.5));dc.DrawRectangle(FlashBrush(90),null,new(19.25,6,1.5,28));Pop(dc);}
-        dc.Pop();dc.Pop();
+        dc.Pop();dc.Pop();dc.Pop();
     }
     private void DrawPanel(DrawingContext dc)
     {
         var state=Timeline.Sample(".c-card",_time);var width=VisibleWidth+OffscreenRight;
         dc.PushClip(new RectangleGeometry(new Rect(width*state.Left,0,Math.Max(0,width*(1-state.Left-state.Right)),CardHeight)));
-        var panel=Geometry.Parse(FormattableString.Invariant($"M 10,0 H {width} V 62 H 10 Q 0,62 0,52 V 10 Q 0,0 10,0 Z"));
+        // D1380: 4px circular corners on the left.
+        var panel=Geometry.Parse(FormattableString.Invariant($"M 4,0 H {width} V 62 H 4 A 4,4 0 0 1 0,58 V 4 A 4,4 0 0 1 4,0 Z"));
         var background=_light?new LinearGradientBrush(Color.FromArgb(245,245,248,250),Color.FromArgb(230,228,240,250),0):new LinearGradientBrush(Color.FromArgb(235,9,17,33),Color.FromArgb(184,14,28,54),0);
         dc.DrawGeometry(background,new Pen(Paint(_light?"#BAC9D1":"#47607B"),1),panel);
         dc.PushClip(panel);dc.DrawEllipse(new RadialGradientBrush(Color.FromArgb(50,86,146,236),Colors.Transparent),null,new(31,31),36,36);dc.Pop();

@@ -9,8 +9,12 @@ using System.Text.Json;
 using StarBridge.Core.Friends;
 using StarBridge.HostRuntime.Account;
 
-internal sealed record FriendCommandView(string Status, string? Error = null, FriendsView? Directory = null)
-{ public int SchemaVersion => 1; }
+internal sealed record FriendCommandView(string Status, string? Error = null, FriendsView? Directory = null) : CommandRefusal
+{
+    public int SchemaVersion => 1;
+    internal static async Task<FriendCommandView> ForbiddenAsync(HttpResponseMessage response, CancellationToken token) =>
+        new("rejected", "forbidden") { Sanction = await HostRuntime.Sanction.ReadAsync(response, token) };
+}
 
 internal sealed partial class FriendsReader
 {
@@ -143,7 +147,7 @@ internal sealed partial class FriendsReader
             try {
                 using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
                 if (response.StatusCode == HttpStatusCode.Unauthorized) return new("rejected", "identityUnavailable");
-                if (response.StatusCode == HttpStatusCode.Forbidden) return new("rejected", "forbidden");
+                if (response.StatusCode == HttpStatusCode.Forbidden) return await FriendCommandView.ForbiddenAsync(response, deadline.Token);
                 if (response.StatusCode == HttpStatusCode.NotFound) return new("rejected", "targetChanged");
                 if (response.StatusCode == HttpStatusCode.TooManyRequests) return new("rejected", "rateLimited");
                 if (response.StatusCode == HttpStatusCode.BadRequest) {

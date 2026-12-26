@@ -108,6 +108,7 @@ class _UnsavedOfficialPrivacy extends _StoredPrivacy
     required int fields,
     required bool cancelSavedScope,
     OfficialFleetAudience? audience,
+    bool ownChoice = false,
   }) async {
     officialSaves++;
     throw StateError('No official edit should be submitted');
@@ -288,8 +289,12 @@ void main() {
           effective
               .copyWith(
                 communities: [
+                  // Not answered for: left like an earlier membership.
                   if (!firstSave)
-                    _scope('B').copyWith(
+                    CommunitySharingScope(
+                      code: 'B',
+                      joinedAt: '2000-01-01T00:00:00+00:00',
+                      fields: 0,
                       administratorsCanView:
                           effective.fleetAdministratorsCanView,
                       allMembersCanView: effective.fleetAllMembersCanView,
@@ -317,7 +322,10 @@ void main() {
           (firstSave
                   ? <CommunitySharingScope>[]
                   : [
-                      _scope('B').copyWith(
+                      CommunitySharingScope(
+                        code: 'B',
+                        joinedAt: '2000-01-01T00:00:00+00:00',
+                        fields: 0,
                         administratorsCanView:
                             effective.fleetAdministratorsCanView,
                         allMembersCanView: effective.fleetAllMembersCanView,
@@ -353,7 +361,7 @@ void main() {
   }
 
   test(
-    'legacy B keeps its nonzero fields and audience when A is saved',
+    'saving A shares nothing with legacy B and keeps who may see it',
     () async {
       final initial = LocalPrivacySettings(
         publicationEnabled: true,
@@ -374,8 +382,8 @@ void main() {
       c.editCommunity(_scope('B', fields: 1));
       expect(await c.saveOrganization('A'), isTrue);
       final b = _in(port.settings!, 'B');
-      expect(b.fields, 13);
-      expect(b.joinedAt, _joined);
+      expect(b.fields, 0);
+      expect(b.joinedAt, isNot(_joined), reason: 'He is still to be asked');
       expect(b.administratorsCanView, isTrue);
       expect(b.allMembersCanView, isFalse);
       expect(b.visibilityGroupIds, ['group-b']);

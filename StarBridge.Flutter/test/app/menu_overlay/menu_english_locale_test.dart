@@ -109,7 +109,9 @@ void main() {
     // 12-05: +4 reasons the window choice could not be read (relay off, timeout, refused, wrong form).
     // CX-FNUX-ROWF: the friend's named more-actions trigger.
     // D980: the outgoing clock replaced menu.overlay.comms.sending in all locales.
-    expect(menuOverlayEn.length, 383);
+    // D1710: +1 comms.selectBody on the shared page state.
+    // Joining no longer asks about sharing: -15 comms sharing keys, +1 where he is asked.
+    expect(menuOverlayEn.length, 374);
     // Every phrase exists in all three languages; none falls back to its key.
     for (final table in [menuOverlayZhCn, menuOverlayZhTw, menuOverlayEn]) {
       for (final entry in table.entries) {

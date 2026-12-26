@@ -5,7 +5,6 @@ import 'package:starbridge_flutter/features/communities/community_invite_port.da
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
 
 import 'bridge_communities_test.dart' show CommunityHarness;
-import 'community_admission_test.dart' show AdmissionPrivacy;
 
 Map<String, Object?> invitePayload() => {
   'schemaVersion': 1,
@@ -35,17 +34,12 @@ void main() {
         responses: {'communities.previewInvite': invitePayload()},
       );
       addTearDown(host.close);
-      final privacy = AdmissionPrivacy([]);
-      addTearDown(privacy.events.close);
       final model = CommunityAdmissionController(
         host.adapter,
-        privacy,
         now: () => DateTime.utc(2026, 9, 8, 10),
       );
       addTearDown(model.dispose);
       await model.verify('fixture-invite');
-      await model.reviewSharing();
-      model.acknowledge(true);
       expect(model.canJoin, isTrue);
       host.requests.clear();
       held.add(beforeDispatch ? 'account.getCurrent' : command);
@@ -67,8 +61,6 @@ void main() {
       if (beforeDispatch) {
         held.clear();
         await model.verify('fixture-invite');
-        await model.reviewSharing();
-        model.acknowledge(true);
         expect(model.canJoin, isTrue);
       }
     });

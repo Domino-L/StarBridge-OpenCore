@@ -286,6 +286,12 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
     case WM_SIZE: {
+      // Minimised, the client area is 0 x 0. Leave the content at its size,
+      // so Flutter does not lay the whole window out at zero width and then
+      // replay that change (the sidebar folding open again) on restore.
+      if (wparam == SIZE_MINIMIZED) {
+        return 0;
+      }
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
         // Size and position the child window.

@@ -8,6 +8,7 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
+import 'package:starbridge_flutter/features/settings/community_join_answer.dart';
 import 'package:starbridge_flutter/features/settings/community_sharing_dialog.dart';
 import 'package:starbridge_flutter/features/settings/help_support_waiting.dart';
 
@@ -196,24 +197,22 @@ void main() {
       (t) async {
         fixture.size(t, const Size(960, 900));
         var tries = 0;
-        var scopeWrites = 0;
         final retry = Completer<bool>();
         final dialog = CommunitySharingDialog(
           target: sharingTarget,
-          onSaveHangar: (_) async {
+          shown: () => JoinShown(sharingTarget.choice(fields: 0)),
+          offersHangar: true,
+          onConfirm: (_, _) async {
             tries++;
-            if (tries == 1) throw StateError('unconfirmed');
-            return retry.future;
-          },
-          onSave: (_) async {
-            scopeWrites++;
-            return true;
+            return JoinResult()
+              ..scope = true
+              ..hangar = tries > 1 && await retry.future;
           },
         );
         await openSharing(t, dialog, suite);
         await submit(t, 'pointer');
         await t.pumpAndSettle();
-        // JOIN-SHARING FIX3: 逐项显示失败，重试机库时不再写已保存的共享范围。
+        // JOIN-SHARING FIX3: 逐项显示失败。
         final strings = AppStrings.of(
           t.element(find.byType(CommunitySharingDialog)),
         );
@@ -233,7 +232,6 @@ void main() {
         expect(wait.source, InteractionSource.keyboard);
         expect(find.byType(SuiteProgressBar), findsNothing);
         expect(tries, 2);
-        expect(scopeWrites, 1);
         retry.complete(true);
         await t.pump();
         await t.pump();

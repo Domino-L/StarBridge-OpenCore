@@ -88,6 +88,7 @@ public static class PersonalProfileContractPolicy
             Modules = modules,
             Showcases = PersonalProfileShowcasePolicy.NormalizeShowcases(content.Showcases),
             AchievementShowcase = PersonalProfileShowcasePolicy.NormalizeAchievements(content.AchievementShowcase),
+            AchievementShowcaseExtras = PersonalProfileShowcasePolicy.NormalizeAchievementExtras(content.AchievementShowcaseExtras),
             FavoriteShowcaseExtra = PersonalProfileShowcasePolicy.NormalizeFavoriteExtra(
                 content.FavoriteShowcaseExtra, content.Modules),
             FavoriteShowcaseExtras = PersonalProfileShowcasePolicy.NormalizeFavoriteExtras(
@@ -215,7 +216,11 @@ public sealed record PersonalProfileContentContract(
     // 0.7.3 per-module fourth ships (user 11-06): favourite module id -> ship instance. The HK server
     // always sends it ({} when empty) once it supports it; null means it cannot hold them.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    Dictionary<string, string>? FavoriteShowcaseExtras = null)
+    Dictionary<string, string>? FavoriteShowcaseExtras = null,
+    // 0.7.5 bought achievement showcases: the picks of achievements-2 to achievements-5, in that order.
+    // Null means the server predates them; [] means none.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string[][]? AchievementShowcaseExtras = null)
 {
     public static PersonalProfileContentContract Empty { get; } = new(
         false,
@@ -315,6 +320,14 @@ public sealed record PersonalProfileDocumentContract(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     [System.Text.Json.Serialization.JsonConverter(typeof(ProfileBackgroundResetConverter))]
     public ProfileBackgroundReset? BackgroundReset { get; init; }
+
+    // Salutes, and a visitor's achievement progress, as the server sends them. Absent when the owner
+    // hides the section. The Host checks both before they reach the page.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public System.Text.Json.JsonElement? Salute { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public System.Text.Json.JsonElement? AchievementProgress { get; init; }
 }
 
 public sealed record PersonalProfilePagePresentationContract(

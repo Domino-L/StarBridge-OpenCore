@@ -1,3 +1,5 @@
+import '../settings/organization_notification_leave_guard.dart';
+import '../common/organization_member_management_shell.dart';
 import '../../design_system/interaction/starbridge_checkbox_tile.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 
@@ -30,9 +32,25 @@ class _RankState extends State<OfficialFleetRankSettings> {
   late List<GovernanceRow> _draft = _rows();
   bool _readFailed = false;
   bool _dirty = false;
+  late final VoidCallback _removeLeaveGuard;
+  Future<bool> _confirmLeave() async {
+    if (_writer.busy) return false;
+    if (_writer.pending != null) return true;
+    if (!_dirty) return true;
+    if (!await confirmPermissionDiscard(context) || !mounted) return false;
+    setState(() {
+      _draft = _rows();
+      _dirty = false;
+    });
+    return true;
+  }
+
   @override
   void initState() {
     super.initState();
+    _removeLeaveGuard = registerOrganizationNotificationLeaveGuard(
+      _confirmLeave,
+    );
     _writer.addListener(_reportPending);
   }
 
@@ -83,6 +101,7 @@ class _RankState extends State<OfficialFleetRankSettings> {
   ]..sort((a, b) => (a['rankValue'] as int).compareTo(b['rankValue'] as int));
   @override
   void dispose() {
+    _removeLeaveGuard();
     _writer.removeListener(_reportPending);
     widget.onWritePending?.call(false);
     _writer.dispose();

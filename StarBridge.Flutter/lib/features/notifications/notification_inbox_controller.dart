@@ -1,3 +1,4 @@
+
 import 'dart:async';
 
 import '../../app/composition/social_activity.dart';
@@ -397,7 +398,9 @@ class NotificationInboxController extends ChangeNotifier {
     }
     if (!_started || _disposed || session == null) return;
     _timer ??= Timer.periodic(const Duration(seconds: 60), (_) {
-      if (!busy) unawaited(_refreshAutomatically(quiet: true));
+      if (!busy) {
+        unawaited(_refreshAutomatically(quiet: true));
+      }
     });
   }
 
@@ -583,7 +586,13 @@ class NotificationInboxController extends ChangeNotifier {
       if (_current(epoch, generation) && currentConnection()) {
         final recoverable =
             failure is BridgeClientException &&
-            (failure.retryable || failure is BridgeCancelledException);
+            (failure.retryable ||
+                failure is BridgeCancelledException ||
+                const {
+                  'service.paused',
+                  'service.retired',
+                  'service.unavailable',
+                }.contains(failure.code));
         if (!recoverable) {
           items = const [];
           ready = false;
@@ -608,7 +617,12 @@ class NotificationInboxController extends ChangeNotifier {
   }
 
   Future<bool> markRead(List<InboxItem> selected) async {
-    if (_disposed || !ready || session == null || _owner == null) return false;
+    if (_disposed ||
+        !ready ||
+        session == null ||
+        _owner == null) {
+      return false;
+    }
     final keys = selected.map((item) => item.readKey).toSet();
     final receipts = [
       for (final item in _items)
@@ -630,7 +644,10 @@ class NotificationInboxController extends ChangeNotifier {
   Future<void> _flushReads() async {
     final bridge = session, owner = _owner;
     if (busy || _queuedReads.isEmpty) return;
-    if (_disposed || bridge == null || owner == null || !ready) {
+    if (_disposed ||
+        bridge == null ||
+        owner == null ||
+        !ready) {
       _cancelQueuedReads();
       return;
     }
@@ -652,6 +669,7 @@ class NotificationInboxController extends ChangeNotifier {
             .toList();
         notifyListeners();
         final confirmedRefs = <String>{};
+        final localRefs = <String>{};
         var staleActivity = false;
         try {
           if (refs.isNotEmpty) {
@@ -676,6 +694,11 @@ class NotificationInboxController extends ChangeNotifier {
                       }
                       when requested.contains(reference)) {
                     confirmedRefs.add(reference);
+                  } else if (result case {
+                    'reference': final String reference,
+                    'localOnly': true,
+                  } when requested.contains(reference)) {
+                    localRefs.add(reference);
                   }
                 }
               } else if (response.payload['confirmed'] == true) {
@@ -692,12 +715,13 @@ class NotificationInboxController extends ChangeNotifier {
         if (!_current(epoch, generation)) return;
         final confirmedKeys = {
           for (final item in selected)
-            if (item.read || confirmedRefs.contains(item.reference))
+            if (item.read || confirmedRefs.contains(item.reference) ||
+                localRefs.contains(item.reference))
               item.readKey,
         };
         _confirmedReads.addAll(confirmedKeys);
         readBack |= confirmedRefs.isNotEmpty || staleActivity;
-        if (confirmedRefs.length != refs.length && !staleActivity) {
+        if (confirmedRefs.union(localRefs).length != refs.length && !staleActivity) {
           error = 'write';
         }
         _items = List.unmodifiable(

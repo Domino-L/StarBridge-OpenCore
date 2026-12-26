@@ -12,7 +12,10 @@ public sealed record LocalMissionGroup(string Key, string? DefinitionId, string?
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? TeamFastestSeconds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? JoinedFullFastestSeconds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? JoinedPartialFastestSeconds = null);
-internal sealed record MissionRecordsSnapshot(LocalMissionRecord[] Records, long Dropped = 0);
+internal sealed record MissionRecordsSnapshot(LocalMissionRecord[] Records, long Dropped = 0)
+{
+    [JsonIgnore] internal long Version { get; init; }
+}
 public sealed record MissionRecordsMergeResult(int Added, int AlreadyKnown);
 
 // Same account-directory lease and atomic replace discipline as LocalContractHistoryStore.
@@ -65,6 +68,8 @@ internal sealed class LocalMissionRecordsStore : IDisposable
         { return null; }
     }
 
+    internal bool RecordsChanged { get; private set; }
+
     internal MissionRecordsMergeResult Merge(IEnumerable<LocalMissionRecord> incoming, Func<bool> current)
     {
         var disk = Read();
@@ -82,6 +87,7 @@ internal sealed class LocalMissionRecordsStore : IDisposable
         // Back up the last readable snapshot, including one recovered from backup.
         if (TryRead(_path) is not null) WriteAtomic(_path + ".bak", disk, current);
         WriteAtomic(_path, next, current);
+        RecordsChanged = !next.Records.SequenceEqual(disk.Records);
         return new(added, input.Length - added);
     }
 
@@ -155,7 +161,7 @@ internal sealed class LocalMissionRecordsStore : IDisposable
 
     private void CheckFiles() => CheckFiles(_path);
 
-    private static void CheckFiles(string path)
+    internal static void CheckFiles(string path)
     {
         CheckTree(Path.GetDirectoryName(path)!);
         foreach (var file in new[] { path, path + ".bak", path + ".lock" })

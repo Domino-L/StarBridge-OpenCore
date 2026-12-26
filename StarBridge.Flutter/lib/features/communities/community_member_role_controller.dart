@@ -23,6 +23,8 @@ final class CommunityMemberRoleController extends ChangeNotifier {
   bool requiresRetryConfirmation = false, _closed = false;
   int _epoch = 0;
   String? _acceptedRole;
+  bool _writeAccepted = false;
+  bool get writeAccepted => _writeAccepted;
   bool get dirty => snapshot != null && selectedKey != snapshot!.roleKey;
   bool get locked =>
       _closed || loading || submitting || invalidated || needsRefresh;
@@ -107,9 +109,13 @@ final class CommunityMemberRoleController extends ChangeNotifier {
     }
   }
 
-  Future<void> save({bool confirmUncertainRetry = false}) async {
+  Future<void> save({
+    bool confirmUncertainRetry = false,
+    bool Function()? mayRead,
+  }) async {
     if (!canSave || requiresRetryConfirmation && !confirmUncertainRetry) return;
     final epoch = _epoch, before = snapshot!, chosen = selectedKey!;
+    _writeAccepted = false;
     submitting = true;
     error = null;
     saved = false;
@@ -125,9 +131,16 @@ final class CommunityMemberRoleController extends ChangeNotifier {
         chosen,
         confirmUncertainRetry: confirmUncertainRetry,
       );
+      // Invalidation can prevent verification without undoing the receipt.
+      _writeAccepted = outcome.status == 'accepted';
       if (!_current(epoch)) return;
-      if (outcome.status == 'accepted') {
+      if (_writeAccepted) {
         _acceptedRole = chosen;
+        if (mayRead?.call() == false) {
+          needsRefresh = true;
+          error = 'assignmentRefreshFailed';
+          return;
+        }
         requiresRetryConfirmation = false;
         needsRefresh = true;
         try {

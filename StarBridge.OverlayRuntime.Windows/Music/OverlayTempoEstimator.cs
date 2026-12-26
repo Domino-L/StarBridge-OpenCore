@@ -34,15 +34,27 @@ internal sealed class OverlayTempoEstimator(OverlayBeatSource source)
     private double previousBpm;
     private double smoothedBpm;
     private double estimateBpm;
+    private bool fastConsensus;
 
     public OverlayTempoState State { get; private set; }
     // D560: the latest estimate is shown even when it is not locked; null only before the first estimate.
     public int? Bpm => State == OverlayTempoState.Locked ? (int)Math.Round(smoothedBpm)
         : estimateBpm > 0 ? (int)Math.Round(estimateBpm) : null;
+    internal int? DisplayBpm(double kickPeriod)
+    {
+        if (Bpm is not int raw || raw is >= 70 and <= 160 || kickPeriod <= 0) return Bpm;
+        // Strong independent low and mid onsets inside the search range can be genuine
+        // double time. At the 180 BPM ceiling the clamped reading is ambiguous.
+        if (raw < 180 && fastConsensus && raw > 160) return raw;
+        double folded = raw > 160 ? raw / 2.0 : raw * 2;
+        return Math.Abs(folded - 60 / kickPeriod) < 4 ? (int)Math.Round(folded) : raw;
+    }
+
     public double Confidence { get; private set; }
 
     public void Reset()
     {
+        fastConsensus = false;
         kick.Clear();
         snare.Clear();
         cymbal.Clear();
@@ -85,6 +97,9 @@ internal sealed class OverlayTempoEstimator(OverlayBeatSource source)
             OverlayBeatSource.Cymbal => Measure(cymbal.Events, start),
             _ => low ?? mid ?? Measure(full.Events, start),
         };
+
+        fastConsensus = low is { Agreement: >= 0.90 } lo && mid is { Agreement: >= 0.90 } hi &&
+            Math.Abs(60 / lo.Period - 60 / hi.Period) < 4;
 
         // A credible alternate kick/snare pattern is evidence for a faster pulse.
         // Subdivisions from cymbals alone cannot double a credible low-band pulse.

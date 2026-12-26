@@ -6,25 +6,21 @@ import 'package:starbridge_interaction/starbridge_interaction.dart';
 import 'package:starbridge_flutter/design_system/brand/scm_success_motion.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_field_frame.dart';
-import 'package:starbridge_flutter/features/account/account_models.dart';
 import 'package:starbridge_flutter/features/account/account_module.dart';
 import 'package:starbridge_flutter/features/account/account_page.dart';
 import 'package:starbridge_flutter/features/account/account_port.dart';
 import 'package:starbridge_flutter/features/account/in_memory_account_adapter.dart';
 import 'package:starbridge_flutter/features/account/password_recovery.dart';
 import 'package:starbridge_flutter/features/account/password_recovery_dialog.dart';
-import 'package:starbridge_flutter/features/account/legacy_password_login.dart';
 
 import 'interaction_batch3bg_test.dart' show activate;
 import 'interaction_batch3bq_test.dart' show button;
 import 'interaction_batch3i_test.dart' show scopedApp;
 
 class RecoveryPort implements AccountPort, PasswordRecoveryPort {
-  RecoveryPort({bool signedIn = false})
-    : delegate = InMemoryAccountAdapter.forReview(
-        signedIn ? AccountReviewState.signedIn : AccountReviewState.signedOut,
-      );
-  final InMemoryAccountAdapter delegate;
+  final delegate = InMemoryAccountAdapter.forReview(
+    AccountReviewState.signedIn,
+  );
   bool supported = true;
   int sends = 0, resets = 0, cancels = 0;
   final submitted = <(String, String, String)>[];
@@ -69,26 +65,6 @@ class RecoveryPort implements AccountPort, PasswordRecoveryPort {
   }
 }
 
-class NestedRecoveryPort extends RecoveryPort
-    implements LegacyPasswordLoginPort {
-  int logins = 0, loginCancels = 0;
-  @override
-  bool get supportsLegacyPasswordLogin => true;
-  @override
-  Future<LegacyPasswordLoginResult> loginLegacy(
-    String email,
-    String password,
-  ) async {
-    logins++;
-    return const LegacyPasswordLoginResult('unavailable');
-  }
-
-  @override
-  Future<void> cancelLegacyPasswordLogin() async {
-    loginCancels++;
-  }
-}
-
 Future<void> clean(WidgetTester t, AccountModule m, RecoveryPort p) async {
   if (p.pending != null && !p.pending!.isCompleted) {
     p.pending!.complete(const PasswordRecoveryResult('cancelled'));
@@ -112,9 +88,7 @@ Future<void> open(
 ) async {
   await t.pumpWidget(scopedApp(AccountPage(module: m), suite));
   await t.pumpAndSettle();
-  final key = p.delegate.snapshot.sessionState == AccountSessionState.signedIn
-      ? 'account-linked-password-recovery'
-      : 'account-password-recovery';
+  const key = 'account-linked-password-recovery';
   expect(button(t, key).onActivate, isNotNull);
   await t.ensureVisible(find.byKey(Key(key)));
   await activate(t, source, Key(key));
@@ -201,43 +175,6 @@ void main() {
         }
       },
     );
-    for (final source in ['pointer', 'keyboard', 'reader']) {
-      testWidgets(
-        '$suite $source recovery nested in legacy login returns to its parent',
-        (t) async {
-          final p = NestedRecoveryPort(),
-              m = createAccountModule(p),
-              semantics = t.ensureSemantics();
-          try {
-            await m.initialize();
-            await t.pumpWidget(scopedApp(AccountPage(module: m), suite));
-            await t.pumpAndSettle();
-            await hit(t, 'pointer', 'account-legacy-login');
-            await t.pumpAndSettle();
-            expect(button(t, 'legacy-login-recovery').onActivate, isNotNull);
-            await hit(t, source, 'legacy-login-recovery');
-            await t.pumpAndSettle();
-            expect(
-              (ModalRoute.of(
-                t.element(find.byKey(const Key('recovery-email'))),
-              ) as StarBridgeDialogRoute).instant,
-              source != 'pointer',
-            );
-            await hit(t, source, 'recovery-close');
-            await t.pumpAndSettle();
-            expect(find.byKey(const Key('legacy-login-email')), findsOneWidget);
-            expect(p.cancels, 1);
-            expect(p.logins, 0);
-            await t.tap(find.byKey(const Key('legacy-login-close')));
-            await t.pumpAndSettle();
-            expect(p.loginCancels, 1);
-          } finally {
-            await clean(t, m, p);
-            semantics.dispose();
-          }
-        },
-      );
-    }
     testWidgets(
       '$suite input validators and digit formatter do not send invalid recovery commands',
       (t) async {
@@ -314,74 +251,72 @@ void main() {
         }
       },
     );
-    for (final signedIn in [false, true]) {
-      for (final opening in ['pointer', 'keyboard', 'reader']) {
-        for (final acting in ['pointer', 'keyboard', 'reader']) {
-          testWidgets(
-            '$suite signedIn=$signedIn $opening to $acting recovery preserves send/reset receipts and source',
-            (t) async {
-              final p = RecoveryPort(signedIn: signedIn),
-                  m = createAccountModule(p),
-                  semantics = t.ensureSemantics();
-              try {
-                await m.initialize();
-                await open(t, m, p, suite, opening);
-                expect(
-                  (ModalRoute.of(
-                    t.element(find.byKey(const Key('recovery-email'))),
-                  ) as StarBridgeDialogRoute).instant,
-                  opening != 'pointer',
-                );
-                await credentials(t);
-                p.pending = Completer<PasswordRecoveryResult>();
-                final oldSend = button(t, 'recovery-send').onActivate!;
-                await hit(t, acting, 'recovery-send');
-                oldSend(InteractionSource.pointer);
-                expect(p.sends, 1);
-                expect(button(t, 'recovery-send').onActivate, isNull);
-                expect(button(t, 'recovery-submit').onActivate, isNull);
-                expect(
-                  InteractionScope.of(t.element(find.byType(SuiteProgressBar)))
-                      .reduceMotion,
-                  acting != 'pointer',
-                );
-                p.pending!.complete(
-                  const PasswordRecoveryResult('codeRequested'),
-                );
-                p.pending = null;
-                await t.pumpAndSettle();
-                expect(text(t, 'recovery-email'), 'old@example.invalid');
-                p.pending = Completer<PasswordRecoveryResult>();
-                await hit(t, acting, 'recovery-submit');
-                expect(p.resets, 1);
-                expect(p.submitted.single, (
-                  'old@example.invalid',
-                  '123456',
-                  'unit-test-only',
-                ));
-                expect(
-                  InteractionScope.of(t.element(find.byType(SuiteProgressBar)))
-                      .reduceMotion,
-                  acting != 'pointer',
-                );
-                p.pending!.complete(const PasswordRecoveryResult('reset'));
-                p.pending = null;
-                await t.pumpAndSettle();
-                expect(text(t, 'recovery-password'), isEmpty);
-                expect(text(t, 'recovery-confirm-password'), isEmpty);
-                expect(text(t, 'recovery-code'), isEmpty);
-                expect(p.delegate.commands, isEmpty);
-                await hit(t, acting, 'recovery-close');
-                await t.pumpAndSettle();
-                expect(find.byKey(const Key('recovery-result')), findsNothing);
-                expect(p.cancels, 1);
-              } finally {
-                await clean(t, m, p);
-                semantics.dispose();
-              }
-            },
-          );
-        }
+    for (final opening in ['pointer', 'keyboard', 'reader']) {
+      for (final acting in ['pointer', 'keyboard', 'reader']) {
+        testWidgets(
+          '$suite $opening to $acting recovery preserves send/reset receipts and source',
+          (t) async {
+            final p = RecoveryPort(),
+                m = createAccountModule(p),
+                semantics = t.ensureSemantics();
+            try {
+              await m.initialize();
+              await open(t, m, p, suite, opening);
+              expect(
+                (ModalRoute.of(
+                  t.element(find.byKey(const Key('recovery-email'))),
+                ) as StarBridgeDialogRoute).instant,
+                opening != 'pointer',
+              );
+              await credentials(t);
+              p.pending = Completer<PasswordRecoveryResult>();
+              final oldSend = button(t, 'recovery-send').onActivate!;
+              await hit(t, acting, 'recovery-send');
+              oldSend(InteractionSource.pointer);
+              expect(p.sends, 1);
+              expect(button(t, 'recovery-send').onActivate, isNull);
+              expect(button(t, 'recovery-submit').onActivate, isNull);
+              expect(
+                InteractionScope.of(t.element(find.byType(SuiteProgressBar)))
+                    .reduceMotion,
+                acting != 'pointer',
+              );
+              p.pending!.complete(
+                const PasswordRecoveryResult('codeRequested'),
+              );
+              p.pending = null;
+              await t.pumpAndSettle();
+              expect(text(t, 'recovery-email'), 'old@example.invalid');
+              p.pending = Completer<PasswordRecoveryResult>();
+              await hit(t, acting, 'recovery-submit');
+              expect(p.resets, 1);
+              expect(p.submitted.single, (
+                'old@example.invalid',
+                '123456',
+                'unit-test-only',
+              ));
+              expect(
+                InteractionScope.of(t.element(find.byType(SuiteProgressBar)))
+                    .reduceMotion,
+                acting != 'pointer',
+              );
+              p.pending!.complete(const PasswordRecoveryResult('reset'));
+              p.pending = null;
+              await t.pumpAndSettle();
+              expect(text(t, 'recovery-password'), isEmpty);
+              expect(text(t, 'recovery-confirm-password'), isEmpty);
+              expect(text(t, 'recovery-code'), isEmpty);
+              expect(p.delegate.commands, isEmpty);
+              await hit(t, acting, 'recovery-close');
+              await t.pumpAndSettle();
+              expect(find.byKey(const Key('recovery-result')), findsNothing);
+              expect(p.cancels, 1);
+            } finally {
+              await clean(t, m, p);
+              semantics.dispose();
+            }
+          },
+        );
       }
     }
     for (final source in ['pointer', 'keyboard', 'reader']) {

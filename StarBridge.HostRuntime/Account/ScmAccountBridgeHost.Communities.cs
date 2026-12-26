@@ -70,6 +70,8 @@ internal sealed partial class ScmAccountBridgeHost
         ReadCommunitySurfaceAsync(context, payload, "logs", token);
     public Task<object> ReadCommunityMediaAsync(BridgeAccountContext context, JsonElement payload, CancellationToken token) =>
         ReadCommunitySurfaceAsync(context, payload, "media", token);
+    public Task<object> ReadCommunityMemberAvatarsAsync(BridgeAccountContext context, JsonElement payload, CancellationToken token) =>
+        ReadCommunitySurfaceAsync(context, payload, "memberAvatars", token);
     public Task<object> ReadCommunityProfileAsync(BridgeAccountContext context, JsonElement payload, CancellationToken token) =>
         ReadCommunitySurfaceAsync(context, payload, "profile", token);
     public Task<object> ReadCommunityRolesAsync(BridgeAccountContext context, JsonElement payload, CancellationToken token) =>
@@ -210,6 +212,7 @@ internal sealed partial class ScmAccountBridgeHost
             if (_disposed || generation != Generation) throw new BridgeStaleGenerationException(generation, Generation);
             RequireSameRelaySession(RequireRelaySession(context), session);
         }
+        RelayServicePolicy.Current.Require(Updates.RelayFeature.Organizations);
         var imageRead = surface == "media" && payload.ValueKind == JsonValueKind.Object &&
             payload.TryGetProperty("kind", out var imageKind) && imageKind.ValueKind == JsonValueKind.String && imageKind.GetString() == "logo"
                 ? OrganizationImageReadStarting?.Invoke(context, generation, token) : null;
@@ -232,6 +235,7 @@ internal sealed partial class ScmAccountBridgeHost
                 (active, ct) => surface switch
                 {
                     "media" => client.ReadMediaAsync(active.AccessToken, payload, FriendScope(context, generation), ct),
+                    "memberAvatars" => client.ReadMemberAvatarsAsync(active.AccessToken, payload, FriendScope(context, generation), ct),
                     "logs" => active.Legacy is not null
                         ? client.ReadWpfS2LogsAsync(active.AccessToken, payload, FriendScope(context, generation), Current, ct)
                         : client.ReadLogsAsync(active.AccessToken, payload, FriendScope(context, generation), ct),
@@ -366,6 +370,7 @@ internal sealed partial class ScmAccountBridgeHost
         if (_reauthorizationRequired)
             throw new AccountBridgeHostException(AccountBridgeStableErrors.ReauthorizationRequired);
         var client = _communities ?? throw new AccountBridgeHostException("communities.unavailable");
+        RelayServicePolicy.Current.Require(Updates.RelayFeature.Organizations);
         var displayRead = await BeginOrganizationDisplayRead(context, generation, query, token);
         var withdrawDisplay = false;
         try
@@ -391,7 +396,8 @@ internal sealed partial class ScmAccountBridgeHost
         catch (Exception error)
         {
             withdrawDisplay = error is not (OperationCanceledException or BridgeStaleGenerationException) &&
-                error is not AccountBridgeHostException { Code: "communities.readTransient" };
+                error is not AccountBridgeHostException { Code: "communities.readTransient" } &&
+                !(error is AccountBridgeHostException refusal && RelayServicePolicy.IsUnavailable(refusal.Code));
             throw;
         }
         finally

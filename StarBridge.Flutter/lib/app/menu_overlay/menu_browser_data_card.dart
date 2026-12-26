@@ -77,6 +77,7 @@ class _MenuBrowserDataCardState extends State<MenuBrowserDataCard> {
           ),
         );
     return MenuCompactCard(
+      framed: false,
       title: t('menu.browserData.title'),
       children: [
         Text(

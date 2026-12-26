@@ -23,15 +23,35 @@ String scmRouteCopy(BuildContext context, String key) {
 const _copy = <String, (String, String, String)>{
   'panel': ('网络线路', '網路線路', 'Network route'),
   'panelHint': (
-    '自动模式下，在中国大陆网络使用国内线路，连不上时切换到海外线路。',
-    '自動模式下，在中國大陸網路使用國內線路，連不上時切換到海外線路。',
-    'Automatic mode uses the mainland China route there and falls back to the overseas route if it cannot connect.',
+    '自动模式会检测可用线路，连续连接失败时尝试切换。',
+    '自動模式會偵測可用線路，連續連線失敗時嘗試切換。',
+    'Automatic mode checks available routes and tries switching after repeated connection failures.',
   ),
   'title': ('SCM 线路', 'SCM 線路', 'SCM route'),
   'description': (
     '连接 SCM 交易市场和主舰队时使用的线路。',
     '連接 SCM 交易市場和主艦隊時使用的線路。',
     'The route used to reach the SCM marketplace and the main fleet.',
+  ),
+  'autoDomestic': (
+    '自动（国内）',
+    '自動（國內）',
+    'Automatic (Mainland China)',
+  ),
+  'autoOverseas': (
+    '自动（海外）',
+    '自動（海外）',
+    'Automatic (Overseas)',
+  ),
+  'runtimeDomestic': (
+    '海外线路连不上，已自动改用国内线路。',
+    '海外線路連不上，已自動改用國內線路。',
+    'The overseas route failed. Automatically switched to the mainland China route.',
+  ),
+  'runtimeOverseas': (
+    '国内线路也连不上，已自动切回海外线路，下次启动会重新检测。',
+    '國內線路也連不上，已自動切回海外線路，下次啟動會重新偵測。',
+    'The mainland China route also failed. Switched back to the overseas route and will check again next time.',
   ),
   'auto': ('自动', '自動', 'Automatic'),
   'overseas': ('海外', '海外', 'Overseas'),
@@ -86,7 +106,33 @@ class _ScmRouteSettingsState extends State<ScmRouteSettings> {
   Timer? _checkingTimer;
   StreamSubscription<void>? _invalidationSubscription;
 
+  StreamSubscription<void>? _presenceSubscription;
+
+  Future<void> _refreshRoute() async {
+    final before = _status;
+    if (before == null || before.mode != ScmRouteMode.auto ||
+        before.checking || _saving || _detecting) {
+      return;
+    }
+    try {
+      final next = await widget.port.read();
+      if (!mounted || before != _status || _saving || _detecting) return;
+      if (next.active != before.active || next.reason != before.reason) {
+        setState(() {
+          _status = next;
+          _detection = null;
+          _detectionError = null;
+        });
+      }
+    } on Object {
+      // A transient refresh failure leaves the last explicit read intact.
+    }
+  }
+
   void _listen() {
+    if (widget.port case final BridgeScmRoute bridge) {
+      _presenceSubscription = bridge.presenceChanges.listen((_) => _refreshRoute());
+    }
     if (widget.port case final ScmRouteInvalidationPort port) {
       _invalidationSubscription = port.invalidations.listen((_) => _load());
     }
@@ -109,6 +155,7 @@ class _ScmRouteSettingsState extends State<ScmRouteSettings> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.port != widget.port) {
       _invalidationSubscription?.cancel();
+      _presenceSubscription?.cancel();
       _listen();
       _load();
     }
@@ -119,6 +166,7 @@ class _ScmRouteSettingsState extends State<ScmRouteSettings> {
     _revision++;
     _checkingTimer?.cancel();
     _invalidationSubscription?.cancel();
+    _presenceSubscription?.cancel();
     super.dispose();
   }
 
@@ -437,7 +485,12 @@ class _StatusLine extends StatelessWidget {
         status.reason != ScmRouteReason.userOverseas;
     final active = scmRouteCopy(
       context,
-      status.active == ScmRouteActive.domestic ? 'domestic' : 'overseasRoute',
+      switch ((status.mode, status.active)) {
+        (ScmRouteMode.auto, ScmRouteActive.domestic) => 'autoDomestic',
+        (ScmRouteMode.auto, ScmRouteActive.overseas) => 'autoOverseas',
+        (_, ScmRouteActive.domestic) => 'domestic',
+        (_, ScmRouteActive.overseas) => 'overseasRoute',
+      },
     );
     return Wrap(
       key: const Key('settings-scm-route-status'),
@@ -476,14 +529,17 @@ class _StatusLine extends StatelessWidget {
           ],
         ),
         if (status.reason case final ScmRouteReason reason when !status.checking)
-          Text(
-            reason == ScmRouteReason.forcedDomesticUnavailable
-                ? AppStrings.of(context)
-                      .text('account.error.domesticRouteUnreachable')
-                : scmRouteCopy(context, reason.name),
-            key: const Key('settings-scm-route-reason'),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: tokens.colors.textSecondary,
+          SizedBox(
+            width: double.infinity,
+            child: Text(
+              reason == ScmRouteReason.forcedDomesticUnavailable
+                  ? AppStrings.of(context)
+                        .text('account.error.domesticRouteUnreachable')
+                  : scmRouteCopy(context, reason.name),
+              key: const Key('settings-scm-route-reason'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: tokens.colors.textSecondary,
+              ),
             ),
           ),
       ],

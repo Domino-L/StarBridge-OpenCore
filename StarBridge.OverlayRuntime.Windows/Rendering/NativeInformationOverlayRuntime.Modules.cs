@@ -63,8 +63,11 @@ public sealed partial class NativeInformationOverlayRuntime
                 : local is not null ? local.ReadModules(workspace) : ReadAccountModules(workspace);
             var now = DateTimeOffset.UtcNow;
             if (result is { Frame: { } frame, FailureCode: null })
-                return ExplainModules(ApplyModuleSync(ProjectModules(frame, workspace.Language, now, session, presence, local?.Read(), _chatSourceAssignments),
+            {
+                var modules = ExplainModules(ApplyModuleSync(ProjectModules(frame, workspace.Language, now, session, presence, local?.Read(), _chatSourceAssignments),
                     workspace.Language, now), workspace);
+                return modules with { Members = modules.Members with { Scene = MarkSelfInvisible(modules.Members.Scene, SelfInvisible) } };
+            }
             _moduleFailure = result?.FailureCode ?? "overlay.source_unavailable";
         }
         catch

@@ -226,7 +226,9 @@ final class HolidayTheme {
         stateAccent: colors.stateAccent,
         stateAccentSoft: colors.stateAccentSoft,
         onAccent: p.onAccent,
-        focusRing: p.focusRing,
+        // 键盘焦点框是通用提示，不随节日变色，避免和警告黄混淆。
+        semanticForeground: colors.onSemantic,
+        focusRing: colors.focusRing,
         success: colors.success,
         successSoft: colors.successSoft,
         warning: colors.warning,

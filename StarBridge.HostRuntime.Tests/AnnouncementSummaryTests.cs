@@ -160,8 +160,8 @@ internal static class AnnouncementSummaryTests
         }, clock, announcements: new(store, clock));
         await runtime.TickAsync();
         var allowed = kind is "normal" or "default" or "default-official";
-        Check(sink.Notices.Count == (allowed ? 1 : 0) && output.Count == (allowed ? 1 : 0),
-            "Startup summary honors both desktop/audio policy: " + kind);
+        Check(sink.Notices.Count == (allowed ? 1 : 0) && output.Count == 0,
+            "Startup summary honors the desktop policy and never sounds: " + kind);
         if (allowed) {
             Check(sink.Notices[0].Community is { Announcement: true, AnnouncementSummaryCount: 3, Callsign: "", Text: "" },
                 "The runtime carries exactly one organization/count summary and no announcement detail.");

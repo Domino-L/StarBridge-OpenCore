@@ -9,6 +9,7 @@ import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../features/common/chat_bubble_skins.dart';
 import '../../features/common/ordered_send_queue.dart';
+import '../../features/common/user_focus_read_trigger.dart';
 import '../../features/direct_messages/direct_message_outgoing_bubble.dart';
 import 'menu_inline_avatar.dart';
 import 'menu_bridge_style.dart';
@@ -25,12 +26,13 @@ class MenuCommsComposer extends StatefulWidget {
     this.layout,
     this.ownPortrait,
     this.onSubmitted,
+    this.onUserFocus,
   });
   final MenuCommsView view;
   final bool disconnected;
   final Widget Function(Widget? outgoing, Widget composer)? layout;
   final Widget? ownPortrait;
-  final VoidCallback? onSubmitted;
+  final VoidCallback? onSubmitted, onUserFocus;
   final void Function(String action, String key, String text, int revision)
   onCompose;
   @override
@@ -245,39 +247,47 @@ class _MenuCommsComposerState extends State<MenuCommsComposer> {
   Widget _composer(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const Divider(color: BridgeInk.divider),
+      // D1040 甲: spacing sets the composer apart, no rule above it.
+      const SizedBox(height: 12),
       ChatSendShortcuts(
         controller: _text,
         onSend: _canSend ? () => _act('send') : null,
         child: StarBridgeFieldFrame(
-          builder: (_, focus) => TextField(
-            focusNode: focus,
-            key: const ValueKey('menu-message-draft'),
-            controller: _text,
-            readOnly: widget.view.locked && !_awaitingResult,
-            minLines: 2,
-            maxLines: 3,
-            inputFormatters: [
-              TextInputFormatter.withFunction(
-                (oldValue, newValue) =>
-                    newValue.text.length <= 1000 ? newValue : oldValue,
+          builder: (_, focus) => UserFocusReadTrigger(
+            confirmTapScope: widget.view.pageKey,
+            focus: focus,
+            onUserFocus: widget.view.locked && !_awaitingResult
+                ? null
+                : widget.onUserFocus,
+            child: TextField(
+              focusNode: focus,
+              key: const ValueKey('menu-message-draft'),
+              controller: _text,
+              readOnly: widget.view.locked && !_awaitingResult,
+              minLines: 2,
+              maxLines: 3,
+              inputFormatters: [
+                TextInputFormatter.withFunction(
+                  (oldValue, newValue) =>
+                      newValue.text.length <= 1000 ? newValue : oldValue,
+                ),
+              ],
+              decoration: InputDecoration(
+                hintText: menuText(context, 'menu.overlay.comms.input'),
               ),
-            ],
-            decoration: InputDecoration(
-              hintText: menuText(context, 'menu.overlay.comms.input'),
+              onChanged: (value) {
+                if (_awaitingResult ||
+                    (_editingNext && _delivery == 'rejected')) {
+                  setState(
+                    () => _editingNext =
+                        value.isNotEmpty || _delivery == 'rejected',
+                  );
+                  return;
+                }
+                setState(() => _editingNext = false);
+                _act('edit');
+              },
             ),
-            onChanged: (value) {
-              if (_awaitingResult ||
-                  (_editingNext && _delivery == 'rejected')) {
-                setState(
-                  () => _editingNext =
-                      value.isNotEmpty || _delivery == 'rejected',
-                );
-                return;
-              }
-              setState(() => _editingNext = false);
-              _act('edit');
-            },
           ),
         ),
       ),

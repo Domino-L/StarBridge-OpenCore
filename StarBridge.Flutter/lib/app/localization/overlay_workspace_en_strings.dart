@@ -113,7 +113,7 @@ const overlayWorkspaceEn = <String, String>{
   'overlay.runtime.openDescription': 'The overlay follows the Star Citizen window and lets mouse input pass through.',
   'overlay.runtime.closedDescription':
       'Open it here or use the shortcut you set.',
-  'overlay.runtime.failedDescription': 'You can keep using the app. Try again; if it still will not open, check Diagnostics and maintenance.',
+  'overlay.runtime.failedDescription': 'You can keep using the app. Try again; if it still will not open, check Diagnostics.',
   'overlay.runtime.timeoutDescription':
       'Opening took too long and stopped safely. Try again.',
   'overlay.runtime.permissionDescription': 'Windows did not allow the overlay to appear. Check its permissions and try again.',
@@ -512,8 +512,6 @@ const overlayWorkspaceEn = <String, String>{
       'Default event duration',
   'overlay.workspace.field.eventNotificationY': 'Event vertical position',
   'overlay.workspace.field.visorModuleAtmosphere': 'Module atmosphere',
-  'overlay.workspace.disabled.nightShadowOnly':
-      'Available with the Night Shadow look',
   'overlay.workspace.field.visorEventsX': 'Events horizontal position',
   'overlay.workspace.field.visorBadgeX': 'Message badge horizontal position',
   'overlay.workspace.field.visorBadgeY': 'Message badge vertical position',

@@ -1,3 +1,4 @@
+import '../common/sanction.dart';
 import 'communities_module.dart';
 
 abstract interface class CommunityCreationPort {
@@ -9,10 +10,11 @@ abstract interface class CommunityCreationPort {
 }
 
 final class CommunityCreationOutcome {
-  const CommunityCreationOutcome(this.status, {this.error, this.organization});
+  const CommunityCreationOutcome(this.status, {this.error, this.organization, this.sanction});
   final String status;
   final String? error;
   final CommunityCard? organization;
+  final Sanction? sanction;
 }
 
 final class CommunityCreationOptions {

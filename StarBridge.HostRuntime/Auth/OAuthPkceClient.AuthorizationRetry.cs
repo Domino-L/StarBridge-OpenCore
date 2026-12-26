@@ -24,7 +24,8 @@ public sealed partial class OAuthPkceClient
         if (received is >= HttpStatusCode.BadRequest && !RetryResourceStatus(received.Value)) return false;
         return error switch
         {
-            ScmApiRateLimitException => false,
+            // The brake is closed now; a second attempt would only fail locally.
+            ScmApiRateLimitException or ScmUpstreamBlockedException => false,
             _ when IsLoginTransportTimeout(error) => false,
             HttpRequestException http => http.StatusCode is null || RetryResourceStatus(http.StatusCode.Value),
             IOException or SocketException or AuthenticationException => true,
@@ -112,14 +113,14 @@ public sealed partial class OAuthPkceClient
 
     // Only the authorization-code POST can retry here. Refresh and all response
     // reads stay outside this loop, under the original token deadline.
-    private async Task<HttpResponseMessage> SendExchangeHeadersAsync(string correlationId,
+    private async Task<HttpResponseMessage> SendExchangeHeadersAsync(Uri endpoint, string correlationId,
         Dictionary<string, string> form, Action? responseReceived, CancellationToken token)
     {
         for (var attempt = 0; ; attempt++)
         {
             if (attempt != 0) await WaitForAuthorizationRetryAsync(correlationId, "token-exchange", token);
             var content = new ExchangeContent(form);
-            using var request = new HttpRequestMessage(HttpMethod.Post, options.TokenEndpoint) { Content = content };
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = content };
             request.Headers.TryAddWithoutValidation(ScmAuthDiagnostics.CorrelationHeader, correlationId);
             var received = false;
             request.Options.Set(ScmHttpHandler.ResponseReceivedOption, headers =>

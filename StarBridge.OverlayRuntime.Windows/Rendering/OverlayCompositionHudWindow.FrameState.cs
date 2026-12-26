@@ -41,6 +41,15 @@ namespace StarBridge.Desktop;
 /// <summary>Builds the immutable frame state from the view model and publishes it to the render thread.</summary>
 internal sealed partial class OverlayCompositionHudWindow
 {
+    private StarBridge.HostRuntime.Telemetry.OverlayTelemetryFacts? _telemetry;
+
+    internal void SetTelemetry(StarBridge.HostRuntime.Telemetry.OverlayTelemetryFacts facts)
+    {
+        if (_disposed || _telemetry == facts) return;
+        _telemetry = facts;
+        PublishStateToRenderer(forceEventPulse: false);
+    }
+
     internal Task<bool> LastPublishedFrameDrawn { get; private set; } = Task.FromResult(false);
 
     // False when this frame could not be handed to the render thread (no dispatcher, or shutting down):
@@ -233,6 +242,8 @@ internal sealed partial class OverlayCompositionHudWindow
           CommunicationAppearanceActivities = _viewModel.CommunicationAppearanceActivities,
           BarrageFrameRate = _viewModel.PreserveBarrageMotion ? _viewModel.PreviewBarrageFrameRate : _settings.AnimationFrameRate,
           SourceLabels = sourceLabels, EmptyStates = _viewModel.ModuleEmptyStates, MemberPaging = _viewModel.MemberPaging,
+          QuantumTravelState = _telemetry?.QuantumTravelState,
+          TelemetryHintAllowed = _telemetry?.TelemetryHintAllowed ?? false,
           OverviewFacts = _viewModel.OverviewFacts, RoomSameServerCount = _viewModel.RoomSameServerCount,
           OfficialFleetSameServerSummary = _viewModel.OfficialFleetSameServerSummary,
           RealtimeStatusUnknown = _viewModel.RealtimeStatusUnknown, EventMemberNames = _viewModel.EventMemberNames,

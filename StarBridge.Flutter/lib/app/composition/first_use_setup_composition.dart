@@ -21,6 +21,7 @@ import '../../features/settings/notification_editor_frame.dart';
 import '../../features/settings/notification_audio_controller.dart';
 import '../../features/settings/continuous_play_controller.dart';
 import '../../features/settings/continuous_play_dialog.dart';
+import '../../features/game_log/game_telemetry_port.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../feature_registry.dart';
 import '../preferences/app_preferences_port.dart';
@@ -180,8 +181,9 @@ class _OriginalDeviceEditorState extends State<_OriginalDeviceEditor> {
 /// or trigger first-use for an existing user. Startup scheduling is separate.
 Iterable<FeatureDescriptor> createFirstUseSetupFeatures(
   BridgeClientSession? session,
-  FirstUseDeviceEditors editors,
-) sync* {
+  FirstUseDeviceEditors editors, {
+  GameTelemetryPort? telemetry,
+}) sync* {
   if (session == null ||
       !session.hostCapabilities.contains(BridgeOnboardingAdapter.capability)) {
     return;
@@ -197,12 +199,14 @@ Iterable<FeatureDescriptor> createFirstUseSetupFeatures(
     navigationRegion: NavigationRegion.shortcut,
     navigationParentId: 'settings',
     order: 30,
-    buildDestination: (_) => _FirstUseSetupEntry(session: session),
+    buildDestination: (_) =>
+        _FirstUseSetupEntry(session: session, telemetry: telemetry),
   );
 }
 
 class _FirstUseSetupEntry extends StatefulWidget {
-  const _FirstUseSetupEntry({required this.session});
+  const _FirstUseSetupEntry({required this.session, required this.telemetry});
+  final GameTelemetryPort? telemetry;
   final BridgeClientSession session;
   @override
   State<_FirstUseSetupEntry> createState() => _FirstUseSetupEntryState();
@@ -242,7 +246,11 @@ class _FirstUseSetupEntryState extends State<_FirstUseSetupEntry> {
         await primary(context);
         return;
       }
-      await openFirstUseSetup(context, BridgeOnboardingAdapter(widget.session));
+      await openFirstUseSetup(
+        context,
+        BridgeOnboardingAdapter(widget.session),
+        telemetry: widget.telemetry,
+      );
     } finally {
       if (mounted) {
         setState(() {

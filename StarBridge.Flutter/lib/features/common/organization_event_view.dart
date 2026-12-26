@@ -217,7 +217,7 @@ class OrganizationEventView extends StatelessWidget {
       final gap = s(ActivityPx.stageGap);
       final statusStyle = TextStyle(
         fontSize: s(ActivityPx.shelfLabel),
-        color: soon || running ? colors.accent : colors.textSecondary,
+        color: soon || running ? colors.stateAccent : colors.textSecondary,
       );
 
       return Column(
@@ -343,7 +343,7 @@ class OrganizationEventView extends StatelessWidget {
                 if (soon)
                   TextSpan(
                     text: ' · $remaining',
-                    style: TextStyle(color: colors.accent),
+                    style: TextStyle(color: colors.stateAccent),
                   ),
               ],
             ),

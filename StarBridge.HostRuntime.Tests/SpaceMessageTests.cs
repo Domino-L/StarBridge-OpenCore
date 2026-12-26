@@ -42,7 +42,7 @@ internal static class SpaceMessageTests
                     description = "", joinMode = "OPEN", capacity = 8 }).ToArray(), nextAfter = (long?)null } }));
         }
         internal (BridgeEnvelope Request, BridgeEnvelope Response) History(string kind, string key, long latest,
-            long sender = Peer, long lastRead = 0, bool passive = true, TimeSpan? age = null, string body = "fixture body")
+            long sender = Peer, long lastRead = 0, bool passive = true, TimeSpan? age = null, string body = "fixture body", bool retracted = false)
         {
             object payload = passive
                 ? new { schemaVersion = 1, operation = "history", kind, spaceKey = key, limit = 1, passive = true }
@@ -51,7 +51,7 @@ internal static class SpaceMessageTests
             return (request, BridgeEnvelope.Response(request, new { schemaVersion = 1, data = new {
                 conversationId = 5, actorId = Me, latestSequence = latest, lastReadSequence = lastRead,
                 messages = latest == 0 ? [] : new[] { new { id = latest, sequence = latest, senderId = sender,
-                    clientMessageId = "c" + latest, body, createdAt = _now - (age ?? TimeSpan.Zero), replyToId = (long?)null } } } }));
+                    clientMessageId = "c" + latest, body, createdAt = _now - (age ?? TimeSpan.Zero), replyToId = (long?)null, retracted } } } }));
         }
     }
 
@@ -81,6 +81,8 @@ internal static class SpaceMessageTests
         Check(!See(reads.History("GROUP", "g1", 9)), "...and what the page showed never sounds later");
         Check(!See(reads.History("PARTY", "p1", 2)) && See(reads.History("PARTY", "p1", 3)) &&
             observer.Fresh is { Party: true, Name: null }, "Rooms work the same; an unlisted space has no name");
+
+        Check(!See(reads.History("PARTY", "p1", 4, body: "", retracted: true)), "A message already retracted stays quiet");
 
         // Failed or foreign reads, and another owner, never sound.
         var failed = reads.History("GROUP", "g1", 10);

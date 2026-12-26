@@ -23,24 +23,26 @@ void main() {
     }
   });
 
-  test('the temporary credential code is never a lost identity', () {
-    const temporary = BridgeRemoteException(
-      'account.credential_temporarily_unavailable',
-      retryable: true,
-    );
-    expect(isCredentialTemporarilyUnavailable(temporary), isTrue);
-    expect(
-      isCredentialTemporarilyUnavailable(
-        const BridgeRemoteException('account.reauthorization_required'),
-      ),
-      isFalse,
-    );
-    expect(fleetReadIsTransient(temporary), isTrue);
-    expect(fleetReadLosesContext(temporary), isFalse);
-    expect(fleetReadFailureKey(temporary), 'officialFleet.error.transient');
-    expect(
-      fleetReadFailureKey(temporary, members: true),
-      'officialFleet.members.error.transient',
-    );
-  });
+  for (final code in [
+    'account.credential_temporarily_unavailable',
+    'account.scm_unreachable',
+  ]) {
+    test('$code is never a lost identity', () {
+      final temporary = BridgeRemoteException(code, retryable: true);
+      expect(isCredentialTemporarilyUnavailable(temporary), isTrue);
+      expect(
+        isCredentialTemporarilyUnavailable(
+          const BridgeRemoteException('account.reauthorization_required'),
+        ),
+        isFalse,
+      );
+      expect(fleetReadIsTransient(temporary), isTrue);
+      expect(fleetReadLosesContext(temporary), isFalse);
+      expect(fleetReadFailureKey(temporary), 'officialFleet.error.transient');
+      expect(
+        fleetReadFailureKey(temporary, members: true),
+        'officialFleet.members.error.transient',
+      );
+    });
+  }
 }

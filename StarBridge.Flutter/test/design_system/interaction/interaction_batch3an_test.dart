@@ -260,15 +260,30 @@ void main() {
               find.byKey(const Key('log-search')),
               ' retained query ',
             );
-            await t.pump();
-            await action(t, const Key('log-search-submit'), source);
+            await t.testTextInput.receiveAction(TextInputAction.search);
+            await t.pumpAndSettle();
             expect(port.readCalls.last.$1, '公告');
             expect(port.readCalls.last.$2, 'retained query');
-            await action(t, const Key('log-next'), source);
-            expect(port.readCalls.last.$3, 20);
-            await action(t, const Key('log-previous'), source);
-            expect(port.readCalls.last.$3, 0);
             final selectedRef = port.firstRef;
+            final scroll = t
+                .state<ScrollableState>(
+                  find
+                      .descendant(
+                        of: find.byKey(const Key('audit-list')),
+                        matching: find.byType(Scrollable),
+                      )
+                      .first,
+                )
+                .position;
+            for (var i = 0; i < 8 && scroll.extentAfter > 0; i++) {
+              scroll.jumpTo(scroll.maxScrollExtent);
+              await t.pumpAndSettle();
+            }
+            await action(t, const Key('log-next'), source);
+            scroll.jumpTo(0);
+            await t.pumpAndSettle();
+            expect(port.readCalls.last.$3, 20);
+            expect(find.text('1–21 / 21 条'), findsOneWidget);
             await action(t, Key('log-delete-$selectedRef'), source);
             expect(port.writes, isEmpty);
             await action(t, const Key('log-keep'), source);

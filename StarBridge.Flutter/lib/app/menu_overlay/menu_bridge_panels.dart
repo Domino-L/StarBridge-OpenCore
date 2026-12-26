@@ -264,7 +264,12 @@ class BridgeContextPreview extends StatelessWidget {
         if (preferences.showServer)
           _Context(
             AppStrings.of(context).text('menu.display.serverLabel'),
-            values?[4] ?? (live ? '—' : '美服 · LIVE'),
+            values?[4] ?? (live ? '—' : '美服'),
+            channel: values == null
+                ? (live ? null : 'LIVE')
+                : values!.length == 7
+                ? values![6]
+                : null,
           ),
       ],
     ),
@@ -272,15 +277,24 @@ class BridgeContextPreview extends StatelessWidget {
 }
 
 class _Context extends StatelessWidget {
-  const _Context(this.label, this.value);
+  const _Context(this.label, this.value, {this.channel});
   final String label, value;
+  final String? channel;
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       BridgeCaption(label),
-      Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+      Wrap(
+        spacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (value.isNotEmpty)
+            Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+          if (channel != null) BridgeCaption(channel!),
+        ],
+      ),
     ],
   );
 }

@@ -9,11 +9,15 @@ import '../../design_system/brand/scm_brand_mark.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
 import '../../design_system/tokens/color_tokens.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../account/sign_in_verification.dart';
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:starbridge_interaction/starbridge_interaction.dart';
 
+import '../game_log/game_telemetry_port.dart';
+import 'onboarding_telemetry_step.dart';
 import 'onboarding_controller.dart';
 import 'onboarding_copy.dart';
 import 'onboarding_frame.dart';
@@ -47,6 +51,7 @@ class OnboardingPage extends StatefulWidget {
     this.profile,
     this.recognition,
     this.setupSignIn,
+    this.telemetry,
     this.isCurrent,
     this.registerWindowClose,
     this.windowBar,
@@ -65,6 +70,7 @@ class OnboardingPage extends StatefulWidget {
   final OnboardingProfileController? profile;
   final RecognitionCheckController? recognition;
   final Future<String?> Function()? setupSignIn;
+  final GameTelemetryPort? telemetry;
   final bool Function()? isCurrent;
   final VoidCallback Function(Future<bool> Function() close)?
   registerWindowClose;
@@ -79,9 +85,10 @@ class OnboardingPage extends StatefulWidget {
 class _OnboardingPageState extends State<OnboardingPage> {
   bool _closing = false;
   bool _guided = false;
-  bool _signInStep = false;
+  CompactSetupStep _step = CompactSetupStep.log;
   bool _signingIn = false;
   String? _signInFailure;
+  bool _verifyingSignIn = false, _verifyUnavailable = false;
   VoidCallback? _unregisterWindowClose;
 
   @override
@@ -204,19 +211,44 @@ class _OnboardingPageState extends State<OnboardingPage> {
     }
   }
 
+  Future<void> _verifySignIn(InteractionSource source) async {
+    if (_signingIn || _verifyingSignIn) return;
+    setState(() {
+      _verifyingSignIn = true;
+      _verifyUnavailable = false;
+    });
+    var verified = false, opened = false;
+    try {
+      opened = await openSignInVerification(
+        context,
+        source: source,
+        onVerified: () => verified = true,
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _verifyingSignIn = false;
+          _verifyUnavailable = !opened;
+        });
+      }
+    }
+    if (mounted && verified) await _setupSignIn();
+  }
+
   Future<void> _setupSignIn() async {
     final signIn = widget.setupSignIn;
     if (signIn == null || _signingIn) return;
     setState(() {
       _signingIn = true;
       _signInFailure = null;
+      _verifyUnavailable = false;
     });
     try {
       final failure = await signIn();
       if (!mounted) return;
       if (failure == null) {
         await widget.controller.refresh();
-        await widget.controller.finishSetup();
+        if (mounted) await _advanceSetup();
       } else {
         setState(() => _signInFailure = failure);
       }
@@ -265,10 +297,27 @@ class _OnboardingPageState extends State<OnboardingPage> {
     );
   }
 
+  Future<void> _advanceSetup() async {
+    if (_step == CompactSetupStep.log) {
+      setState(() => _step = CompactSetupStep.signIn);
+    } else if (_step == CompactSetupStep.signIn && widget.telemetry != null) {
+      setState(() => _step = CompactSetupStep.telemetry);
+    } else {
+      await widget.controller.finishSetup();
+    }
+  }
+
   Widget _twoStepSetup(OnboardingCopy copy, OnboardingView view) {
     final controller = widget.controller;
     final available = view.facts.available && !view.busy && !_signingIn;
-    final canSignIn = available && widget.setupSignIn != null;
+    final signIn = _step == CompactSetupStep.signIn;
+    final log = _step == CompactSetupStep.log;
+    void advance() => unawaited(_advanceSetup());
+    final canSignIn =
+        available && !_verifyingSignIn && widget.setupSignIn != null;
+    final canVerify =
+        signInNeedsVerification(_signInFailure) &&
+        SignInVerificationScope.maybeOf(context) != null;
     return PopScope(
       canPop: view.completed,
       onPopInvokedWithResult: (didPop, _) {
@@ -277,31 +326,30 @@ class _OnboardingPageState extends State<OnboardingPage> {
       child: OnboardingFrame(
         view: view,
         copy: copy,
-        setupStep: _signInStep ? 2 : 1,
-        canGoBack: _signInStep,
+        setupStep: _step,
+        setupTotal: widget.telemetry == null
+            ? CompactSetupStep.signIn.index + 1
+            : CompactSetupStep.values.length,
+        canGoBack: !log,
         interactionBlocked: _signingIn,
-        canContinue: available && (_signInStep || view.facts.logReady),
-        nextLabelKey: _signInStep ? 'skipStep' : null,
-        nextIsPrimary: !_signInStep,
+        canContinue: available && (!log || view.facts.logReady),
+        nextLabelKey: signIn ? 'skipStep' : null,
+        nextIsPrimary: !signIn,
         windowBar: widget.windowBar,
-        onSkip: _signInStep || !available
-            ? null
-            : () => setState(() => _signInStep = true),
-        onBack: () => setState(() => _signInStep = false),
+        onSkip: signIn || !available ? null : advance,
+        onBack: () => setState(
+          () => _step = signIn ? CompactSetupStep.log : CompactSetupStep.signIn,
+        ),
         onClose: () => unawaited(_close()),
-        onNext: () {
-          if (_signInStep) {
-            unawaited(controller.finishSetup());
-          } else {
-            setState(() => _signInStep = true);
-          }
-        },
+        onNext: advance,
         body: view.completed
             ? const SizedBox.shrink()
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (!_signInStep)
+                  if (_step == CompactSetupStep.telemetry)
+                    OnboardingTelemetryStep(port: widget.telemetry!)
+                  else if (log)
                     OnboardingStepBody(controller: controller, copy: copy)
                   else if (!view.facts.onlineChoicesReviewed)
                     // Same panel as step 1: status line, then the action.
@@ -310,19 +358,42 @@ class _OnboardingPageState extends State<OnboardingPage> {
                         Text(copy.text('unavailable')),
                       if (_signInFailure case final code?)
                         Text(copy.failure(code, alwaysShowCode: true)),
-                      StarBridgeActionButton(
-                        controlKey: const Key('onboarding-sign-in'),
-                        // The step's own action is the page's primary button;
-                        // the footer's 跳过此步 is secondary (WG1-7).
-                        kind: StarBridgeActionKind.primary,
-                        onActivate: canSignIn
-                            ? (_) => unawaited(_setupSignIn())
-                            : null,
-                        child: Text(
-                          copy.text(
-                            _signInFailure == null ? 'setupSignIn' : 'retry',
+                      if (_verifyUnavailable)
+                        Text(copy.text('signInVerifyUnavailable')),
+                      Wrap(
+                        spacing: context.tokens.space.sm,
+                        runSpacing: context.tokens.space.sm,
+                        children: [
+                          if (canVerify)
+                            StarBridgeActionButton(
+                              controlKey: const Key(
+                                'onboarding-verify-identity',
+                              ),
+                              kind: StarBridgeActionKind.primary,
+                              onActivate: canSignIn
+                                  ? (source) => unawaited(_verifySignIn(source))
+                                  : null,
+                              child: Text(copy.text('signInVerifyAction')),
+                            ),
+                          StarBridgeActionButton(
+                            controlKey: const Key('onboarding-sign-in'),
+                            // The step's own action is the page's primary
+                            // button; the footer's 跳过此步 is secondary (WG1-7).
+                            kind: canVerify
+                                ? StarBridgeActionKind.secondary
+                                : StarBridgeActionKind.primary,
+                            onActivate: canSignIn
+                                ? (_) => unawaited(_setupSignIn())
+                                : null,
+                            child: Text(
+                              copy.text(
+                                _signInFailure == null
+                                    ? 'setupSignIn'
+                                    : 'retry',
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
                     ]),
                 ],

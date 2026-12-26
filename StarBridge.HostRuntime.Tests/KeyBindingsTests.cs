@@ -63,6 +63,7 @@ internal static class KeyBindingsTests
         Check(doors.Bindings.Count == 3, "a keyboard rebind leaves other devices' defaults");
         Check(!doors.Bindings.Any(b => b.Input == "f8"), "a keyboard rebind replaces the keyboard default");
         Check(doors.Bindings.Single(b => b.Device == "keyboardMouse") is { Input: "lalt+f8", Customized: true }, "the player's key wins");
+        Check(doors.DefaultBindings is [{ Device: "keyboardMouse", Input: "f8", Customized: false }], "only replaced defaults travel separately");
         Check(doors.Bindings.Single(b => b.Device == "joystick") is { Input: "button3", Customized: false }, "the stick default is still a default");
         Check(Action(result, "spaceship_general", "v_unbound").Bindings.Count == 0, "clearing a device with no default changes nothing");
         Check(Action(result, "spaceship_general", "v_new_action").Bindings.Single() is

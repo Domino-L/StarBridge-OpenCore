@@ -1,5 +1,6 @@
 namespace StarBridge.OverlayRuntime.Windows;
 
+using System.Runtime.InteropServices;
 using StarBridge.HostRuntime.Overlay;
 using StarBridge.HostRuntime;
 using StarBridge.HostRuntime.Notifications;
@@ -12,6 +13,18 @@ using StarBridge.HostRuntime.Presence;
 /// </summary>
 public static class WindowsInformationOverlayRuntimeFactory
 {
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint id);
+
+    public static bool IsGameForeground(int processId)
+    {
+        var window = GetForegroundWindow();
+        return window != IntPtr.Zero && GetWindowThreadProcessId(window, out var pid) != 0 && pid == processId;
+    }
+
+    public static void WriteStartupHintDiagnostic(string message) =>
+        StarBridge.Desktop.DesktopRuntimeDiagnostics.WriteDiagnosticLog(message);
+
     // Shares the host's one process observation instead of listing processes per name.
     public static StarBridge.HostRuntime.Overlay.GameStartupSession ReadGameStartupSession()
     {

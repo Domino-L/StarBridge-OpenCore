@@ -179,6 +179,7 @@ void main() {
         'settings-data',
         'notification-settings',
         'screen-reading-settings',
+        'game-telemetry-settings',
         'account-and-identity',
         'messages',
         'friends',

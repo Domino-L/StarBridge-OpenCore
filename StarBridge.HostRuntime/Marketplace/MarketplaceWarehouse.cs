@@ -18,6 +18,9 @@ internal static class MarketplaceWarehouse
         };
     }
 
+    private static object? Quality(JsonElement row) =>
+        MarketplaceQuality.FromSpec(row, out var text) ? text : Value(row, "qualityData", 4096);
+
     internal static object Space(JsonElement row) => new
     {
         id = Value(row, "id"),
@@ -45,7 +48,7 @@ internal static class MarketplaceWarehouse
         itemId = Value(row, "itemId", 60),
         itemName = Value(row, "itemName", 200),
         itemNameEn = Value(row, "itemNameEn", 200),
-        qualityData = Value(row, "qualityData", 4096),
+        qualityData = Quality(row),
         onHand = Value(row, "onHandQuantity"),
         reserved = Value(row, "reservedQuantity"),
         available = Value(row, "availableQuantity"),
@@ -73,7 +76,7 @@ internal static class MarketplaceWarehouse
         itemId = Value(row, "itemId", 60),
         itemName = Value(row, "itemName", 200),
         itemNameEn = Value(row, "itemNameEn", 200),
-        qualityData = Value(row, "qualityData", 4096),
+        qualityData = Quality(row),
         deltaOnHand = Value(row, "deltaOnHand"),
         movedQuantity = Value(row, "movedQuantity"),
         deltaReserved = Value(row, "deltaReserved"),

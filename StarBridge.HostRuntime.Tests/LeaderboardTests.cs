@@ -43,12 +43,14 @@ internal static class LeaderboardTests
         internal HttpStatusCode Status = HttpStatusCode.OK;
         internal bool Malformed, Held;
         internal int Calls;
+        internal string Track = "tsg-swift";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Calls++;
             Check(request.Headers.Authorization?.Parameter == "synthetic-access", "bearer authentication");
             var path = request.RequestUri!.AbsolutePath;
-            Check(path.StartsWith("/app-api/starbridge/v1/achievements/leaderboards/tsg-swift"), "exact endpoint");
+            Check(request.RequestUri.Query == (path.EndsWith("/consent") ? "" : "?avatar=1"), "only board reads request avatars");
+            Check(path.StartsWith("/app-api/starbridge/v1/achievements/leaderboards/" + Track), "exact endpoint");
             if (Held) await Task.Delay(Timeout.Infinite, token);
             object value = Board;
             if (path.EndsWith("/consent")) {
@@ -78,6 +80,13 @@ internal static class LeaderboardTests
         Check((await client.ReadLeaderboardConsentAsync(session, default)).Result.State == "undecided", "undecided");
         Check((await client.WriteLeaderboardConsentAsync(session, true, default)).Result.OptedIn, "join");
         Check(!(await client.WriteLeaderboardConsentAsync(session, false, default)).Result.OptedIn, "withdraw");
+        foreach (var track in new[] { SwiftTrack.Hyperion, SwiftTrack.Orison })
+        {
+            handler.Track = track == SwiftTrack.Hyperion ? "hyperion-swift" : "orison-swift";
+            await client.ReadLeaderboardAsync(session, default, track: track);
+            await client.ReadLeaderboardConsentAsync(session, default, track: track);
+            await client.WriteLeaderboardConsentAsync(session, true, default, track: track);
+        }
         using var noWriteHandler = new Handler(); var noWrite = Client(noWriteHandler, false);
         try { await noWrite.Client.WriteLeaderboardConsentAsync(noWrite.Session, true, default); throw new Exception("scope accepted"); }
         catch (ScmApiForbiddenException) { Check(noWriteHandler.Calls == 0, "no unauthorized write"); }
@@ -118,6 +127,15 @@ internal static class LeaderboardTests
         Invalid(() => new LeaderboardConsent(1,"undecided",false,At).Validate());
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         var entry = JsonSerializer.Serialize(Board.Entries[0], options);
+        foreach (var avatar in new string?[] { null, "pilot.png" })
+        {
+            var node = System.Text.Json.Nodes.JsonNode.Parse(entry)!.AsObject();
+            if (avatar is null) node.Remove("avatar");
+            else node["avatar"] = avatar;
+            var parsed = node.Deserialize<LeaderboardEntry>(options)!;
+            Check(parsed.Avatar == avatar, "optional board avatar");
+            (Board with { Entries = [parsed] }).Validate();
+        }
         Check(entry.Contains("\"achievedOn\":\"2026-11-03\"") && !entry.Contains("achievedAt") && !entry.Contains("T12:"), "only UTC day serialized");
         foreach (var raw in new[] {
             entry.Replace("2026-11-03", "2026-11-03T12:00:00Z"),
@@ -142,13 +160,15 @@ internal static class LeaderboardTests
         internal LeaderboardConsent Choice = Consent(true);
         internal Exception? Error;
         internal TaskCompletionSource<TsgSwiftLeaderboard>? Held;
-        public async Task<TsgSwiftLeaderboard> ReadLeaderboardAsync(BridgeAccountContext o,long g,CancellationToken t)
+        public async Task<TsgSwiftLeaderboard> ReadLeaderboardAsync(BridgeAccountContext o,long g,CancellationToken t, SwiftTrack track = SwiftTrack.Tsg)
         { Reads++; if(Error is not null)throw Error; return Held is null ? Value : await Held.Task.WaitAsync(t); }
-        public Task<LeaderboardConsent> ReadLeaderboardConsentAsync(BridgeAccountContext o,long g,CancellationToken t)
+        public Task<LeaderboardConsent> ReadLeaderboardConsentAsync(BridgeAccountContext o,long g,CancellationToken t, SwiftTrack track = SwiftTrack.Tsg)
         { ConsentReads++; if(Error is not null)throw Error; return Task.FromResult(Choice); }
-        public Task<LeaderboardConsent> WriteLeaderboardConsentAsync(BridgeAccountContext o,long g,bool opt,CancellationToken t)
+        public Task<LeaderboardConsent> WriteLeaderboardConsentAsync(BridgeAccountContext o,long g,bool opt,CancellationToken t, SwiftTrack track = SwiftTrack.Tsg)
         { Choice=Consent(opt); return Task.FromResult(Choice); }
         public Task<AchievementSnapshot> ReadAchievementsAsync(BridgeAccountContext o,long g,CancellationToken t) => Task.FromResult(new AchievementSnapshot(1,[]));
+        public Task<SquadLeaderboard> ReadSquadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token,
+            SwiftTrack track = SwiftTrack.Tsg) => throw new NotSupportedException();
         public Task<AchievementReceipt> ObserveFirstEntryAsync(BridgeAccountContext o,long g,FirstEntryObservation v,CancellationToken t) => throw new NotSupportedException();
     }
     private static BridgeEnvelope Request(string action, long generation=1, BridgeAccountContext? owner=null, bool? opt=null) =>
@@ -176,6 +196,20 @@ internal static class LeaderboardTests
         using var old=Runtime(remote,()=> (Owner,1));
         Check(!(await old.DispatchAsync(Request("read"),default)).Response.Payload.GetProperty("supported").GetBoolean(),"404 hides entry");
         await old.DispatchAsync(Request("read"),default); Check(remote.Reads==1,"404 low frequency");
+        remote.Error = null;
+        BridgeEnvelope TrackRequest(string id) => BridgeEnvelope.Request("achievements.leaderboard.read",
+            Guid.NewGuid().ToString("N"), 1, new { schemaVersion = 1, board = id }, Owner);
+        Check((await old.DispatchAsync(TrackRequest("hyperion-swift"), default)).Response.Payload.GetProperty("supported").GetBoolean(), "404 isolated");
+        Check((await old.DispatchAsync(TrackRequest("../other"), default)).Response.Status == BridgeResponseStatuses.Error, "unknown track");
+        var shortRun = Board with { Me = new(null, 100000, false) };
+        shortRun.Validate(SwiftTrack.Hyperion);
+        Invalid(shortRun.Validate);
+        Invalid(() => (Board with { Me = new(null, 1800001, false) }).Validate(SwiftTrack.Hyperion));
+        var root = Path.Combine(Path.GetTempPath(), "swift-" + Guid.NewGuid().ToString("N"));
+        Check(new AchievementOutbox(root).ClaimPrompt(Owner, SwiftTrack.Orison), "first prompt");
+        Check(!new AchievementOutbox(root).ClaimPrompt(Owner, SwiftTrack.Orison), "restart");
+        Check(new AchievementOutbox(root).ClaimPrompt(Owner, SwiftTrack.Tsg), "different track");
+        Check(new AchievementOutbox(root).ClaimPrompt(Owner with { Subject = "other" }, SwiftTrack.Orison), "different owner");
         remote=new Remote {Error=new ScmApiRateLimitException("rate",TimeSpan.FromSeconds(60))};
         using var limited=Runtime(remote,()=> (Owner,1));
         Check((await limited.DispatchAsync(Request("read"),default)).Response.Status==BridgeResponseStatuses.Error,"429 reported");

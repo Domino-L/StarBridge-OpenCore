@@ -15,9 +15,11 @@ class MenuScreenshotEditor extends StatelessWidget {
     required this.onChanged,
     this.enabled = true,
     this.showTitle = true,
+    this.rowDivider,
   });
   final MenuScreenshotPreferences value;
   final bool showTitle;
+  final Widget? rowDivider;
   final bool enabled;
   final ValueChanged<MenuScreenshotPreferences> onChanged;
   @override
@@ -93,6 +95,7 @@ class MenuScreenshotEditor extends StatelessWidget {
                 ? null
                 : (v) => onChanged(value.change('copyAfterSave', v)),
           ),
+          ?rowDivider,
           StarBridgeSwitch.tile(
             key: const Key('menu-screenshot-confirmation'),
             label: text('confirmation'),

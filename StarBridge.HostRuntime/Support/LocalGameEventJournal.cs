@@ -16,7 +16,7 @@ public static class LocalGameEventCategories
     public const string Other = "other";
 }
 
-public sealed class LocalGameEventJournal : IDisposable
+public sealed partial class LocalGameEventJournal : IDisposable
 {
     public const int MaximumEntries = LocalEventJournalReader.MaximumEntries;
     public static readonly TimeSpan Retention = LocalEventJournalReader.Retention;
@@ -133,7 +133,7 @@ public sealed class LocalGameEventJournal : IDisposable
         LifeEventContext lifeContext = LifeEventContext.Unknown,
         string? displayValue = null,
         string? displayPlayer = null,
-        string? stableId = null)
+        string? stableId = null, int? reasonCode = null, string? reasonKind = null)
     {
         var timestamp = occurredAt ?? _nowProvider();
         var entry = new LocalEventEntry(
@@ -143,7 +143,8 @@ public sealed class LocalGameEventJournal : IDisposable
             NormalizeText(eventType, 80, "Unknown"),
             NormalizeText(title, 180, "未命名事件"),
             NormalizeText(detail, 500, ""))
-        { LifeContext = Enum.IsDefined(lifeContext) ? lifeContext : LifeEventContext.Unknown,
+        { ReasonCode = reasonCode, ReasonKind = reasonKind,
+            LifeContext = Enum.IsDefined(lifeContext) ? lifeContext : LifeEventContext.Unknown,
             DisplayValue = string.IsNullOrWhiteSpace(displayValue) ? null : NormalizeText(displayValue, 180, ""),
             DisplayPlayer = string.IsNullOrWhiteSpace(displayPlayer) ? null : NormalizeText(displayPlayer, 80, "") };
         var changed = false;
@@ -258,7 +259,8 @@ public sealed class LocalGameEventJournal : IDisposable
 
     public async Task FlushAsync()
     {
-        await _persistGate.WaitAsync();
+        lock (_endLock) FinishLeave();
+        await _persistGate.WaitAsync().ConfigureAwait(false);
         _persistGate.Release();
     }
 
@@ -266,7 +268,8 @@ public sealed class LocalGameEventJournal : IDisposable
     {
         FleetEventType.PlayerOnline or FleetEventType.PlayerOffline => LocalGameEventCategories.Identity,
         FleetEventType.PlayerEnteredShip or FleetEventType.PlayerExitedShip or
-            FleetEventType.PlayerControllingShip or FleetEventType.PlayerStoppedDrivingShip => LocalGameEventCategories.Ship,
+            FleetEventType.PlayerControllingShip or FleetEventType.PlayerStoppedDrivingShip or
+            FleetEventType.DriverCrash => LocalGameEventCategories.Ship,
         FleetEventType.PlayerLocationChanged or FleetEventType.PlayerNavigationTargetChanged => LocalGameEventCategories.Location,
         FleetEventType.PlayerDowned or FleetEventType.PlayerDied or
             FleetEventType.PlayerRevived or FleetEventType.PlayerRespawned => LocalGameEventCategories.Life,
@@ -335,12 +338,18 @@ public sealed class LocalGameEventJournal : IDisposable
 
     public void Dispose()
     {
-        lock (_stateLock)
+        // Keep end producers out until the last append has reached disk.
+        // FinishLeave uses Append's normal clear-revision guard.
+        lock (_endLock)
         {
-            if (_disposed) return;
-            _disposed = true;
-            _writeLease?.Dispose();
-            _writeLease = null;
+            FlushAsync().GetAwaiter().GetResult();
+            lock (_stateLock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _writeLease?.Dispose();
+                _writeLease = null;
+            }
         }
     }
 

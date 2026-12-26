@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using StarBridge.NativeBridge;
+using StarBridge.Core.Achievements;
 
 namespace StarBridge.HostRuntime.Achievements;
 
@@ -21,7 +22,9 @@ internal sealed class ContractAchievementStore(string root)
         string? Outcome = null, DateTimeOffset? EndedAt = null, ContractObservation? Pending = null, bool Confirmed = false,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? HyperionArrival = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool OrisonCandidate = false,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SiegeEvidence? Siege = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SiegeEvidence? Siege = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WaitingFor = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool BusinessRejected = false);
 
     // Unclassified accepts can become sieges. Keep replay facts separate from the
     // ordinary live-only acceptance, ownership, death and objective gates.
@@ -34,6 +37,26 @@ internal sealed class ContractAchievementStore(string root)
     internal sealed record State(Run[] Runs)
     {
         internal static State Empty => new([]);
+        // Reconcile old v1 records and evidence removed by conflict resolution.
+        // Omitted defaults keep the original integrity digest valid on read.
+        internal State WithDependencies()
+        {
+            var stages = Runs.Where(r => r.Pending != null && !r.BusinessRejected)
+                .Select(r => ContractAchievementPolicy.GauntletAward(r.Pending!.Contract))
+                .OfType<string>().ToHashSet(StringComparer.Ordinal);
+            Run[]? updated = null;
+            for (var i = 0; i < Runs.Length; i++)
+            {
+                var run = Runs[i];
+                var stage = ContractAchievementPolicy.GauntletAward(run.Pending?.Contract);
+                var required = stage != null && AchievementPrerequisitePolicy.Rules.TryGetValue(stage, out var rule)
+                    ? rule.Prerequisites.FirstOrDefault(stages.Contains) : null;
+                var rejected = stage != null && run.BusinessRejected;
+                if (required != run.WaitingFor || rejected != run.BusinessRejected)
+                    (updated ??= Runs.ToArray())[i] = run with { WaitingFor = required, BusinessRejected = rejected };
+            }
+            return updated == null ? this : new(updated);
+        }
         internal void Validate()
         {
             if (Runs is null || Runs.Length > 8192 || Runs.Any(r => r is null) || Runs.Select(r => r.MissionId).Distinct().Count() != Runs.Length ||
@@ -52,7 +75,7 @@ internal sealed class ContractAchievementStore(string root)
         if (!owner.IsComplete || new[] { owner.Environment, owner.Authority, owner.Subject }.Any(s => s.Length > 2048 || s.Any(char.IsControl)))
             throw new InvalidDataException();
         CheckTree(_directory); Directory.CreateDirectory(_directory);
-        var hash = Hash(JsonSerializer.SerializeToUtf8Bytes(new[] { owner.Environment, owner.Authority, owner.Subject }));
+        var hash = OwnerHash(owner);
         var path = Path.Combine(_directory, hash + ".json");
         CheckTree(path + ".lock");
         return new(path, hash, new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None), _cache);
@@ -79,7 +102,7 @@ internal sealed class ContractAchievementStore(string root)
         }
         internal void Save(State state, Func<bool> current)
         {
-            state.Validate(); _ = Read();
+            state.Validate(); state = state.WithDependencies(); _ = Read();
             if (!current()) throw new OperationCanceledException();
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -97,7 +120,10 @@ internal sealed class ContractAchievementStore(string root)
     }
     private static string Hash(byte[] value) => Convert.ToHexString(SHA256.HashData(value));
     private static string Integrity(string owner, State state) => Hash(JsonSerializer.SerializeToUtf8Bytes(new { schemaVersion = 1, owner, state }, Json));
-    private static void CheckTree(string path)
+    internal string HeldDirectory => Path.Combine(Path.GetDirectoryName(_directory)!, "achievements-contract-held-v1");
+    internal static string OwnerHash(BridgeAccountContext owner) =>
+        Hash(JsonSerializer.SerializeToUtf8Bytes(new[] { owner.Environment, owner.Authority, owner.Subject }));
+    internal static void CheckTree(string path)
     {
         for (var part = path; part is not null; part = Path.GetDirectoryName(part))
         {

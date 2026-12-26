@@ -14,6 +14,7 @@ import 'account_models.dart';
 import 'account_module.dart';
 import 'account_operation_motion.dart';
 import 'account_port.dart';
+import 'password_recovery_dialog.dart';
 
 /// Settings › Account & identity: the migration card while the relay offers it
 /// (or the old account is already retired), otherwise the existing card.
@@ -49,9 +50,38 @@ class _AccountMigrationEntryState extends State<AccountMigrationEntry> {
                 onMigrate: _asking || widget.controller.busy ? null : _migrate,
                 onRetry: widget.controller.busy ? null : _retry,
                 onShowResult: (source) => unawaited(_showResult(source)),
+                offerPasswordRecovery: widget.module.passwordRecovery != null,
+                onRecoverPassword:
+                    _asking ||
+                        widget.controller.busy ||
+                        widget.module.projection.value.isBusy
+                    ? null
+                    : _recoverPassword,
               )
             : widget.fallback,
       );
+
+  void _recoverPassword(InteractionSource source) {
+    final module = widget.module;
+    final generation = module.projection.value.generation;
+    final recovery = module.passwordRecovery;
+    bool current() =>
+        _sameSession(generation) &&
+        identical(widget.module, module) &&
+        identical(module.passwordRecovery, recovery);
+    if (recovery == null || !current() || module.projection.value.isBusy) {
+      return;
+    }
+    unawaited(
+      showPasswordRecoveryDialog(
+        context,
+        recovery,
+        source: source,
+        isCurrent: current,
+        ownerChanges: module.projection,
+      ),
+    );
+  }
 
   Future<void> _migrate(InteractionSource source) async {
     final module = widget.module, controller = widget.controller;
@@ -93,6 +123,7 @@ class _AccountMigrationEntryState extends State<AccountMigrationEntry> {
       );
     } finally {
       _asking = false;
+      if (mounted) setState(() {});
     }
     if (credential == null || !current()) return;
     final AccountActionResult linked;

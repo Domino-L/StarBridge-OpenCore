@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../app/localization/quote_title.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 
@@ -188,7 +189,7 @@ class RallyPreview extends StatelessWidget {
     final blank = message.isEmpty;
     final body = blank
         ? rallyCopy(strings, 'previewEmpty')
-        : _quoteRallyPreview(message, strings.locale);
+        : quoteTitle(strings.locale, message);
     final name = displayName?.trim();
     final fleetName = fleet?.trim();
     final title = fleetName == null || fleetName.isEmpty
@@ -322,15 +323,6 @@ class RallyPreview extends StatelessWidget {
       ),
     );
   }
-}
-
-String _quoteRallyPreview(String message, Locale locale) {
-  if (message.length >= 2 &&
-      ((message.startsWith('「') && message.endsWith('」')) ||
-          (message.startsWith('“') && message.endsWith('”')))) {
-    return message;
-  }
-  return locale.languageCode == 'zh' ? '「$message」' : '“$message”';
 }
 
 class RallyAudience extends StatelessWidget {

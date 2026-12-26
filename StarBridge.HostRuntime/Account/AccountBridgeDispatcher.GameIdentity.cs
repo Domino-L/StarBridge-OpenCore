@@ -14,11 +14,13 @@ internal sealed partial class AccountBridgeDispatcher
         BeginDispatchEventCollection();
         try { return Result(await DispatchCoreAsync(request, token).ConfigureAwait(false)); }
         catch (AccountBridgeHostException error)
-        { return Result(BridgeEnvelope.ErrorResponse(request, new(error.Code, "Account operation failed.", error.Retryable))); }
+        { return Result(BridgeEnvelope.ErrorResponse(request, HostFailure(request, error))); }
         catch (BridgeProtocolException error)
         { return Result(BridgeEnvelope.ErrorResponse(request, new(error.Code, "Bridge request was rejected."))); }
         catch (OperationCanceledException)
         { return Result(BridgeEnvelope.CancelledResponse(request)); }
+        catch (Exception error) when (Auth.ScmUpstreamBlockedException.Find(error) is not null)
+        { return Result(BridgeEnvelope.ErrorResponse(request, TemporaryFailure(error)!)); }
         catch (Exception)
         { return Result(BridgeEnvelope.ErrorResponse(request, new(BridgeErrorCodes.HostError, "Account operation failed."))); }
     }

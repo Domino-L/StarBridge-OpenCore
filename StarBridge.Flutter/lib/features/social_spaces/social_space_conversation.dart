@@ -1,3 +1,4 @@
+import '../common/chat_receipt_scope.dart';
 import 'dart:async';
 
 import '../../shared/conversation_drafts.dart';
@@ -311,7 +312,9 @@ class _SpaceConversationState extends State<SpaceConversation> {
               SpaceAction(
                 id: 'markRead',
                 action: usable && model.unreadShown && !model.marking
-                    ? model.markRead
+                    ? () => model.markRead(
+                        localOnly: !ChatReceiptScope.allows(context),
+                      )
                     : null,
               ),
             ],
@@ -341,7 +344,7 @@ class _SpaceConversationState extends State<SpaceConversation> {
                         ?member.memberRef: member.avatar,
                     },
                     selfAvatar: _selfAvatar(model),
-                    lastRead: model.lastRead,
+                    lastRead: model.displayedRead,
                     onReply: usable && model.hasHistory
                         ? (message) {
                             setState(() => _replyTo = message);
@@ -361,6 +364,14 @@ class _SpaceConversationState extends State<SpaceConversation> {
             ),
           DraftSaveNotice('group:${widget.space.ref.key}'),
           RoomChatComposer(
+            onUserFocus: () {
+              if (model.selected?.ref != room.ref || !model.hasHistory) {
+                return;
+              }
+              unawaited(
+                model.markRead(localOnly: !ChatReceiptScope.allows(context)),
+              );
+            },
             controller: _draft,
             maxLength: 1000,
             onChanged: (_) {

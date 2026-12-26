@@ -96,10 +96,8 @@ class _MenuClockState extends State<MenuClock> {
   @override
   Widget build(BuildContext context) => Container(
     key: const Key('menu-information-rail'),
+    // D1040 甲: the clock stands on its own, no rule at its side.
     padding: const EdgeInsets.fromLTRB(16, 8, 20, 8),
-    decoration: const BoxDecoration(
-      border: Border(left: BorderSide(color: BridgeInk.blue, width: 1)),
-    ),
     child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,

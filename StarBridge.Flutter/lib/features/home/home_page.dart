@@ -20,6 +20,7 @@ import '../tools/mission_records_controller.dart';
 import '../../platform/window/native_viewport_visibility.dart';
 import 'home_live_data.dart';
 import 'home_live_session.dart';
+import 'home_news.dart';
 import 'home_official_status.dart';
 import 'home_today_shelf.dart';
 import 'home_scroll_cues.dart';
@@ -51,6 +52,7 @@ class HomePage extends StatefulWidget {
     this.liveData,
     this.dailySign,
     this.coreSpaces = false,
+    this.notice,
     super.key,
   });
 
@@ -68,6 +70,7 @@ class HomePage extends StatefulWidget {
   final HomeLiveData? liveData;
   final ValueListenable<HomeDailySign?>? dailySign;
   final bool coreSpaces;
+  final Widget? notice;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -191,6 +194,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               VoidCallback? retryHangar,
               ValueListenable<bool>? live,
               HomeStatusController? status,
+              HomeNewsController? news,
             ]) => Stack(
               fit: StackFit.expand,
               children: [
@@ -257,7 +261,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             ),
                           );
                         }
-                        return _KeepHomePart(
+                        final shelves = _KeepHomePart(
                           child: HomeLiveBuilder(
                             live: live,
                             listenable: Listenable.merge([
@@ -305,6 +309,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       context,
                                       data: data,
                                       status: status,
+                                      news: news,
                                       hangar: hangar,
                                       retryHangar: data?.hangar == null
                                           ? null
@@ -344,6 +349,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               );
                             },
                           ),
+                        );
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (widget.notice case final notice?)
+                              Padding(
+                                padding: EdgeInsets.fromLTRB(inset, 24, inset, 0),
+                                child: notice,
+                              ),
+                            shelves,
+                          ],
                         );
                       },
                     ),

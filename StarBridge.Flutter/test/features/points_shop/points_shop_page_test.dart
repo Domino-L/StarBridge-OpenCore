@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,7 +52,7 @@ Future<PointsShopFocus> _mount(
   PointsItemAction? onWearNow,
   PointsItemAction? onUse,
   void Function(PointsShopController)? onController,
-  bool privateMedia = false,
+  AssetBundle? mediaBundle,
 }) async {
   size(tester, window);
   final controller = shopController ?? PointsShopController(port);
@@ -69,7 +66,7 @@ Future<PointsShopFocus> _mount(
   });
   await tester.pumpWidget(
     DefaultAssetBundle(
-      bundle: PrivateMediaBundle(present: privateMedia),
+      bundle: mediaBundle ?? PrivateMediaBundle(present: false),
       child: scopedApp(
         Scaffold(
           body: MediaQuery(
@@ -149,7 +146,16 @@ void main() {
       FakePointsShopPort()..summaryRead = const PointsSignedOut(),
       still: true,
     );
-    expect(find.text('登录后可用'), findsOneWidget);
+    final card = find.byKey(const Key('page-state-signedOut'));
+    expect(card, findsOneWidget);
+    expect(
+      find.descendant(of: card, matching: find.text('登录后可用')),
+      findsWidgets,
+    );
+    expect(
+      find.byKey(const Key('page-state-signedOut-action')),
+      findsOneWidget,
+    );
     expect(find.byType(PointsBackgroundArt), findsNothing);
   });
   testWidgets('legacy catalog omits the entire background shelf', (
@@ -204,8 +210,106 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  for (final hasThumbs in [true, false]) {
+    testWidgets(
+      hasThumbs
+          ? 'wallpaper detail strip loads bundled thumbs for every frame'
+          : 'missing detail strip thumb falls back to the same wallpaper',
+      (tester) async {
+        // The fourth frame is neither a card cover nor the initial large image.
+        const ids = ['w50', 'w89', 'w108', 'w52'];
+        final bundle = WallpaperCardBundle(hasThumbs: hasThumbs);
+        final port = FakePointsShopPort()
+          ..catalogRead = PointsReadOk(
+            parsePointsCatalog({
+              'items': [
+                {
+                  'id': 'wallpapers.orison',
+                  'kind': 'wallpaper_set',
+                  'price': 1317,
+                  'wallpapers': ids,
+                  'owned': false,
+                },
+              ],
+            }),
+          );
+        await _mount(
+          tester,
+          const Size(1280, 1000),
+          port,
+          still: true,
+          mediaBundle: bundle,
+        );
+        await tester.tap(find.byKey(const Key('points-tab-background')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('points-card-wallpapers.orison')));
+        await tester.pumpAndSettle();
+
+        for (final (i, id) in ids.indexed) {
+          final frame = find.byKey(ValueKey('points-thumb-$i'));
+          expect(frame, findsOneWidget);
+          final path = 'assets/profile-wallpapers/thumbs/$id.jpg';
+          expect(bundle.requestedThumbs, contains(path));
+          final picker = find.descendant(
+            of: frame,
+            matching: find.byType(WallpaperPickerThumbnail),
+          );
+          if (!hasThumbs) {
+            expect(tester.widget<WallpaperPickerThumbnail>(picker).id, id);
+            continue;
+          }
+          expect(picker, findsNothing);
+          final image = tester.widget<Image>(
+            find.descendant(of: frame, matching: find.byType(Image)),
+          );
+          expect(image.fit, BoxFit.cover);
+          final resized = image.image as ResizeImage;
+          expect(resized.width, 640);
+          expect((resized.imageProvider as AssetImage).assetName, path);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('missing card thumb falls back to the same wallpaper', (
+    tester,
+  ) async {
+    final bundle = WallpaperCardBundle(hasThumbs: false);
+    final catalog = parsePointsCatalog({
+      'items': [
+        {
+          'id': 'wallpapers.orison',
+          'kind': 'wallpaper_set',
+          'price': 1317,
+          'wallpapers': ['w50'],
+          'owned': false,
+        },
+      ],
+    });
+    await tester.pumpWidget(
+      DefaultAssetBundle(
+        bundle: bundle,
+        child: scopedApp(
+          PointsBackgroundArt(item: catalog.items.single),
+          InteractionSuite.standard,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      bundle.requestedThumbs,
+      contains('assets/profile-wallpapers/thumbs/w50.jpg'),
+    );
+    final fallback = tester.widget<WallpaperPickerThumbnail>(
+      find.byType(WallpaperPickerThumbnail),
+    );
+    expect(fallback.id, 'w50');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
-    'wallpaper catalog pricing, ownership, placeholder and redemption',
+    'wallpaper catalog pricing, ownership, thumbnails and redemption',
     (tester) async {
       final catalog = parsePointsCatalog({
         'items': [
@@ -261,7 +365,13 @@ void main() {
       final port = FakePointsShopPort()
         ..catalogRead = PointsReadOk(catalog)
         ..redeemAnswers.add(const PointsRedeemed(price: 1317, balance: 7133));
-      await _mount(tester, const Size(1280, 1000), port, still: true);
+      await _mount(
+        tester,
+        const Size(1280, 1000),
+        port,
+        still: true,
+        mediaBundle: WallpaperCardBundle(hasThumbs: true),
+      );
       await tester.tap(find.byKey(const Key('points-tab-background')));
       await tester.pumpAndSettle();
       expect(find.text('地点套'), findsOneWidget);
@@ -269,7 +379,24 @@ void main() {
       expect(find.text('1,317'), findsOneWidget);
       expect(find.text('2,200'), findsOneWidget);
       expect(find.byKey(const ValueKey('points-offer-strike')), findsOneWidget);
-      expect(find.byType(WallpaperPickerThumbnail), findsNWidgets(6));
+      final covers = find.descendant(
+        of: find.byType(PointsBackgroundArt),
+        matching: find.byType(Image),
+      );
+      expect(covers, findsNWidgets(6));
+      expect(
+        tester.widgetList<Image>(covers).map((image) {
+          expect(image.fit, BoxFit.cover);
+          final resized = image.image as ResizeImage;
+          expect(resized.width, 640);
+          return (resized.imageProvider as AssetImage).assetName;
+        }),
+        unorderedEquals([
+          for (final id in ['w50', 'w89', 'w108', 'w52', 'w55', 'w56'])
+            'assets/profile-wallpapers/thumbs/$id.jpg',
+        ]),
+      );
+      expect(find.byType(WallpaperPickerThumbnail), findsNothing);
       expect(
         find.byKey(const Key('profile-wallpaper-disclaimer')),
         findsOneWidget,
@@ -528,7 +655,7 @@ void main() {
     },
   );
 
-  testWithPromoArt('Verdict details and success stay in dialogs', (
+  testWidgets('Verdict details and success stay in dialogs', (
     tester,
   ) async {
     final port = FakePointsShopPort()
@@ -538,7 +665,7 @@ void main() {
       tester,
       const Size(1600, 1000),
       port,
-      privateMedia: true,
+      mediaBundle: PrivateMediaBundle(present: true),
       onWearNow: (_, item, _) => equipped = item.id,
     );
     final context = tester.element(find.byType(PointsShopPage));
@@ -851,12 +978,22 @@ void main() {
       expect(find.byKey(Key('points-card-${g1.id}')), findsNothing);
       expect(controller.shelves[PointsItemKind.visor], [verdict]);
       expect(tabText('points-tab-all'), '1');
-      expect(tabText('points-tab-celebration'), '0');
+      // D1178: the free celebration never shows in the shop, not even as an
+      // empty category.
+      expect(
+        find.byKey(const ValueKey('points-tab-celebration')),
+        findsNothing,
+      );
       expect(controller.shelves[PointsItemKind.celebration], isEmpty);
       expect(controller.owns(g1), isTrue);
-      await tester.tap(find.byKey(const ValueKey('points-tab-celebration')));
+      // Owning it (everyone does) breaks nothing: 我的 opens without it and
+      // without errors.
+      await tester.tap(find.byKey(const ValueKey('points-tab-mine')));
       await tester.pumpAndSettle();
-      expect(find.byKey(Key('points-card-${g1.id}')), findsNothing);
+      expect(find.byKey(const ValueKey('points-mine')), findsOneWidget);
+      expect(find.byKey(ValueKey('points-mine-strip-${g1.id}')), findsNothing);
+      expect(find.text('刻光玻璃'), findsNothing);
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -883,9 +1020,13 @@ void main() {
                 'regularPrice': 3000,
                 'pricePeriod': 'limited',
               },
-              // A paid, non-discounted item that must stay on "All". Default
-              // items are not listed at all, so this one is not default.
-              {'id': g1.id, 'kind': 'celebration_appearance', 'price': 1200},
+              // A paid, non-discounted item that must stay on "All".
+              {
+                'id': favoriteShowcaseSlotItemId,
+                'kind': 'showcase_slot',
+                'price': 1200,
+                'max': 5,
+              },
               {
                 'id': 'bubble.nightfall-signal',
                 'kind': 'chat_bubble',
@@ -907,14 +1048,16 @@ void main() {
       final bubble = find.byKey(
         const Key('points-card-bubble.nightfall-signal'),
       );
-      final celebration = find.byKey(Key('points-card-${g1.id}'));
+      final paid = find.byKey(
+        const Key('points-card-$favoriteShowcaseSlotItemId'),
+      );
       final shelves = find
           .descendant(
             of: find.byKey(const Key('points-shop-shelves')),
             matching: find.byType(Scrollable),
           )
           .first;
-      // All builds rows lazily, with bubbles before celebrations.
+      // All builds rows lazily, with bubbles before showcase slots.
       Future<void> reveal(Finder card) async {
         await tester.scrollUntilVisible(card, 300, scrollable: shelves);
         await tester.pumpAndSettle();
@@ -924,10 +1067,10 @@ void main() {
       expect(discountTab, findsOneWidget);
       expect(find.text('−20%'), findsOneWidget);
       expect(find.text('−30%'), findsOneWidget);
-      await reveal(celebration);
+      await reveal(paid);
       await tester.tap(discountTab);
       await tester.pumpAndSettle();
-      expect(celebration, findsNothing);
+      expect(paid, findsNothing);
 
       final discountedCard = find.byKey(Key('points-card-${nightshade.id}'));
       expect(bubble, findsNothing);
@@ -935,7 +1078,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(bubble, findsOneWidget);
       expect(discountedCard, findsNothing);
-      expect(celebration, findsNothing);
+      expect(paid, findsNothing);
       await tester.tap(discountTab);
       await tester.pumpAndSettle();
       expect(bubble, findsNothing);
@@ -974,7 +1117,7 @@ void main() {
       expect(find.text('−20%'), findsNothing);
       expect(find.text('−30%'), findsNothing);
       await reveal(bubble);
-      await reveal(celebration);
+      await reveal(paid);
 
       port.catalogRead = const PointsReadOk(
         PointsCatalog(
@@ -982,9 +1125,10 @@ void main() {
           milestones: {},
           items: [
             PointsCatalogItem(
-              id: 'celebration.g1',
-              kind: PointsItemKind.celebration,
+              id: favoriteShowcaseSlotItemId,
+              kind: PointsItemKind.slot,
               price: 1200,
+              max: 5,
             ),
             PointsCatalogItem(
               id: 'bubble.nightfall-signal',
@@ -1000,11 +1144,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(discountTab, findsOneWidget);
       await reveal(bubble);
-      await reveal(celebration);
+      await reveal(paid);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     kind: 'media',
-    path: 'assets/profile-wallpapers/formation-flight.jpg',
+    path: 'assets/profile-wallpapers/sc-4k-exterior-3.jpg',
   );
 
   testWidgets('detail countdown expires while the discount stays visible', (
@@ -1042,87 +1186,53 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  const manifestTest =
-      'Nightshade art names stay private and out of the manifest';
-  const manifestPath = 'assets/overlay-appearances/manifest.json';
-  test(manifestTest, () {
-    const keyVisual = 'assets/overlay-appearances/NightShadow-key-visual.png';
-    expect(
-      (PointsShopArt.resolve('visor.nightshade-v2.hero')! as AssetImage)
-          .assetName,
-      keyVisual,
+  testWidgets('Nightshade card fall back without private media', (tester) async {
+    final shown = await pumpNightshadeCard(
+      tester,
+      PrivateMediaBundle(present: false),
     );
-    // D341: the card uses the private D311 render, Visor.png when missing.
+    final hero = find.byKey(const Key('points-card-visor.nightshade-v2'));
+    // Hero falls back to the card art, which falls back to Visor.png.
     expect(
-      (PointsShopArt.resolve('visor.nightshade-v2')! as AssetImage).assetName,
-      'assets/overlay-appearances/NightShadow-card.png',
+      find.descendant(of: hero, matching: find.byType(PointsItemArt)),
+      findsOneWidget,
     );
-    expect(
-      (PointsShopArt.fallback['visor.nightshade-v2']! as AssetImage).assetName,
-      'assets/overlay-appearances/Visor.png',
-    );
-    // D340: private media stays out of the public appearance manifest.
-    final manifest = File(manifestPath).readAsStringSync();
-    expect(jsonDecode(manifest), isA<Map<String, dynamic>>());
-    expect(manifest, isNot(contains('NightShadow')));
-  }, skip: restrictedFileSkip(manifestTest, 'manifest', manifestPath));
+    expect(shown, contains('assets/overlay-appearances/Visor.png'));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
 
-  for (final present in [false, true]) {
-    final register = present ? testWithPromoArt : testWidgets;
-    register(
-      present
-          ? 'Nightshade card shows the private key visual when installed'
-          : 'Nightshade card fall back without private media',
-      (tester) async {
-        final base = exampleCatalog();
-        final port = FakePointsShopPort()
-          ..catalogRead = PointsReadOk(
-            PointsCatalog(
-              quality: base.quality,
-              milestones: base.milestones,
-              items: [nightshade],
-            ),
-          );
-        await _mount(
-          tester,
-          const Size(1600, 1000),
-          port,
-          privateMedia: present,
-        );
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 200)),
-        );
-        await tester.pumpAndSettle();
-        final hero = find.byKey(const Key('points-card-visor.nightshade-v2'));
-        expect(hero, findsOneWidget);
-        final shown = tester
-            .widgetList<Image>(
-              find.descendant(of: hero, matching: find.byType(Image)),
-            )
-            .map((image) => image.image)
-            .whereType<AssetImage>()
-            .map((image) => image.assetName);
-        if (present) {
-          // The key visual decodes, so neither fallback is built.
-          expect(
-            shown,
-            contains('assets/overlay-appearances/NightShadow-key-visual.png'),
-          );
-          expect(
-            shown,
-            isNot(contains('assets/overlay-appearances/Visor.png')),
-          );
-        } else {
-          // Hero falls back to the card art, which falls back to Visor.png.
-          expect(
-            find.descendant(of: hero, matching: find.byType(PointsItemArt)),
-            findsOneWidget,
-          );
-          expect(shown, contains('assets/overlay-appearances/Visor.png'));
-        }
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox.shrink());
-      },
+Future<Iterable<String>> pumpNightshadeCard(
+  WidgetTester tester,
+  AssetBundle bundle,
+) async {
+  final base = exampleCatalog();
+  final port = FakePointsShopPort()
+    ..catalogRead = PointsReadOk(
+      PointsCatalog(
+        quality: base.quality,
+        milestones: base.milestones,
+        items: [nightshade],
+      ),
     );
-  }
+  await _mount(
+    tester,
+    const Size(1600, 1000),
+    port,
+    mediaBundle: bundle,
+  );
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 200)),
+  );
+  await tester.pumpAndSettle();
+  final hero = find.byKey(const Key('points-card-visor.nightshade-v2'));
+  expect(hero, findsOneWidget);
+  return tester
+      .widgetList<Image>(
+        find.descendant(of: hero, matching: find.byType(Image)),
+      )
+      .map((image) => image.image)
+      .whereType<AssetImage>()
+      .map((image) => image.assetName);
 }

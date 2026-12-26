@@ -25,7 +25,8 @@ internal sealed class LegacyMigrationClient : IDisposable
             origin.Fragment.Length != 0 || (origin.Scheme != "https" && !(origin.Scheme == "http" && origin.IsLoopback)))
             throw new ArgumentException("A trusted Relay origin is required.", nameof(origin));
         _origin = origin;
-        _http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(12) };
+        _http = new(new RelayServicePolicy.Guard(handler ?? new HttpClientHandler { AllowAutoRedirect = false },
+            unavailableCode: "account.migration_unavailable")) { Timeout = TimeSpan.FromSeconds(12) };
         // Without the version header the relay treats this as an old client.
         Support.RelayClientVersion.Apply(_http);
     }

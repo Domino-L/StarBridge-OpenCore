@@ -18,6 +18,7 @@ if (args is ["--nightfall-settings-only"]) { StarBridge.Core.Tests.NightfallOpti
 if (args.Length == 0) StarBridge.Core.Tests.NightfallOptionsTests.Run();
 if (args is ["--contract-collaboration-only"]) { StarBridge.Core.Tests.ContractCollaborationTests.Run(); return; }
 if (args is ["--cx-polish-ships-only"]) { StarBridge.Core.Tests.PolishShipAliasTests.RunAll(); return; }
+if (args is ["--game-markup-only"]) { StarBridge.Core.Tests.ContractLogParserTests.Markup(); return; }
 if (args is ["--contract-host-only"]) {
     try { StarBridge.Core.Tests.ContractLogParserTests.RunAll(); }
     catch (Exception e) { Console.WriteLine("FAIL CONTRACT CORE " + e.Message); Environment.ExitCode = 1; }
@@ -35,8 +36,18 @@ if (args is ["--overlay-fleet-only"])
 }
 if (args is ["--visor-placement-only"]) { StarBridge.Core.Tests.OverlayVisorPlacementTests.RunAll(); StarBridge.Core.Tests.OverlayMemberChangeFloodTests.RunAll(); Console.WriteLine("PASS visor placement and flood control"); return; }
 if (args is ["--overlay-layout-geometry-only"]) { StarBridge.Core.Tests.InformationOverlayLayoutGeometryTests.RunAll(); Console.WriteLine("PASS overlay layout geometry"); return; }
+if (args.Length == 0 || args is ["--first-death-only"])
+{
+    StarBridge.Core.Tests.JourneyAchievementPolicyTests.FirstDeath();
+    Console.WriteLine("PASS first-death-core");
+    if (args.Length != 0) return;
+}
 if (args is ["--cityhost-only"]) { StarBridge.Core.Tests.JourneyAchievementPolicyTests.RunAll(); return; }
 if (args.Length == 0) StarBridge.Core.Tests.JourneyAchievementPolicyTests.RunAll();
+if (args is ["--collection-pickup-only"]) { StarBridge.Core.Tests.CollectionPickupTests.Run(); Console.WriteLine("PASS collection pickup (Core): 1 group, 0 failed"); return; }
+if (args.Length == 0) StarBridge.Core.Tests.CollectionPickupTests.Run();
+if (args is ["--collection-items-only"]) { StarBridge.Core.Tests.CollectionItemTests.Run(); Console.WriteLine("PASS collection items (Core): 1 group, 0 failed"); return; }
+if (args.Length == 0) StarBridge.Core.Tests.CollectionItemTests.Run();
 if (args is ["--achievement-quality-only"]) { StarBridge.Core.Tests.AchievementQualityPolicyTests.RunAll(); return; }
 if (args is ["--scm-achievement-names-only"]) { StarBridge.Core.Tests.ScmAchievementNamesTests.RunAll(); return; }
 if (args.Length == 0)
@@ -178,6 +189,11 @@ var tests = new (string Name, Action Test)[]
     ("Safe-zone and incapacitated notices emit one downed event", DuplicateDownedNotificationsEmitOnce),
     ("Downed slice does not emit death or respawn", DownedSliceDoesNotEmitDeathOrRespawn),
     ("RemoveIgnore confirms immediate death", RemoveIgnoreConfirmsImmediateDeath),
+    ("Actor state dead line confirms local death", LocalActorStateDeadEmitsPlayerDied),
+    ("Actor state dead line for another player is ignored", RemoteActorStateDeadDoesNotReportLocalDeath),
+    ("Actor state dead plus corpse sequence emits one death", ActorStateDeadThenCorpseSequenceEmitsOneDeath),
+    ("Actor state dead then rebind and spawn emits respawn", ActorStateDeadThenRebindEmitsRespawn),
+    ("Corpse sequence death followed by an actor state dead line stays one death", CorpseSequenceThenActorStateDeadEmitsOneDeath),
     ("Local inventory termination confirms death before entity unbind", InventoryTerminationConfirmsDeathBeforeUnbind),
     ("Natural downed notification removal waits for entity unbind", DownedNotificationRemovalWaitsForEntityUnbind),
     ("Remote player corpse evidence does not report the local player dead", RemotePlayerCorpseEvidenceDoesNotReportLocalDeath),
@@ -215,8 +231,11 @@ var tests = new (string Name, Action Test)[]
     ("Confirmed mismatched game identity blocks synchronization", ConfirmedMismatchedGameIdentityBlocksSynchronization),
     ("Quantum arrival retains recovered target without replacing confirmed location", QuantumArrivalUsesRecoveredNavigationTarget),
     ("Quantum context follows local player identity change", QuantumContextFollowsLocalPlayerIdentityChange),
+    ("Star map cancellation forgets the selected destination", () => ReplayStoppedRoute("<CMapDisplayStarMap::CancelQuantumRoute> Test cancellation of the quantum route")),
+    ("Quantum abort forgets only the affected vehicle destination", ReplayAbortedRoutes),
     ("Quantum arrival parser retains ship identity", QuantumArrivalParserRetainsShipIdentity),
     ("Quantum arrival and confirmed location preserve current ship", QuantumArrivalAndConfirmedLocationPreserveCurrentShip),
+    ("Location inventory preserves hub details and respects field boundaries", LocationInventoryHubDetails),
     ("Location inventory outside quantum arrival keeps current ship", LocationInventoryOutsideQuantumArrivalKeepsCurrentShip),
     ("Location inventory 89 s after quantum arrival keeps current ship", LocationInventoryLongAfterQuantumArrivalKeepsCurrentShip),
     ("Leaving the ship channel after a location confirmation clears the ship", ShipChannelLeftClearsShipAfterLocationConfirmation),
@@ -338,6 +357,44 @@ static void QuantumArrivalUsesRecoveredNavigationTarget()
     AssertEqual("rs_ext_pyro-nyx_jp", player.ArrivalTargetCode, "recovered arrival target is retained separately");
 }
 
+static void ReplayAbortedRoutes()
+{
+    const string fields = " - HasAuthority: 0 Drive: 771 Vehicle: ";
+    const string toggle = "<QT Abort Reason Engage Toggle> [QT][CL] Test toggle during QT. State: Test_In_Flight";
+    ReplayStoppedRoute(toggle + fields + "20202", preserve: true);
+    ReplayStoppedRoute(toggle + fields + "10101");
+    ReplayStoppedRoute("<QT Abort Reason Prep Failed> [QT][CL] Test failure. State: Preparing" + fields + "10101");
+    ReplayStoppedRoute("<QT Replica Abort In Flight> [QT][CL] From state: Test_In_Flight LastExitReason: Test abort reason ArrivalFailureFlags: 0 SpoolStatus: Test QTStarted: 1 ElapsedSeconds: 1.0 TotalSeconds: 5.0 Powered: 1 NavTargetValid: 1" + fields + "10101");
+    ReplayStoppedRoute("<QT Abort Retry Sent> [QT][CL] Test abort retry. State: Abort AbortRequested: 1" + fields + "10101");
+}
+
+static void ReplayStoppedRoute(string stop, bool preserve = false)
+{
+    var parser = new RegexLogEventParser();
+    var context = new QuantumTravelContextTracker();
+    var fleet = new FleetState();
+    FleetEvent? Replay(int second, string body)
+    {
+        var parsed = parser.TryParse($"<2026-01-01T00:00:{second:00}.000Z> [Notice] {body}");
+        if (parsed is null) return null;
+        var resolved = context.Resolve(parsed);
+        fleet.Apply(resolved);
+        return resolved;
+    }
+
+    const string ship = "[ItemNavigation][CL][1] | NOT AUTH | TEST_Voyager_10101[10101]|CSCItemNavigation::";
+    Replay(0, "<Calculate Route> " + ship + "CalculateRoute|Successfully calculated route to TestPoint");
+    var player = SinglePlayer(fleet);
+    AssertEqual("TestPoint", player.NavigationTarget, "route established");
+    Replay(1, stop + " [Test][QuantumTravel]");
+    AssertEqual(preserve ? "TestPoint" : "None", player.NavigationTarget, stop);
+    AssertEqual(preserve, player.NavigationTargetSelectedAt.HasValue, "selection timestamp");
+    var arrived = Replay(2, "<Quantum Drive Arrived - Arrived at Final Destination> " + ship + "OnQuantumDriveArrived|Test arrival");
+    AssertEqual(FleetEventType.PlayerLocationChanged, arrived?.Type, "arrival parsed");
+    AssertEqual<string?>(preserve ? "TestPoint" : null, arrived?.NavigationTarget, "context recovery");
+    AssertEqual<string?>(preserve ? "TestPoint" : null, player.ArrivalTargetCode, "fleet fallback");
+}
+
 static void QuantumContextFollowsLocalPlayerIdentityChange()
 {
     var tracker = new QuantumTravelContextTracker();
@@ -413,6 +470,25 @@ static void QuantumArrivalAndConfirmedLocationPreserveCurrentShip()
     AssertEqual(false, player.ArrivalPendingConfirmation, "confirmed location completes pending arrival");
     AssertEqual("ANVL_Arrow", player.Ship, "current ship survives location arrival");
     AssertEqual("High", player.ShipConfidence, "ship confidence survives location arrival");
+}
+
+static void LocationInventoryHubDetails()
+{
+    var parser = new RegexLogEventParser();
+    const string prefix = "<2000-01-01T00:00:00.000Z> [Notice] <RequestLocationInventory> Player[TestPilot] requested inventory for Location[";
+    const string hub = "location_ht_a_extraction_xl_000_hub_core (Test Hub ABC-000)";
+    const string tags = " [Team_CoreGameplayFeatures][Inventory]";
+    foreach (var malformed in new[] { hub, hub + tags, "]", "   ]" })
+        if (parser.TryParse(prefix + malformed) is not null)
+            throw new InvalidOperationException("Malformed inventory location was accepted.");
+
+    var parsed = parser.TryParse(prefix + hub + "]" + tags)
+        ?? throw new InvalidOperationException("Hub inventory location was not parsed.");
+    AssertEqual(FleetEventType.PlayerLocationChanged, parsed.Type, "hub event");
+    AssertEqual("TestPilot", parsed.Player, "hub player");
+    AssertEqual(hub, parsed.Location, "hub without trailing tags");
+    AssertEqual(95, parsed.LocationEvidenceScore, "hub evidence score");
+    AssertEqual("Location inventory context", parsed.LocationEvidence, "hub evidence");
 }
 
 static void LocationInventoryOutsideQuantumArrivalKeepsCurrentShip()
@@ -958,6 +1034,72 @@ static void DownedNotificationRemovalWaitsForEntityUnbind()
     AssertEqual(DateTimeOffset.Parse("2026-07-15T05:49:57.450Z"), events[1].Timestamp, "death timestamp");
 }
 
+static string ActorStateDeadLine(string time, string actor, string actorId) =>
+    $"<2026-12-18T{time}Z> [Notice] <[ActorState] Dead> [ACTOR STATE][CSCActorControlStateDead::PrePhysicsUpdate] Actor '{actor}' [{actorId}] ejected from zone 'MISC_Starfarer_Gemini_8500000000001' [8500000000001] to zone 'ab_mine_pyro_regiona_med_5' [900000000002] due to previous zone being in a destroyed vehicle with detached interior. [Team_ActorFeatures][Actor]";
+
+static void LocalActorStateDeadEmitsPlayerDied()
+{
+    var parser = NewParserWithLocalPlayer();
+    var events = ParseLines(parser, [ActorStateDeadLine("05:50:31.000", "pilot_alpha", "204721330404")]);
+
+    AssertEqual(1, events.Count(item => item.Type == FleetEventType.PlayerDied), "death count");
+    var death = events.First(item => item.Type == FleetEventType.PlayerDied);
+    AssertEqual("LocalPlayer", death.Player, "death player");
+    AssertEqual(DateTimeOffset.Parse("2026-12-18T05:50:31.000Z"), death.Timestamp, "death timestamp");
+}
+
+static void RemoteActorStateDeadDoesNotReportLocalDeath()
+{
+    var parser = NewParserWithLocalPlayer();
+    var events = ParseLines(parser, [ActorStateDeadLine("05:50:31.000", "pilot_bravo", "204721330999")]);
+
+    AssertEqual(0, events.Count(item => item.Type == FleetEventType.PlayerDied), "another actor is not local death evidence");
+}
+
+static void ActorStateDeadThenCorpseSequenceEmitsOneDeath()
+{
+    var parser = NewParserWithLocalPlayer();
+    var events = ParseLines(parser,
+    [
+        ActorStateDeadLine("00:04:12.000", "pilot_alpha", "204721330404").Replace("2026-12-18", "2026-07-24"),
+        "<2026-07-24T00:04:13.313Z> [Notice] <Adding non kept item [CSCActorCorpseUtils::PopulateItemPortForItemRecoveryEntitlement]> Item 'body_01_noMagicPocket_718228779388 - Class(body_01_noMagicPocket) - Port Name 'Body_ItemPort' [Team_ActorFeatures][Actor]",
+        "<2026-07-24T00:04:25.780Z> [Notice] <Recv Unbind Batch Add Player> Unbind Batch Add sent for player in batch 16183 playerGEID=204721330404 sessionId=\"session\" entityId=204721330404, className=\"Player\", parentEntityId=8500000000001 [Team_GameServices]",
+        "<2026-07-24T00:04:29.718Z> [Notice] <Recv Bind Batch End Player> Bind Batch End enabled player in batch 16336 playerGEID=204721330404 sessionId=\"session\" entityId=204721330404, className=\"Player\", parentEntityId=900000000002 [Team_GameServices]"
+    ]);
+
+    AssertEqual(1, events.Count(item => item.Type == FleetEventType.PlayerDied), "one death per cycle");
+}
+
+static void CorpseSequenceThenActorStateDeadEmitsOneDeath()
+{
+    var parser = NewParserWithLocalPlayer();
+    var events = ParseLines(parser,
+    [
+        "<2026-07-24T00:04:13.313Z> [Notice] <Adding non kept item [CSCActorCorpseUtils::PopulateItemPortForItemRecoveryEntitlement]> Item 'body_01_noMagicPocket_718228779388 - Class(body_01_noMagicPocket) - Port Name 'Body_ItemPort' [Team_ActorFeatures][Actor]",
+        "<2026-07-24T00:04:25.780Z> [Notice] <Recv Unbind Batch Add Player> Unbind Batch Add sent for player in batch 16183 playerGEID=204721330404 sessionId=\"session\" entityId=204721330404, className=\"Player\", parentEntityId=8500000000001 [Team_GameServices]",
+        "<2026-07-24T00:04:29.718Z> [Notice] <Recv Bind Batch End Player> Bind Batch End enabled player in batch 16336 playerGEID=204721330404 sessionId=\"session\" entityId=204721330404, className=\"Player\", parentEntityId=900000000002 [Team_GameServices]",
+        ActorStateDeadLine("00:04:30.000", "pilot_alpha", "204721330404").Replace("2026-12-18", "2026-07-24")
+    ]);
+
+    AssertEqual(1, events.Count(item => item.Type == FleetEventType.PlayerDied), "a late dead line does not add a second death");
+}
+
+static void ActorStateDeadThenRebindEmitsRespawn()
+{
+    var parser = NewParserWithLocalPlayer();
+    var events = ParseLines(parser,
+    [
+        ActorStateDeadLine("05:50:31.000", "pilot_alpha", "204721330404"),
+        "<2026-12-18T05:50:44.000Z> [Notice] <Recv Unbind Batch Add Player> Unbind Batch Add sent for player in batch 16183 playerGEID=204721330404 sessionId=\"session\" entityId=204721330404, className=\"Player\", parentEntityId=8500000000001 [Team_GameServices]",
+        "<2026-12-18T05:50:48.000Z> [Notice] <Recv Bind Batch End Player> Bind Batch End enabled player in batch 16336 playerGEID=204721330404 sessionId=\"session\" entityId=204721330404, className=\"Player\", parentEntityId=900000000002 [Team_GameServices]",
+        "<2026-12-18T05:50:48.300Z> [Notice] <Update Inventory Location> Player [pilot_alpha] is changing location. Landing [0] -> [141810852]. Location [0] -> [3310153053]. Pending [0]",
+        "<2026-12-18T05:50:48.400Z> [CSessionManager::OnClientSpawned] Spawned!"
+    ]);
+
+    AssertEqual(1, events.Count(item => item.Type == FleetEventType.PlayerDied), "death count");
+    AssertEqual(1, events.Count(item => item.Type == FleetEventType.PlayerRespawned), "respawn count");
+}
+
 static void RemotePlayerCorpseEvidenceDoesNotReportLocalDeath()
 {
     var parser = NewParserWithLocalPlayer();
@@ -1026,6 +1168,16 @@ static void RecoveredHandActivityParsesPlayerRevived()
     AssertEqual(FleetEventType.PlayerDowned, events[0].Type, "downed event");
     AssertEqual(FleetEventType.PlayerRevived, events[1].Type, "revived event");
     AssertEqual(DateTimeOffset.Parse("2026-07-18T04:48:02.613Z"), events[1].Timestamp, "revived timestamp");
+    AssertEqual(true, events[1].Harvested is null, "a tool is no harvested item");
+
+    var harvesting = ParseLines(NewParserWithLocalPlayer(),
+    [
+        "<2026-07-18T04:47:43.700Z> [Notice] <SHUDEvent_OnNotification> Added notification \"Please wait, local medical responders are on the way.: \" [6] to queue.",
+        "<2026-07-18T04:47:48.738Z> [Notice] <UpdateNotificationItem> Notification \"Please wait, local medical responders are on the way.: \" [6], Action: Remove",
+        "<2026-07-18T04:48:02.613Z> [Notice] <AttachmentReceived> Player[pilot_alpha] Attachment[Harvestable_Decari_42, Harvestable_Decari, 42] Status[persistent] Port[weapon_attach_hand_right] Elapsed[0.05] [Team_CoreGameplayFeatures][Inventory]"
+    ]);
+    AssertEqual(FleetEventType.PlayerRevived, harvesting[1].Type, "revived while picking up");
+    AssertEqual("harvestable_decari", harvesting[1].Harvested!.Single(), "the item is not lost");
 }
 
 static void UnbindWithoutDownedContextDoesNotParseDeath()

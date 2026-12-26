@@ -11,6 +11,8 @@ import '../../app/localization/app_strings.dart';
 import '../../app/feature_registry.dart';
 import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../game_log/game_telemetry_panel.dart';
+import '../game_log/game_telemetry_status.dart';
 import 'help_support_settings_page.dart';
 import 'settings_capability_overview.dart';
 import 'settings_feature.dart';
@@ -31,6 +33,7 @@ class SettingsPage extends StatefulWidget {
     this.diagnosticsBuilder,
     this.helpSupportBuilder,
     this.screenReadingBuilder,
+    this.gameTelemetryBuilder,
     this.personalizationBuilder,
     this.dataRecordsBuilder,
     this.searchResultsBuilder,
@@ -45,6 +48,7 @@ class SettingsPage extends StatefulWidget {
   final SettingsContentBuilder? diagnosticsBuilder;
   final SettingsContentBuilder? helpSupportBuilder;
   final SettingsContentBuilder? screenReadingBuilder;
+  final SettingsContentBuilder? gameTelemetryBuilder;
   final SettingsContentBuilder? personalizationBuilder;
   final SettingsContentBuilder? dataRecordsBuilder;
 
@@ -71,6 +75,15 @@ class SettingsPage extends StatefulWidget {
     if (!isCurrent() || state._selected != SettingsSection.notifications) {
       throw StateError('Navigation cancelled');
     }
+  }
+
+  static VoidCallback? scmRouteAction(BuildContext context) {
+    final page = context.findAncestorStateOfType<_SettingsPageState>();
+    if (page == null) return null;
+    return () => page._openFromSearch(
+      SettingsSection.generalData,
+      'settings-scm-route-mode',
+    );
   }
 
   @override
@@ -310,6 +323,10 @@ class _SettingsPageState extends State<SettingsPage> {
     if (_selected == SettingsSection.syncPrivacy) {
       return widget.syncPrivacyBuilder(context);
     }
+    if (_selected == SettingsSection.gameTelemetry) {
+      return widget.gameTelemetryBuilder?.call(context) ??
+          const GameTelemetryPanel(status: GameTelemetryStatus.gameNotRunning);
+    }
     if (_selected == SettingsSection.screenReading &&
         widget.screenReadingBuilder != null) {
       return widget.screenReadingBuilder!(context);
@@ -323,7 +340,7 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     if (_selected == SettingsSection.diagnostics &&
         widget.diagnosticsBuilder != null) {
-      return widget.diagnosticsBuilder!(context);
+      return Builder(builder: widget.diagnosticsBuilder!);
     }
     return _DeferredSettingsOverview(section: _selected);
   }

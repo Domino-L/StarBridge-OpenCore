@@ -105,6 +105,7 @@ class _PreviewState extends State<MenuSettingsPreview> {
                   strings.text('menu.workspace.sampleLocation'),
                   strings.text('menu.workspace.sampleServer'),
                   'presence.online',
+                  'LIVE',
                 ],
               ),
             ),

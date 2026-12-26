@@ -297,8 +297,13 @@ void main() {
         66,
       );
       expect(
-        tester
-            .widget<Container>(find.byKey(const ValueKey('menu-open-browser')))
+        // D1040 甲: an open window is a small blue dot under the cell.
+        (tester
+                    .widget<Container>(
+                      find.byKey(const ValueKey('menu-open-browser')),
+                    )
+                    .decoration!
+                as BoxDecoration)
             .color,
         BridgeInk.blue,
       );

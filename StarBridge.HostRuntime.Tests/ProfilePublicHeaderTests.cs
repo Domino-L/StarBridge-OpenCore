@@ -262,11 +262,9 @@ internal static class ProfilePublicHeaderTests
         // Client compat review R1 P1s: what the Host hands Flutter, through the real page builder and the bridge's
         // serializer (it drops nulls). Flutter needs a non-empty callSign and a presentation that is either absent
         // null, or has exactly schemaVersion, origins and sourceVersion (personal_profile_presentation.dart).
-        var build = typeof(AccountBridgeDispatcher).GetMethod("ToPersonalProfileResponse",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
         var request = BridgeEnvelope.Request("users.profile", "legacy-visitor-contract", 1, new { schemaVersion = 1 },
             new BridgeAccountContext("development", "scm-development", "synthetic"));
-        var response = (BridgeEnvelope)build.Invoke(null, [request, legacy.Profile, false, null, null])!;
+        var response = AccountBridgeDispatcher.ToPersonalProfileResponse(request, legacy.Profile, editable: false);
         var page = JsonDocument.Parse(JsonSerializer.Serialize(response.Payload, BridgeProtocol.JsonOptions)).RootElement
             .GetProperty("profile");
         var bridgeIdentity = page.GetProperty("identity");

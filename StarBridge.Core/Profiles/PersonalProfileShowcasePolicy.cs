@@ -14,11 +14,15 @@ public static class PersonalProfileShowcasePolicy
 {
     public const int MaximumShowcases = 64;
     public const int MaximumAchievements = 9;
+    public const int MaximumAchievementExtras = 4;
 
     // Keep numbered favorites aligned with Host LocalProfileModulePolicy.IsFavorite.
     public static bool IsShowcaseId(string? id) => id is
         "favorite-ships" or "hangar-summary" or "skilled-roles" or "achievements" or
-        "gameplay-time" or "trade-card" or "organizations" ||
+        "gameplay-time" or "trade-card" or "organizations" or
+        // Bought showcases (slot.achievement-showcase) and the two sections an owner can hide.
+        "achievements-2" or "achievements-3" or "achievements-4" or "achievements-5" or
+        "salute" or "achievement-progress" ||
         id is not null && Regex.IsMatch(id, @"\Afavorite-ships-[1-9][0-9]{0,3}\z", RegexOptions.CultureInvariant);
 
     public static bool IsAchievementId(string? id) => id is not null &&
@@ -41,6 +45,13 @@ public static class PersonalProfileShowcasePolicy
     public static bool ValidAchievements(IReadOnlyList<string>? values) => values is null ||
         values.Count <= MaximumAchievements && values.All(IsAchievementId) &&
         values.Distinct(StringComparer.Ordinal).Count() == values.Count;
+
+    /// <summary>Groups for achievements-2 to achievements-5. An empty group keeps its number.</summary>
+    public static string[][]? NormalizeAchievementExtras(IEnumerable<string[]?>? values) =>
+        values?.Take(MaximumAchievementExtras).Select(group => NormalizeAchievements(group) ?? []).ToArray();
+
+    public static bool ValidAchievementExtras(IReadOnlyList<string[]?>? values) => values is null ||
+        values.Count <= MaximumAchievementExtras && values.All(group => group is not null && ValidAchievements(group));
 
     public const int MaximumFavoriteExtra = 1;
 

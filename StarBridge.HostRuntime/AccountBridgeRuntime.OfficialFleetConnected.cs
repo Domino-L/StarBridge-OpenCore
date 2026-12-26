@@ -197,7 +197,7 @@ public sealed partial class AccountBridgeRuntime
         if (_connectedReporter is not { } reporter) return;
         if ((snapshot.Observation == 3 || snapshot.Mode is not (PlayerPresenceVisibilityMode.Online or PlayerPresenceVisibilityMode.InGame)) &&
             snapshot.Owner is not null && GameplayOwner() == (snapshot.Owner, snapshot.Generation))
-            _ = reporter.WithdrawNowAsync();
+            _ = reporter.WithdrawNowAsync(observed: true);
     }
 
     // Every StopPrivacyPublicationAsync caller is an exit (sign-out, local mode,

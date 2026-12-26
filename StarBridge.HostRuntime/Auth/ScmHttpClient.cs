@@ -9,29 +9,57 @@ namespace StarBridge.HostRuntime.Auth;
 
 public sealed class ScmHttpClient
 {
-    private readonly HttpClient _httpClient;
+    private volatile HttpClient _httpClient;
+    private readonly ScmHttpHandler _handler;
+    private readonly ScmRouteState? _routeState;
+    internal ScmRouteState? RouteState
+    {
+        get => _routeState;
+        init
+        {
+            _routeState = value;
+            if (value is not null) value.RuntimeChanged += RenewClient;
+        }
+    }
+
+    // Keep in-flight requests alive. The handler pools connections by origin.
+    private void RenewClient() => _httpClient = CreateClient();
+
+    internal ScmBlockGate BlockGate { get; }
 
     public ScmHttpClient()
         : this(new HttpClientHandler
         {
             UseCookies = false,
             AllowAutoRedirect = false
-        })
+        }, ScmBlockGate.Shared)
     {
     }
 
-    public ScmHttpClient(HttpMessageHandler primaryHandler)
+    public ScmHttpClient(HttpMessageHandler primaryHandler) : this(primaryHandler, new ScmBlockGate())
     {
-        var handler = new ScmHttpHandler
+    }
+
+    internal ScmHttpClient(HttpMessageHandler primaryHandler, ScmBlockGate gate)
+    {
+        BlockGate = gate;
+        _handler = new ScmHttpHandler
         {
+            Gate = gate,
             InnerHandler = primaryHandler
         };
-        _httpClient = new HttpClient(handler)
+        _httpClient = CreateClient();
+    }
+
+    private HttpClient CreateClient()
+    {
+        var client = new HttpClient(_handler, disposeHandler: false)
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
         var version = typeof(ScmHttpClient).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-        _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd($"StarBridge-NativeHost/{version}");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"StarBridge-NativeHost/{version}");
+        return client;
     }
 
     public async Task<HttpResponseMessage> SendAsync(
@@ -48,18 +76,23 @@ public sealed class ScmHttpClient
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(requestTimeout ?? TimeSpan.FromSeconds(15));
+        var observed = RouteState?.ResourceRoute(request.RequestUri);
         var traceVisitor = request.Options.TryGetValue(VisitorReadDiagnostics.VisitorRequest, out var marked) && marked;
         if (traceVisitor) VisitorReadDiagnostics.Write(VisitorReadDiagnostics.Phase.Sending);
         try
         {
             Privacy.OfficialMemberReadObservation.Sending();
             var response = await _httpClient.SendAsync(request, completionOption, deadline.Token);
+            if (observed is not null && response.IsSuccessStatusCode) RouteState!.RuntimeSuccess(observed);
             Privacy.OfficialMemberReadObservation.Response(response.StatusCode);
             if (traceVisitor) VisitorReadDiagnostics.Write(VisitorReadDiagnostics.Phase.Response, (int)response.StatusCode);
             return response;
         }
         catch (Exception failure)
         {
+            if (observed is not null && !cancellationToken.IsCancellationRequested &&
+                ScmRouteState.TransportFailure(failure))
+                _ = RouteState!.RuntimeFailureAsync(observed);
             if (traceVisitor) VisitorReadDiagnostics.Write(VisitorReadDiagnostics.Phase.Failed,
                 code: failure is OperationCanceledException ? "cancelled" : "transport");
             throw;
@@ -155,6 +188,8 @@ public sealed class ScmHttpClient
 
 internal sealed class ScmHttpHandler : DelegatingHandler
 {
+    internal ScmBlockGate Gate { get; init; } = new();
+
     private static void AddProfileAndAchievementHeaders(HttpRequestMessage request, Uri endpoint)
     {
         const string prefix = "/app-api/starbridge/v1/";
@@ -176,7 +211,7 @@ internal sealed class ScmHttpHandler : DelegatingHandler
             or "achievements/observations/contract" or "achievements/observations/hangar"
             or "personal-profile" or "personal-profile/presentation" or "personal-profile/visitor-legacy"
             || visitorTarget)
-            request.Headers.Add("X-StarBridge-Achievement-Sets", "contract-totals,contract-orison");
+            request.Headers.Add("X-StarBridge-Achievement-Sets", "contract-totals,contract-orison,collected-items");
     }
 
     internal static readonly HttpRequestOptionsKey<string> AccessTokenOption =
@@ -210,7 +245,7 @@ internal sealed class ScmHttpHandler : DelegatingHandler
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         }
 
-        var response = await base.SendAsync(request, cancellationToken);
+        var response = await Gate.SendAsync(request, base.SendAsync, cancellationToken);
         // Observe headers before HttpClient can fail while buffering the body.
         if (request.Options.TryGetValue(ResponseReceivedOption, out var responseReceived))
         {

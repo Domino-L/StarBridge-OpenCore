@@ -104,7 +104,8 @@ internal sealed partial class ScmAccountBridgeHost
             string[] fields = group switch
             {
                 "introduction" => ["introduction"],
-                "layout" => ["modules", "showcases", "achievementShowcase", "favoriteShowcaseExtra", "favoriteShowcaseExtras"],
+                "layout" => ["modules", "showcases", "achievementShowcase", "favoriteShowcaseExtra", "favoriteShowcaseExtras",
+                    "achievementShowcaseExtras"],
                 "favorites" => ["favoriteShipCodes"], "wishlist" => ["shipWishlist"],
                 "playStyle" => ["skilledRoles", "supportCapabilities", "participationInterests", "mainRole"],
                 "schedule" => ["showOnlineTime", "onlineTimeStart", "onlineTimeEnd", "activityRhythm", "availabilityTimeZoneId", "availabilityWindows"],
@@ -116,7 +117,7 @@ internal sealed partial class ScmAccountBridgeHost
                 // The server writes the per-module map in module order; compare it as pairs.
                 !(field == "favoriteShowcaseExtras" && actual.TryGetProperty(field, out var map) && SamePairs(requested, map)) &&
                 // The server does not serialize a cleared extra: [] reads back absent.
-                !(field == "favoriteShowcaseExtra" && requested.GetArrayLength() == 0 &&
+                !(field is "favoriteShowcaseExtra" or "achievementShowcaseExtras" && requested.GetArrayLength() == 0 &&
                   (!actual.TryGetProperty(field, out var cleared) || cleared.ValueKind is JsonValueKind.Null ||
                    cleared.ValueKind is JsonValueKind.Array && cleared.GetArrayLength() == 0)))) return false;
         }
@@ -189,6 +190,8 @@ internal sealed partial class ScmAccountBridgeHost
             Showcases = content.Showcases?.Select(showcase => showcase is null ? showcase! :
                 showcase with { Id = CanonicalPageId(showcase.Id) }).ToArray(),
             AchievementShowcase = content.AchievementShowcase?.Select(id => id?.Trim()!).ToArray(),
+            AchievementShowcaseExtras = content.AchievementShowcaseExtras?.Select(group =>
+                group?.Select(id => id?.Trim()!).ToArray()!).ToArray(),
             FavoriteShowcaseExtra = legacyExtra,
         };
     }

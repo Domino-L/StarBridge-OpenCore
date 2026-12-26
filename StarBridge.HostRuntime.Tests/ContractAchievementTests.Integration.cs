@@ -26,7 +26,8 @@ internal static partial class ContractAchievementTests
         internal int Queued;
         internal (BridgeAccountContext? Context, long Generation) Current = (Owner, 1);
         internal static string Header(string time) => $"<{time}> [Notice] nickname=\"Pilot_A\" playerGEID=12345\n<{time}> <Join PU> connected to shard[pub_sc_alpha_apse1_123]\n";
-        internal ReaderHarness(string history = "", bool connected = true, bool contracts = true)
+        internal ReaderHarness(string history = "", bool connected = true, bool contracts = true,
+            Func<GameplayContinuity>? continuity = null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Log)!);
             var header = Header("2026-10-18T03:00:01Z");
@@ -34,7 +35,7 @@ internal static partial class ContractAchievementTests
             File.WriteAllText(Log, header + "\n" + history, new UTF8Encoding(false));
             Store = new(DirectoryRoot); Records = new(DirectoryRoot); History = new(DirectoryRoot, () => Time.Now);
             Game = new(new GameLogSettingsStore(DirectoryRoot), () => Current, () => Expected,
-                () => new(ProcessState, Log, StartedAt, Session), Time, false);
+                () => new(ProcessState, Log, StartedAt, Session), Time, false, continuity: continuity);
             if (contracts) Game.ConfigureContracts(Store, Records, History);
             Game.ContractQueued += () => Queued++;
         }

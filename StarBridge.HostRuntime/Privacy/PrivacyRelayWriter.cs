@@ -24,7 +24,7 @@ internal sealed partial class PrivacyRelayWriter : IDisposable
         _membership = new Uri(origin, "/api/fleets/membership");
         _communityTargets = new Uri(origin, "/api/privacy/community-scopes");
         _scopedPlayers = new Uri(origin, "/api/players/realtime-scoped");
-        _http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false }) {
+        _http = new(new RelayServicePolicy.Guard(handler ?? new HttpClientHandler { AllowAutoRedirect = false })) {
             Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 2 * 1024 * 1024 };
         Support.RelayClientVersion.Apply(_http);
     }
@@ -51,7 +51,7 @@ internal sealed partial class PrivacyRelayWriter : IDisposable
             // Legacy realtime audiences depend on the legacy membership, not the
             // SCM official-fleet page. Never invent a fleet or write its directory.
             using var membershipRequest = Request(HttpMethod.Get, _membership, bearer);
-            using var membershipResponse = await _http.SendAsync(membershipRequest, HttpCompletionOption.ResponseHeadersRead, token);
+            using var membershipResponse = await SendMembershipAsync(membershipRequest, token);
             Support.IdentityGateJournal.Changed("publication-http-membership", $"code=http-status status={(int)membershipResponse.StatusCode}");
             await RecordPublicationErrorAsync(membershipResponse, token);
             RequireSuccess(membershipResponse);

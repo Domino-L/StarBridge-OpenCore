@@ -1,3 +1,5 @@
+using StarBridge.HostRuntime.Presence;
+
 namespace StarBridge.HostRuntime.Updates;
 
 public sealed partial class FlutterInstalledUpdateInstallation
@@ -27,72 +29,190 @@ public sealed partial class FlutterInstalledUpdateInstallation
         lock (_exitPermitGate) { _exitRevoked = false; _exitRound = deadline; }
         deadline.CancelAfter(SilentUpdatePolicy.HandoffBudget);
         var token = deadline.Token;
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var stage = "guards";
+        void Skip(string reason) => AutoUpdateDiagnostics.Write($"step=silent-handoff skipped={reason} elapsedMs={elapsed.ElapsedMilliseconds}");
         try
         {
-            if (!await guardsAllow(token)) return;
-            if (!await _work.WaitAsync(0, token)) return;
-            string artifact;
+            if (!await guardsAllow(token)) { Skip("guards"); return; }
+            if (!await _work.WaitAsync(0, token)) { Skip("busy"); return; }
             try
             {
-                if (_handedOff || _root is not null || _recovery is not null) return;
+                // Everything slow happened after the download. Exit only starts what is
+                // staged; an update that is not staged yet waits for a later exit.
+                if (_handedOff || _recovery is not null || _stagedReady is not { } staged ||
+                    _stagedPlan is not { } plan || _root is null) { Skip("not-staged"); return; }
+                stage = "verify";
                 RequireOriginal();
-                using var preparation = AcquirePreparationGate(_registration.Directory);
-                using (AcquireGate(_registration.Directory, "")) RequireNoPendingTransaction(_registration.Directory);
-                PruneCompleted(_registration.Directory, _readRegistration);
                 var store = new AutoUpdateStore(_dataRoot);
-                var state = store.ReadStateForCheck();
-                var ready = store.ReadReady();
-                if (ready is null) return;
                 var keys = FlutterReleaseUpdateSource.ReadTrustedKeysV3();
-                var release = SilentUpdatePolicy.RequireReady(ready, state, _registration.Version, keys, DateTimeOffset.UtcNow);
-                var directories = store.OpenDirectories();
-                using var package = directories.Downloads.Open(ready.FileName) ?? throw new IOException();
-                if (package.Id != ready.PackageId || package.Stream.Length != ready.Bytes) throw new InvalidDataException();
-                _root = CreatePreparationWorkspace(_registration.Directory);
-                artifact = Path.Combine(_root, "installer-" + Guid.NewGuid().ToString("N") + ".exe");
-                using (var output = new FileStream(artifact, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    await package.Stream.CopyToAsync(output, token);
-                    output.Flush(true);
-                }
-                var lease = new FileStream(artifact, FileMode.Open, FileAccess.Read, FileShare.Read);
-                try
-                {
-                    await SilentUpdatePolicy.VerifyPackageAsync(lease, ready,
-                        ct => FlutterInstallerPublisherVerifier.VerifyAsync(artifact, ready.Version, ct), token);
-                    var manifest = FlutterInstallerManifestV3.Read(Convert.FromBase64String(ready.ManifestBase64));
-                    var common = new FlutterInstallerUpdateSource.Manifest("flutter", "windows-x64", "inno-setup",
-                        release.Version, release.DownloadUrls[0].Url, release.DownloadSha256, release.Notes,
-                        manifest.SignatureKeyId, manifest.Signature);
-                    using var signed = System.Text.Json.JsonDocument.Parse(Convert.FromBase64String(ready.ManifestBase64));
-                    _download = new(artifact, common, lease, signedManifest: signed.RootElement.Clone())
-                        { Patch = ready.Patch, TestChannel = FlutterAutoUpdateDecision.SelectChannel(manifest, state.TestChannel) == FlutterUpdateChannel.Test, ChannelPreference = state.TestChannel };
-                }
-                catch { lease.Dispose(); throw; }
-                _silent = true;
                 _silentRecheck = async ct =>
                 {
                     if (!await guardsAllow(ct)) throw new InvalidOperationException("silent-guard");
                     RequireNoPendingTransaction(_registration.Directory, _root);
-                    var latest = store.ReadReady();
-                    if (latest != ready) throw new InvalidDataException("silent-ready-changed");
-                    _ = SilentUpdatePolicy.RequireReady(ready, store.ReadStateForCheck(), _registration.Version, keys, DateTimeOffset.UtcNow);
+                    if (store.ReadReady() is not { } latest || !SamePackage(latest, staged)) throw new InvalidDataException("silent-ready-changed");
+                    _ = SilentUpdatePolicy.RequireReady(latest, store.ReadStateForCheck(), _registration.Version, keys, DateTimeOffset.UtcNow);
                 };
+                using var preparation = AcquirePreparationGate(_registration.Directory);
+                using (AcquireGate(_registration.Directory, "")) RequireNoPendingTransaction(_registration.Directory, _root);
+                RequireStagedUnchanged(_root, plan);
+                stage = "helper";
+                await LaunchHelperAsync(Path.Combine(_root, "helper", "StarBridge.UpdateHelper.exe"), token);
+                ForgetStaged();
+                AutoUpdateDiagnostics.Write($"step=silent-handoff started elapsedMs={elapsed.ElapsedMilliseconds}");
+            }
+            catch
+            {
+                // A helper that wrote its journal cannot be started here again: leave that
+                // workspace to it, so that the next staging round prepares a new one.
+                if (_root is not null && HasTransaction(_root)) ReleaseUnhandedAttempt();
+                throw;
             }
             finally { _work.Release(); }
-            await SilentUpdatePolicy.HandoffIfAllowedAsync(guardsAllow, ct => HandoffAsync(artifact, ct), token);
         }
         catch (Exception error)
         {
-            AutoUpdateDiagnostics.Write("step=silent-handoff failure=" + error.GetType().Name);
-            if (!_handedOff && _root is not null && !File.Exists(Path.Combine(_root, "installed-state.json")))
-                ReleaseUnhandedAttempt();
+            AutoUpdateDiagnostics.Write($"step=silent-handoff stage={stage} failure={error.GetType().Name} elapsedMs={elapsed.ElapsedMilliseconds}");
+            // What is still staged is removed by the next staging round, on disposal, or at the next start.
             // Never extend exit with retry/recovery or show a dialog.
         }
         finally {
             _silentRecheck = null;
             lock (_exitPermitGate) { if (_exitRound == deadline) _exitRound = null; }
         }
+    }
+
+    // How long shutdown, and the user's own update, wait for staging to let go. On a slow
+    // disk removing the copy takes a while; that must not look like another update.
+    private static readonly TimeSpan StagingYield = TimeSpan.FromSeconds(5), ManualYield = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan GameCheck = TimeSpan.FromSeconds(2);
+    private CoalescedWork? _stagingWork;
+    private AutoUpdateReady? _stagedReady;
+    private InstalledUpdatePlan? _stagedPlan;
+    private FileStream? _stagedHelper;
+    private CancellationTokenSource? _staging;
+
+    /// <summary>Copies and verifies a finished download in the background, so that
+    /// leaving the application only has to start the helper.</summary>
+    public void StageAfterDownload(AutoUpdateScheduler updates)
+    {
+        _stagingWork = new(_work);
+        updates.Changed += snapshot =>
+        {
+            // Any settled state: an update that was withdrawn or switched off is put away again.
+            if (snapshot.State is not ("checking" or "downloading")) ResumeStaging();
+        };
+    }
+
+    private void ResumeStaging()
+    {
+        if (_stagingWork is { } work && !_disposed) _ = Task.Run(async () =>
+        {
+            try { await work.RequestAsync(StageReadyAsync, _lifetime.Token); }
+            catch (OperationCanceledException) { }
+        });
+    }
+
+    private void CancelStaging() { lock (_exitPermitGate) _staging?.Cancel(); }
+
+    private void ForgetStaged()
+    {
+        _stagedHelper?.Dispose();
+        _stagedHelper = null; _stagedReady = null; _stagedPlan = null;
+    }
+
+    // Each check writes the ready record again; only these two fields differ.
+    internal static bool SamePackage(AutoUpdateReady left, AutoUpdateReady right) =>
+        left with { PreparedAt = right.PreparedAt, ReadyGeneration = right.ReadyGeneration } == right;
+
+    private static bool GameRunning() => SharedGameProcesses.ObserveForNetwork() != GameNetworkObservation.NotRunning;
+
+    // Runs with _work held.
+    private async Task StageReadyAsync()
+    {
+        // A prepared manual update belongs to the user.
+        if (_disposed || _handedOff || _recovery is not null || _root is not null && _stagedReady is null || GameRunning()) return;
+        using var round = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        lock (_exitPermitGate) _staging = round;
+        // Copying and hashing stops when a game starts; it begins again after the game.
+        using var game = new Timer(_ => { if (GameRunning()) CancelStaging(); }, null, GameCheck, GameCheck);
+        try
+        {
+            var store = new AutoUpdateStore(_dataRoot);
+            var ready = store.ReadReady();
+            if (_stagedReady is { } staged && ready is not null && SamePackage(staged, ready)) return;
+            ReleaseUnhandedAttempt(round.Token);
+            round.Token.ThrowIfCancellationRequested();
+            if (ready is not null) await StageAsync(store, ready, round.Token);
+        }
+        catch (Exception error)
+        {
+            AutoUpdateDiagnostics.Write("step=silent-stage " + AutoUpdateDiagnostics.Failure(error));
+            ReleaseUnhandedAttempt();
+        }
+        finally { lock (_exitPermitGate) _staging = null; }
+    }
+
+    private async Task StageAsync(AutoUpdateStore store, AutoUpdateReady ready, CancellationToken token)
+    {
+        RequireOriginal();
+        FlutterDeltaUpdates.RequireHelperCapability(ready.Patch, _registration.Version);
+        using var preparation = AcquirePreparationGate(_registration.Directory);
+        using (AcquireGate(_registration.Directory, "")) RequireNoPendingTransaction(_registration.Directory);
+        var state = store.ReadStateForCheck();
+        var release = SilentUpdatePolicy.RequireReady(ready, state, _registration.Version,
+            FlutterReleaseUpdateSource.ReadTrustedKeysV3(), DateTimeOffset.UtcNow);
+        var directories = store.OpenDirectories();
+        using var package = directories.Downloads.Open(ready.FileName) ?? throw new IOException();
+        if (package.Id != ready.PackageId || package.Stream.Length != ready.Bytes) throw new InvalidDataException();
+        RequireStagingSpace(new DriveInfo(Path.GetPathRoot(_registration.Directory)!).AvailableFreeSpace, ready.Bytes);
+        _root = CreatePreparationWorkspace(_registration.Directory);
+        var artifact = Path.Combine(_root, "installer-" + Guid.NewGuid().ToString("N") + ".exe");
+        using (var output = new FileStream(artifact, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            _own.Add(new(Path.GetFileName(artifact), ready.Bytes, ready.Sha256.ToLowerInvariant()), InstalledUpdatePathLease.Identify(output.SafeFileHandle));
+            await package.Stream.CopyToAsync(output, token);
+            output.Flush(true);
+        }
+        // Held until the helper has taken over: nobody can replace the package meanwhile.
+        var lease = new FileStream(artifact, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            await SilentUpdatePolicy.VerifyPackageAsync(lease, ready,
+                ct => FlutterInstallerPublisherVerifier.VerifyAsync(artifact, ready.Version, ct), token);
+            var bytes = Convert.FromBase64String(ready.ManifestBase64);
+            var manifest = FlutterInstallerManifestV3.Read(bytes);
+            var common = new FlutterInstallerUpdateSource.Manifest("flutter", "windows-x64", "inno-setup",
+                release.Version, release.DownloadUrls[0].Url, release.DownloadSha256, release.Notes,
+                manifest.SignatureKeyId, manifest.Signature);
+            using var signed = System.Text.Json.JsonDocument.Parse(bytes);
+            _download = new(artifact, common, lease, signedManifest: signed.RootElement.Clone())
+                { Patch = ready.Patch, TestChannel = FlutterAutoUpdateDecision.SelectChannel(manifest, state.TestChannel) == FlutterUpdateChannel.Test, ChannelPreference = state.TestChannel };
+        }
+        catch { lease.Dispose(); throw; }
+        _silent = true;
+        (_, var plan, _stagedHelper) = await PrepareHelperAsync(artifact, token);
+        (_stagedPlan, _stagedReady) = (plan, ready);
+        // Withdrawn or switched off while this was copying.
+        if (store.ReadReady() is not { } latest || !SamePackage(latest, ready)) throw new InvalidDataException("silent-ready-changed");
+    }
+
+    // The copy is a convenience: it never takes the last space of the user's disk.
+    internal static void RequireStagingSpace(long free, long package)
+    {
+        if (free < checked(package + AutoUpdateDownloader.DiskReserve)) throw new IOException("silent-stage-low-disk");
+    }
+
+    // The package is leased since it was verified, and the helper verifies it again
+    // before it moves anything. Its own files are compared with the verified copy here.
+    internal static void RequireStagedUnchanged(string root, InstalledUpdatePlan plan)
+    {
+        if (InstalledUpdateFiles.Read<InstalledUpdatePlan>(Path.Combine(root, InstalledUpdatePlan.FileName), 131072) != plan)
+            throw new InvalidDataException("silent-staged-plan-changed");
+        var current = InstalledUpdatePreservation.DescribeHelper(root, Path.Combine(root, "helper"))
+            .Append(InstalledUpdatePreservation.Describe(root, Path.Combine(root, "installer-manifest.json")));
+        if (!InstalledUpdatePreservation.Unpack(plan.HelperFiles).ToHashSet().SetEquals(current))
+            throw new InvalidDataException("silent-staged-helper-changed");
     }
 
     internal static void RequireNoPendingTransaction(string installation, string? ownRoot = null, Func<InstalledUpdateRegistration>? readRegistration = null)

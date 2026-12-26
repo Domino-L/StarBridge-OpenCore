@@ -32,7 +32,11 @@ final class LocalHistoryEntry {
     required this.eventType,
     required this.title,
     required this.detail,
+    this.reasonCode,
+    this.reasonKind,
   });
+  final int? reasonCode;
+  final String? reasonKind;
   final String id, category, eventType, title, detail;
   final DateTime at;
 }

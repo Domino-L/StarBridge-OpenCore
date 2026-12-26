@@ -27,7 +27,7 @@ internal sealed record CommunityPage(string View, string Query, string? Next, Co
     public int? TotalCount { get; init; }
 }
 internal sealed record CommunityQuery(string View, string Query, string? After, string? TargetRef, string? Filters = null);
-internal sealed record CommunityCommand(string Status, string? Error = null)
+internal sealed record CommunityCommand(string Status, string? Error = null) : CommandRefusal
 {
     public int SchemaVersion => 1;
 }
@@ -70,11 +70,11 @@ internal sealed partial class CommunityClient : IDisposable
         _shipLoaners = shipLoaners ?? CommunityShipCatalog.Loaners;
         _shipCatalog = shipCatalog ?? Hangar.HangarShipNames.Lookup;
         _loanerSearchAvailable = loanerSearchAvailable ?? CommunityShipCatalog.Available;
-        var transport = handler ?? new HttpClientHandler
+        var transport = new RelayServicePolicy.Guard(handler ?? new HttpClientHandler
         {
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        };
+        }, community: true);
         _http = new(transport) { Timeout = TimeSpan.FromSeconds(12) };
         Support.RelayClientVersion.Apply(_http);
         // The official wait has its own longer deadline. Ordinary reads keep 12s.
@@ -270,9 +270,11 @@ internal sealed partial class CommunityClient : IDisposable
             using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
             if (!response.IsSuccessStatusCode)
             {
-                // Both refusals are definite: nothing changed, so the UI need not ask to recheck.
-                if (await CommunityRelayRefusal.ReasonAsync(response, callerToken) is { } refusal) return new("rejected", refusal);
-                return new(response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden or HttpStatusCode.NotFound ? "rejected" : "unknown", "refreshRequired");
+                if (response.StatusCode == HttpStatusCode.Forbidden)
+                    return await CommunityRelayRefusal.AdmissionForbiddenAsync(response, token, "refreshRequired");
+                if (await CommunityRelayRefusal.ReasonAsync(response, callerToken, isLeave: action == "leave") is { } refusal)
+                    return new("rejected", refusal);
+                return new(response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound ? "rejected" : "unknown", "refreshRequired");
             }
             current();
             if (target.WpfS2ViewerId is not null)

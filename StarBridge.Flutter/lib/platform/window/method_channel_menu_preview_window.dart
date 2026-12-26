@@ -1,3 +1,4 @@
+import '../../shared/relay_services.dart';
 import 'menu_window_preference_writes.dart';
 
 import 'dart:async';
@@ -400,6 +401,11 @@ final class MethodChannelMenuPreviewWindow
       _profileChat.updateVisibility(visible, args['profileChatRequest'], lease);
     } else if (call.method == 'friendsAction' && _live && _generation != null) {
       final args = call.arguments, lease = _social;
+      if (validMenuFriendsAction(args, _generation) &&
+          args['action'] == 'serviceUpdate') {
+        relayServices.requested?.call();
+        return;
+      }
       if (lease is! MenuFriendsActionLease ||
           args is! Map ||
           !validMenuFriendsAction(args, _generation)) {
@@ -482,6 +488,9 @@ final class MethodChannelMenuPreviewWindow
     );
   }
 
+  void _sendServices() =>
+      _publish(relayServices.packet, method: 'preferencesState');
+
   void _publish(Map<String, Object?> view, {String method = 'friendsView'}) {
     final generation = _generation;
     if (_disposed || !_ownsChannel || !_live || generation == null) return;
@@ -523,6 +532,7 @@ final class MethodChannelMenuPreviewWindow
     _screenshotRequests.retire();
     pageRelay?.retire();
     _feeds.stop();
+    relayServices.removeListener(_sendServices);
     _generation = null;
     _contextTimer?.cancel();
     _social?.show(false);
@@ -658,6 +668,11 @@ final class MethodChannelMenuPreviewWindow
       MenuOpenTrace.nativeReply(request, generation);
       if (shown.isCompleted && !await shown.future) return false;
       _generation = generation;
+      if (live) {
+        relayServices.removeListener(_sendServices);
+        relayServices.addListener(_sendServices);
+        _sendServices();
+      }
       // A successful request is not evidence that Windows revealed the menu.
       visible = await shown.future.timeout(const Duration(seconds: 6));
       // The visible acknowledgement can precede the preview response.
@@ -676,12 +691,15 @@ final class MethodChannelMenuPreviewWindow
       }
       if (visible) {
         if (live) {
-          unawaited(pendingRoot?.then((root) {
-            if (root != null && _generation == generation &&
-                _preferenceWrites.current?.scmWebsiteRoot != root) {
-              _publish({'scmWebsiteRoot': root}, method: 'preferencesState');
-            }
-          }));
+          unawaited(
+            pendingRoot?.then((root) {
+              if (root != null &&
+                  _generation == generation &&
+                  _preferenceWrites.current?.scmWebsiteRoot != root) {
+                _publish({'scmWebsiteRoot': root}, method: 'preferencesState');
+              }
+            }),
+          );
         }
         lifetime.recovery.visible(live: live, pending: _recoveryPending);
       }
@@ -731,6 +749,7 @@ final class MethodChannelMenuPreviewWindow
     _communications?.dispose();
     _profiles?.dispose();
     _features.dispose();
+    relayServices.removeListener(_sendServices);
     _generation = null;
     final shown = _shown;
     if (shown != null && !shown.isCompleted) shown.complete(false);

@@ -42,8 +42,13 @@ class CommunityWorkspaceImage extends StatefulWidget {
     this.decoder = decodeCommunityImage,
     this.peek,
     this.crop,
+    this.fadeOnChange = false,
     super.key,
   });
+
+  /// Fades a different picture in over the shown one. A first picture, equal
+  /// bytes and a removal never animate.
+  final bool fadeOnChange;
 
   /// An already decoded frame for these bytes, used before decoding so a
   /// recycled list row or a refreshed row shows a seen image in the same frame.
@@ -68,14 +73,58 @@ class CommunityWorkspaceImage extends StatefulWidget {
       _CommunityWorkspaceImageState();
 }
 
-class _CommunityWorkspaceImageState extends State<CommunityWorkspaceImage> {
+class _CommunityWorkspaceImageState extends State<CommunityWorkspaceImage>
+    with SingleTickerProviderStateMixin {
   ui.Image? image;
+
+  /// The replaced picture below [image], owned here until the fade ends.
+  ui.Image? _outgoing;
+  AnimationController? _fade;
+  Uint8List? _shownBytes;
   bool failed = false;
   int epoch = 0;
   @override
   void initState() {
     super.initState();
     if (!_adoptPeeked()) unawaited(_decode());
+  }
+
+  /// Owns [next] from here on and releases or fades out the picture before it.
+  void _show(ui.Image next, Uint8List bytes) {
+    final previous = image, before = _shownBytes;
+    _endFade();
+    image = next;
+    _shownBytes = bytes;
+    if (previous == null) return;
+    if (!widget.fadeOnChange ||
+        widget.crop != null ||
+        before == null ||
+        listEquals(before, bytes)) {
+      previous.dispose();
+      return;
+    }
+    final duration = context.tokens.motion.pointerPageSwap;
+    if (duration <= Duration.zero ||
+        resolveStarBridgeInteraction(context).reduceMotion) {
+      previous.dispose();
+      return;
+    }
+    _outgoing = previous;
+    final fade = _fade ??= AnimationController(vsync: this)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed && _outgoing != null) {
+          setState(_endFade);
+        }
+      });
+    fade
+      ..duration = duration
+      ..forward(from: 0);
+  }
+
+  void _endFade() {
+    _fade?.stop();
+    _outgoing?.dispose();
+    _outgoing = null;
   }
 
   /// Takes an already decoded frame for the current bytes, if any.
@@ -85,10 +134,8 @@ class _CommunityWorkspaceImageState extends State<CommunityWorkspaceImage> {
     final peeked = widget.peek?.call(bytes, widget.maxWidth);
     if (peeked == null) return false;
     epoch++;
-    final previous = image;
-    image = peeked;
+    _show(peeked, bytes);
     failed = false;
-    previous?.dispose();
     markCommunityImageShown(bytes);
     return true;
   }
@@ -109,6 +156,7 @@ class _CommunityWorkspaceImageState extends State<CommunityWorkspaceImage> {
         if (image != null) {
           recordCommunityImageRegression(LoadingImageRegression.cleared);
         }
+        _endFade();
         image?.dispose();
         image = null;
       }
@@ -129,9 +177,7 @@ class _CommunityWorkspaceImageState extends State<CommunityWorkspaceImage> {
         decoded.dispose();
         return;
       }
-      final previous = image;
-      setState(() => image = decoded);
-      previous?.dispose();
+      setState(() => _show(decoded, bytes));
       replaced = true;
       markCommunityImageShown(bytes);
     } catch (_) {
@@ -140,6 +186,7 @@ class _CommunityWorkspaceImageState extends State<CommunityWorkspaceImage> {
       if (mounted && current == epoch && !replaced) {
         final previous = image;
         setState(() {
+          _endFade();
           image = null;
           failed = true;
         });
@@ -151,6 +198,8 @@ class _CommunityWorkspaceImageState extends State<CommunityWorkspaceImage> {
   @override
   void dispose() {
     epoch++;
+    _endFade();
+    _fade?.dispose();
     image?.dispose();
     super.dispose();
   }
@@ -220,7 +269,18 @@ class _CommunityWorkspaceImageState extends State<CommunityWorkspaceImage> {
               ),
             )
           : widget.crop == null
-          ? RawImage(image: image, fit: widget.fit)
+          ? _outgoing == null
+                ? RawImage(image: image, fit: widget.fit)
+                // The new picture alone gives the size, as without a fade.
+                : Stack(
+                    fit: StackFit.passthrough,
+                    children: [
+                      Positioned.fill(
+                        child: RawImage(image: _outgoing, fit: widget.fit),
+                      ),
+                      RawImage(image: image, fit: widget.fit, opacity: _fade),
+                    ],
+                  )
           : LayoutBuilder(
               builder: (context, box) {
                 final frame = widget.crop!;

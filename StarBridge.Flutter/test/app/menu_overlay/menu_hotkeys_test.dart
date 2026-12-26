@@ -231,7 +231,13 @@ void main() {
           (calls.singleWhere((c) => c.method == 'preview').arguments
                   as Map)['request']
               as int;
-      expect((calls.last.arguments as Map)['shortcutSettings'], true);
+      // The service-status packet may follow the preview call, so read the
+      // preview call itself instead of whichever call happened to be last.
+      expect(
+        (calls.singleWhere((c) => c.method == 'preview').arguments
+            as Map)['shortcutSettings'],
+        true,
+      );
       await state(request, 'visible');
       expect(await opening, true);
       final read = jsonDecode(

@@ -1,3 +1,5 @@
+import 'official_fleet_members_module.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -30,7 +32,7 @@ import 'official_fleet_governance_workspace.dart';
 import 'official_fleet_governance_copy.dart';
 
 String _text(BuildContext context, String key) {
-  if (const {'ranks', 'roles', 'audit', 'activityPermissions'}.contains(key)) {
+  if (key == 'memberManagement') {
     return fleetGovernanceText(context, key);
   }
   const copy = <String, (String, String, String)>{
@@ -103,9 +105,11 @@ class OfficialFleetManageWorkspace extends StatefulWidget {
     required this.onBack,
     this.hangarSharingPort,
     this.members,
+    this.membersModule,
     super.key,
   });
 
+  final OfficialFleetMembersModule? membersModule;
   final OfficialFleetSummary fleet;
   final OfficialFleetProjection projection;
   final OrganizationCommunication communication;
@@ -126,7 +130,7 @@ class _ManageWorkspaceState extends State<OfficialFleetManageWorkspace> {
   OrganizationCommunication get communication => widget.communication;
   OfficialFleetRallyController get rally => widget.rally;
   ValueListenable<OfficialFleetMemberDirectoryProjection>? get members =>
-      widget.members;
+      widget.membersModule?.projection ?? widget.members;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -153,6 +157,9 @@ class _ManageWorkspaceState extends State<OfficialFleetManageWorkspace> {
       final privacy = personal?.privacy;
       final notifications = personal?.notificationSources;
       return OfficialFleetGovernanceWorkspace(
+        summary: widget.membersModule == null
+            ? null
+            : fleetManagementSummary(widget.membersModule!),
         port: communication.governance,
         source: fleet.sourceRef,
         onAuthorityRead: (authority) {

@@ -75,7 +75,7 @@ class _HangarInventoryPageState extends State<HangarInventoryPage> {
           ? tokens.colors.warning
           : m.phase == 'saved'
           ? tokens.colors.success
-          : tokens.colors.accent;
+          : tokens.colors.stateAccent;
       return Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -200,6 +200,7 @@ class _HangarInventoryPageState extends State<HangarInventoryPage> {
               height: 4,
               child: m.busy
                   ? LinearProgressIndicator(
+                      color: tone,
                       value: MediaQuery.disableAnimationsOf(context)
                           ? .5
                           : null,

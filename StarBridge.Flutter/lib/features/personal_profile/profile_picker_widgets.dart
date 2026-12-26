@@ -167,6 +167,66 @@ class ProfilePickerNumber extends StatelessWidget {
   );
 }
 
+class ProfilePickerUsedBadge extends StatelessWidget {
+  const ProfilePickerUsedBadge(this.label, {this.stretch = false, super.key});
+  final String label;
+
+  /// Span the whole bottom edge so art corner marks cannot peek out beside it.
+  final bool stretch;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    if (stretch) {
+      return Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        child: Container(
+          decoration: BoxDecoration(
+            color: tokens.surfaces.ground.fill,
+            borderRadius: tokens.shape.small,
+          ),
+          padding: EdgeInsets.symmetric(
+            horizontal: tokens.space.xs,
+            vertical: tokens.space.xs,
+          ),
+          margin: EdgeInsets.all(tokens.space.xs),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
+        ),
+      );
+    }
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Container(
+          decoration: BoxDecoration(
+            color: tokens.surfaces.ground.fill,
+            borderRadius: tokens.shape.small,
+          ),
+          padding: EdgeInsets.symmetric(
+            horizontal: tokens.space.sm,
+            vertical: tokens.space.xs,
+          ),
+          margin: EdgeInsets.all(tokens.space.xs),
+          child: Text(
+            label,
+            maxLines: 1,
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class ProfilePickerCard extends StatelessWidget {
   const ProfilePickerCard({
     required this.slots,
@@ -176,6 +236,7 @@ class ProfilePickerCard extends StatelessWidget {
     required this.child,
     this.reason,
     this.onReason,
+    this.onReasonTap,
     super.key,
   });
   final ProfilePickerSlots slots;
@@ -184,6 +245,7 @@ class ProfilePickerCard extends StatelessWidget {
   final Widget child, art;
   final String? reason;
   final ValueChanged<bool>? onReason;
+  final VoidCallback? onReasonTap;
   int? get order => slots.indexOf(id) < 0 ? null : slots.indexOf(id) + 1;
   bool get enabled => order != null || (!slots.full && reason == null);
 
@@ -205,7 +267,7 @@ class ProfilePickerCard extends StatelessWidget {
                     ? SystemMouseCursors.grabbing
                     : SystemMouseCursors.grab)
               : null,
-          onTap: enabled ? () => slots.add(id) : null,
+          onTap: enabled ? () => slots.add(id) : onReasonTap,
           borderRadius: radius,
           child: Container(
             padding: const EdgeInsets.all(6),

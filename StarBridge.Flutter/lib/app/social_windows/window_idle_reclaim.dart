@@ -10,7 +10,8 @@ final class WindowIdleReclaim {
   WindowIdleReclaim(this.channel, {WindowGeneration? generation})
     : generation = generation ?? WindowGeneration();
   final WindowGeneration generation;
-  static const hiddenLifetime = Duration(minutes: 10);
+  // D725：与原生 kRetiredTimeoutMilliseconds 一致。
+  static const hiddenLifetime = Duration(minutes: 1);
   final MethodChannel channel;
   Timer? _timer;
   DateTime? _hiddenSince;

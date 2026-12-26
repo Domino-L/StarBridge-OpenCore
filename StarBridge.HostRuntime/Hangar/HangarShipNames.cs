@@ -11,6 +11,7 @@ internal static class HangarShipNames
         Resource("StarBridge.ShipMedia.json"),
         Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "data", "flutter_assets", "assets", "ships"))));
 
+    internal static bool IsKnownNonShip(string runtimeId) => Catalog.Value.IsKnownNonShip(runtimeId);
     internal static ShipPresentation Lookup(string title) => Catalog.Value.Find(title);
     internal static ShipPresentation Lookup(string code, string displayName) => Catalog.Value.Find(code, displayName);
     internal static string? Image(string? key) => Media.Value.Find(key);

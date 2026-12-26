@@ -8,9 +8,12 @@ import 'package:flutter/material.dart';
 import '../../design_system/brand/brand_lockup.dart';
 import '../../design_system/brand/brand_lockup_spec.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../game_log/game_telemetry_copy.dart';
 import 'onboarding_copy.dart';
 import 'onboarding_models.dart';
 import 'onboarding_progress.dart';
+
+enum CompactSetupStep { log, signIn, telemetry }
 
 class OnboardingFrame extends StatelessWidget {
   const OnboardingFrame({
@@ -27,6 +30,7 @@ class OnboardingFrame extends StatelessWidget {
     this.verifyStatus,
     this.nextLabelKey,
     this.setupStep,
+    this.setupTotal = 0,
     this.onSkip,
     this.nextIsPrimary = true,
     this.windowBar,
@@ -46,9 +50,10 @@ class OnboardingFrame extends StatelessWidget {
 
   /// Copy key overriding the primary button on the current step.
   final String? nextLabelKey;
-  final int? setupStep;
+  final CompactSetupStep? setupStep;
+  final int setupTotal;
 
-  /// Two-step setup: 跳过此步 sits in the footer next to 继续 (WG1-7).
+  /// Compact setup: 跳过此步 sits in the footer next to 继续 (WG1-7).
   final VoidCallback? onSkip;
 
   /// False when the footer's main action is only a skip; the step's own
@@ -61,8 +66,8 @@ class OnboardingFrame extends StatelessWidget {
   /// window could not be moved or maximised (WG1-7).
   final Widget Function(Widget header)? windowBar;
 
-  /// Two-step setup: the step marker sits above the title, in the content
-  /// column, with a two-part bar (WG1-7).
+  /// Compact setup: the step marker sits above the title, in the content
+  /// column, with one segment per step (WG1-7).
   Widget _setupMarker(BuildContext context, int step) {
     final t = context.tokens;
     return Padding(
@@ -70,13 +75,16 @@ class OnboardingFrame extends StatelessWidget {
       child: Row(
         children: [
           Text(
-            copy.text('setupStep').replaceAll('{step}', '$step'),
+            copy
+                .text('setupStep')
+                .replaceAll('{step}', '$step')
+                .replaceAll('{total}', '$setupTotal'),
             key: const Key('onboarding-setup-step'),
             style: Theme.of(context).textTheme.labelMedium
                 ?.copyWith(color: t.colors.accent, fontWeight: FontWeight.w600),
           ),
           SizedBox(width: t.space.md),
-          for (var i = 1; i <= 2; i++) ...[
+          for (var i = 1; i <= setupTotal; i++) ...[
             Container(
               width: 32,
               height: 3,
@@ -87,7 +95,7 @@ class OnboardingFrame extends StatelessWidget {
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
-            if (i == 1) const SizedBox(width: 4),
+            if (i < setupTotal) const SizedBox(width: 4),
           ],
         ],
       ),
@@ -108,13 +116,16 @@ class OnboardingFrame extends StatelessWidget {
             children: [
               SizedBox(height: setupStep == null ? t.space.xl : t.space.xxl),
               if (setupStep case final step? when !view.completed)
-                _setupMarker(context, step),
+                _setupMarker(context, step.index + 1),
               Semantics(
                 header: true,
                 child: Text(
                   view.completed
                       ? copy.text('done.title')
-                      : setupStep == 2
+                      : setupStep == CompactSetupStep.telemetry
+                      ? GameTelemetryCopy.of(Localizations.localeOf(context))
+                            .title
+                      : setupStep == CompactSetupStep.signIn
                       ? copy.text('setupSignInTitle')
                       : copy.title(view.step),
                   style: Theme.of(context).textTheme.displaySmall,
@@ -130,9 +141,11 @@ class OnboardingFrame extends StatelessWidget {
                             ? 'done.lead.online'
                             : 'done.lead.local',
                       )
-                    : setupStep == 2
+                    : setupStep == CompactSetupStep.telemetry
+                    ? GameTelemetryCopy.of(Localizations.localeOf(context)).lead
+                    : setupStep == CompactSetupStep.signIn
                     ? copy.text('setupSignInBody')
-                    : setupStep == 1
+                    : setupStep == CompactSetupStep.log
                     ? copy.text('setupLogBody')
                     : copy.description(view.step),
                 style: Theme.of(context).textTheme.bodyMedium
@@ -269,7 +282,9 @@ class OnboardingFrame extends StatelessWidget {
                         ),
                       if (onSkip case final skip? when !view.completed)
                         StarBridgeActionButton(
-                          controlKey: const Key('onboarding-skip-log'),
+                          controlKey: step == CompactSetupStep.telemetry
+                              ? const Key('onboarding-skip-telemetry')
+                              : const Key('onboarding-skip-log'),
                           kind: StarBridgeActionKind.secondary,
                           onActivate: _tap(
                             view.busy || interactionBlocked ? null : skip,

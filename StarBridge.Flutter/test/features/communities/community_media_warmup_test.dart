@@ -10,6 +10,7 @@ import 'package:starbridge_flutter/features/communities/community_workspace_port
 
 import 'community_navigation_cache_test.dart' show NavigationPort, card;
 import 'community_workspace_test.dart' show workspacePayload, mediaChunk;
+import '../../embedded_avatar_test.dart' show photo;
 
 class PortraitPort extends NavigationPort implements CommunityOwnAvatarSource {
   final reads = <String>[];
@@ -82,7 +83,11 @@ void main() {
     final module = CommunitiesModule(port);
     addTearDown(module.dispose);
     await module.prefetchWorkspace();
-    final model = module.workspaceSession.obtain(port, card.targetRef, card.key);
+    final model = module.workspaceSession.obtain(
+      port,
+      card.targetRef,
+      card.key,
+    );
     expect(model.needsMediaPreparation, true);
     port.failure = 'notAllowed';
     await model.prepareRemainingMedia();
@@ -148,31 +153,37 @@ void main() {
     expect(model.imageLoading('logo'), false);
   });
 
-  test('idle preparation without media stops before remaining portraits', () async {
-    Future<List<String>> prepare({required bool includeMedia}) async {
-      final port = PortraitPort()..memberCount = 20;
-      final module = CommunitiesModule(port);
-      addTearDown(module.dispose);
-      for (var i = 0; i < 20; i++) {
-        if (!await module.workspaceSession.prepareNext(
-          port,
-          card.targetRef,
-          card.key,
-          'en-US',
-          includeMedia: includeMedia,
-        )) {
-          break;
+  test(
+    'idle preparation without media stops before remaining portraits',
+    () async {
+      Future<List<String>> prepare({required bool includeMedia}) async {
+        final port = PortraitPort()..memberCount = 20;
+        final module = CommunitiesModule(port);
+        addTearDown(module.dispose);
+        for (var i = 0; i < 20; i++) {
+          if (!await module.workspaceSession.prepareNext(
+            port,
+            card.targetRef,
+            card.key,
+            'en-US',
+            includeMedia: includeMedia,
+          )) {
+            break;
+          }
         }
+        return port.reads;
       }
-      return port.reads;
-    }
 
-    final withMedia = await prepare(includeMedia: true);
-    final withoutMedia = await prepare(includeMedia: false);
-    expect(withoutMedia.length, lessThan(withMedia.length),
-        reason: 'Non-selected organizations must not prepare remaining media.');
-    expect(withoutMedia, isNot(contains('banner')));
-  });
+      final withMedia = await prepare(includeMedia: true);
+      final withoutMedia = await prepare(includeMedia: false);
+      expect(
+        withoutMedia.length,
+        lessThan(withMedia.length),
+        reason: 'Non-selected organizations must not prepare remaining media.',
+      );
+      expect(withoutMedia, isNot(contains('banner')));
+    },
+  );
 
   test(
     'warmup is bounded and does not read banners or additional member pages',
@@ -201,7 +212,7 @@ void main() {
     'verified self portrait is ready while network pictures are still pending',
     () async {
       final port = PortraitPort()
-        ..ownAvatarImageData = 'data:image/png;base64,AQID'
+        ..ownAvatarImageData = photo
         ..hold = Completer<void>();
       final module = CommunitiesModule(port);
       addTearDown(module.dispose);
@@ -212,7 +223,7 @@ void main() {
         card.targetRef,
         card.key,
       );
-      expect(model.image('b' * 32), orderedEquals([1, 2, 3]));
+      expect(model.image('b' * 32), base64Decode(photo.split(',').last));
       expect(port.reads, isNot(contains('b' * 32)));
       expect(model.image('logo'), isNull);
       port.hold!.complete();

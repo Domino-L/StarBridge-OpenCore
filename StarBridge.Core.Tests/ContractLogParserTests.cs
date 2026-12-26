@@ -11,8 +11,41 @@ internal static class ContractLogParserTests
     private static string Hud(string text, string objective = "") => Stamp +
         $"<SHUDEvent_OnNotification> Added notification \"{text}: \" [58] to queue. New queue size: 1, MissionId: [{M}], ObjectiveId: [{objective}] [Team_CoreGameplayFeatures][Missions][Comms]";
     private static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
+    internal static void Markup()
+    {
+        const string marked = "约里特卷宗：海伯利安项目<EM4>[蓝图]</EM4>";
+        var data = new RegexLogEventParser().TryParse(Hud("已接受合约：" + marked))!.Contract!;
+        Require(data.Text == "约里特卷宗：海伯利安项目[蓝图]" && data.TextMarkup == marked, "HUD emphasis");
+        Require(GameTextMarkup.Normalize("<B>" + marked + "</B>") == marked, "remove foreign tags");
+        Require(GameTextMarkup.Runs(marked).SequenceEqual(new (string, int?)[]
+            { ("约里特卷宗：海伯利安项目", null), ("[蓝图]", 4) }), "paired");
+        const string nested = "<EM4>a<EM12>b</EM12>c</EM4>d";
+        Require(GameTextMarkup.Normalize(nested) == nested && GameTextMarkup.Runs(nested).SequenceEqual(
+            new (string, int?)[] { ("a", 4), ("b", 12), ("c", 4), ("d", null) }), "nested");
+        foreach (var text in new[] { "plain", "A < B", "<3", "<EM4>x", "</EM4>", "<EM4><EM2>x</EM4></EM2>" })
+            Require(GameTextMarkup.Normalize(text) is null, text);
+        foreach (var text in new[] { "plain", "A < B", "<3" })
+            Require(GameTextMarkup.Runs(text).Single() == (text, (int?)null), text);
+
+        var strict = new System.Text.Json.JsonSerializerOptions
+        {
+            UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+        };
+        var json = System.Text.Json.JsonSerializer.Serialize(data);
+        var old = System.Text.Json.JsonSerializer.Deserialize<LegacyEvidence>(json, strict)!;
+        var restored = System.Text.Json.JsonSerializer.Deserialize<ContractLogEvidence>(
+            System.Text.Json.JsonSerializer.Serialize(old))!;
+        Require(old.Text == data.Text && restored.Text == data.Text && restored.TextMarkup is null,
+            "0.7.4.x evidence shape stays plain in both directions");
+    }
+
+    private sealed record LegacyEvidence(string MissionId, string? ObjectiveId, string? Contract,
+        string? DefinitionId, string? State, bool Created, string? Text, string? PlayerId,
+        bool ObjectiveUpserted, bool PlayerEnd, bool OrisonStart);
+
     internal static void RunAll()
     {
+        Markup();
         // Sanitized excerpts: RESEARCH sections 3/4/5/9, SURVEY and EXAMPLES section 1.
         var parser = new RegexLogEventParser(); var cases = 0;
         foreach (var text in new[] { "已接受合约：需要战术打击群", "Contract Accepted: Tactical Strike Group" })
@@ -21,6 +54,33 @@ internal static class ContractLogParserTests
             Require(e?.Type == FleetEventType.ContractAccepted && e.Contract?.MissionId == M &&
                 e.Contract.Text == (text.StartsWith("Contract", StringComparison.Ordinal) ? "Tactical Strike Group" : "需要战术打击群") && e.Timestamp == DateTimeOffset.Parse("2026-10-18T04:17:34.311Z"), $"local acceptance and log clock ({text}; {e?.Type}; {e?.Contract?.MissionId}; {e?.Timestamp})");
         }
+        cases++;
+        foreach (var (notice, expected) in new[]
+        {
+            ("已接受合约：约里特卷宗：海伯利安项目<EM4>[蓝图]</EM4>", "约里特卷宗：海伯利安项目[蓝图]"),
+            ("Contract Accepted: Jorrit Dossier: Project Hyperion<EM4>[BLUEPRINT]</EM4>", "Jorrit Dossier: Project Hyperion[BLUEPRINT]"),
+            ("Contract Accepted: A < B, <3, 5<6", "A < B, <3, 5<6")
+        })
+        {
+            var e = parser.TryParse(Hud(notice));
+            Require(e?.Type == FleetEventType.ContractAccepted && e.Contract?.Text == expected, notice);
+            cases++;
+        }
+        foreach (var (notice, expected) in new[]
+        {
+            ("新的任务：前往<EM1>平台</EM1>", "前往平台"),
+            ("New Objective: Reach <EM1>platform</EM1>", "Reach platform")
+        })
+        {
+            var e = parser.TryParse(Hud(notice, O));
+            Require(e?.Type == FleetEventType.ContractObjective && e.Contract?.Text == expected, notice);
+            cases++;
+        }
+        Require(parser.TryParse(Hud("新的任务：<EM1>抵达索兰奇平台</EM1>", O))?.Contract is
+            { Text: "抵达索兰奇平台", OrisonStart: false }, "display cleanup preserves raw siege matching");
+        cases++;
+        Require(parser.TryParse(Hud("Joined channel '<EM1>Arrow</EM1> : <EM4>Pilot_A</EM4>'")) is
+            { Type: FleetEventType.PlayerEnteredShip, Ship: "Arrow", ShipOwner: "Pilot_A" }, "ship channel markup");
         cases++;
         Require(parser.TryParse(Hud("新的任务：抵达索兰奇平台"))?.Contract is
             { OrisonStart: true, ObjectiveId: null, MissionId: M }, "verified siege HUD with no objective ID");

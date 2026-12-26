@@ -13,6 +13,13 @@ public sealed partial class AccountBridgeRuntime
     private void ConfigureMissionRecords(string dataRoot)
     {
         _localMissionRecords = new(dataRoot);
+        _localMissionRecords.RecordsChanged += (owner, version) =>
+        {
+            var current = GameplayOwner();
+            if (_disposed || current.Context != owner || MissionRecordsLocalMode) return;
+            _dispatcher.PublishDomainEvent("missionRecords.changed", current.Generation,
+                new { schemaVersion = 1, recordsVersion = version });
+        };
         _missionRecords = new(_localMissionRecords, GameplayOwner, MissionImportUnavailableReason,
             GameplayHandle, () => _gameLog?.BoundLivePathForHistory);
         _gameLog?.ConfigureMissionRecords(_localMissionRecords);
@@ -39,7 +46,7 @@ public sealed partial class AccountBridgeRuntime
         // Cold local/first-use graphs do not construct an account record store.
         return Task.FromResult(request.Name == "missionRecords.summary"
             ? new BridgeDispatchBatch(BridgeEnvelope.Response(request, new { schemaVersion = 1,
-                groups = Array.Empty<LocalMissionGroup>(), total = 0, importAvailable = false, importUnavailableReason = reason }), [])
+                recordsVersion = 0L, groups = Array.Empty<LocalMissionGroup>(), total = 0, importAvailable = false, importUnavailableReason = reason }), [])
             : MissionRecordsRuntime.Error(request, "unavailable", reason));
     }
 }

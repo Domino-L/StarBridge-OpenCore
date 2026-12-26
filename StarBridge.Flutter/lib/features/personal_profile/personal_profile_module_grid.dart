@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
@@ -514,7 +515,10 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
           visitorView: widget.visitorView,
           includeLocalTime: widget.includeLocalTime,
           gameplayTime: widget.gameplayTime,
-          achievementPicks: item.achievementIds ?? widget.achievementPicks,
+          achievementPicks:
+              widget.achievementPicks ??
+              widget.projection.showcaseData.achievementShowcase,
+          achievementExtras: ProfileAchievementSlots.groups(normalized),
           onEmpty:
               !widget.isVisitor &&
                   !widget.visitorView &&
@@ -552,29 +556,37 @@ class _PersonalProfileModuleGridState extends State<PersonalProfileModuleGrid> {
     final scope = ProfileAchievementsScope.of(context);
     final collection = scope?.collection.value;
     if (collection == null || !collection.isReady) return;
-    final picks =
-        item.achievementIds ?? widget.achievementPicks ?? const <String>[];
-    // An automatic first showcase already displays the latest earned items.
-    // An empty extra showcase, in contrast, really is empty.
-    final useRecent =
-        initialSlot != null &&
-        picks.isEmpty &&
-        !ProfileAchievementSlots.isExtra(item.moduleId);
+    final main =
+        widget.achievementPicks ?? original.showcaseData.achievementShowcase;
+    final index = ProfileAchievementSlots.ids.indexOf(item.moduleId);
+    final shown = profileOwnerAchievementGroups(
+      collection,
+      main,
+      ProfileAchievementSlots.groups(widget.layout),
+    );
+    final automatic = index == 0 && (main == null || main.isEmpty);
+    final selected = [
+      if (!automatic || initialSlot != null)
+        for (final entry in shown[index]) entry.definition.id,
+    ];
     final result = await showProfileAchievementPicker(
       context,
       collection: collection,
       initialSlot: initialSlot,
-      selected: useRecent
-          ? [
-              for (final item in profileOwnerAchievements(collection, picks))
-                item.definition.id,
-            ]
-          : picks,
+      selected: selected,
+      usedElsewhere: {
+        for (final (number, group) in shown.indexed)
+          if (number != index)
+            for (final entry in group) entry.definition.id: number + 1,
+      },
     );
     if (mounted &&
         widget.editing &&
         result != null &&
         identical(original, widget.projection)) {
+      // Applying an unchanged preview must not materialize recents or
+      // discard hidden legacy picks.
+      if (listEquals(result, selected)) return;
       if (ProfileAchievementSlots.isExtra(item.moduleId)) {
         _emit([
           for (final current in widget.layout)

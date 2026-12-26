@@ -177,6 +177,6 @@ internal interface IOfficialFleetConnectedTransport
     // (the tombstone and the 150 s lease are the backstop).
     Task WithdrawAsync(BridgeAccountContext owner, long seq, CancellationToken token);
     Task<OfficialFleetConnectedResult> WaitActivityAsync(OfficialFleetConnectedTarget target, string sourceRef, long after,
-        int waitSeconds, CancellationToken token);
+        int waitSeconds, CancellationToken token, Action<string> reopening);
     Task<OfficialFleetConnectedResult> ReadListAsync(OfficialFleetConnectedTarget target, string sourceRef, CancellationToken token);
 }

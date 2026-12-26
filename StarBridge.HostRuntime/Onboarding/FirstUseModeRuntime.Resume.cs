@@ -68,6 +68,10 @@ internal sealed partial class FirstUseModeRuntime
                 ? await candidate.ReauthorizeFirstUseCandidateAsync(OnlineIntent(pending), token).ConfigureAwait(false)
                 : await candidate.ResumeFirstUseCandidateAsync(OnlineIntent(pending), token).ConfigureAwait(false);
         }
+        catch (Auth.ScmUpstreamBlockedException)
+        {
+            throw new LocalFirstUseException(Account.AccountBridgeStableErrors.ScmUnreachable);
+        }
         finally { _identityGate.Release(); }
     }
 }

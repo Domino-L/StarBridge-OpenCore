@@ -59,16 +59,12 @@ public static partial class GameplayHistoryScanner
         Action<GameplayHistoryProgress>? progress = null) =>
         ScanWithProgress(gameLogPath, verifiedHandle, cutoff, cancellation, TimeProvider.System, progress);
 
-    internal sealed record ArchiveCheckpoints(Func<string, long, bool> Skip,
-        Action<string, long, DateTimeOffset?, DateTimeOffset?> Completed, Action CheckBlock);
-
     // Same verified first/last timestamps and cutoff as the cumulative preview.
     // The archive name and exact times are transient inputs to the local recorder.
     internal static void ScanIntervals(string path, string handle, DateTimeOffset cutoff, CancellationToken token,
         Action<GameplayHistoryProgress> progress, Action<string, DateTimeOffset, DateTimeOffset> interval,
-        TimeZoneInfo? zone = null, Action<IReadOnlyList<GameplayRecordChange>>? detailed = null,
-        ArchiveCheckpoints? checkpoints = null) =>
-        ScanWithProgress(path, handle, cutoff, token, TimeProvider.System, progress, interval, zone, detailed, checkpoints);
+        TimeZoneInfo? zone = null, Action<IReadOnlyList<GameplayRecordChange>>? detailed = null) =>
+        ScanWithProgress(path, handle, cutoff, token, TimeProvider.System, progress, interval, zone, detailed);
 
     // Instance clock seam keeps progress/cancellation tests deterministic without global state.
     private static GameplayHistoryPreview ScanCore(string gameLogPath, string verifiedHandle,
@@ -78,10 +74,9 @@ public static partial class GameplayHistoryScanner
     private static GameplayHistoryPreview ScanWithProgress(string gameLogPath, string verifiedHandle,
         DateTimeOffset cutoff, CancellationToken cancellation, TimeProvider clock,
         Action<GameplayHistoryProgress>? progress, Action<string, DateTimeOffset, DateTimeOffset>? observe = null,
-        TimeZoneInfo? zone = null, Action<IReadOnlyList<GameplayRecordChange>>? detailed = null,
-        ArchiveCheckpoints? checkpoints = null)
+        TimeZoneInfo? zone = null, Action<IReadOnlyList<GameplayRecordChange>>? detailed = null)
     {
-        var budget = new ScanBudget(clock, cancellation, progress, checkpoints?.CheckBlock);
+        var budget = new ScanBudget(clock, cancellation, progress);
         budget.Check();
         if (!OperatingSystem.IsWindows()) throw Error("unavailable");
         var path = ValidatePath(gameLogPath);
@@ -106,7 +101,6 @@ public static partial class GameplayHistoryScanner
             foreach (var file in files)
             {
                 budget.Check();
-                if (checkpoints?.Skip(file.Path, file.Length) == true) { budget.FileFinished(); continue; }
                 Interval? interval;
                 try
                 {
@@ -116,7 +110,7 @@ public static partial class GameplayHistoryScanner
                 {
                     unreadable++;
                     skipped++;
-                    budget.FileFinished(detailedSkipped: checkpoints is not null);
+                    budget.FileFinished();
                     continue;
                 }
                 var detailSkipped = false;
@@ -125,11 +119,8 @@ public static partial class GameplayHistoryScanner
                     try { ReadDetailedArchive(file.Path, file.Length, handle, cutoff, now, zone, budget, block, ref line, detailed); }
                     catch (WriteSharingConflict) { detailSkipped = true; }
                     catch (Exception e) when (ReadError(e) || e is GameplayTimeException or RegexMatchTimeoutException or
-                        InvalidOperationException or ArgumentException) { detailSkipped = checkpoints is not null; }
+                        InvalidOperationException or ArgumentException) { }
                 }
-                // A successfully read file without an attributable session is also finished.
-                // A failed read or detail write must remain eligible for a later retry.
-                if (!detailSkipped) checkpoints?.Completed(file.Path, file.Length, interval?.Start, interval?.End);
                 budget.FileFinished(detailSkipped);
                 if (detailSkipped) skipped++;
                 if (interval is null) { skipped++; continue; }
@@ -201,7 +192,6 @@ public static partial class GameplayHistoryScanner
         while (remaining > 0)
         {
             budget.Check();
-            budget.CheckBlock();
             var read = stream.Read(block, 0, (int)Math.Min(remaining, block.Length));
             if (read == 0) throw new IOException(); // Truncated during the snapshot.
             remaining -= read;
@@ -354,9 +344,8 @@ public static partial class GameplayHistoryScanner
     }
 
     private sealed class ScanBudget(TimeProvider clock, CancellationToken cancellation,
-        Action<GameplayHistoryProgress>? progress, Action? checkBlock = null)
+        Action<GameplayHistoryProgress>? progress)
     {
-        internal void CheckBlock() => checkBlock?.Invoke();
         private long _reported = clock.GetTimestamp();
         private GameplayHistoryProgress _value = new("discovering", 0, 0, 0, 0);
         internal void Check()

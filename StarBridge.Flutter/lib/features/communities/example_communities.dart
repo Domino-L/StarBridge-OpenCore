@@ -32,8 +32,6 @@ import 'community_invite_port.dart';
 import 'community_logs_port.dart';
 import 'community_disband_port.dart';
 import 'example_community_logs.dart';
-import '../settings/local_privacy_port.dart';
-import 'example_admission_privacy.dart';
 
 final class ExampleCommunities
     implements
@@ -451,9 +449,6 @@ final class ExampleCommunities
   }) => _memberRoles.save(readWorkspace, requestId, editRef, roleKey);
   final _inviteReceipts = <String, String>{};
   int _previewSequence = 0;
-  final _privacy = ExampleAdmissionPrivacy();
-
-  LocalPrivacyPort createAdmissionPrivacy() => _privacy.open();
 
   @override
   Future<CommunityInvitePreview> previewInvite(String inviteCode) async {
@@ -731,7 +726,6 @@ final class ExampleCommunities
     _intents.clear();
     _invitePreviews.clear();
     _inviteReceipts.clear();
-    _privacy.reset();
     await _invalidations.close();
   }
 

@@ -73,7 +73,7 @@ class LobbyRoomCard extends StatelessWidget {
           border: Border(
             left: BorderSide(
               color: joined
-                  ? colors.accent
+                  ? colors.stateAccent
                   : colors.textSecondary.withValues(alpha: .2),
               width: 3,
             ),

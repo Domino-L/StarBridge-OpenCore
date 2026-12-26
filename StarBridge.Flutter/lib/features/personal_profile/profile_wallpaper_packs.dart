@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import 'personal_profile_wallpaper_catalog.dart';
+
 typedef WallpaperImageLookup = Future<WallpaperImageStatus> Function(String id);
 
 typedef WallpaperPreferences = ({String line, bool autoDownloadUnlocked});
@@ -85,12 +87,69 @@ abstract interface class ProfileWallpaperPacks {
   Future<WallpaperSettings> saveSettings(WallpaperPreferences settings);
 }
 
+/// Candidate IDs narrow the request. Only the Host can authorize a transfer.
+abstract interface class AutomaticWallpaperDownloads {
+  /// Returns candidates the Host skipped so a later observation can retry them.
+  Future<Set<String>> queueAutomatic(String pack, List<String> imageIds);
+}
+
+bool publicWallpaper(String id) =>
+    id == PersonalProfileWallpaperCatalog.pageDefaultId ||
+    freeProfileWallpapers.contains(id);
+
+Future<void> queueAutomaticWallpapers(
+  ProfileWallpaperPacks port,
+  int generation,
+  List<ProfileWallpaperPack> packs,
+  Set<String> eligible,
+  Set<String> requested,
+) async {
+  bool current() => port.available && port.generation == generation;
+  if (port is! AutomaticWallpaperDownloads || !current()) return;
+  final automatic = port as AutomaticWallpaperDownloads;
+  if (!(await port.settings()).saved.autoDownloadUnlocked) return;
+  for (final pack in packs) {
+    if (!current()) return;
+    final ids = pack.imageIds
+        .where((id) => eligible.contains(id) && !requested.contains(id))
+        .toList();
+    if (ids.isEmpty) continue;
+    final skipped = await automatic.queueAutomatic(pack.id, ids);
+    if (!current()) return;
+    requested.addAll(ids.where((id) => !skipped.contains(id)));
+  }
+}
+
 /// A live picker re-reads its own account's unlocks after redemption.
 /// A newly opened picker already does that in its initial load.
 abstract final class ProfileWallpaperRefresh {
   static final _signals = Expando<ValueNotifier<int>>();
   static ValueNotifier<int> of(ProfileWallpaperPacks port) =>
       _signals[port] ??= ValueNotifier(0);
+  static Future<void> redeemed(
+    ProfileWallpaperPacks? port,
+    Iterable<String> ids,
+  ) async {
+    notify(port);
+    if (port == null || !port.available) return;
+    final generation = port.generation;
+    try {
+      final packs = await port.packs();
+      if (port.generation != generation || !port.available) return;
+      final owned = await port.unlocks();
+      if (owned == null) return;
+      await queueAutomaticWallpapers(
+        port,
+        generation,
+        packs,
+        ids.where(owned.imageIds.contains).toSet(),
+        <String>{},
+      );
+    } on Object {
+      // The Host unlock observer can still queue a late manifest.
+    }
+  }
+
   static void notify(ProfileWallpaperPacks? port) {
     if (port != null) of(port).value++;
   }

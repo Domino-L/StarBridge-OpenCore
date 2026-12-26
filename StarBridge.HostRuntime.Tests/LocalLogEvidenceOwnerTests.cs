@@ -12,6 +12,44 @@ internal static partial class LocalLogEvidenceOwnerTests
 {
     private static readonly DateTimeOffset Start = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
     private static string Op() => Guid.NewGuid().ToString("N");
+
+    internal static Task SignInScanFailures()
+    {
+        void Check(string contents, string expected, Action<Fixture>? prepare = null)
+        {
+            using var f = new Fixture { SetupComplete = false };
+            f.Running(Start.AddMinutes(-1));
+            File.WriteAllText(f.Log, contents);
+            var source = f.Store.SelectSource(f.Store.Read().Revision, Op(), f.Log, "LIVE", () => true);
+            prepare?.Invoke(f);
+            Expect(expected, () => FirstUseBridgeDispatcher.ConfirmSignInEvidence(
+                f.Owner, source.SelectedSourceKey!, default));
+            Require(f.Store.Read().Profiles.Count == 0, "A scan failure never confirms a profile.");
+        }
+        Check("ordinary\n", "firstUse.log_no_identity");
+        Check(Line(Start.AddMinutes(-2)) + Line(Start.AddMinutes(-3), "Other-Pilot", "200"),
+            "firstUse.multiple_game_accounts");
+        Check("unfinished", "firstUse.log_changing");
+        Check("", "firstUse.log_too_large", f => f.Clock.TimestampStep = TimeSpan.TicksPerMinute);
+        Check("", "firstUse.log_unreadable_scan", f => File.WriteAllBytes(f.Log, [0xff, 0x0a]));
+        Check("ordinary\n", "firstUse.game_not_running", f => f.Process = new("notRunning"));
+        Check("ordinary\n", "firstUse.game_process_unreadable", f => f.Process = new("unknown"));
+        Check("ordinary\n", "firstUse.game_other_folder", f =>
+            f.Process = new("running", f.NewLog("PTU"), Start, "fixture-game-session"));
+        return Task.CompletedTask;
+    }
+
+    internal static Task SignInBlocked(string state, string expected, bool otherFolder = false)
+    {
+        using var f = new Fixture { SetupComplete = false };
+        var source = f.Select().SourceKey!;
+        f.Process = state == "running"
+            ? new(state, otherFolder ? f.NewLog("PTU") : f.Log.ToUpperInvariant(), Start, "fixture-game-session")
+            : new(state);
+        Expect(expected, () => FirstUseBridgeDispatcher.ConfirmSignInEvidence(f.Owner, source, default));
+        return Task.CompletedTask;
+    }
+
     private static string Line(DateTimeOffset at, string handle = "Pilot-Example", string id = "100", bool precise = true) =>
         $"<{at.ToString(precise ? "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'" : "yyyy-MM-dd'T'HH:mm:ss'Z'")}> nickname=\"{handle}\" playerGEID={id}\n";
 
@@ -33,6 +71,7 @@ internal static partial class LocalLogEvidenceOwnerTests
             ("submission receipts preserve BOM and CRLF offsets", () => IdentityLineRecheckBytes(false, crlf: true)),
             ("submission reads shared identity and gateway receipt once", () => IdentityLineRecheckBytes(false, shared: true)),
             ("automatic confirmation requires trusted game identity events", TrustedIdentityCases),
+            ("current identity predates folder selection", BeforeSelection),
             ("trusted identity appended after initial scan confirms without rescan", TrustedIdentityIncremental),
             ("automatic commit rechecks appended login identity", TrustedIdentityCommit),
             ("confirmHandle accepts non-whitelisted current evidence", () => ConfirmHandle(5, untrustedCurrent: true).GetAwaiter().GetResult()),
@@ -73,6 +112,7 @@ internal static partial class LocalLogEvidenceOwnerTests
             ("source/version separation and no automatic profile merge", Sources),
             ("live identity precedence and confirmed association after game exit", CurrentAndExit),
             ("pending confirmation rechecks source, session, content and context", Confirmation),
+            ("history commit rejects identity appended during recheck", HistoryAppendDuringConfirm),
             ("confirmHandle accepts unchanged history after 11 seconds", () => ConfirmHandle(11).GetAwaiter().GetResult()),
             ("confirmHandle rejects changed history after 11 seconds", () => ConfirmHandle(11, changed: true).GetAwaiter().GetResult()),
             ("confirmHandle accepts history within 10 seconds through the bridge", () => ConfirmHandle(5).GetAwaiter().GetResult()),
@@ -83,6 +123,35 @@ internal static partial class LocalLogEvidenceOwnerTests
             ("cancellation, bounds, unsafe nodes and cooperative deadline", Failures)
         };
         foreach (var test in cases) { test.Test(); Console.WriteLine("PASS first-use evidence owner: " + test.Name); }
+    }
+
+    private static void HistoryAppendDuringConfirm()
+    {
+        // The store calls Check repeatedly. Measure the final check on an identical clean commit
+        // so an earlier injection cannot be caught by a later scan even on the old implementation.
+        using var control = new Fixture();
+        File.WriteAllText(control.Log, GatewayLine(Start.AddMinutes(-1)));
+        var original = control.Select();
+        var remaining = 0;
+        control.Owner.Confirm(original.SourceKey!, original.EvidenceKey!, () => { remaining++; return true; });
+        using var f = new Fixture();
+        File.WriteAllText(f.Log, GatewayLine(Start.AddMinutes(-1)));
+        var confirming = false;
+        var appended = false;
+        var owner = new LocalLogEvidenceOwner(f.Store, () => f.Process, f.Clock, afterHistoryVerification: () =>
+        {
+            if (!confirming || appended || --remaining != 0) return;
+            File.AppendAllText(f.Log, GatewayLine(Start, "Other-Pilot", "200"));
+            appended = true;
+        });
+        var candidate = owner.Select(f.Store.Read().Revision, f.Log, "LIVE");
+        Require(candidate.Origin == "history", "Confirmation must use the historical scan.");
+        var revision = f.Store.Read().Revision;
+        confirming = true;
+        Expect("firstUse.context_changed", () => owner.Confirm(candidate.SourceKey!, candidate.EvidenceKey!));
+        var saved = f.Store.Read();
+        Require(appended && saved.Revision == revision && saved.Profiles.Count == 0,
+            "The commit guard must reject late identity evidence before saving a profile.");
     }
 
     private static void AutoFirst()
@@ -234,6 +303,19 @@ internal static partial class LocalLogEvidenceOwnerTests
         if (deferredStatistics)
             Require(new LocalGameplayTimeStore(device).Read(saved.ActiveProfileId!).Consent == GameplayRecordingConsent.Allowed,
                 "Shared completion transfers the deferred allow to the ordinary profile consent store.");
+    }
+
+    private static void BeforeSelection()
+    {
+        using var f = new Fixture();
+        f.Running(Start.AddMinutes(-2));
+        File.WriteAllText(f.Log, Line(Start.AddMinutes(-1)));
+        var selected = f.Select();
+        var refreshed = f.Refresh();
+        foreach (var value in new[] { selected, refreshed })
+            Require(value is { State: "candidate", Origin: "current", Handle: "Pilot-Example",
+                RequiresFreshEvidence: false, ScopeChecked: false },
+                "An already running session is read from the start before a fresh-evidence gate exists.");
     }
 
     private static void OversizedHistory()

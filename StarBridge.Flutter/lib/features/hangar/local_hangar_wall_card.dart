@@ -51,7 +51,10 @@ final class LocalHangarWallMetrics {
     final cell = (width - gapX * (columns - 1)) / columns;
     final image = cell * localHangarArtAspect;
     final scaler = MediaQuery.textScalerOf(context);
-    double line(double size, double height) => scaler.scale(size) * height;
+    // Text lays out on whole pixels, so each line is rounded up; the exact
+    // product left real CJK lines 0.6px taller than the cell.
+    double line(double size, double height) =>
+        (scaler.scale(size) * height).ceilToDouble();
     final text = compact
         ? 3 + line(12.5, 1.3) + line(11, 1.3)
         : 5 + line(14, 1.3) + line(12, 1.35);

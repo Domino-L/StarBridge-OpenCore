@@ -136,7 +136,7 @@ void main() {
     expect(port.calls, ['catalog']);
     expect(changed, 1);
     expect(
-      find.textContaining('copy on the server is deleted'),
+      find.textContaining('Others see the catalog image only'),
       findsOneWidget,
     );
     expect(
@@ -176,7 +176,7 @@ void main() {
       );
       await tester.pumpAndSettle(); // localizations load asynchronously
       expect(
-        find.textContaining('copy on the server is deleted'),
+        find.textContaining('Others see the catalog image only'),
         findsOneWidget,
       );
       await tester.tap(find.text('My image'));
@@ -185,7 +185,7 @@ void main() {
       expect(changed, 0);
       expect(find.text('Could not save. Try again.'), findsOneWidget);
       expect(
-        find.textContaining('copy on the server is deleted'),
+        find.textContaining('Others see the catalog image only'),
         findsOneWidget,
       );
 
@@ -197,7 +197,7 @@ void main() {
       expect(changed, 1);
       expect(find.text('Could not save. Try again.'), findsOneWidget);
       expect(
-        find.textContaining('copy on the server is deleted'),
+        find.textContaining('Others see the catalog image only'),
         findsOneWidget,
       );
     },

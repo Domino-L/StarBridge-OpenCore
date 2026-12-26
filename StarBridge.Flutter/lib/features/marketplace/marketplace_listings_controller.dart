@@ -15,7 +15,7 @@ import 'marketplace_recovery.dart';
 import 'marketplace_quality.dart';
 import 'marketplace_order_full.dart';
 import 'marketplace_row_changes.dart';
-import 'marketplace_trades_controller.dart' show marketplaceAppBinding;
+import 'marketplace_trades_controller.dart' show marketplaceAppBinding, marketQualityRejections;
 export 'marketplace_listing_draft.dart';
 export 'marketplace_listing_reads.dart' show MarketplaceListingsPort,
     MarketplaceListingLookup, MarketplaceListingResults, ListingReadSection;
@@ -796,5 +796,5 @@ bool listingDefiniteRejection(String code) => const {
   'marketplace.listing_cannot_publish', 'marketplace.listing_quantity_below_ongoing',
   'marketplace.checklist_invalid', 'marketplace.template_limit', 'marketplace.template_system',
   'marketplace.not_owner', 'marketplace.listing_rejected',
-  'marketplace.trade_rejected',
+  'marketplace.trade_rejected', ...marketQualityRejections,
 }.contains(code);

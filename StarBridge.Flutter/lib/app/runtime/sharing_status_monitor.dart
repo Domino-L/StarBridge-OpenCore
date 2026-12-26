@@ -78,6 +78,11 @@ class SharingStatusMonitor extends ValueNotifier<String?> {
   }
 
   String? _project() {
+    // Ships and activity are seen while he is offline as well.
+    if (controller.status == LocalPrivacyStatus.ready) {
+      if (controller.stillShared.isNotEmpty) return 'notStopped';
+      if (controller.maybeShared.isNotEmpty) return 'maybeShared';
+    }
     if (isOffline ||
         controller.status != LocalPrivacyStatus.ready ||
         (!controller.savedPublicationEnabled &&
@@ -118,7 +123,11 @@ class SharingStatusMonitor extends ValueNotifier<String?> {
       _epoch = controller.scopeEpoch;
       _clearGrace();
     }
-    final names = controller.savedCommunityChoicesPending
+    final names = controller.stillShared.isNotEmpty
+        ? controller.stillShared
+        : controller.maybeShared.isNotEmpty
+        ? controller.maybeShared
+        : controller.savedCommunityChoicesPending
         ? unconfirmedOrganizationNames(
             controller.savedSettings,
             controller.communityTargets,

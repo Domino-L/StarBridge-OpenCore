@@ -198,7 +198,7 @@ class MissionRecordsImport extends StatelessWidget {
                           source: source,
                           barrierDismissible: false,
                           builder: (_) =>
-                              _MissionScanDialog(controller, source: source),
+                              RecordScanDialog(controller, source: source),
                         );
                       }
                       await operation;
@@ -255,15 +255,21 @@ class MissionRecordsImport extends StatelessWidget {
   );
 }
 
-class _MissionScanDialog extends StatefulWidget {
-  const _MissionScanDialog(this.controller, {required this.source});
-  final MissionRecordsController controller;
+class RecordScanDialog extends StatefulWidget {
+  const RecordScanDialog(
+    this.controller, {
+    super.key,
+    required this.source,
+    this.title,
+  });
+  final String? title;
+  final RecordScanController controller;
   final InteractionSource source;
   @override
-  State<_MissionScanDialog> createState() => _MissionScanDialogState();
+  State<RecordScanDialog> createState() => _RecordScanDialogState();
 }
 
-class _MissionScanDialogState extends State<_MissionScanDialog> {
+class _RecordScanDialogState extends State<RecordScanDialog> {
   bool _closing = false;
   @override
   void initState() {
@@ -317,7 +323,7 @@ class _MissionScanDialogState extends State<_MissionScanDialog> {
           child: StarBridgeAlertDialog(
             key: const Key('mission-record-scan'),
             scrollable: true,
-            title: t('import'),
+            title: widget.title ?? t('import'),
             content: SizedBox(
               width: 440,
               child: Column(

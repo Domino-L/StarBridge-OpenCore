@@ -5,14 +5,13 @@ import 'swift_leaderboard.dart';
 import 'swift_leaderboard_page.dart';
 import 'achievement_collection_port.dart';
 import 'achievement_collection_session.dart';
-import 'achievement_ideas_port.dart';
+import '../game_log/game_telemetry_port.dart';
 import '../onboarding/connection_mode_port.dart';
 
 FeatureDescriptor createAchievementsFeature(
   AccountModule account, {
   AchievementCollectionPort port = const UnavailableAchievementCollection(),
   AchievementCollectionPort? scmPort,
-  AchievementIdeasPort ideas = const UnavailableAchievementIdeas(),
   ConnectionModeControl? mode,
   // Shared with the personal profile's achievement showcase; this feature
   // still owns and disposes it.
@@ -20,6 +19,7 @@ FeatureDescriptor createAchievementsFeature(
   // The SCM half, shared with the personal profile the same way.
   AchievementCollectionSession? scmSession,
   SwiftLeaderboardController? leaderboard,
+  GameTelemetryPort? telemetry,
 }) {
   session ??= AchievementCollectionSession(
     account: account.projection,
@@ -63,7 +63,7 @@ FeatureDescriptor createAchievementsFeature(
       scmPort: scmPort,
       account: account.projection,
       port: port,
-      ideas: ideas,
+      telemetry: telemetry,
       mode: mode,
       onSignIn: () {
         account.beginLogin();

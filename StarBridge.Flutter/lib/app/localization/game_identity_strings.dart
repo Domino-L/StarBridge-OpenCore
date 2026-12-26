@@ -12,6 +12,11 @@ const gameIdentityZhCn = <String, String>{
       '填写 RSI 个人资料里显示的 Handle。验证后它会绑定到当前 SCM 账号，不能马上更换。',
   'account.gameIdentity.handleHelpDetected':
       '已从游戏日志填入。请核对：验证后这个 Handle 会绑定到当前 SCM 账号，不能马上更换。',
+  'account.gameIdentity.handleFromLog': '来自游戏日志',
+  'account.gameIdentity.handleHelpFixed':
+      '验证后它会绑定到当前 SCM 账号，不能马上更换。要验证别的 Handle，请先用那个账号进一次游戏，再回来登录。',
+  'account.gameIdentity.identityChanged':
+      '游戏日志里的身份已经变了，这次没有提交。请关闭后重新验证。',
   'account.gameIdentity.invalidHandle': '请填写正确的 RSI Handle，至少 3 个字符。',
   'account.gameIdentity.getCode': '获取验证码',
   'account.gameIdentity.copy': '复制',
@@ -53,6 +58,11 @@ const gameIdentityZhTw = <String, String>{
       '填寫 RSI 個人資料裡顯示的 Handle。驗證後它會綁定到目前 SCM 帳號，不能馬上更換。',
   'account.gameIdentity.handleHelpDetected':
       '已從遊戲日誌填入。請核對：驗證後這個 Handle 會綁定到目前 SCM 帳號，不能馬上更換。',
+  'account.gameIdentity.handleFromLog': '來自遊戲日誌',
+  'account.gameIdentity.handleHelpFixed':
+      '驗證後它會綁定到目前 SCM 帳號，不能馬上更換。要驗證別的 Handle，請先用那個帳號進一次遊戲，再回來登入。',
+  'account.gameIdentity.identityChanged':
+      '遊戲日誌裡的身分已經變了，這次沒有提交。請關閉後重新驗證。',
   'account.gameIdentity.invalidHandle': '請填寫正確的 RSI Handle，至少 3 個字元。',
   'account.gameIdentity.getCode': '取得驗證碼',
   'account.gameIdentity.copy': '複製',
@@ -96,6 +106,11 @@ const gameIdentityEn = <String, String>{
       'Enter the Handle shown on your RSI profile. It will be bound to this SCM account and cannot be changed right away.',
   'account.gameIdentity.handleHelpDetected':
       'Filled in from your game log. Check it: it will be bound to this SCM account and cannot be changed right away.',
+  'account.gameIdentity.handleFromLog': 'From the game log',
+  'account.gameIdentity.handleHelpFixed':
+      'It will be bound to this SCM account and cannot be changed right away. To verify another Handle, enter the game with that account first, then sign in again.',
+  'account.gameIdentity.identityChanged':
+      'The identity in your game log has changed, so nothing was submitted. Close this and verify again.',
   'account.gameIdentity.invalidHandle':
       'Enter a valid RSI Handle of at least 3 characters.',
   'account.gameIdentity.getCode': 'Get code',

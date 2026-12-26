@@ -189,6 +189,9 @@ internal static class UnifiedDirectTests
             await fixture.Gateway.Offsets.Verify(async () => (await fixture.Dispatch(
                 AccountBridgeRequestNames.ReadDirectMessages, new { schemaVersion = 1, targetRef })).Payload,
                 "text", "Web message");
+            await fixture.Gateway.Offsets.VerifyRetracted(async () => (await fixture.Dispatch(
+                AccountBridgeRequestNames.ReadDirectMessages, new { schemaVersion = 1, targetRef })).Payload,
+                "text", "Web message", row => row.GetProperty("attachmentKind").GetString() == "trade_unavailable");
         }
         await TradeOpenScopes();
         using var shelf = new GatewayFixture();
@@ -418,9 +421,9 @@ internal static class UnifiedDirectTests
                     return Ok(new { conversationState = "accepted", canSend = true,
                         history = new
                         {
-                            messages = !_sent ? new[] { old } :
+                            messages = !_sent ? Offsets.Page([Message(901, 1, Peer, "Web message", "legacy-901")]) :
                                 request.RequestUri.Query.Contains("after=1") ? new[] { next } : new[] { old, next },
-                            latestSequence = _sent ? 2 : 1
+                            latestSequence = _sent ? 2 : Offsets.Latest(1)
                         }
                     });
                 Check(request.Method == HttpMethod.Post && request.RequestUri.Query == "", "Send must POST only the message body");

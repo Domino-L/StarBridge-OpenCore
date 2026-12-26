@@ -75,9 +75,9 @@ const lobbyEn = <String, String>{
   'spaces.lobby.listing.offline':
       "The lobby is not available on this connection",
   'spaces.lobby.listing.unknown': "The lobby result is uncertain. Retry to check the current listing first.",
-  'spaces.lobby.unsupported': "Not available in 0.7.4",
+  'spaces.lobby.unsupported': "Not supported yet",
   'spaces.lobby.passwordUnsupported':
-      "Room passwords are not available in 0.7.4",
+      "Room passwords are not supported yet",
   'spaces.lobby.inviteHidden': "Invite-only rooms are not shown in the lobby",
   'spaces.lobby.profile': "Profile",
   'spaces.lobby.profileUnavailable':
@@ -145,8 +145,8 @@ const lobbyZhCn = <String, String>{
   'spaces.lobby.listing.readFailed': "暂时读不到大厅设置。",
   'spaces.lobby.listing.offline': "此连接暂不能使用大厅",
   'spaces.lobby.listing.unknown': "暂时无法确认大厅操作结果。重试时会先读取当前登记。",
-  'spaces.lobby.unsupported': "0.7.4 暂不支持",
-  'spaces.lobby.passwordUnsupported': "0.7.4 暂不支持房间密码",
+  'spaces.lobby.unsupported': "暂不支持",
+  'spaces.lobby.passwordUnsupported': "暂不支持房间密码",
   'spaces.lobby.inviteHidden': "仅限邀请的房间不会出现在大厅",
   'spaces.lobby.profile': "资料",
   'spaces.lobby.profileUnavailable': "房间成员资料暂不能从这里打开",
@@ -213,8 +213,8 @@ const lobbyZhTw = <String, String>{
   'spaces.lobby.listing.readFailed': "暫時讀不到大廳設定。",
   'spaces.lobby.listing.offline': "此連線暫時無法使用大廳",
   'spaces.lobby.listing.unknown': "暫時無法確認大廳操作結果。重試時會先讀取目前的登記。",
-  'spaces.lobby.unsupported': "0.7.4 暫不支援",
-  'spaces.lobby.passwordUnsupported': "0.7.4 暫不支援房間密碼",
+  'spaces.lobby.unsupported': "暫不支援",
+  'spaces.lobby.passwordUnsupported': "暫不支援房間密碼",
   'spaces.lobby.inviteHidden': "僅限邀請的房間不會出現在大廳",
   'spaces.lobby.profile': "資料",
   'spaces.lobby.profileUnavailable': "房間成員資料暫時無法從這裡開啟",

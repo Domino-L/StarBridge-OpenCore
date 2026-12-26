@@ -8,7 +8,10 @@ using StarBridge.OverlayRuntime.Windows;
 internal static class AchievementCelebrationCardDump
 {
     private static readonly string[] Locales = ["zh-CN", "zh-TW", "en-US"];
-    private const double Scale = 1.25, Dpi = 96 * Scale;
+    // CELEBRATION_CARD_DUMP_SCALE (1, 1.25, 1.5, 2) renders the cards at that display scale; default 1.25.
+    private static readonly double Scale = double.TryParse(Environment.GetEnvironmentVariable("CELEBRATION_CARD_DUMP_SCALE"),
+        NumberStyles.Float, CultureInfo.InvariantCulture, out var envScale) && envScale is >= 1 and <= 4 ? envScale : 1.25;
+    private static double Dpi => 96 * Scale;
     private const string ArtworkDirectory = "Assets/Achievements";
 
     private sealed record Sample(string Key, string Id, int Rank = 0, string? Name = null,
@@ -38,6 +41,22 @@ internal static class AchievementCelebrationCardDump
     private static readonly Sample[] Samples =
     [
         new("first-entry", "first-entry"),
+        new("collection-irradiated-pearl", "collection-irradiated-pearl"),
+        new("collection-weapon-master", "collection-weapon-master"),
+        new("collection-dog-handler", "collection-dog-handler"),
+        new("collection-worm-slayer", "collection-worm-slayer"),
+        new("collection-hunter", "collection-hunter"),
+        new("collection-zoologist", "collection-zoologist"),
+        new("collection-wild-gifts", "collection-wild-gifts"),
+        new("collection-home-grown", "collection-home-grown"),
+        new("collection-mind-mushrooms", "collection-mind-mushrooms"),
+        new("collection-botanist", "collection-botanist"),
+        new("collection-rock-breaker", "collection-rock-breaker"),
+        new("collection-more-power", "collection-more-power"),
+        new("collection-orbital-laser", "collection-orbital-laser"),
+        new("collection-geologist", "collection-geologist"),
+        new("journey-first-death", "journey-first-death"),
+        new("journey-last-drink", "journey-last-drink"),
         new("journey-stanton", "journey-stanton", Rarity: "rare", BasisPoints: 840),
         new("journey-pyro-all", "journey-pyro-all", Rarity: "veryRare", BasisPoints: 60),
         new("hangar-home-3", "hangar-home", 3),
@@ -167,6 +186,9 @@ internal static class AchievementCelebrationCardDump
 
     internal static RenderTargetBitmap Render(AchievementCelebrationCard card, double elapsed)
     {
+        // The shipping window bakes the glass at the real display scale (NativeAchievementCelebrationRuntime); an
+        // unhosted card would bake at 1.0 and be stretched, which is not what users see.
+        card.PrepareGlass(Scale);
         card.Advance(elapsed, 0);
         card.Measure(new(card.Width, card.Height));
         card.Arrange(new Rect(0, 0, card.Width, card.Height));

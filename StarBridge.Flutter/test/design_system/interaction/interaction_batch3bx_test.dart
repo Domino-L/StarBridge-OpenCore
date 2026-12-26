@@ -9,6 +9,7 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.d
 import 'package:starbridge_flutter/features/settings/application_update_panel.dart';
 import 'package:starbridge_flutter/app/routing/exit_application_intent.dart';
 import 'package:starbridge_flutter/features/settings/application_update_dialog.dart';
+import 'package:starbridge_flutter/features/settings/application_update_install_guard.dart';
 import 'package:starbridge_flutter/features/settings/application_update_status.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_envelope.dart';
@@ -414,6 +415,7 @@ void main() {
           await h.reply(h.last('applicationUpdates.prepare'), prepared());
           await frames(t);
           h.current = false;
+          await t.pump(UpdateInstallGuard.window);
           await hit(t, 'keyboard', 'update-install');
           await t.pumpAndSettle();
           expect(h.exit, isNull);
@@ -433,6 +435,7 @@ void main() {
           await frames(t);
           await h.reply(h.last('applicationUpdates.prepare'), prepared());
           await frames(t);
+          await t.pump(UpdateInstallGuard.window);
           await hit(t, 'keyboard', 'update-install');
           await t.pumpAndSettle();
           final future = h.exit!.beforeExit!();
@@ -532,6 +535,7 @@ void main() {
             await frames(t);
             expect(h.exit, isNull);
             expect(h.calls('applicationUpdates.handoff'), isEmpty);
+            await t.pump(UpdateInstallGuard.window);
             await hit(t, source, 'update-install');
             await t.pumpAndSettle();
             expect(

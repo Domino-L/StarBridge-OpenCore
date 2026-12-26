@@ -277,6 +277,7 @@ final class MenuChannelView {
     this.revision,
     this.messages,
     this.receipts, {
+    this.focusRead,
     this.availability = 'denied',
     this.profiles = const {},
     this.systemMessages = const {},
@@ -294,6 +295,7 @@ final class MenuChannelView {
   final List<({bool self, DateTime time, String role, int? roleColor})>
   messages;
   final Map<int, String> receipts;
+  final String? focusRead;
   final Map<int, String> profiles;
   final Set<int> systemMessages;
   final MenuChannelOutbox? outbox;
@@ -382,6 +384,7 @@ final class MenuChannelView {
       raw['revision'] as int,
       messages,
       receipts,
+      focusRead: MenuChannelOutbox.action(raw['focusRead']),
       profiles: profiles,
       systemMessages: systemMessages,
       outbox: MenuChannelOutbox.parse(raw),

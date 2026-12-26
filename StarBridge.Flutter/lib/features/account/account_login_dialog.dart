@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
@@ -21,19 +22,27 @@ import 'account_module.dart';
 import 'account_login_browser_link.dart';
 import 'account_login_browser_fallback.dart';
 import 'account_visible_reads.dart';
+import 'sign_in_verification.dart';
 
 // One route per module: repeated clicks must not create competing login flows.
-final _openDialogs = Expando<bool>();
+final _openDialogs = Expando<ValueNotifier<bool>>();
+ValueNotifier<bool> _openDialog(AccountModule module) =>
+    _openDialogs[module] ??= ValueNotifier(false);
+
+/// The dialog reports its own failure; the page behind it must not repeat it.
+ValueListenable<bool> accountLoginDialogOpen(AccountModule module) =>
+    _openDialog(module);
 bool isAccountLoginDialogOpen(AccountModule module) =>
-    _openDialogs[module] == true;
+    _openDialog(module).value;
 
 Future<void> showAccountLoginDialog(
   BuildContext context,
   AccountModule module, {
   InteractionSource? source,
 }) async {
-  if (_openDialogs[module] == true || !module.projection.value.canLogin) return;
-  _openDialogs[module] = true;
+  final open = _openDialog(module);
+  if (open.value || !module.projection.value.canLogin) return;
+  open.value = true;
   try {
     final openingSource =
         source ?? StarBridgeActivationOrigin.sourceOf(context);
@@ -47,7 +56,7 @@ Future<void> showAccountLoginDialog(
           _LoginDialog(module: module, route: owned, source: openingSource),
     );
   } finally {
-    _openDialogs[module] = null;
+    open.value = false;
   }
 }
 
@@ -86,6 +95,7 @@ class _LoginDialogState extends State<_LoginDialog> {
   Timer? _loadingPoll, _loadingLimit;
   Timer? _diagnosticsFeedbackTimer;
   bool _copyingDiagnostics = false;
+  bool _verifying = false, _verified = false, _verifyUnavailable = false;
   String? _diagnosticsFeedback;
   late InteractionSource _motionSource = widget.source;
 
@@ -196,6 +206,56 @@ class _LoginDialogState extends State<_LoginDialog> {
     }
   }
 
+  void _signIn(InteractionSource source) {
+    setState(() {
+      _motionSource = source;
+      _routeDetection = null;
+      _routeDetectionError = null;
+      _diagnosticsFeedback = null;
+      _verifyUnavailable = false;
+    });
+    unawaited(
+      runAccountMotionCommand(
+        widget.module,
+        AccountOperation.signingIn,
+        source,
+        widget.module.beginLogin,
+      ),
+    );
+  }
+
+  // The Host still holds the authorized sign-in, so continuing after the
+  // verification needs no second trip to the browser.
+  Future<void> _verify(InteractionSource source) async {
+    if (!mounted || _closing || _verifying || !widget.route.isCurrent) return;
+    setState(() {
+      _verifying = true;
+      _verified = false;
+      _verifyUnavailable = false;
+    });
+    var opened = false;
+    try {
+      opened = await openSignInVerification(
+        context,
+        source: source,
+        onVerified: () => _verified = true,
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _verifying = false;
+          _verifyUnavailable = !opened;
+        });
+      }
+    }
+    if (mounted &&
+        _verified &&
+        !_closing &&
+        widget.module.projection.value.canLogin) {
+      _signIn(source);
+    }
+  }
+
   Future<void> _close([
     InteractionSource source = InteractionSource.keyboard,
   ]) async {
@@ -256,6 +316,13 @@ class _LoginDialogState extends State<_LoginDialog> {
     final waiting = state.operation == AccountOperation.signingIn;
     final cancelling = state.operation == AccountOperation.cancellingLogin;
     final checking = _checking?.value == true;
+    final failureCode = waiting || cancelling ? null : state.failure?.code;
+    final canVerify =
+        signInNeedsVerification(failureCode) &&
+        SignInVerificationScope.maybeOf(context) != null;
+    final resuming = _verified && waiting;
+    final atIdentity = resuming || signInStoppedAtIdentity(failureCode);
+    final atLoading = signInStoppedWhileLoading(failureCode);
     String? stageText() {
       if (_success) return strings.text('account.login.success');
       if (_authorized) return strings.text('account.login.loading');
@@ -295,9 +362,11 @@ class _LoginDialogState extends State<_LoginDialog> {
                     _LoginStages(
                       stage: _success
                           ? 2
-                          : _authorized
+                          : _authorized || atIdentity || atLoading
                           ? 1
                           : 0,
+                      atIdentity: !_success && !_authorized && atIdentity,
+                      stopped: !resuming && (atIdentity || atLoading),
                     ),
                     const SizedBox(height: 16),
                     MediaQuery(
@@ -322,9 +391,19 @@ class _LoginDialogState extends State<_LoginDialog> {
                     else if (!checking)
                       Text(
                         strings.text(
-                          waiting
+                          resuming
+                              ? 'account.login.resuming'
+                              : waiting
                               ? 'account.login.waiting'
                               : 'account.signedOut.body',
+                        ),
+                      ),
+                    if (_verifyUnavailable)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          strings.text('account.gameIdentity.unavailable'),
+                          key: const Key('account-login-verify-unavailable'),
                         ),
                       ),
                     AccountLoginBrowserFallback(
@@ -364,11 +443,23 @@ class _LoginDialogState extends State<_LoginDialog> {
                       ),
                   ],
                 ),
-              if (!_success && !_authorized && !waiting && !cancelling)
+              if (canVerify && !_success && !_authorized)
                 StarBridgeActionButton(
                   kind: StarBridgeActionKind.primary,
+                  controlKey: const Key('account-login-verify'),
+                  onActivate: _closing || _verifying
+                      ? null
+                      : (source) => unawaited(_verify(source)),
+                  child: Text(strings.text('account.gameIdentity.action')),
+                ),
+              if (!_success && !_authorized && !waiting && !cancelling)
+                StarBridgeActionButton(
+                  kind: canVerify
+                      ? StarBridgeActionKind.secondary
+                      : StarBridgeActionKind.primary,
                   controlKey: const Key('account-login-retry'),
-                  onActivate: state.canLogin && !_closing && !_detecting
+                  onActivate:
+                      state.canLogin && !_closing && !_detecting && !_verifying
                       ? (source) {
                           if (!mounted ||
                               _closing ||
@@ -377,20 +468,8 @@ class _LoginDialogState extends State<_LoginDialog> {
                               !widget.module.projection.value.canLogin) {
                             return;
                           }
-                          setState(() {
-                            _motionSource = source;
-                            _routeDetection = null;
-                            _routeDetectionError = null;
-                            _diagnosticsFeedback = null;
-                          });
-                          unawaited(
-                            runAccountMotionCommand(
-                              widget.module,
-                              AccountOperation.signingIn,
-                              source,
-                              widget.module.beginLogin,
-                            ),
-                          );
+                          _verified = false;
+                          _signIn(source);
                         }
                       : null,
                   child: Text(strings.text('account.action.retry')),
@@ -425,10 +504,16 @@ class _LoginDialogState extends State<_LoginDialog> {
   }
 }
 
-/// Authorize · load details · signed in. Done steps carry a check.
+/// Authorize · load details · signed in. Done steps carry a check. A sign-in
+/// refused by the identity check names that check as the step it stopped at.
 class _LoginStages extends StatelessWidget {
-  const _LoginStages({required this.stage});
+  const _LoginStages({
+    required this.stage,
+    this.atIdentity = false,
+    this.stopped = false,
+  });
   final int stage;
+  final bool atIdentity, stopped;
 
   @override
   Widget build(BuildContext context) {
@@ -438,9 +523,13 @@ class _LoginStages extends StatelessWidget {
     return Row(
       key: const Key('account-login-stages'),
       children: [
-        for (final (i, key) in const [
-          'account.login.stage.authorize',
-          'account.login.stage.loading',
+        for (final (i, key) in [
+          atIdentity || stopped
+              ? 'account.login.stage.authorized'
+              : 'account.login.stage.authorize',
+          atIdentity
+              ? 'account.login.stage.identity'
+              : 'account.login.stage.loading',
           'account.login.stage.done',
         ].indexed) ...[
           if (i > 0)
@@ -461,7 +550,9 @@ class _LoginStages extends StatelessWidget {
                 color: i < stage || stage == 2
                     ? colors.success
                     : i == stage
-                    ? colors.stateAccent
+                    ? stopped
+                          ? colors.warning
+                          : colors.stateAccent
                     : colors.textDisabled,
                 fontWeight: i == stage ? FontWeight.w600 : null,
               ),

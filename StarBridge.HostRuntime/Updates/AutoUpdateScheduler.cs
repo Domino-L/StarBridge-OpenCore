@@ -36,6 +36,10 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
     private Transfer? _transfer;
     private Task? _loop;
     private bool _retry;
+    // The release of this channel that a check by hand would offer now, whatever the state shows.
+    private string? _installable;
+    // Moves when the channel or the known answer changes, so a slower check by hand sees it is late.
+    private long _newsVersion;
     private bool _gameDeferred;
     private bool _disposed;
     private bool _storageUnsafe;
@@ -48,13 +52,13 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
         string platform, DeviceNetworkAdmission network, Func<bool?> domestic)
     {
         var keys = FlutterReleaseUpdateSource.ReadTrustedKeysV3();
-        return new(dataRoot, currentVersion, platform, FlutterReleaseUpdateSource.ReadManifestUrlsV3(assembly),
+        return new AutoUpdateScheduler(dataRoot, currentVersion, platform, FlutterReleaseUpdateSource.ReadManifestUrlsV3(assembly),
             keys, network, FlutterReleaseUpdateSource.CreateTransport(),
             FlutterReleaseUpdateSource.CreateTransport(),
             beforeSend => FlutterReleaseUpdateSource.FromRelease(assembly, currentVersion, platform,
                 domestic, () => new GameGuard(FlutterReleaseUpdateSource.CreateTransport(), beforeSend), dataRoot),
             domestic, SharedGameProcesses.ObserveForNetwork, () => FreeBytes(dataRoot),
-            FlutterInstallerPublisherVerifier.VerifyAsync);
+            FlutterInstallerPublisherVerifier.VerifyAsync) { _serviceStore = new(dataRoot, currentVersion, keys) };
     }
 
     internal AutoUpdateScheduler(string dataRoot, string currentVersion, string platform, FlutterUpdateMirror[] mirrors,
@@ -101,6 +105,7 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
         _downloader = new(_store, _downloadHttp, verifyPublisher, _diagnostic);
         _delta = new(_store, _manifestHttp, _keys);
         _legacy = legacy(BeforeSend);
+        RelayServicePolicy.Current.MigrationChanged += MigrationChanged;
     }
 
     public void Start()
@@ -140,12 +145,38 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
             _checkCancellation?.Cancel();
             _transfer?.Cancel();
             _gameDeferred = false;
-            _retry = preferences.Enabled;
+            if (preferences.TestChannel != _snapshot.TestChannel) Learn(null);
+            // Off as well: the notice of a newer release must not wait for the next regular check.
+            _retry = true;
             Publish(WithServiceStatus(new(preferences.Enabled, preferences.TestChannel,
-                preferences.Enabled ? "idle" : "disabled"), preferences));
+                preferences.Enabled ? "idle" : "disabled", preferences.Enabled ? null : _installable), preferences));
             if (!preferences.Enabled) _store.RevokeReady(null);
             return _snapshot;
         }
+    }
+
+    /// <summary>With updates off this snapshot is what the notice follows, so it also has to know what
+    /// a check by hand found; only then can a later check take the release back.</summary>
+    /// <returns>False when the channel or the known answer changed since <paramref name="since"/>.</returns>
+    internal bool NoteManualCheck(ApplicationUpdateCheck result, long since)
+    {
+        lock (_gate)
+        {
+            if (since != _newsVersion) return false;
+            if (_disposed || result.Status is not ("available" or "up-to-date")) return true;
+            _installable = result.Status == "available" ? result.Version : null;
+            if (_snapshot is { Enabled: false, State: "disabled" }) SetState("disabled", _installable);
+            else Publish(_snapshot);
+            return true;
+        }
+    }
+
+    internal long NewsVersion { get { lock (_gate) return _newsVersion; } }
+
+    private void Learn(string? installable)
+    {
+        _installable = installable;
+        _newsVersion++;
     }
 
     private async Task RunAsync()
@@ -184,7 +215,7 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
                     {
                         _gameDeferred = true;
                         _retry = true;
-                        if (_snapshot.Enabled) SetState("pausedForGame", _snapshot.Version);
+                        PauseForGame();
                         continue;
                     }
                     _retry = false;
@@ -258,7 +289,13 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
         _gameDeferred = true;
         _checkCancellation?.Cancel();
         _transfer?.Cancel();
-        if (_snapshot.Enabled) SetState("pausedForGame", _snapshot.Version);
+        PauseForGame();
+    }
+
+    // The game state is shown as an offer, so it must not carry a release that is paused.
+    private void PauseForGame()
+    {
+        if (_snapshot.Enabled) SetState("pausedForGame", _snapshot.State == "paused" ? null : _snapshot.Version);
     }
 
     private bool DisableUnsafeStorage(Exception error)
@@ -286,7 +323,7 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
                 if (GameBlocksNetwork())
                 {
                     _gameDeferred = true;
-                    if (_snapshot.Enabled) SetState("pausedForGame", _snapshot.Version);
+                    PauseForGame();
                     return;
                 }
                 lease = _network.Enter(_lifetime.Token);
@@ -299,12 +336,15 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
             {
                 var token = round.Token;
                 var domestic = _domestic();
+                QueueServiceRefresh(domestic);
+                var outdated = false;
                 var result = await FlutterInstallerUpdateMirrorsV3.ReadV3Async(_manifestHttp, _mirrors,
                     domestic, _platform, _keys, token, accept: manifest =>
                     {
                         var decision = Decide(manifest, state);
                         if (IsFresh(decision))
                             return true;
+                        outdated |= decision.Status == FlutterAutoUpdateStatus.Replayed;
                         _diagnostic($"step=manifest result={decision.Status}");
                         return false;
                     });
@@ -325,21 +365,52 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
                             ? acceptedDecision.Release : null;
                         if (_transfer?.IsActive == true && (release is null || !_transfer.Matches(release)))
                             _transfer.Cancel();
-                        _store.AcceptManifest(accepted.ReadIssuedAt(), accepted.PayloadSha256(), release,
-                            _currentVersion, acceptedDecision.CurrentIsBlocked);
+                        if (!_store.AcceptManifest(accepted.ReadIssuedAt(), accepted.PayloadSha256(), release,
+                            _currentVersion, acceptedDecision.CurrentIsBlocked))
+                        {
+                            // A check by hand accepted a newer one in between; that one is read next.
+                            _retry = true;
+                            if (_snapshot.Enabled && _transfer?.IsActive != true) SetState("idle");
+                            return;
+                        }
                         _markCurrentBlocked(accepted.BlockedVersions);
                         Publish(WithServiceStatus(_snapshot, _store.ReadStateForCheck()));
+                        // A check by hand does not take a manifest from the future, so it is no news for the notice either.
+                        var usableByHand = FlutterInstallerUpdateSource.UsableByHand(accepted, _now());
+                        // Rollout and the oldest automatic version do not stop an install by hand; a paused or blocked
+                        // release does (FlutterAutoUpdateDecision.InstallableByHand).
+                        if (usableByHand) Learn(acceptedDecision.Status is FlutterAutoUpdateStatus.UpToDate or
+                            FlutterAutoUpdateStatus.Paused or FlutterAutoUpdateStatus.Blocked
+                            ? null : acceptedDecision.Release?.Version);
                         if (_snapshot.Enabled) ApplyDecision(acceptedDecision, result.ManifestBytes!, domestic);
+                        // Updates are off: only name the release. It is never fetched from here.
+                        else SetState("disabled", _installable);
                     }
                 }
-                else if (state.Enabled)
+                else if (outdated)
+                {
+                    // The older feeds beside an outdated manifest may still offer what the newer one took
+                    // back. What is known stays until a current manifest can be read.
+                    lock (_gate)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        lease.RequireCurrent();
+                        if (_snapshot.Enabled && _snapshot.State == "checking") SetState("idle");
+                    }
+                }
+                else
                 {
                     var legacy = await _legacy.CheckForUpdateAsync(token);
                     lock (_gate)
                     {
                         token.ThrowIfCancellationRequested();
                         lease.RequireCurrent();
-                        if (_transfer?.IsActive != true)
+                        // A version this computer had to roll back is not advertised again.
+                        if (legacy.Status is "available" or "up-to-date")
+                            Learn(legacy.Version is { } offered &&
+                                _store.ReadStateForCheck().BlockedVersions.Any(value => SameVersion(value, offered)) ? null : legacy.Version);
+                        if (!_snapshot.Enabled) SetState("disabled", _installable);
+                        else if (_transfer?.IsActive != true)
                         {
                             if (legacy is { Status: "available", Version: not null }) SetState("notifyOnly", legacy.Version);
                             else SetState("idle");
@@ -359,7 +430,9 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
             _diagnostic($"step=check {AutoUpdateDiagnostics.Failure(error)}");
             lock (_gate)
                 if (!_disposed && !DisableUnsafeStorage(error) && _snapshot.Enabled &&
-                    round?.IsCancellationRequested != true && _transfer?.IsActive != true) SetState("failed");
+                    round?.IsCancellationRequested != true && _transfer?.IsActive != true &&
+                    // A finished download is kept: its package is verified and stored, and a later optional step failing must not discard it.
+                    _snapshot.State != "ready") SetState("failed");
         }
         finally
         {
@@ -530,6 +603,7 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
 
     private void Publish(AutoUpdateSnapshot snapshot)
     {
+        snapshot = snapshot with { ManualInstallable = _installable is not null };
         if (_snapshot == snapshot) return;
         _snapshot = snapshot;
         Changed?.Invoke(WithAvailability(snapshot));
@@ -545,6 +619,7 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            RelayServicePolicy.Current.MigrationChanged -= MigrationChanged;
             _lifetime.Cancel();
             loop = _loop;
         }
@@ -556,6 +631,7 @@ public sealed partial class AutoUpdateScheduler : IAsyncDisposable
         await _checkLock.WaitAsync();
         _checkLock.Release();
         await WaitForDownloadAsync();
+        await _serviceRefresh;
         _legacy.Dispose();
         _manifestHttp.Dispose();
         _downloadHttp.Dispose();
@@ -597,5 +673,10 @@ internal sealed record AutoUpdateSnapshot(bool Enabled, bool TestChannel, string
     double? Progress = null, bool CurrentVersionBlocked = false, string? EndOfServiceAt = null,
     string? UpdateUnavailableReason = null)
 {
+    /// Whether a check by hand would still find a release, in every state: once false, an earlier
+    /// find is out of date.
+    public bool ManualInstallable { get; init; }
     public int SchemaVersion => 1;
+    public IReadOnlyDictionary<string, string> ServiceModes => RelayServicePolicy.Current.Modes;
+    public string[]? MigratedServices => RelayServicePolicy.Current.MigratedServices;
 }

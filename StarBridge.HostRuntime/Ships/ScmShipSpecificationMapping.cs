@@ -3,10 +3,28 @@ namespace StarBridge.HostRuntime.Ships;
 // Parameter-source choices only. Does not merge inventory, runtime identities, media or ownership.
 internal sealed record ScmShipSpecificationMapping(string SourceRuntime, string? PaintBaseModel = null,
     string? RequiredRole = null, string? ParameterModel = null, string? RequiredOriginalName = null,
-    string? BundleBaseModel = null);
+    string? BundleBaseModel = null, long? VerifiedId = null);
+
+/// <summary>One verified SCM record: both its public id and its key must match.</summary>
+internal sealed record ScmPinnedShip(long Id, string Keyword);
 
 internal static class ScmShipSpecificationMappings
 {
+    // Ships whose key gained or moved a word in 5.0, checked one by one on 2026-12-23. Each is the
+    // only record of that name. Never generalise: "GS" and other suffixes elsewhere mark another edition.
+    private static readonly IReadOnlyDictionary<string, ScmPinnedShip> RespelledShips =
+        new Dictionary<string, ScmPinnedShip>(StringComparer.OrdinalIgnoreCase) {
+            ["AEGS_Hammerhead"] = new(57614, "Ship.aegs-hammerhead-gs"),
+            ["RSI_Constellation_Andromeda"] = new(58235, "Ship.rsi-constellation-andromeda-gs"),
+            ["RSI_Constellation_Aquila"] = new(58237, "Ship.rsi-constellation-aquila-gs"),
+            ["RSI_Constellation_Phoenix"] = new(58240, "Ship.rsi-constellation-phoenix-gs"),
+            ["RSI_Constellation_Taurus"] = new(58241, "Ship.rsi-constellation-taurus-gs"),
+            ["CRUS_E1_Spirit"] = new(59042, "Ship.crus-spirit-e1-spirit"),
+            ["CRUS_Starliner"] = new(59043, "Ship.crus-starliner-genesis")
+        };
+    internal static ScmPinnedShip? Respelled(string? runtime) =>
+        runtime is null ? null : RespelledShips.GetValueOrDefault(runtime);
+
     private static readonly IReadOnlyDictionary<string, ScmShipSpecificationMapping> Rules = Build();
     internal static ScmShipSpecificationMapping? Find(string original, string? runtime, string english)
     {
@@ -44,14 +62,15 @@ internal static class ScmShipSpecificationMappings
 
         // SCM abbreviates Explorer as Origin 600i. Verified role and 44 SCU against
         // the separate 20-SCU Touring record and the RSI matrix. Never fall back across modules.
-        Add(new("ORIG_600i", RequiredRole: "Expedition", ParameterModel: "600i Explorer"), "600i Explorer", "Origin 600i Explorer", "600i Exploration");
-        Add(new("ORIG_600i_Touring", RequiredRole: "Luxury Touring", ParameterModel: "600i Touring"), "600i Touring", "Origin 600i Touring", "ORIG_600i_Touring");
+        Add(new("ORIG_600i", RequiredRole: "Expedition", ParameterModel: "600i Explorer", VerifiedId: 54812), "600i Explorer", "Origin 600i Explorer", "600i Exploration");
+        Add(new("ORIG_600i_Touring", RequiredRole: "Luxury Touring", ParameterModel: "600i Touring", VerifiedId: 54882), "600i Touring", "Origin 600i Touring", "ORIG_600i_Touring");
 
         // Maintainer selected the Esperia reproductions. SCM retains VNCL keywords,
         // but extendedAttrs.originalName identifies the actual Esperia parameter record.
-        foreach (var model in new[] { "Blade", "Glaive", "Stinger" })
+        // Those records were verified under these public ids, which SCM kept in 5.0.
+        foreach (var (model, id) in new[] { ("Blade", 54873L), ("Glaive", 54841L), ("Stinger", 54764L) })
             Add(new("VNCL_" + model, ParameterModel: "Esperia " + model,
-                RequiredOriginalName: "Esperia " + model), model, "Esperia " + model, "ESPR_" + model);
+                RequiredOriginalName: "Esperia " + model, VerifiedId: id), model, "Esperia " + model, "ESPR_" + model);
         // Bundles use their respective carrier's default parameters; C8X remains
         // bundle information, not a second vessel merged into carrier statistics.
         Add(new("ANVL_Carrack", ParameterModel: "Carrack w/C8X", BundleBaseModel: "Carrack"),

@@ -38,8 +38,13 @@ internal sealed partial class ScmAccountBridgeHost
         throw MissingSessionError();
     }
 
+    /// <summary>Session recovery is waiting for a blocked SCM server, not for a credential.</summary>
+    internal bool RestoreBlockedByScm => _oauth.RestoreBlocked;
+
     private AccountBridgeHostException MissingSessionError() => _credentialTemporarilyUnavailable && !_reauthorizationRequired
-        ? new AccountBridgeHostException(AccountBridgeStableErrors.CredentialTemporarilyUnavailable, retryable: true)
+        ? new AccountBridgeHostException(RestoreBlockedByScm
+            ? AccountBridgeStableErrors.ScmUnreachable
+            : AccountBridgeStableErrors.CredentialTemporarilyUnavailable, retryable: true)
         : new AccountBridgeHostException(AccountBridgeStableErrors.ReauthorizationRequired);
 
     private async Task<RelayRequestSession> ReadDirectRelaySessionAsync(BridgeAccountContext context, CancellationToken token)

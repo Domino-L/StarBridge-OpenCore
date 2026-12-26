@@ -17,6 +17,7 @@ final class MissionRecordsFailure implements Exception {
 }
 
 abstract interface class MissionRecordsPort implements Listenable {
+  int get recordsVersion;
   bool get supported;
   bool get readable;
   bool get importSupported;
@@ -36,6 +37,18 @@ final class BridgeMissionRecordsPort extends ChangeNotifier
     implements MissionRecordsPort {
   BridgeMissionRecordsPort(this.session, this.mode) {
     _removeGeneration = session.observeGenerationChanges((_, _) => _retire());
+    _events = session.events.listen((event) {
+      if (!readable ||
+          event.name != 'missionRecords.changed' ||
+          event.sessionGeneration != session.activeGeneration ||
+          event.payload['schemaVersion'] != 1) {
+        return;
+      }
+      final version = event.payload['recordsVersion'];
+      if (version is! int || version <= _recordsVersion) return;
+      _recordsVersion = version;
+      notifyListeners();
+    });
     _capabilityKey = _currentCapabilityKey;
     _capabilities = session.capabilitiesChanged.listen((_) {
       final key = _currentCapabilityKey;
@@ -64,6 +77,10 @@ final class BridgeMissionRecordsPort extends ChangeNotifier
   final _pending = <BridgeRequestOperation>{};
   late final void Function() _removeGeneration, _removeMode;
   late final StreamSubscription<void> _capabilities;
+  late final StreamSubscription<BridgeEnvelope> _events;
+  int _recordsVersion = 0;
+  @override
+  int get recordsVersion => _recordsVersion;
   bool _disposed = false, _paused = false;
   int _revision = 0;
   BridgeAccountContext? _owner;
@@ -109,6 +126,7 @@ final class BridgeMissionRecordsPort extends ChangeNotifier
   void _retire() {
     if (_disposed) return;
     _revision++;
+    _recordsVersion = 0;
     _owner = null;
     _ownerResolved = false;
     _draining = Future.wait(
@@ -190,6 +208,12 @@ final class BridgeMissionRecordsPort extends ChangeNotifier
                   response.payload.containsKey('schemaVersion')))) {
         throw const MissionRecordsFailure('missionRecords.accountChanged');
       }
+      final version = response.payload['recordsVersion'];
+      if (operation == 'summary' &&
+          version is int &&
+          version > _recordsVersion) {
+        _recordsVersion = version;
+      }
       return response.payload;
     } on BridgeRemoteException catch (error) {
       throw MissionRecordsFailure(error.code);
@@ -214,6 +238,7 @@ final class BridgeMissionRecordsPort extends ChangeNotifier
     mode?.removeListener(_modeChanged);
     _removeGeneration();
     _removeMode();
+    unawaited(_events.cancel());
     unawaited(_capabilities.cancel());
     super.dispose();
   }

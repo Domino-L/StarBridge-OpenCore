@@ -174,14 +174,17 @@ class PointsShopController extends ChangeNotifier {
     return 0;
   }
 
-  Future<int?> readMilestone(String id) async {
+  Future<int?> readMilestone(String id) async =>
+      (await readCatalog())?.milestones[id];
+
+  Future<PointsCatalog?> readCatalog() async {
     if (_disposed) return null;
-    if (catalog case final cached?) return cached.milestones[id];
+    if (catalog case final cached?) return cached;
     final scope = _scope;
     final result = await _port.catalog();
     if (_disposed || scope != _scope) return null;
     return switch (result) {
-      PointsReadOk(:final value) => (catalog ?? value).milestones[id],
+      PointsReadOk(:final value) => catalog ?? value,
       _ => null,
     };
   }

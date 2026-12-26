@@ -13,7 +13,7 @@ public sealed partial class OAuthPkceClient
     // the chat WebSocket. Peers are opaque per-process references, never SCM member ids.
     private readonly object _chatGate = new();
     private readonly byte[] _chatKey = RandomNumberGenerator.GetBytes(32);
-    private readonly Dictionary<string, (long Peer, long Conversation)> _chatPeers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (long Peer, long Conversation, object BubbleEpoch)> _chatPeers = new(StringComparer.Ordinal);
     private (string Owner, ScmChatConnection Connection)? _chat;
     internal Func<IScmChatTransport> ChatTransport { get; set; } = () => new ClientWebSocketChatTransport();
 
@@ -34,7 +34,7 @@ public sealed partial class OAuthPkceClient
             if (_chatPeers.Count > 5000) _chatPeers.Clear();
             var key = owner + "\n" + reference;
             if (conversation == 0 && _chatPeers.TryGetValue(key, out var known)) conversation = known.Conversation;
-            _chatPeers[key] = (peer, conversation);
+            _chatPeers[key] = (peer, conversation, _tradeBubbleEpoch);
         }
         return reference;
     }
@@ -237,7 +237,7 @@ public sealed partial class OAuthPkceClient
             var reference = MarketplaceTradePolicy.Text(input, "ref") ?? "";
             lock (_chatGate)
                 return _chatPeers.TryGetValue(owner + "\n" + reference, out var peer)
-                    ? peer
+                    ? (peer.Peer, peer.Conversation)
                     : throw new AccountBridgeHostException("marketplace.state_changed");
         }
 

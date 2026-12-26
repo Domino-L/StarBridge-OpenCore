@@ -7,6 +7,7 @@ namespace StarBridge.HostRuntime.Achievements;
 internal sealed partial class AchievementRuntime
 {
     private readonly ContractAchievementStore? _contractStore;
+    private readonly LeaderboardPlaceNotifier? _places;
     private readonly ContractRecordStore? _contractRecords;
     private Dictionary<string, ContractRecordLines>? ReadContractRecords(BridgeAccountContext owner, AchievementSnapshot? snapshot)
     {
@@ -14,9 +15,8 @@ internal sealed partial class AchievementRuntime
         try { return _contractRecords.ReadLines(owner, snapshot); }
         catch (Exception error) when (ContractRecordStore.IsStorageError(error)) { return null; }
     }
-    private sealed record ContractRetry(int Failures, long NextAttempt, ContractAchievementReceipt? Receipt);
+    private sealed record ContractRetry(int Failures, long NextAttempt, ContractAchievementReceipt? Receipt, bool Network);
     private readonly Dictionary<string, ContractRetry> _contractRetries = [];
-    private const int GauntletBlockingFailures = 6;
     private long _contractStoreRetryAt;
 
     // Sampling already atomically persisted the completed run and pending observation.
@@ -33,25 +33,33 @@ internal sealed partial class AchievementRuntime
             ? rule.Prerequisites[0] : null;
     }
 
+    private static SwiftTrack? SwiftTrackOf(string contract) =>
+        ContractAchievementPolicy.TsgContracts.Contains(contract) ? SwiftTrack.Tsg
+        : ContractAchievementPolicy.IsHyperion(contract) ? SwiftTrack.Hyperion
+        : contract == ContractAchievementPolicy.Orison ? SwiftTrack.Orison : null;
+
     private async Task<AchievementSnapshot> UpdateContractsAsync(BridgeAccountContext owner, long generation,
-        AchievementSnapshot snapshot, Func<bool> current, CancellationToken token)
+        AchievementSnapshot snapshot, Func<bool> current, CancellationToken token,
+        Action<AchievementSnapshot> publish)
     {
         if (_contractStore is null) return snapshot;
-        var pending = ReadContractPending(owner);
+        var pending = ReadContractPending(owner, current);
         var blockers = PendingGauntletStages(pending);
-        foreach (var observation in pending)
+        foreach (var run in pending)
         {
+            var observation = run.Pending!;
             token.ThrowIfCancellationRequested(); if (!current()) return snapshot;
             var retry = _contractRetries.GetValueOrDefault(observation.MissionId);
-            if (retry is not null && _time.GetUtcNow().UtcTicks < retry.NextAttempt) continue;
-            if (WaitingForPrerequisite(observation, blockers)) continue;
+            if (retry is not null && _time.GetUtcNow().UtcTicks < retry.NextAttempt && !(_recovering && retry.Network)) continue;
+            if (WaitingForPrerequisite(run, blockers, snapshot)) continue;
             var stage = ContractAchievementPolicy.GauntletAward(observation.Contract);
             var failures = retry?.Failures ?? 0;
             ContractAchievementReceipt? acknowledged = retry?.Receipt;
             try
             {
                 // Every mission requires an acknowledgement even when contract-first is already earned.
-                var receipt = acknowledged ?? await _remote.ObserveContractAsync(owner, generation, observation, token).ConfigureAwait(false);
+                var receipt = acknowledged ?? await AwaitTransportAsync(
+                    _remote.ObserveContractAsync(owner, generation, observation, token), token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested(); if (!current()) return snapshot;
                 receipt.Validate();
                 if (!receipt.EarnedAt.ContainsKey("contract-first")) throw new InvalidDataException("Contract acknowledgement is missing.");
@@ -59,6 +67,14 @@ internal sealed partial class AchievementRuntime
                 if (acknowledged is null)
                 {
                     IdentityGateJournal.Changed("contract-upload", "code=ok");
+                    // ArrivedAt already is each family's own swift start (ContractRunTracker), as the server measures it.
+                    if (observation.CompleteRun && observation.ArrivedAt is { } arrived &&
+                        SwiftTrackOf(observation.Contract) is { } track)
+                    {
+                        var ms = (observation.CompletedAt - arrived).Ticks / TimeSpan.TicksPerMillisecond;
+                        if (TsgSwiftLeaderboard.ValidMs(track, ms) && current())
+                            _places?.Observe(owner, generation, track, ms, observation.CompletedAt);
+                    }
                     try { _contractRecords?.Confirm(owner, observation, receipt, current); }
                     catch (Exception error) when (ContractRecordStore.IsStorageError(error)) { }
                     // A blocked Gauntlet stage can still cross an independent contract total.
@@ -81,12 +97,13 @@ internal sealed partial class AchievementRuntime
                 }
                 acknowledged = receipt;
                 snapshot = confirmed;
+                publish(snapshot);
                 using var lease = _contractStore.Open(owner); var state = lease.Read();
                 lease.Save(new(state.Runs.Select(r => r.MissionId == observation.MissionId && r.Pending == observation
                     ? r with { Pending = null, Confirmed = true } : r).ToArray()), current);
                 _contractRetries.Remove(observation.MissionId);
             }
-            catch (Exception error) when (error is not OperationCanceledException and not Account.AccountBridgeHostException && !token.IsCancellationRequested && current())
+            catch (Exception error) when (current())
             {
                 failures++;
                 if (acknowledged is null)
@@ -97,51 +114,61 @@ internal sealed partial class AchievementRuntime
                 }
                 var now = _time.GetUtcNow();
                 var delay = AchievementObservationRetry.ContractDelaySeconds(error, failures, observation.CompletedAt, now);
-                _contractRetries[observation.MissionId] = new(failures, now.AddSeconds(delay).UtcTicks, acknowledged);
+                _contractRetries[observation.MissionId] = new(failures, now.AddSeconds(delay).UtcTicks, acknowledged, acknowledged is null && NetworkFailure(error));
+                if (stage != null && !run.BusinessRejected && acknowledged == null &&
+                    error is HttpRequestException { StatusCode: { } statusCode } &&
+                    (int)statusCode is >= 400 and < 500 and not (401 or 408 or 429))
+                {
+                    // Keep retrying the mission for totals, but a definitive rejection
+                    // must not hold later stages across another Host session.
+                    using var lease = _contractStore.Open(owner);
+                    var state = lease.Read();
+                    lease.Save(new(state.Runs.Select(r => r.Pending == observation
+                        ? r with { BusinessRejected = true } : r).ToArray()), current);
+                    blockers[stage]--;
+                }
             }
-            // Release this run immediately, even if only local acknowledgement cleanup remains.
-            if (stage is not null && BlocksStage(retry) && (acknowledged is not null || failures >= GauntletBlockingFailures))
+            if (stage != null && !run.BusinessRejected && retry?.Receipt == null && acknowledged != null)
                 blockers[stage]--;
         }
         return snapshot;
     }
 
-    private static bool BlocksStage(ContractRetry? retry) =>
-        retry is null or { Receipt: null, Failures: < GauntletBlockingFailures };
-
-    private Dictionary<string, int> PendingGauntletStages(ContractObservation[] pending)
+    private Dictionary<string, int> PendingGauntletStages(ContractAchievementStore.Run[] pending)
     {
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var item in pending)
-            if (ContractAchievementPolicy.GauntletAward(item.Contract) is { } stage &&
-                BlocksStage(_contractRetries.GetValueOrDefault(item.MissionId)))
+        foreach (var run in pending)
+            if (!run.BusinessRejected && _contractRetries.GetValueOrDefault(run.MissionId)?.Receipt == null &&
+                ContractAchievementPolicy.GauntletAward(run.Pending!.Contract) is { } stage)
                 counts[stage] = counts.GetValueOrDefault(stage) + 1;
         return counts;
     }
 
-    private bool WaitingForPrerequisite(ContractObservation item, Dictionary<string, int> blockers) =>
-        ContractAchievementPolicy.GauntletAward(item.Contract) is { } stage &&
-        AchievementPrerequisitePolicy.Rules.TryGetValue(stage, out var rule) &&
-        _contractRetries.GetValueOrDefault(item.MissionId)?.Receipt is null &&
-        rule.Prerequisites.Any(id => blockers.GetValueOrDefault(id) > 0);
+    private bool WaitingForPrerequisite(ContractAchievementStore.Run run, Dictionary<string, int> blockers,
+        AchievementSnapshot snapshot) =>
+        run.WaitingFor is { } required && !snapshot.EarnedAt.ContainsKey(required) &&
+        _contractRetries.GetValueOrDefault(run.MissionId)?.Receipt == null && blockers.GetValueOrDefault(required) > 0;
 
-    private long? NextContractAttempt(BridgeAccountContext owner)
+    private long? NextContractAttempt(BridgeAccountContext owner, AchievementSnapshot snapshot, Func<bool> current)
     {
         if (_contractStore is null) return null;
-        var pending = ReadContractPending(owner);
+        var pending = ReadContractPending(owner, current);
         if (_contractStoreRetryAt > _time.GetUtcNow().UtcTicks) return _contractStoreRetryAt;
         var blockers = PendingGauntletStages(pending);
-        return pending.Where(r => !WaitingForPrerequisite(r, blockers))
+        return pending.Where(r => !WaitingForPrerequisite(r, blockers, snapshot))
             .Select(r => (long?)(_contractRetries.GetValueOrDefault(r.MissionId)?.NextAttempt ?? 0)).Min();
     }
-    private ContractObservation[] ReadContractPending(BridgeAccountContext owner)
+    private ContractAchievementStore.Run[] ReadContractPending(BridgeAccountContext owner, Func<bool> current)
     {
         if (_contractStore is null || _contractStoreRetryAt > _time.GetUtcNow().UtcTicks) return [];
         try
         {
             using var lease = _contractStore.Open(owner);
-            var pending = lease.Read().Runs.Where(r => r.Pending is not null).Select(r => r.Pending!)
-                .OrderBy(r => r.CompletedAt).ToArray();
+            var saved = lease.Read();
+            var state = saved.WithDependencies();
+            if (state != saved) lease.Save(state, current);
+            var pending = state.Runs.Where(r => r.Pending is not null)
+                .OrderBy(r => r.Pending!.CompletedAt).ToArray();
             _contractStoreRetryAt = 0; return pending;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)

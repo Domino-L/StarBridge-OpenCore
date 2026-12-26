@@ -1,3 +1,5 @@
+import '../../design_system/styles/menu_bridge_theme.dart';
+import 'menu_backdrop_text.dart';
 import 'menu_bridge_chrome.dart';
 import 'menu_dock_capacity.dart';
 import 'menu_overlay_locale.dart';
@@ -175,6 +177,7 @@ class _MenuBridgePreviewState extends State<MenuBridgePreview> {
   /// widget bar, notices), so its real bottom edge — measured after layout,
   /// with the interface scale — is where the windows may start.
   final _dockKey = GlobalKey();
+  final _backdropText = MenuBackdropTextRegistry();
 
   /// Written by the toolbar while it builds; read by the all-tools panel.
   MenuDockLayout? _dockLayout;
@@ -349,6 +352,7 @@ class _MenuBridgePreviewState extends State<MenuBridgePreview> {
     if (widget.localToolsController == null) localTools?.dispose();
     workspace.removeListener(_workspaceChanged);
     workspace.dispose();
+    _backdropText.dispose();
     super.dispose();
   }
 
@@ -442,8 +446,13 @@ class _MenuBridgePreviewState extends State<MenuBridgePreview> {
     if (value) workspace.close('execHangar');
   }
 
+  /// D1056 甲: the in-game menu installs its theme, so its see-through
+  /// grounds stay inside the menu.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      MenuBridgeThemeScope(child: Builder(builder: _build));
+
+  Widget _build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback(_measureDock);
     if (!widget.visible) return const SizedBox.expand();
     if (menuHudPlacementFor(widget) case final placing?) {
@@ -476,181 +485,187 @@ class _MenuBridgePreviewState extends State<MenuBridgePreview> {
                 fontSize: 15,
                 height: 1.4,
               ),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ExcludeSemantics(
-                    excluding: widget.recoveryOverlay != null,
-                    child: IgnorePointer(
-                      ignoring: widget.recoveryOverlay != null,
-                      child: ExcludeFocus(
-                        excluding: widget.recoveryOverlay != null,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            MenuHudScrim(
-                              scrimKey: const ValueKey('menu-game-scrim'),
-                              quick: workspace.isOpen('hud')
-                                  ? widget.features['hud']?.hudQuick
-                                  : null,
-                              color: localTools == null
-                                  ? BridgeInk.scrim
-                                  : BridgeInk.scrim.withValues(
-                                      alpha: localTools!.dimming,
+              child: MenuBackdropTextScope(
+                registry: _backdropText,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ExcludeSemantics(
+                      excluding: widget.recoveryOverlay != null,
+                      child: IgnorePointer(
+                        ignoring: widget.recoveryOverlay != null,
+                        child: ExcludeFocus(
+                          excluding: widget.recoveryOverlay != null,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              MenuHudScrim(
+                                scrimKey: const ValueKey('menu-game-scrim'),
+                                quick: workspace.isOpen('hud')
+                                    ? widget.features['hud']?.hudQuick
+                                    : null,
+                                color: localTools == null
+                                    ? BridgeInk.scrim
+                                    : BridgeInk.scrim.withValues(
+                                        alpha: localTools!.dimming,
+                                      ),
+                              ),
+                              RepaintBoundary(
+                                key: const ValueKey(
+                                  'menu-chrome-paint-boundary',
+                                ),
+                                child: MenuChromeScale(
+                                  percent:
+                                      localTools
+                                          ?.display
+                                          .interfaceScalePercent ??
+                                      0,
+                                  child: SafeArea(
+                                    child: LayoutBuilder(
+                                      builder: (context, bounds) =>
+                                          buildMenuBridgeChrome(
+                                            context,
+                                            bounds,
+                                            widget,
+                                            workspace: workspace,
+                                            localTools: localTools,
+                                            desktopWidgets: _desktopWidgets,
+                                            editingWidgets: _editingWidgets,
+                                            notice: _notice,
+                                            toggle: toggle,
+                                            openSettings: () =>
+                                                toggle('settings'),
+                                            onAddHangar: () => _pinHangar(true),
+                                            onEditHangar: () => setState(
+                                              () => _editingWidgets = true,
+                                            ),
+                                            onToggleEditing: () => setState(
+                                              () => _editingWidgets =
+                                                  !_editingWidgets,
+                                            ),
+                                            changeWidgets: _changeWidgets,
+                                            allToolsOpen: _allTools,
+                                            allToolsLink: _allToolsLink,
+                                            dockKey: _dockKey,
+                                            onDockLayout: (layout) =>
+                                                _dockLayout = layout,
+                                            onAllTools: () => setState(
+                                              () => _allTools = !_allTools,
+                                            ),
+                                          ),
                                     ),
-                            ),
-                            RepaintBoundary(
-                              key: const ValueKey('menu-chrome-paint-boundary'),
-                              child: MenuChromeScale(
-                                percent:
-                                    localTools?.display.interfaceScalePercent ??
-                                    0,
-                                child: SafeArea(
-                                  child: LayoutBuilder(
-                                    builder: (context, bounds) =>
-                                        buildMenuBridgeChrome(
-                                          context,
-                                          bounds,
-                                          widget,
-                                          workspace: workspace,
-                                          localTools: localTools,
-                                          desktopWidgets: _desktopWidgets,
-                                          editingWidgets: _editingWidgets,
-                                          notice: _notice,
-                                          toggle: toggle,
-                                          openSettings: () =>
-                                              toggle('settings'),
-                                          onAddHangar: () => _pinHangar(true),
-                                          onEditHangar: () => setState(
-                                            () => _editingWidgets = true,
-                                          ),
-                                          onToggleEditing: () => setState(
-                                            () => _editingWidgets =
-                                                !_editingWidgets,
-                                          ),
-                                          changeWidgets: _changeWidgets,
-                                          allToolsOpen: _allTools,
-                                          allToolsLink: _allToolsLink,
-                                          dockKey: _dockKey,
-                                          onDockLayout: (layout) =>
-                                              _dockLayout = layout,
-                                          onAllTools: () => setState(
-                                            () => _allTools = !_allTools,
-                                          ),
-                                        ),
                                   ),
                                 ),
                               ),
-                            ),
-                            Padding(
-                              // D378: a top toolbar keeps its band clear; the
-                              // default bottom toolbar uses the size tiers'
-                              // own bottom reserve.
-                              padding: EdgeInsets.only(
-                                top: (localTools?.toolbar.atTop ?? false)
-                                    ? _topInset
-                                    : 0,
-                              ),
-                              child: MenuBridgeWorkspace(
-                                relayPages: widget.relayPages,
-                                hangar: widget.hangar,
-                                hangarInitial: widget.hangarInitial,
-                                onHangarSnapshot: widget.onHangarSnapshot,
-                                hangarPinned: _desktopWidgets.hangar,
-                                onHangarPinned: _pinHangar,
-                                onHangarSettings: widget.onOpenHangar,
-                                safeMode: widget.startupMode == 'safe',
-                                controller: workspace,
-                                shortcutSettings: widget.shortcutSettings,
-                                screenshotDirectory: widget.screenshotDirectory,
-                                externalBrowser: widget.externalBrowser,
-                                browserResume: widget.browserResume == null
-                                    ? null
-                                    : (_browserResume ??=
-                                          MenuBrowserResumeController(
-                                            widget.browserResume!,
-                                          )),
-                                localTools: localTools,
-                                features: widget.features,
-                                onFeatureAction: widget.onFeatureAction,
-                                friends: widget.friends,
-                                onFriendsAction: widget.onFriendsAction,
-                                comms: widget.comms,
-                                onCommsAction: widget.onCommsAction,
-                                onProfileMessage:
-                                    widget.onProfileMessage == null
-                                    ? null
-                                    : (key) => unawaited(
-                                        _profileChat.open(
-                                          workspace,
-                                          key,
-                                          widget.onProfileMessage!,
-                                        ),
-                                      ),
-                                onCommsCompose: widget.onCommsCompose,
-                                commsDisconnected: widget.commsDisconnected,
-                                onProfile: widget.onProfileAction == null
-                                    ? null
-                                    : _openProfile,
-                                ownerWallpaperLookup:
-                                    widget.ownerWallpaperLookup,
-                                selfProfileIds: {
-                                  for (final entry in _profileTargets.entries)
-                                    if (entry.value.source == 'self') entry.key,
-                                },
-                                profiles: {
-                                  for (final id in _profileTargets.keys)
-                                    id:
-                                        widget.profiles[id] ??
-                                        const MenuProfileView('loading'),
-                                },
-                                onRefresh: (id) => widget.onProfileAction?.call(
-                                  'refresh',
-                                  id,
-                                  '',
-                                  '',
+                              Padding(
+                                // D378: a top toolbar keeps its band clear; the
+                                // default bottom toolbar uses the size tiers'
+                                // own bottom reserve.
+                                padding: EdgeInsets.only(
+                                  top: (localTools?.toolbar.atTop ?? false)
+                                      ? _topInset
+                                      : 0,
                                 ),
-                                onProfileCommand: widget.onProfileAction == null
-                                    ? null
-                                    : (id, mode, command) =>
-                                          widget.onProfileAction!(
-                                            'friend',
-                                            id,
-                                            mode,
-                                            command,
+                                child: MenuBridgeWorkspace(
+                                  relayPages: widget.relayPages,
+                                  hangar: widget.hangar,
+                                  hangarInitial: widget.hangarInitial,
+                                  onHangarSnapshot: widget.onHangarSnapshot,
+                                  hangarPinned: _desktopWidgets.hangar,
+                                  onHangarPinned: _pinHangar,
+                                  onHangarSettings: widget.onOpenHangar,
+                                  safeMode: widget.startupMode == 'safe',
+                                  controller: workspace,
+                                  shortcutSettings: widget.shortcutSettings,
+                                  screenshotDirectory:
+                                      widget.screenshotDirectory,
+                                  externalBrowser: widget.externalBrowser,
+                                  browserResume: widget.browserResume == null
+                                      ? null
+                                      : (_browserResume ??=
+                                            MenuBrowserResumeController(
+                                              widget.browserResume!,
+                                            )),
+                                  localTools: localTools,
+                                  features: widget.features,
+                                  onFeatureAction: widget.onFeatureAction,
+                                  friends: widget.friends,
+                                  onFriendsAction: widget.onFriendsAction,
+                                  comms: widget.comms,
+                                  onCommsAction: widget.onCommsAction,
+                                  onProfileMessage:
+                                      widget.onProfileMessage == null
+                                      ? null
+                                      : (key) => unawaited(
+                                          _profileChat.open(
+                                            workspace,
+                                            key,
+                                            widget.onProfileMessage!,
                                           ),
-                              ),
-                            ),
-                            if (_allTools)
-                              buildMenuAllToolsOverlay(
-                                context,
-                                widget,
-                                workspace: workspace,
-                                localTools: localTools,
-                                link: _allToolsLink,
-                                hangarWidgetShown: _desktopWidgets.hangar,
-                                onOpen: toggle,
-                                onHangarWidget: _pinHangar,
-                                dockLayout: _dockLayout,
-                              ),
-                            if (widget.notice case final notice?)
-                              PositionedDirectional(
-                                top: 64,
-                                end: 16,
-                                width: (MediaQuery.sizeOf(context).width - 32)
-                                    .clamp(0, 360),
-                                child: MenuNoticeBanner(
-                                  notice: notice,
-                                  onHold: widget.onNoticeHold,
+                                        ),
+                                  onCommsCompose: widget.onCommsCompose,
+                                  commsDisconnected: widget.commsDisconnected,
+                                  onProfile: widget.onProfileAction == null
+                                      ? null
+                                      : _openProfile,
+                                  ownerWallpaperLookup:
+                                      widget.ownerWallpaperLookup,
+                                  selfProfileIds: {
+                                    for (final entry in _profileTargets.entries)
+                                      if (entry.value.source == 'self')
+                                        entry.key,
+                                  },
+                                  profiles: {
+                                    for (final id in _profileTargets.keys)
+                                      id:
+                                          widget.profiles[id] ??
+                                          const MenuProfileView('loading'),
+                                  },
+                                  onRefresh: (id) => widget.onProfileAction
+                                      ?.call('refresh', id, '', ''),
+                                  onProfileCommand:
+                                      widget.onProfileAction == null
+                                      ? null
+                                      : (id, mode, command) =>
+                                            widget.onProfileAction!(
+                                              'friend',
+                                              id,
+                                              mode,
+                                              command,
+                                            ),
                                 ),
                               ),
-                          ],
+                              if (_allTools)
+                                buildMenuAllToolsOverlay(
+                                  context,
+                                  widget,
+                                  workspace: workspace,
+                                  localTools: localTools,
+                                  link: _allToolsLink,
+                                  hangarWidgetShown: _desktopWidgets.hangar,
+                                  onOpen: toggle,
+                                  onHangarWidget: _pinHangar,
+                                  dockLayout: _dockLayout,
+                                ),
+                              if (widget.notice case final notice?)
+                                PositionedDirectional(
+                                  top: 64,
+                                  end: 16,
+                                  width: (MediaQuery.sizeOf(context).width - 32)
+                                      .clamp(0, 360),
+                                  child: MenuNoticeBanner(
+                                    notice: notice,
+                                    onHold: widget.onNoticeHold,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  if (widget.recoveryOverlay != null) widget.recoveryOverlay!,
-                ],
+                    if (widget.recoveryOverlay != null) widget.recoveryOverlay!,
+                  ],
+                ),
               ),
             ),
           ),

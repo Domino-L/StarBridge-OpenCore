@@ -4,6 +4,10 @@ import 'menu_overlay_social_strings.dart';
 const menuOverlayZhCn = <String, String>{
   ...menuOverlaySocialZhCn,
   ...menuExternalBrowserZhCn,
+  'menu.overlay.settings.window': '窗口',
+  'menu.overlay.settings.display': '显示与交互',
+  'menu.overlay.settings.resume': '网页恢复',
+  'menu.overlay.settings.noMatch': '没有匹配的设置',
   'menu.overlay.errors.retry': '暂时无法完成，请刷新后重试。',
   'menu.overlay.window.cancel': '取消',
   'menu.overlay.window.recover': '移回当前屏幕',
@@ -178,6 +182,10 @@ const menuOverlayZhCn = <String, String>{
 const menuOverlayZhTw = <String, String>{
   ...menuOverlaySocialZhTw,
   ...menuExternalBrowserZhTw,
+  'menu.overlay.settings.window': '視窗',
+  'menu.overlay.settings.display': '顯示與互動',
+  'menu.overlay.settings.resume': '網頁恢復',
+  'menu.overlay.settings.noMatch': '沒有符合的設定',
   'menu.overlay.errors.retry': '暫時無法完成，請重新整理後再試。',
   'menu.overlay.window.cancel': '取消',
   'menu.overlay.window.recover': '移回目前螢幕',
@@ -353,6 +361,10 @@ const menuOverlayZhTw = <String, String>{
 const menuOverlayEn = <String, String>{
   ...menuOverlaySocialEn,
   ...menuExternalBrowserEn,
+  'menu.overlay.settings.window': 'Windows',
+  'menu.overlay.settings.display': 'Display & interaction',
+  'menu.overlay.settings.resume': 'Page recovery',
+  'menu.overlay.settings.noMatch': 'No matching settings',
   'menu.overlay.errors.retry': 'Couldn\'t finish. Refresh and try again.',
   'menu.overlay.window.cancel': 'Cancel',
   'menu.overlay.window.recover': 'Move to this screen',

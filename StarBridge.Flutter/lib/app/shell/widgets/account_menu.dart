@@ -1,3 +1,4 @@
+import '../../../shared/relay_service_banner.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -89,7 +90,6 @@ class AccountMenu extends StatelessWidget {
       ],
     );
     final entries = <StarBridgeCascadeEntry>[
-      // D589: online / invisible switch inline in the header (no submenu).
       if (projection.accountIssue case final issue?)
         StarBridgeCascadeEntry(
           id: 'account-issue-action',
@@ -252,7 +252,7 @@ class AccountMenu extends StatelessWidget {
                           !offline && _accountIdentityIsLoading(projection),
                       presenceColor: presenceColor(
                         tokens.colors,
-                        manual.selfKey,
+                        ownShownPresenceKey(manual),
                       ),
                       issueColor: projection.accountIssue == null
                           ? null
@@ -345,11 +345,9 @@ class _AccountMenuHeader extends StatelessWidget {
     // An issue still comes first; signed out says what needs sign-in.
     final status = signedOut && issue == null
         ? strings.text('account.menu.signedOutStatus')
-        : ownStatusLine(strings, projection, offline: offline);
+        : ownStatusText(context, projection, manual, offline: offline);
     final control = manual;
     final note = TextStyle(fontSize: 11.5, color: tokens.colors.textSecondary);
-    // D583/D589: the shared header (own wallpaper) heads the top-bar menu;
-    // the menu adds only the presence switch and signed-out/recovering notes.
     return SizedBox(
       width: 300,
       child: ProfileCardHeader(
@@ -442,8 +440,7 @@ class _AccountMenuHeader extends StatelessWidget {
                 SizedBox(height: tokens.space.xxs),
                 // A pending, failed or unavailable switch says so (same copy
                 // and key as the former submenu footer); otherwise the note.
-                if (!recovering &&
-                    (control.busy || control.failed || !control.canChange))
+                if (!recovering && (control.busy || control.failed || !control.canChange))
                   Text(
                     manualPresenceText(
                       context,
@@ -458,6 +455,8 @@ class _AccountMenuHeader extends StatelessWidget {
                       color: control.failed ? tokens.colors.warning : null,
                     ),
                   )
+                else if (RelayService.presence.blocked)
+                  Text(serviceTitle(context, RelayService.presence), style: note)
                 else
                   Text(
                     strings.text(
@@ -472,6 +471,14 @@ class _AccountMenuHeader extends StatelessWidget {
                       color: recovering ? tokens.colors.warning : null,
                     ),
                   ),
+                if (control.snapshot.networkTakeover) ...[
+                  SizedBox(height: tokens.space.xxs),
+                  Text(
+                    strings.text('networkTakeover.menu'),
+                    key: const Key('account-connection-hint'),
+                    style: note.copyWith(color: tokens.colors.warning),
+                  ),
+                ],
               ],
             ],
           ),

@@ -22,6 +22,7 @@ Future<List<String>?> showProfileAchievementPicker(
   BuildContext context, {
   required AchievementCollection collection,
   required List<String> selected,
+  Map<String, int> usedElsewhere = const {},
   int? initialSlot,
 }) {
   // The profile's shell actions may be outside the dialog route.
@@ -35,6 +36,7 @@ Future<List<String>?> showProfileAchievementPicker(
     builder: (_) => _ProfileAchievementPicker(
       collection: collection,
       initial: selected,
+      usedElsewhere: usedElsewhere,
       initialSlot: initialSlot,
       openAchievements: action?.isEnabled(intent) == true
           ? () {
@@ -49,12 +51,14 @@ class _ProfileAchievementPicker extends StatefulWidget {
   const _ProfileAchievementPicker({
     required this.collection,
     required this.initial,
+    required this.usedElsewhere,
     required this.initialSlot,
     required this.openAchievements,
   });
 
   final AchievementCollection collection;
   final List<String> initial;
+  final Map<String, int> usedElsewhere;
   final int? initialSlot;
   final VoidCallback? openAchievements;
 
@@ -81,6 +85,11 @@ class _ProfileAchievementPickerState extends State<_ProfileAchievementPicker> {
   );
   final _search = TextEditingController();
   String? _group;
+  String? _reason;
+  void _filter(String? group) => setState(() {
+    _group = group;
+    _reason = null;
+  });
 
   @override
   void dispose() {
@@ -104,7 +113,9 @@ class _ProfileAchievementPickerState extends State<_ProfileAchievementPicker> {
         title: strings.text('profile.achievements.pickerTitle'),
         hint: strings.text('profile.achievements.pickHint'),
         submit: strings.text('profile.achievements.save'),
-        footer: _slots.full ? strings.text('profile.achievements.full') : '',
+        footer:
+            _reason ??
+            (_slots.full ? strings.text('profile.achievements.full') : ''),
         child: LayoutBuilder(
           builder: (context, bounds) => Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -154,7 +165,7 @@ class _ProfileAchievementPickerState extends State<_ProfileAchievementPicker> {
           fieldKey: const Key('profile-achievement-picker-search'),
           controller: _search,
           label: strings.text('profile.achievements.search'),
-          onChanged: () => setState(() {}),
+          onChanged: () => _filter(_group),
         ),
         SizedBox(height: tokens.space.sm),
         Wrap(
@@ -168,7 +179,7 @@ class _ProfileAchievementPickerState extends State<_ProfileAchievementPicker> {
                   .replaceAll('{count}', '${_earned.length}'),
               selected: _group == null,
               showCheckmark: false,
-              onSelected: (_) => setState(() => _group = null),
+              onSelected: (_) => _filter(null),
             ),
             for (final entry in groups.entries)
               StarBridgeChoiceChip(
@@ -184,7 +195,7 @@ class _ProfileAchievementPickerState extends State<_ProfileAchievementPicker> {
                     .replaceAll('{count}', '${entry.value.length}'),
                 selected: _group == entry.key,
                 showCheckmark: false,
-                onSelected: (_) => setState(() => _group = entry.key),
+                onSelected: (_) => _filter(entry.key),
               ),
           ],
         ),
@@ -209,7 +220,20 @@ class _ProfileAchievementPickerState extends State<_ProfileAchievementPicker> {
                     final item = shown[index];
                     final id = item.definition.id;
                     final order = _slots.indexOf(id);
+                    final number = order < 0 ? widget.usedElsewhere[id] : null;
+                    String? used(String key) => number == null
+                        ? null
+                        : strings.text(key).replaceAll('{n}', '$number');
+                    final reason = used('profile.achievements.used');
                     return _Tile(
+                      key: ValueKey(id),
+                      reason: reason,
+                      badge: used('profile.achievements.usedBadge'),
+                      onReason: (active) {
+                        if (mounted && (active || _reason == reason)) {
+                          setState(() => _reason = active ? reason : null);
+                        }
+                      },
                       definition: item.definition,
                       earnedAt: item.earnedAt,
                       order: order < 0 ? null : order + 1,
@@ -225,12 +249,18 @@ class _ProfileAchievementPickerState extends State<_ProfileAchievementPicker> {
 
 class _Tile extends StatelessWidget {
   const _Tile({
+    required super.key,
+    required this.reason,
+    required this.badge,
+    required this.onReason,
     required this.definition,
     required this.earnedAt,
     required this.order,
     required this.slots,
   });
 
+  final String? reason, badge;
+  final ValueChanged<bool> onReason;
   final AchievementDefinition definition;
   final DateTime? earnedAt;
   final int? order;
@@ -251,6 +281,9 @@ class _Tile extends StatelessWidget {
     return ProfilePickerCard(
       slots: slots,
       id: definition.id,
+      reason: reason,
+      onReason: onReason,
+      onReasonTap: reason == null ? null : () => onReason(true),
       controlKey: Key('profile-achievement-pick-${definition.id}'),
       art: AchievementArt(definition: definition, earned: true, size: 76),
       child: Column(
@@ -266,6 +299,8 @@ class _Tile extends StatelessWidget {
                     size: c.biggest.shortestSide,
                   ),
                 ),
+                if (badge case final label?)
+                  ProfilePickerUsedBadge(label, stretch: true),
                 if (order case final order?)
                   Positioned(
                     top: 4,

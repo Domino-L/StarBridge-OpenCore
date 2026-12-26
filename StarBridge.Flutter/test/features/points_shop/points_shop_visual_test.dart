@@ -219,16 +219,13 @@ void main() {
           await tester.pumpWidget(
             RepaintBoundary(
               key: key,
-              child: DefaultAssetBundle(
-                bundle: shopArtBundle(),
-                child: bubbleShopApp(
-                  host,
-                  ProfileWallpaperScope(
-                    port: packs,
-                    child: PointsShopPage(controller: shop, onUse: (_, _, _) {}),
-                  ),
-                  light: light,
+              child: bubbleShopApp(
+                host,
+                ProfileWallpaperScope(
+                  port: packs,
+                  child: PointsShopPage(controller: shop, onUse: (_, _, _) {}),
                 ),
+                light: light,
               ),
             ),
           );

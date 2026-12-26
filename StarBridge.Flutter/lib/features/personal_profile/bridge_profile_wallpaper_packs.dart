@@ -4,7 +4,7 @@ import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 import 'profile_wallpaper_packs.dart';
 
-final class BridgeProfileWallpaperPacks implements ProfileWallpaperPacks {
+final class BridgeProfileWallpaperPacks implements ProfileWallpaperPacks, AutomaticWallpaperDownloads {
   const BridgeProfileWallpaperPacks(this.session);
   final BridgeClientSession session;
 
@@ -158,6 +158,20 @@ final class BridgeProfileWallpaperPacks implements ProfileWallpaperPacks {
       totalBytes: row['totalBytes'] as int,
       inUse: row['inUse'] == true,
     );
+  }
+
+  @override
+  Future<Set<String>> queueAutomatic(String pack, List<String> imageIds) async {
+    final before = generation;
+    final owner = imageIds.every(publicWallpaper) ? null : await _owner();
+    if (before != generation) return imageIds.toSet();
+    final result = await _request('downloadPack', {
+      'packId': pack,
+      'reason': 'automatic',
+      'imageIds': imageIds,
+    }, owner);
+    if (result == null) return const <String>{};
+    return ((result as Map)['skipped'] as List).cast<String>().toSet();
   }
 
   @override

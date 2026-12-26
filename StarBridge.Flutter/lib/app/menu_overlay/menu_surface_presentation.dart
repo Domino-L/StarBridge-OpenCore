@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import '../../platform/window/menu_attention.dart';
+import '../../platform/window/menu_live_presentation_feeds.dart';
 import '../../platform/window/menu_interaction_presentation.dart';
 import '../../platform/window/menu_notice.dart';
 import '../runtime/frame_governor.dart';
@@ -17,13 +18,14 @@ final class MenuSurfacePresentation {
   MenuNotice? notice;
   int _contextRevision = -1;
   int _attentionRevision = -1;
-  int _noticeRevision = -1;
+  int _noticeRevision = -1, _servicesRevision = -1;
 
   void reset() {
     contextValues = null;
     _contextRevision = -1;
     attention = const MenuAttention();
     _attentionRevision = -1;
+    _servicesRevision = -1;
     notice = null;
     _noticeRevision = -1;
   }
@@ -36,6 +38,7 @@ final class MenuSurfacePresentation {
     required void Function(void Function()) update,
     required void Function() preferencesFailed,
     void Function(String)? websiteRoot,
+    void Function(Map)? services,
   }) {
     if (call.method == 'interactionPresentation' &&
         interaction.accept(call.arguments)) {
@@ -80,7 +83,16 @@ final class MenuSurfacePresentation {
       if (wanted && args['opening'] == opening && args['payload'] is String) {
         try {
           final data = jsonDecode(args['payload'] as String);
-          if (call.method == 'preferencesState' && data is Map &&
+          if (call.method == 'preferencesState' &&
+              data is Map &&
+              data['serviceModes'] is Map &&
+              args['revision'] is int &&
+              (args['revision'] as int) > _servicesRevision) {
+            _servicesRevision = args['revision'] as int;
+            update(() => services?.call(data));
+          }
+          if (call.method == 'preferencesState' &&
+              data is Map &&
               data['scmWebsiteRoot'] is String) {
             update(() => websiteRoot?.call(data['scmWebsiteRoot'] as String));
           }
@@ -93,8 +105,7 @@ final class MenuSurfacePresentation {
               args['revision'] is int &&
               (args['revision'] as int) > _contextRevision &&
               data is List &&
-              (data.length == 5 || data.length == 6) &&
-              data.every((v) => v is String && v.length <= 512) &&
+              data.length >= 5 &&
               (data.length == 5 ||
                   const {
                     'presence.online',
@@ -104,9 +115,11 @@ final class MenuSurfacePresentation {
                     'presence.offline',
                     'presence.unknown',
                   }.contains(data[5]))) {
+            final row = MenuLivePresentationFeeds.contextRow(data);
+            if (row == null) return;
             update(() {
               _contextRevision = args['revision'] as int;
-              contextValues = List<String>.from(data);
+              contextValues = row;
             });
           }
         } on Object {

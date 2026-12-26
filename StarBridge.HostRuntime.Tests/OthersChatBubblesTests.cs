@@ -70,13 +70,15 @@ internal static partial class AccountSessionRestoreTests
                 JsonResponse(HttpStatusCode.OK, JsonSerializer.Serialize(new { code = 0, data }));
         }
 
-        private static ScmAccountBridgeHost CreateHost(Server server, Clock clock, out ScriptedHandler handler)
+        private static ScmAccountBridgeHost CreateHost(Server server, Clock clock, out ScriptedHandler handler,
+            Action<OAuthPkceClient>? register = null)
         {
             var origin = new Uri("http://127.0.0.1:18080/");
             var options = new ScmOAuthOptions("scm-local", origin, origin, origin,
                 "starbridge-desktop", "starbridge-api", "profile.read", "/oauth/callback") { CoreSpacesChat = true };
             handler = new ScriptedHandler(server.Answer);
             var oauth = new OAuthPkceClient(new ScmHttpClient(handler), new MemoryTokenVault(), options);
+            register?.Invoke(oauth);
             return new(oauth, new ScmProfileCacheStore(System.IO.Path.Combine(System.IO.Path.GetTempPath(),
                     "StarBridge-others-bubbles-" + Guid.NewGuid())), "development", () => null,
                 initialSession: new(options.AuthorityId, "subject-1", "Fixture", "fixture-access",
@@ -117,11 +119,46 @@ internal static partial class AccountSessionRestoreTests
 
         internal static async Task Run()
         {
+            await IgnoresUnknownTradePeers();
+            await ResolvesTradePeer();
             await ResolvesRefsAndAnswersByRef();
             await CachesFiveMinutesAndNeverFailures();
             await RejectsInvalidRequestsLocally();
             await LogoutRefusesAndCacheClears();
             CacheScopeAndLateAnswers();
+        }
+
+        private static async Task ResolvesTradePeer()
+        {
+            var server = new Server();
+            server.Equipped[22] = ("bubble.verdict", 7);
+            string trade = "";
+            using var host = CreateHost(server, new Clock(), out _, client =>
+                trade = client.ChatPeerReference("scm-local\nsubject-1", 22, 909));
+            using var runtime = new AccountBridgeRuntime(host);
+            var items = Items(await Read(runtime, host, trade));
+            AssertEqual(1, items.Count, "trade peer has an equipped bubble");
+            AssertEqual(("bubble.verdict", 7L), items[trade], "trade result keyed by opaque ref");
+            AssertEqual(22L, server.Calls.Single().Single(), "peer, not conversation id");
+            var direct = host.RememberDirectPeerForTests(22);
+            AssertEqual(items[trade], Items(await Read(runtime, host, direct))[direct], "shared cache");
+            AssertEqual(1, server.Calls.Count, "same author needs only one batch");
+        }
+
+        private static async Task IgnoresUnknownTradePeers()
+        {
+            var server = new Server();
+            server.Equipped[22] = ("bubble.verdict", 7);
+            string foreign = "", invalid = "";
+            using var host = CreateHost(server, new Clock(), out _, client =>
+            {
+                foreign = client.ChatPeerReference("scm-local\nother", 22);
+                invalid = client.ChatPeerReference("scm-local\nsubject-1", 0, 22);
+            });
+            using var runtime = new AccountBridgeRuntime(host);
+            var items = Items(await Read(runtime, host, foreign, invalid, new string('d', 32)));
+            AssertEqual(0, items.Count, "foreign, invalid and unknown references stay standard");
+            AssertEqual(0, server.Calls.Count, "no batch for unresolved trade peers");
         }
 
         private static async Task ResolvesRefsAndAnswersByRef()

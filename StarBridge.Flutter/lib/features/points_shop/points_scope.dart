@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../../app/routing/open_destination_intent.dart';
 import 'points_balance.dart';
 import 'points_intro_store.dart';
+import 'points_shop_models.dart';
 
 const pointsShopRoute = '/points-shop';
 
@@ -51,6 +52,7 @@ class PointsScope extends InheritedWidget {
     this.intro,
     this.slots,
     this.readMilestone,
+    this.readCatalog,
     this.enabled = true,
     required super.child,
     super.key,
@@ -61,6 +63,7 @@ class PointsScope extends InheritedWidget {
   final PointsIntroStore? intro;
   final PointsSlotTotals? slots;
   final Future<int?> Function(String id)? readMilestone;
+  final Future<PointsCatalog?> Function()? readCatalog;
   final bool enabled;
 
   static PointsScope? maybeOf(BuildContext context) {
@@ -75,6 +78,7 @@ class PointsScope extends InheritedWidget {
       old.intro != intro ||
       old.slots != slots ||
       old.readMilestone != readMilestone ||
+      old.readCatalog != readCatalog ||
       old.enabled != enabled;
 }
 

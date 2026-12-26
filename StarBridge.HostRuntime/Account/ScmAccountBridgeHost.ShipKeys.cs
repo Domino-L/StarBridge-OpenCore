@@ -57,10 +57,11 @@ internal sealed partial class ScmAccountBridgeHost
     internal async Task<LocalHangarStore.ImageScopeRemote> SyncHangarImageScopeAsync(BridgeAccountContext context,
         LocalHangarStore.ImageScopeKeyedWork work, Action current, CancellationToken token)
     {
-        async Task DeleteRestrictedMedia()
+        async Task<bool> DeleteRestrictedMedia()
         {
-            if (!work.Dirty || work.DeleteInstanceIds.Length == 0) return;
-            await ExecuteHangarMediaAsync(context, async (bearer, owner, mediaCurrent, ct) =>
+            if (!work.Dirty || work.DeleteInstanceIds.Length == 0) return true;
+            if (RelayServicePolicy.Current.Blocked(Updates.RelayFeature.ShipImages)) return false;
+            return await ExecuteHangarMediaAsync(context, async (bearer, owner, mediaCurrent, ct) =>
             {
                 await _hangarMedia!.DeleteRestrictedMediaAsync(bearer, owner, work.DeleteInstanceIds,
                     () => { current(); mediaCurrent(); }, ct);
@@ -82,9 +83,9 @@ internal sealed partial class ScmAccountBridgeHost
             await DeleteRestrictedMedia().ConfigureAwait(false);
             throw;
         }
-        await DeleteRestrictedMedia().ConfigureAwait(false);
+        var cleaned = await DeleteRestrictedMedia().ConfigureAwait(false);
         current();
-        return result;
+        return result with { MediaPending = !cleaned };
     }
 
     private async Task<T> WithShipScopeSessionAsync<T>(BridgeAccountContext context, long generation, Action current,

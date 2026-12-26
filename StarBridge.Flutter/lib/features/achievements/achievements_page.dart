@@ -9,7 +9,6 @@ import '../../shared/diagnostics/loading_content_probe.dart';
 import '../../shared/diagnostics/loading_metrics.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
 import '../../design_system/interaction/starbridge_interaction_theme.dart';
@@ -29,9 +28,9 @@ import 'achievement_order_control.dart';
 import 'achievement_hall_view.dart';
 import '../../design_system/styles/achievement_hall_palette.dart';
 import 'swift_leaderboard.dart';
-import 'achievement_idea_form.dart';
-import 'achievement_ideas_port.dart';
+import 'swift_leaderboard_page.dart';
 import 'achievement_status_lines.dart';
+import '../game_log/game_telemetry_port.dart';
 import '../onboarding/connection_mode_port.dart';
 
 class AchievementsPage extends StatefulWidget {
@@ -40,23 +39,23 @@ class AchievementsPage extends StatefulWidget {
     this.port = const UnavailableAchievementCollection(),
     this.catalog = achievementCatalog,
     this.onSignIn,
-    this.ideas = const UnavailableAchievementIdeas(),
     this.mode,
     this.session,
     this.scmSession,
     this.scmPort,
     this.leaderboard,
+    this.telemetry,
     super.key,
   });
 
   final ValueListenable<AccountProjection> account;
   final AchievementCollectionPort port;
   final SwiftLeaderboardController? leaderboard;
+  final GameTelemetryPort? telemetry;
   final AchievementCollectionPort? scmPort;
   final AchievementCollectionSession? scmSession;
   final List<AchievementDefinition> catalog;
   final VoidCallback? onSignIn;
-  final AchievementIdeasPort ideas;
   final ConnectionModeControl? mode;
   final AchievementCollectionSession? session;
 
@@ -66,18 +65,38 @@ class AchievementsPage extends StatefulWidget {
 
 class _AchievementsPageState extends State<AchievementsPage> {
   late AchievementCollectionController _collection;
+  late final AppLifecycleListener _lifecycle;
   AchievementCollectionController? _scm;
   AchievementCollection get _state =>
-      combineAchievementSources(_collection.value, _scm?.value, widget.catalog);
+      combineAchievementSources(_collection.value, _scm?.value, _bridgeCatalog);
+  // Read only by an open page: the first read of the port's state asks the Host.
+  ValueListenable<GameTelemetryState>? _telemetry;
+  List<AchievementDefinition> get _bridgeCatalog => availableAchievements(
+    widget.catalog,
+    _collection.value,
+    telemetry: _telemetry?.value.judgesAchievements ?? false,
+  );
   List<AchievementDefinition> get _catalog => [
-    ...widget.catalog,
+    ..._bridgeCatalog,
     ...?_scm?.value.catalog,
   ];
-  Listenable get _sources => Listenable.merge([_collection, ?_scm]);
+  Listenable get _sources => Listenable.merge([_collection, ?_scm, ?_telemetry]);
   void _disconnectScm() {
     _scm?.removeListener(_onScmChanged);
     if (widget.scmSession == null) _scm?.dispose();
     _scm = null;
+  }
+
+  void _followTelemetry() {
+    _telemetry?.removeListener(_dismissMissingDetail);
+    _telemetry = widget.telemetry?.state?..addListener(_dismissMissingDetail);
+  }
+
+  /// The open card may stop existing: another SCM read, or telemetry off.
+  void _dismissMissingDetail() {
+    if (_detailSelectedId case final id?) {
+      if (!_catalog.any((d) => d.id == id)) _dismissInspector();
+    }
   }
 
   void _onScmChanged() {
@@ -96,19 +115,18 @@ class _AchievementsPageState extends State<AchievementsPage> {
   final _hallFocusNodes = <String, FocusNode>{};
   String? _hallReach;
   final _ownedRoutes = <StarBridgeDialogRoute<dynamic>>{};
-  final _ideaRoutes = <StarBridgeDialogRoute<dynamic>>{};
   final _detailRoutes = <StarBridgeDialogRoute<dynamic>>{};
   StarBridgeDialogRoute<void>? _detailRoute;
   String? _detailSelectedId;
   int? _detailGeneration;
   AccountSessionState? _detailSessionState;
-  StarBridgeDialogRoute<void>? _ideaRoute;
-  int? _ideaGeneration;
 
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: () => _collection.recover());
     _generation = widget.account.value.generation;
+    _followTelemetry();
     _connect();
     widget.account.addListener(_onAccountChanged);
   }
@@ -139,12 +157,14 @@ class _AchievementsPageState extends State<AchievementsPage> {
     _scm?.addListener(_onScmChanged);
     unawaited(widget.scmSession?.activate());
     _collection.addListener(_onCollectionChanged);
+    _collection.attachPage();
     unawaited(widget.session?.activate());
   }
 
   @override
   void didUpdateWidget(AchievementsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.telemetry != widget.telemetry) _followTelemetry();
     if (oldWidget.account != widget.account ||
         oldWidget.port != widget.port ||
         oldWidget.mode != widget.mode ||
@@ -153,10 +173,10 @@ class _AchievementsPageState extends State<AchievementsPage> {
         oldWidget.scmPort != widget.scmPort) {
       oldWidget.account.removeListener(_onAccountChanged);
       widget.account.addListener(_onAccountChanged);
-      _dismissIdea();
       _dismissInspector();
       _scm?.removeListener(_onScmChanged);
       if (oldWidget.scmSession == null) _scm?.dispose();
+      _collection.detachPage();
       _collection.removeListener(_onCollectionChanged);
       if (_ownsCollection) _collection.dispose();
       _connect();
@@ -164,26 +184,12 @@ class _AchievementsPageState extends State<AchievementsPage> {
     }
   }
 
-  void _dismissIdea() {
-    _ideaRoute = null;
-    // A reversing child can delay disposal of a removed parent. Retire the
-    // exact owned children first, not whichever route happens to be on top.
-    for (final route in _ideaRoutes.toList(growable: false).reversed) {
-      retireStarBridgeDialog(route, includeClosing: true);
-    }
-  }
-
-  void _ownRoute<T>(StarBridgeDialogRoute<T> route, {bool idea = false}) {
+  void _ownRoute<T>(StarBridgeDialogRoute<T> route) {
     _ownedRoutes.add(route);
-    if (idea) {
-      _ideaRoutes.add(route);
-    } else {
-      _detailRoutes.add(route);
-    }
+    _detailRoutes.add(route);
     unawaited(
       route.completed.then((_) {
         _ownedRoutes.remove(route);
-        _ideaRoutes.remove(route);
         _detailRoutes.remove(route);
       }),
     );
@@ -197,51 +203,6 @@ class _AchievementsPageState extends State<AchievementsPage> {
         _hallReach = null;
       });
     }
-    if (_ideaRoutes.isNotEmpty &&
-        (widget.account.value.generation != _ideaGeneration ||
-            widget.account.value.sessionState !=
-                AccountSessionState.signedIn)) {
-      _dismissIdea();
-    }
-  }
-
-  Future<void> _contribute() async {
-    if (widget.mode != null && !widget.mode!.allowsOnlineTraffic) return;
-    if (_ideaRoute != null) return;
-    if (widget.account.value.sessionState != AccountSessionState.signedIn) {
-      widget.onSignIn?.call();
-      return;
-    }
-    final generation = widget.account.value.generation;
-    _ideaGeneration = generation;
-    final route = StarBridgeDialogRoute<void>(
-      data:
-          InteractionScope.maybeOf(context) ??
-          resolveStarBridgeInteraction(context),
-      link: InteractionScope.linkOf(context),
-      instant:
-          StarBridgeActivationOrigin.sourceOf(context) ==
-          InteractionSource.keyboard,
-      dismissible: false,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      requestFocus: true,
-      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
-      builder: (_) => Semantics(
-        scopesRoute: true,
-        explicitChildNodes: true,
-        child: SafeArea(
-          child: AchievementIdeaForm(
-            port: widget.ideas,
-            generation: generation,
-            onConfirmationCreated: (route) => _ownRoute(route, idea: true),
-          ),
-        ),
-      ),
-    );
-    _ideaRoute = route;
-    _ownRoute(route, idea: true);
-    await Navigator.of(context).push(route);
-    if (identical(_ideaRoute, route)) _ideaRoute = null;
   }
 
   void _dismissInspector() {
@@ -261,15 +222,8 @@ class _AchievementsPageState extends State<AchievementsPage> {
     final epoch = widget.session?.viewEpoch ?? 0;
     if (_viewEpoch != epoch) _hallReach = null;
     _viewEpoch = epoch;
-    if (widget.mode != null && !widget.mode!.allowsOnlineTraffic) {
-      _dismissIdea();
-    }
     final state = _state;
-    if (_detailSelectedId case final id?) {
-      if (id.startsWith('scm-') && !_catalog.any((d) => d.id == id)) {
-        _dismissInspector();
-      }
-    }
+    _dismissMissingDetail();
     if (_detailRoutes.isNotEmpty && _collection.hasMaterializedHandoff) {
       _detailGeneration = state.generation;
       _detailSessionState = widget.account.value.sessionState;
@@ -335,7 +289,13 @@ class _AchievementsPageState extends State<AchievementsPage> {
             builder: (_, current, _) => ListenableBuilder(
               listenable: _sources,
               builder: (_, _) {
-                final index = order.indexWhere((d) => d.id == current.id);
+                // Never step to a card that has left the page.
+                final present = {for (final d in _catalog) d.id};
+                final steps = [
+                  for (final d in order)
+                    if (present.contains(d.id)) d,
+                ];
+                final index = steps.indexWhere((d) => d.id == current.id);
                 return AchievementDetail(
                   definition:
                       _catalog.where((d) => d.id == current.id).firstOrNull ??
@@ -343,13 +303,13 @@ class _AchievementsPageState extends State<AchievementsPage> {
                   collection: _state,
                   leaderboard: widget.leaderboard,
                   index: index,
-                  total: order.length,
+                  total: steps.length,
                   onPrevious: index <= 0
                       ? null
-                      : () => selected.value = order[index - 1],
-                  onNext: index < 0 || index >= order.length - 1
+                      : () => selected.value = steps[index - 1],
+                  onNext: index < 0 || index >= steps.length - 1
                       ? null
-                      : () => selected.value = order[index + 1],
+                      : () => selected.value = steps[index + 1],
                 );
               },
             ),
@@ -369,7 +329,8 @@ class _AchievementsPageState extends State<AchievementsPage> {
     if (identical(_detailRoute, route)) _detailRoute = null;
     if (widget.account.value.generation == collection.generation &&
         _collection.value.generation == collection.generation &&
-        epoch == _viewEpoch) {
+        epoch == _viewEpoch &&
+        _catalog.any((d) => d.id == lastId)) {
       // Cards far out of view are not built; build the one that takes focus.
       if (focusNodes[lastId]?.context == null) {
         setState(() => _hallReach = lastId);
@@ -400,12 +361,13 @@ class _AchievementsPageState extends State<AchievementsPage> {
       retireStarBridgeDialog(route, includeClosing: true);
     }
     _ownedRoutes.clear();
-    _ideaRoutes.clear();
     _detailRoutes.clear();
-    _ideaRoute = null;
     _detailRoute = null;
     widget.account.removeListener(_onAccountChanged);
+    _telemetry?.removeListener(_dismissMissingDetail);
     _disconnectScm();
+    _lifecycle.dispose();
+    _collection.detachPage();
     _collection.removeListener(_onCollectionChanged);
     if (_ownsCollection) _collection.dispose();
     _hallScroll.dispose();
@@ -420,7 +382,7 @@ class _AchievementsPageState extends State<AchievementsPage> {
     key: const Key('achievements-page'),
     type: MaterialType.transparency,
     child: ListenableBuilder(
-      listenable: Listenable.merge([widget.account, _collection, ?_scm]),
+      listenable: Listenable.merge([widget.account, _sources]),
       builder: (context, _) {
         final state = _state;
         return LoadingContentProbe(
@@ -449,6 +411,9 @@ class _AchievementsPageState extends State<AchievementsPage> {
                 key: ValueKey(_generation),
                 catalog: _catalog,
                 collection: state,
+                leaderboardEntry: SwiftLeaderboardEntry(
+                  controller: widget.leaderboard,
+                ),
                 scrollController: _hallScroll,
                 focusNodes: _hallFocusNodes,
                 reachId: _hallReach,
@@ -513,7 +478,7 @@ class _AchievementsPageState extends State<AchievementsPage> {
         .replaceAll('{total}', '$total');
   }
 
-  /// The right end of the toolbar row: totals, refresh, idea button.
+  /// The right end of the toolbar row: totals and refresh.
   AchievementToolbarActions _toolbarActions(
     BuildContext context,
     AchievementCollection state,
@@ -533,7 +498,6 @@ class _AchievementsPageState extends State<AchievementsPage> {
         .replaceAll('{total}', '${shown.length}$percent')
         .split('{earned}');
     final points = _pointsSummary(strings, state, shown);
-    final idea = strings.text('achievements.idea.title');
     double measure(String text, TextStyle? style) =>
         AchievementOrderControl.textWidth(context, text, style);
     final totals = math.max(
@@ -541,8 +505,8 @@ class _AchievementsPageState extends State<AchievementsPage> {
       measure(points, theme.bodySmall),
     );
     return AchievementToolbarActions(
-      // Totals, the 34 px refresh icon, the button with its padding.
-      width: totals + 34 + measure(idea, theme.labelLarge) + 40 + 2 * 12,
+      // Totals, the gap and the 34 px refresh icon.
+      width: totals + 12 + 34,
       items: [
         Column(
           mainAxisSize: MainAxisSize.min,
@@ -576,17 +540,6 @@ class _AchievementsPageState extends State<AchievementsPage> {
           ],
         ),
         _refreshAction(context, state),
-        StarBridgeActionButton(
-          controlKey: const Key('achievement-contribute'),
-          onActivate:
-              (widget.mode == null || widget.mode!.allowsOnlineTraffic) &&
-                  (widget.account.value.sessionState ==
-                          AccountSessionState.signedIn ||
-                      widget.onSignIn != null)
-              ? (_) => _contribute()
-              : null,
-          child: Text(idea),
-        ),
       ],
     );
   }

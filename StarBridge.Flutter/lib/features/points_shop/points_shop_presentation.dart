@@ -310,11 +310,6 @@ const pointsItemPresentations = {
     'showcaseBlurb',
     'arrange',
   ),
-  'celebration.g1': PointsItemPresentation(
-    'glass',
-    'glassBlurb',
-    'viewAchievements',
-  ),
 };
 
 /// D417: retired and delisted; an older server may still list them.
@@ -483,7 +478,7 @@ String? _achievementName(String key, AppStrings strings) {
   return null;
 }
 
-const pointsQualityNames = ['steel', 'cyan', 'gold'];
+const pointsQualityNames = ['steel', 'cyan', 'gold', 'red'];
 
 const pointsDrawQualityNames = [
   'iron',

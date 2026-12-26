@@ -235,24 +235,29 @@ public sealed partial class NativeInformationOverlayRuntime :
     {
         var entitlements = SafeReadEntitlements();
         return OverlaySkinCatalog.Listed
-            .Select(profile => new InformationOverlayAppearanceProfile(
-                profile.Id.ToString(),
-                profile.DisplayNameZh,
-                profile.DisplayNameEn,
-                profile.Presentation.SummaryZh,
-                profile.Presentation.SummaryEn,
-                profile.Presentation.TraitsZh,
-                profile.Presentation.TraitsEn,
-                profile.Presentation.PreviewSurface,
-                profile.Presentation.PreviewPrimary,
-                profile.Presentation.PreviewSecondary,
-                profile.LocksTheme,
-                profile.SupportsBloom,
-                profile.StartupTransition.ToString(),
-                RequiresEntitlement: profile.Entitlement is not null,
-                IsReleased: profile.IsReleased,
-                IsAvailable: OverlaySkinCatalog.CanUse(profile.Id, entitlements),
-                IsPreviewAvailable: profile.IsPreviewAvailable))
+            .Select(profile =>
+            {
+                var isAvailable = OverlaySkinCatalog.CanUse(profile.Id, entitlements);
+                return new InformationOverlayAppearanceProfile(
+                    profile.Id.ToString(),
+                    profile.DisplayNameZh,
+                    profile.DisplayNameEn,
+                    profile.Presentation.SummaryZh,
+                    profile.Presentation.SummaryEn,
+                    profile.Presentation.TraitsZh,
+                    profile.Presentation.TraitsEn,
+                    profile.Presentation.PreviewSurface,
+                    profile.Presentation.PreviewPrimary,
+                    profile.Presentation.PreviewSecondary,
+                    profile.LocksTheme,
+                    profile.SupportsBloom,
+                    profile.StartupTransition.ToString(),
+                    RequiresEntitlement: profile.Entitlement is not null,
+                    IsReleased: profile.IsReleased,
+                    IsAvailable: isAvailable,
+                    IsPreviewAvailable: profile.IsPreviewAvailable,
+                    IsOwnershipPending: profile.Entitlement is not null && !isAvailable && OverlayAppearanceOwnership.Source.Pending);
+            })
             .ToArray();
     }
 
@@ -390,6 +395,7 @@ public sealed partial class NativeInformationOverlayRuntime :
             ? ReadLocalSource() is { } localFrame ? ProjectLocalOwned(localFrame.Read(), workspace.Language)
                 : ProjectSource(room, community, preference, workspace.Language, sourceMode == "community", localSession, localPresence)
             : (Scene: modules.Members.Scene, Command: modules.Notice.Command, Chat: modules.Chat.Chat.ToArray());
+        content.Scene = MarkSelfInvisible(content.Scene, SelfInvisible);
         var automaticCandidatesPending = !workspace.UsesModuleSources && room is null && community is null &&
             sourceMode == "auto" && SafeReadAutomaticCandidatesPending();
         if (automaticCandidatesPending)
@@ -424,6 +430,7 @@ public sealed partial class NativeInformationOverlayRuntime :
         // the local player's health, if a reader has reported one (it survives closing and opening the overlay)
         var vitals = Volatile.Read(ref _localVitals);
         overlay.SetLocalVitals(vitals.Vitals, vitals.Health);
+        if (Volatile.Read(ref _telemetry) is { } telemetry) overlay.SetTelemetry(telemetry);
         _window = overlay;
         PrepareInstalledAppearanceWindow(overlay);
         overlay.SetMenuAbove(_menuWindow);
@@ -443,6 +450,7 @@ public sealed partial class NativeInformationOverlayRuntime :
         }
         // the overlay is up: a band window still playing its disappear goes at once
         DropFadingRallyBanner();
+        if (_rank is not null) SyncRally(TestRallyGameForeground ?? StarCitizenProcessProbe.IsForeground());
 
         _presentedSourceFrame = frame;
         _lastRenderedSession = localSession;
@@ -600,6 +608,7 @@ public sealed partial class NativeInformationOverlayRuntime :
             ? ReadLocalSource() is { } localFrame ? ProjectLocalOwned(localFrame.Read(), workspace.Language)
                 : ProjectSource(room, community, preference, workspace.Language, sourceMode == "community", session, localPresence)
             : (Scene: modules.Members.Scene, Command: modules.Notice.Command, Chat: modules.Chat.Chat.ToArray());
+        content.Scene = MarkSelfInvisible(content.Scene, SelfInvisible);
         if (automaticCandidatesPending)
             content.Scene = content.Scene with { Context = content.Scene.Context with { WaitingForAutomaticCandidate = true } };
         if (!frame.IsCurrent || !ReferenceEquals(_workspace, currentWorkspace)) return false;
@@ -772,6 +781,19 @@ public sealed partial class NativeInformationOverlayRuntime :
 
     public bool IsVisible => !_disposed && Volatile.Read(ref _snapshot).IsVisible;
 
+    private StarBridge.HostRuntime.Telemetry.OverlayTelemetryFacts? _telemetry;
+
+    public void ReportTelemetry(StarBridge.HostRuntime.Telemetry.OverlayTelemetryFacts facts)
+    {
+        Volatile.Write(ref _telemetry, facts);
+        var dispatcher = _dispatcher;
+        if (_disposed || dispatcher is null || dispatcher.HasShutdownStarted) return;
+        dispatcher.BeginInvoke(() =>
+        {
+            if (!_disposed) _window?.SetTelemetry(facts);
+        });
+    }
+
     private sealed record LocalVitals(OverlayVisorVitals Vitals, float Health);
     private LocalVitals _localVitals = new(OverlayVisorVitals.Unknown, 0);
 
@@ -936,7 +958,7 @@ public sealed partial class NativeInformationOverlayRuntime :
         }
         _controlThreadCleanedUp = true;
         CloseLivePreviewCore(restore: false);
-        CloseAppearancePreviewCore(); ClearRallyOnControlThread();
+        CloseAppearancePreviewCore(); EndRank(atOnce: true); ClearRallyOnControlThread();
         _gameWindowTimer?.Stop();
         _gameWindowTimer = null;
         StopHotkeyListener();

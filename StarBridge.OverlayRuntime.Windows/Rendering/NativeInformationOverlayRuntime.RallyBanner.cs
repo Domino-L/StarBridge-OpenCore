@@ -67,6 +67,7 @@ public sealed partial class NativeInformationOverlayRuntime : IRallyBannerSink
     private Task<bool>? SyncRally(bool gameForeground, bool refreshCurrent = false)
     {
         gameForeground = TestRallyGameForeground ?? gameForeground;
+        SyncRank(gameForeground);
         // a band window still playing its disappear goes at once when the menu opens, the game is in the background, the overlay
         // shows, a live preview runs or a new rally is held
         if (_fadingRallyBanner is not null && (!gameForeground || MenuActive || _livePreviewSurface is not null || _window is { IsVisible: true }
@@ -201,6 +202,12 @@ public sealed partial class NativeInformationOverlayRuntime : IRallyBannerSink
     private void CloseRallyBanner(bool rallyEnded = false)
     {
         if (_rallyBanner is not { } banner) return;
+        if (ReferenceEquals(_rankShownOn, banner))
+        {
+            // a top-100 place still plays on it: the window goes when that ends
+            if (rallyEnded && !_controlThreadCleanedUp) return;
+            DropRank();
+        }
         _rallyBanner = null;
         if (ReferenceEquals(_rallyShownOn, banner)) _rallyShownOn = null;
         if (_rally is { } rally) banner.ClearRally(rally.Id); // stops its minute clock
@@ -244,6 +251,7 @@ public sealed partial class NativeInformationOverlayRuntime : IRallyBannerSink
         if (sender is OverlayCompositionHudWindow banner) banner.Closed -= RallyBannerClosed;
         if (!ReferenceEquals(_rallyBanner, sender)) return;
         _rallyBanner = null;
+        if (ReferenceEquals(_rankShownOn, sender)) DropRank();
         if (ReferenceEquals(_rallyShownOn, sender)) _rallyShownOn = null;
     }
 }

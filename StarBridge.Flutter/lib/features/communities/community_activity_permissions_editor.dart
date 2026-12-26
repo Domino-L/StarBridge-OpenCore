@@ -1,3 +1,6 @@
+import '../settings/organization_notification_leave_guard.dart';
+import '../common/organization_member_management_shell.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -116,9 +119,26 @@ class _EditorState extends State<CommunityActivityPermissionsEditor> {
     return code is String && code.isNotEmpty;
   }
 
+  late final VoidCallback _removeLeaveGuard;
+  Future<bool> _confirmLeave() async {
+    if (_retired) return true;
+    if (_busy && _saving) return false;
+    if (!_dirty) return true;
+    if (!await confirmPermissionDiscard(context) || !mounted) return false;
+    setState(() {
+      _roles = {...?_snapshot?.roleKeys};
+      _overrides = {...?_snapshot?.overrides};
+      _dirty = false;
+    });
+    return true;
+  }
+
   @override
   void initState() {
     super.initState();
+    _removeLeaveGuard = registerOrganizationNotificationLeaveGuard(
+      _confirmLeave,
+    );
     _removeGeneration = widget.session.observeGenerationChanges(
       (_, _) => _retire(),
     );
@@ -275,6 +295,7 @@ class _EditorState extends State<CommunityActivityPermissionsEditor> {
 
   @override
   void dispose() {
+    _removeLeaveGuard();
     _removeGeneration();
     unawaited(_accountEvents.cancel());
     _scope?.close();

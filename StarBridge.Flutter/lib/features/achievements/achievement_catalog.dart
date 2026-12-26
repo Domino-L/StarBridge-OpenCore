@@ -1,99 +1,11 @@
-import 'package:flutter/foundation.dart';
-
 import 'achievement_checklist_data.dart';
+import 'achievement_definition.dart';
+import 'adventure_achievements.dart';
+import 'collection_achievements.dart';
 import 'contract_orison_achievements.dart';
 import 'contract_total_achievements.dart';
-import 'scm_achievement_key.dart';
 
-enum AchievementSource { bridge, scm }
-
-enum AchievementRarity { common, rare, epic, legendary }
-
-@immutable
-final class AchievementDefinition {
-  final List<String> prerequisites;
-  final AchievementPrerequisiteMode prerequisiteMode;
-
-  const AchievementDefinition({
-    required this.id,
-    required this.nameKey,
-    required this.conditionKey,
-    required this.memoryKey,
-    required this.earnedAsset,
-    required this.lockedAsset,
-    this.prerequisites = const [],
-    this.prerequisiteMode = AchievementPrerequisiteMode.strict,
-    this.earnedDetailAsset,
-    this.lockedDetailAsset,
-    this.seriesId,
-    this.level,
-    this.groupId = 'journey',
-    this.groupNameKey = 'achievements.group.journey',
-    this.source = AchievementSource.bridge,
-    this.rarity,
-    this.hidden = false,
-    this.hiddenLockedAsset,
-    this.unitKey,
-    this.metricKey,
-    this.target,
-    this.usesCompletedContracts = false,
-    this.ended = false,
-    this.serverName,
-    this.scmKey,
-    this.serverCondition,
-    this.serverMemory,
-    this.remoteImageUrl,
-    this.conditionParameters = const {},
-    this.noteKey,
-  });
-
-  final String id;
-  final String nameKey;
-  final String conditionKey;
-  final String memoryKey;
-  final String earnedAsset;
-  final String lockedAsset;
-
-  /// 大图（512 像素）：详情页或高 DPI 下物理尺寸超过 192 像素时用；
-  /// 没有就一直用 [earnedAsset] / [lockedAsset]。
-  final String? earnedDetailAsset, lockedDetailAsset;
-
-  /// 按实际物理边长选图：小于等于 192 像素用列表图，否则用大图。
-  String artAsset({
-    required bool earned,
-    required double logicalSize,
-    required double devicePixelRatio,
-  }) {
-    final detail = earned ? earnedDetailAsset : lockedDetailAsset;
-    return detail == null || logicalSize * devicePixelRatio <= 192
-        ? (earned ? earnedAsset : lockedAsset)
-        : detail;
-  }
-
-  final String? seriesId;
-  final int? level;
-  final String groupId, groupNameKey;
-  final AchievementSource source;
-  final AchievementRarity? rarity;
-  final bool hidden, ended;
-  final String? hiddenLockedAsset, unitKey, metricKey;
-  final num? target;
-  final bool usesCompletedContracts;
-  final String? serverName, serverCondition, serverMemory, remoteImageUrl;
-  final ScmAchievementKey? scmKey;
-  final Map<String, String> conditionParameters;
-  final String? noteKey;
-  static String roman(int level) =>
-      const ['', 'I', 'II', 'III', 'IV', 'V'][level];
-
-  String localizedName(String Function(String) text) {
-    final name = serverName ?? text(nameKey);
-    final position = level;
-    return position == null ? name : '$name · ${roman(position)}';
-  }
-}
-
-enum AchievementPrerequisiteMode { strict }
+export 'achievement_definition.dart';
 
 // Catalog order is independent of selection. Future additions belong here;
 // opening an inspector must never insert content into either collection list.
@@ -106,7 +18,7 @@ const achievementCatalog = <AchievementDefinition>[
     earnedAsset: 'assets/achievements/first-entry-earned.png',
     lockedAsset: 'assets/achievements/first-entry-locked.png',
   ),
-  // First occurrence determines group order: Journey, Contracts, Flight School, then Hangar.
+  // First occurrence sets group order: Journey, Contracts, Flight School, Hangar, Adventures.
   // New journey and TSG art (11-05 paired delivery) has its own earned and locked sets;
   // contract-first uses the 11-05 voucher art, confirmed final by the user on 11-07.
   AchievementDefinition(
@@ -683,6 +595,8 @@ const achievementCatalog = <AchievementDefinition>[
     lockedDetailAsset: 'assets/achievements/paths-5-locked-512.webp',
     target: 6,
   ),
+  ...adventureAchievements,
+  ...collectionAchievements,
   // 斯坦顿四城抵达（0.7.3）：Host 只认游戏日志里已确认的当前位置，
   // 由星桥自己的服务器登记；四城齐了服务器再给“巡礼斯坦顿”。
   // 图：用户 10-29 定稿的交付包（StarBridge-Stanton-Journey-Client-v1），

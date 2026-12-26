@@ -1,3 +1,5 @@
+import 'package:starbridge_flutter/features/common/organization_member_management_shell.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -208,13 +210,23 @@ void main() {
                     onPressed: () async => accept(await authority.read(source)),
                     child: const Text('读取'),
                   ),
-                  for (final pane in panes) Text(pane.id),
+                  for (final pane in panes) ...[
+                    Text(pane.id),
+                    for (final tab in (pane.builder(
+                      (_) async {},
+                    ) as OrganizationMemberManagementShell).tabs)
+                      Text(tab.id),
+                  ],
                 ],
               ),
             ),
           );
           await tester.tap(find.text('读取'));
           await tester.pumpAndSettle();
+          expect(
+            find.text('memberManagement'),
+            delegate || policy != 'denied' ? findsOneWidget : findsNothing,
+          );
           expect(
             find.text('ranks'),
             policy == 'denied' ? findsNothing : findsOneWidget,
@@ -251,7 +263,7 @@ void main() {
     );
     await tester.tap(find.text('读取'));
     await tester.pumpAndSettle();
-    expect(find.text('ranks'), findsNothing);
+    expect(find.text('memberManagement'), findsNothing);
     expect(find.text('roles'), findsNothing);
     expect(find.text('audit'), findsNothing);
     expect(management.reads, isEmpty);
@@ -378,44 +390,32 @@ void main() {
       ],
     };
     await pump(tester, OfficialFleetAuditSettings(port: port, source: source));
-    expect(find.textContaining('其他管理操作'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('audit-list')),
+        matching: find.textContaining('其他管理操作'),
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('new.private.code'), findsNothing);
     expect(tester.takeException(), isNull);
   });
-  testWidgets(
-    'roles cost two initial reads, lazy role reads and fixed self row',
-    (tester) async {
-      final port = ManagementFake();
-      addTearDown(port.changes.close);
-      await pump(
-        tester,
-        OfficialFleetRoleSettings(
-          port: port,
-          source: source,
-          viewerIsLeader: true,
-          onAuthorityRead: () async {},
-        ),
-      );
-      expect(port.reads.map((r) => r.$1), ['readRoleTemplates', 'getMembers']);
-      expect(find.text('全部权限（固定）'), findsOneWidget);
-      final self = find.ancestor(
-        of: find.text('本人'),
-        matching: find.byType(ListTile),
-      );
-      expect(
-        find.descendant(
-          of: self,
-          matching: find.byType(StarBridgeActionButton),
-        ),
-        findsNothing,
-      );
-      expect(find.textContaining('不会减少'), findsOneWidget);
-      await tester.tap(find.text('查看角色'));
-      await tester.pumpAndSettle();
-      expect(port.reads.last.$1, 'readMemberRoles');
-      expect(find.text('召集员'), findsWidgets);
-    },
-  );
+  testWidgets('role editor reads only templates', (tester) async {
+    final port = ManagementFake();
+    addTearDown(port.changes.close);
+    await pump(
+      tester,
+      OfficialFleetRoleSettings(
+        port: port,
+        source: source,
+        onAuthorityRead: () async {},
+      ),
+    );
+    expect(port.reads.map((r) => r.$1), ['readRoleTemplates']);
+    expect(port.queries, isEmpty);
+    expect(find.textContaining('不会减少'), findsOneWidget);
+    expect(find.text('召集员'), findsWidgets);
+  });
   testWidgets('role editor disables rally and describes additive checkboxes', (
     tester,
   ) async {
@@ -464,6 +464,14 @@ void main() {
       final port = ManagementFake();
       addTearDown(port.changes.close);
       var changed = 0;
+      final granted = memberPage();
+      port.pages['readMemberRoles'] = {...granted, 'grants': []};
+      port.onWrite = (command, _) async {
+        port.pages['readMemberRoles'] = command == 'assignRole'
+            ? granted
+            : {...granted, 'grants': []};
+        return 'accepted';
+      };
       await pumpDialog(
         tester,
         OfficialFleetMemberRoleDialog(
@@ -478,9 +486,7 @@ void main() {
         ),
       );
       expect(port.reads.single.$1, 'readMemberRoles');
-      await tester.tap(find.byKey(const Key('member-role-choice')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('召集员').last);
+      await tester.tap(find.byKey(const ValueKey('assign-option-rally-lead')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('member-role-assign')));
       await tester.pumpAndSettle();
@@ -495,7 +501,9 @@ void main() {
         containsPair('rootActivationId', 'activation-example'),
       );
       expect(assign.containsKey('rank'), isFalse);
-      await tester.tap(find.text('撤销'));
+      await tester.tap(find.byKey(const ValueKey('assign-option-rally-lead')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('member-role-assign')));
       await tester.pumpAndSettle();
       expect(port.writes.last.$1, 'revokeRole');
       expect(port.writes.last.$2['expectedGrantVersion'], 1);
@@ -553,7 +561,7 @@ void main() {
     expect(port.writes.last.$2['editRef'], '3' * 32);
     expect(authorityReads, 2);
   });
-  testWidgets('member role observations are on demand and bounded to three', (
+  testWidgets('member role observations are automatic and bounded to three', (
     tester,
   ) async {
     final port = ManagementFake();
@@ -568,27 +576,23 @@ void main() {
     port.held = Completer<GovernanceRow>();
     await pump(
       tester,
-      OfficialFleetRoleSettings(
-        port: port,
-        source: source,
-        viewerIsLeader: true,
-        onAuthorityRead: () async {},
+      SizedBox(
+        height: 700,
+        child: OfficialFleetRoleSettings(
+          summary: port,
+          showMembers: true,
+          port: port,
+          source: source,
+          onAuthorityRead: () async {},
+        ),
       ),
     );
-    expect(port.inFlight, 0);
-    for (var i = 0; i < 3; i++) {
-      await tester.tap(find.text('查看角色').at(i));
-      await tester.pump();
-    }
     expect(port.maximum, 3);
-    final fourth = find.ancestor(
-      of: find.text('查看角色').at(3),
-      matching: find.byType(StarBridgeActionButton),
-    );
-    expect(tester.widget<StarBridgeActionButton>(fourth).onActivate, isNull);
+    expect(port.inFlight, 3);
     port.held!.complete(memberPage());
     await tester.pumpAndSettle();
     expect(port.inFlight, 0);
+    expect(port.reads.where((r) => r.$1 == 'readMemberRoles'), hasLength(5));
   });
   testWidgets('audit continuation carries revision and known kind is Chinese', (
     tester,
@@ -600,7 +604,13 @@ void main() {
       'nextOffset': 20,
     };
     await pump(tester, OfficialFleetAuditSettings(port: port, source: source));
-    expect(find.text('撤销成员角色'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('audit-list')),
+        matching: find.text('撤销成员角色'),
+      ),
+      findsOneWidget,
+    );
     port.pages['readGovernanceAudit'] = {
       ...sample('cxgov-audit'),
       'offset': 20,

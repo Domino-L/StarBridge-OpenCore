@@ -46,7 +46,10 @@ const recordsCopy = <String, List<String>>{
   '审核中': ['审核中', '審核中', 'Under review'],
   '未通过': ['未通过', '未通過', 'Rejected'],
   '（只打了分，没有写评价）': ['（只打了分，没有写评价）', '（只評了分，沒有寫評價）', '(Rating only, no comment)'],
-  '还没有收到评价。': ['还没有收到评价。', '還沒有收到評價。', 'No reviews yet.'],
+  '交易后对方给你的评价会列在这里。': ['交易后对方给你的评价会列在这里。', '交易後對方給你的評價會列在這裡。', 'Reviews you receive after a trade appear here.'],
+  '你拉黑的交易对象会列在这里。拉黑从交易单发起。': ['你拉黑的交易对象会列在这里。拉黑从交易单发起。', '你封鎖的交易對象會列在這裡。封鎖請從交易單發起。', 'Trade partners you block appear here. Block someone from a trade.'],
+  '你提交的举报和处理结果会列在这里。新建举报从交易单里发起。': ['你提交的举报和处理结果会列在这里。新建举报从交易单里发起。', '你提交的檢舉和處理結果會列在這裡。新增檢舉請從交易單發起。', 'Your reports and their outcomes appear here. File one from a trade.'],
+  '还没有收到评价': ['还没有收到评价', '還沒有收到評價', 'No reviews yet'],
   '我的举报': ['我的举报', '我的檢舉', 'My reports'],
   '黑名单': ['黑名单', '黑名單', 'Blocked'],
   '共 {n} 条 · 处理结果来自 SCM': [
@@ -58,10 +61,10 @@ const recordsCopy = <String, List<String>>{
   '类型：': ['类型：', '類型：', 'Type: '],
   '处理结果：': ['处理结果：', '處理結果：', 'Outcome: '],
   '处理于 {time}': ['处理于 {time}', '處理於 {time}', 'Handled {time}'],
-  '还没有举报记录。新建举报从交易单里发起。': [
-    '还没有举报记录。新建举报从交易单里发起。',
-    '還沒有檢舉紀錄。新增檢舉請從交易單發起。',
-    'No reports. File one from a trade.',
+  '还没有举报记录': [
+    '还没有举报记录',
+    '還沒有檢舉紀錄',
+    'No reports yet',
   ],
   '共 {n} 人 · 拉黑后对方不能向你发起交易': [
     '共 {n} 人 · 拉黑后对方不能向你发起交易',
@@ -72,10 +75,10 @@ const recordsCopy = <String, List<String>>{
   '{time} 拉黑': ['{time} 拉黑', '{time} 封鎖', 'Blocked {time}'],
   '已拉黑，解除后可查看资料': ['已拉黑，解除后可查看资料', '已封鎖，解除後可查看資料', 'Blocked — unblock to view profile'],
   '解除': ['解除', '解除', 'Unblock'],
-  '黑名单是空的。拉黑从交易单发起。': [
-    '黑名单是空的。拉黑从交易单发起。',
-    '黑名單是空的。封鎖請從交易單發起。',
-    'Nobody is blocked. Block from a trade.',
+  '黑名单是空的': [
+    '黑名单是空的',
+    '黑名單是空的',
+    'Nobody is blocked',
   ],
   '解除拉黑 {name}？': ['解除拉黑 {name}？', '解除封鎖 {name}？', 'Unblock {name}?'],
   '解除后，对方可以再次向你发起交易，你也能看到对方的挂单。': [

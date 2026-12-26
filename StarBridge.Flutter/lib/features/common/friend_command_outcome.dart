@@ -1,3 +1,4 @@
+import 'sanction_notice.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
@@ -55,7 +56,9 @@ void showFriendCommandOutcome(
         'rejected' => ActionTone.danger,
         _ => ActionTone.info,
       },
-      content: Text(strings.text(friendCommandMessageKey(result, action))),
+      content: result.sanction == null
+          ? Text(strings.text(friendCommandMessageKey(result, action)))
+          : SanctionNotice(result.sanction!),
     ),
   );
 }

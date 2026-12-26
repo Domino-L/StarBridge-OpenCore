@@ -23,6 +23,13 @@ class AchievementHallObject extends StatelessWidget {
   Color get borderColor {
     final finish = finishFor(quality);
     if (locked) {
+      // The quantum dashes are a gradient; its middle stop is the flat colour
+      // for anything that needs one, and keeps 4.5:1 on both backgrounds.
+      if (quality == AchievementQuality.red) {
+        return (lightBackground
+            ? AchievementHallPalette.quantumLockedFrameOnLight
+            : AchievementHallPalette.quantumLockedFrame)[1];
+      }
       return AchievementHallPalette(light: lightBackground)
           .lockedQualityEdge(finish, hover: highlighted);
     }
@@ -38,6 +45,7 @@ class AchievementHallObject extends StatelessWidget {
         AchievementQuality.steel => AchievementHallPalette.steel,
         AchievementQuality.cyan => AchievementHallPalette.teal,
         AchievementQuality.gold => AchievementHallPalette.gold,
+        AchievementQuality.red => AchievementHallPalette.red,
       };
 
   @override
@@ -48,7 +56,26 @@ class AchievementHallObject extends StatelessWidget {
     );
     if (locked) {
       return CustomPaint(
-        foregroundPainter: _DashedFrame(borderColor),
+        foregroundPainter: _DashedFrame(
+          borderColor,
+          gradient: quality == AchievementQuality.red
+              ? (lightBackground
+                    ? AchievementHallPalette.quantumLockedFrameOnLight
+                    : AchievementHallPalette.quantumLockedFrame)
+              : null,
+          lift: highlighted && !lightBackground ? .18 : 0,
+        ),
+        child: interior,
+      );
+    }
+    if (quality == AchievementQuality.red) {
+      return CustomPaint(
+        foregroundPainter: _GradientFrame(
+          lightBackground
+              ? AchievementHallPalette.quantumFrameOnLight
+              : AchievementHallPalette.quantumFrame,
+          lift: highlighted && !lightBackground ? .18 : 0,
+        ),
         child: interior,
       );
     }
@@ -61,10 +88,45 @@ class AchievementHallObject extends StatelessWidget {
   }
 }
 
+// Static: no animation, so a still card costs nothing after its first paint.
+class _GradientFrame extends CustomPainter {
+  const _GradientFrame(this.colors, {required this.lift});
+
+  final List<Color> colors;
+  final double lift;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const width = AchievementHallObject.borderWidth;
+    if (size.shortestSide <= width * 2) return;
+    final rect = Offset.zero & size;
+    final shader = LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [
+        for (final color in colors) Color.lerp(color, Colors.white, lift)!,
+      ],
+    ).createShader(rect);
+    canvas.drawRect(
+      rect.deflate(width / 2),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = width
+        ..shader = shader,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_GradientFrame old) =>
+      old.lift != lift || old.colors != colors;
+}
+
 class _DashedFrame extends CustomPainter {
-  const _DashedFrame(this.color);
+  const _DashedFrame(this.color, {this.gradient, this.lift = 0});
 
   final Color color;
+  final List<Color>? gradient;
+  final double lift;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -75,6 +137,15 @@ class _DashedFrame extends CustomPainter {
       ..color = color
       ..strokeWidth = width
       ..style = PaintingStyle.stroke;
+    if (gradient case final colors?) {
+      paint.shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          for (final c in colors) Color.lerp(c, Colors.white, lift)!,
+        ],
+      ).createShader(Offset.zero & size);
+    }
     final edge = outline.computeMetrics().first;
     final count = (edge.length / 10).ceil();
     final interval = edge.length / count;
@@ -85,5 +156,8 @@ class _DashedFrame extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DashedFrame oldDelegate) => oldDelegate.color != color;
+  bool shouldRepaint(_DashedFrame oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.gradient != gradient ||
+      oldDelegate.lift != lift;
 }

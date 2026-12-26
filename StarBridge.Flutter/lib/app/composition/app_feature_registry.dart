@@ -1,3 +1,4 @@
+import 'legacy_commander_hint.dart';
 import '../../features/social_spaces/group_unread_ledger.dart';
 import '../../features/gameplay_time/gameplay_identity_notice.dart';
 import '../../features/onboarding/bridge_onboarding_adapter.dart';
@@ -37,7 +38,6 @@ import '../../features/account/account_models.dart';
 import '../../features/account/account_relay_features.dart';
 import 'account_scm_only.dart';
 import 'computed_flag.dart';
-import '../localization/account_card_title.dart';
 
 import 'package:flutter/widgets.dart';
 
@@ -47,6 +47,7 @@ import '../../features/account/account_module.dart';
 import '../../features/account/account_page.dart';
 import '../../features/account/account_migration_controller.dart';
 import '../../features/account/bridge_account_migration.dart';
+import '../../features/account/account_restart.dart';
 import '../../features/account/bridge_game_identity_verification.dart';
 import '../../features/account/account_safety_dialog.dart';
 import '../../features/account/bridge_account_safety.dart';
@@ -54,8 +55,6 @@ import '../../features/account/account_avatar.dart';
 import '../../features/achievements/achievements_feature.dart';
 import '../../features/achievements/achievement_collection_port.dart';
 import '../../features/achievements/bridge_achievement_collection.dart';
-import '../../features/achievements/achievement_ideas_port.dart';
-import '../../features/achievements/bridge_achievement_ideas.dart';
 import '../../features/communities/communities_feature.dart';
 import '../../features/communities/community_hangar_sharing_port.dart';
 import '../../features/communities/communities_module.dart';
@@ -90,6 +89,7 @@ import '../../features/settings/general_settings_page.dart';
 import '../../features/settings/runtime_status_entry.dart';
 import '../../features/settings/local_event_history_dialog.dart';
 import '../../features/settings/diagnostics_settings_page.dart';
+import '../../features/settings/settings_page.dart';
 import '../../features/settings/notification_settings_module.dart';
 import '../../features/settings/notification_audio_controller.dart';
 import '../../features/settings/continuous_play_controller.dart';
@@ -116,11 +116,11 @@ import 'app_room_features.dart';
 import '../../platform/host/native_host_connector.dart';
 import '../../platform/host/desktop_notification_port.dart';
 import '../feature_registry.dart';
+import 'game_telemetry_composition.dart';
 import '../preferences/app_preferences_port.dart';
 import '../shell/chrome/shell_chrome_port.dart';
 import 'social_privacy_composition.dart';
 import 'first_use_setup_composition.dart';
-import '../../features/settings/bridge_local_privacy.dart';
 import '../../features/settings/local_privacy_controller.dart';
 import '../../features/settings/local_privacy_page.dart';
 import 'chat_flash_composition.dart';
@@ -147,6 +147,7 @@ FeatureRegistry createAppFeatureRegistry(
   ShellChromePort shellChrome,
   GameplayTimeController? gameplayTime,
   GameLogController? gameLog,
+  GameTelemetryComposition telemetry,
   FriendsModule friends,
   CommunitiesModule communities,
   DirectMessagesPort Function() directMessagesPortFactory,
@@ -189,12 +190,6 @@ FeatureRegistry createAppFeatureRegistry(
           BridgeAccountMigration(nativeHost.session),
           account.projection,
         )..shareThrough(account.projection));
-  // The prompts that send SCM-only users to the account card name its current
-  // title, read from the same controller as the card itself. Both are
-  // released with the account settings registration (accountDispose).
-  final migrationOffered = migration == null
-      ? null
-      : ComputedFlag(migration, () => migration.value.offered);
   // Disband and four relay account features open for SCM-only once migration is offered.
   AccountMigrationController.offerChangesFor(account.projection)
       .addListener(communities.entriesChanged);
@@ -227,6 +222,7 @@ FeatureRegistry createAppFeatureRegistry(
       ? const UnavailableAchievementCollection()
       : BridgeAchievementCollection(
           nativeHost.session,
+          expectedRoute: () => account.projection.value.route,
           displayHandoff: () => account.projection.value.hasDisplayHandoff
               ? account.projection.value.displayHandoff
               : null,
@@ -303,6 +299,7 @@ FeatureRegistry createAppFeatureRegistry(
         audio: notificationAudio,
         session: nativeHost?.session,
       ),
+      telemetry: telemetry.port,
     ),
     ...createHomeAndRoomFeatures(
       homeData,
@@ -311,6 +308,7 @@ FeatureRegistry createAppFeatureRegistry(
       manualPresence,
       communities,
       nativeHost?.session,
+      telemetry: telemetry.port,
     ),
     operationsFeature,
     createOfficialFleetFeature(
@@ -325,11 +323,13 @@ FeatureRegistry createAppFeatureRegistry(
     ),
     marketFeature,
     createCommunitiesFeature(
+      legacyHint: LegacyCommanderHint(
+        deadline: legacyLinkDeadline,
+        account: account.projection,
+        communities: communities,
+      ),
       preferences: preferences,
       module: communities,
-      createAdmissionPrivacy: nativeHost == null
-          ? null
-          : () => BridgeLocalPrivacy(nativeHost.session),
       privacy: localPrivacy,
       notificationSources: organizationNotificationSources,
       eventSession: nativeHost?.session,
@@ -380,18 +380,7 @@ FeatureRegistry createAppFeatureRegistry(
       notificationSettings: notificationSettings,
     ),
     ...createSettingsFeatures(
-      accountDispose: migration == null
-          ? null
-          : () {
-              migrationOffered?.dispose();
-              migration.dispose();
-            },
-      accountScope: migrationOffered == null
-          ? null
-          : (child) => AccountCardTitle(
-              migrationOffered: migrationOffered,
-              child: child,
-            ),
+      accountDispose: migration?.dispose,
       helpSupportBuilder: (_) => HelpSupportSettingsPage(
         scmRoute:
             nativeHost != null &&
@@ -404,7 +393,11 @@ FeatureRegistry createAppFeatureRegistry(
         automaticUpdates: BridgeAutomaticUpdates(nativeHost?.session),
         dailySupport: BridgeDailySupport(nativeHost?.session),
       ),
-      diagnosticsBuilder: (_) => DiagnosticsSettingsPage(
+      diagnosticsBuilder: (context) => DiagnosticsSettingsPage(
+        openScmRoute:
+            nativeHost != null && BridgeScmRoute.supported(nativeHost.session)
+            ? SettingsPage.scmRouteAction(context)
+            : null,
         imageMaintenance: imageMaintenance,
         support: applicationSupport,
         session: nativeHost?.session,
@@ -530,8 +523,17 @@ FeatureRegistry createAppFeatureRegistry(
       },
       accountAndIdentityBuilder: (_) {
         return AccountPage(
+          legacyHint: LegacyCommanderHint(
+            deadline: legacyLinkDeadline,
+            account: account.projection,
+            communities: communities,
+            inline: true,
+          ),
           module: account,
           connectionMode: connectionMode,
+          restart: nativeHost == null
+              ? null
+              : BridgeAccountRestart(nativeHost.session),
           gameIdentity: gameIdentity,
           migration: migration,
           localStatus: GameSessionOverview(controller: gameLog, grouped: true),
@@ -602,6 +604,8 @@ FeatureRegistry createAppFeatureRegistry(
           ),
         );
       },
+      gameTelemetryBuilder: telemetry.builder,
+      gameTelemetryDispose: telemetry.dispose,
       screenReadingBuilder: (_) =>
           ScreenReadingSettingsPage(preferences: preferences),
       generalDataBuilder: (_) => GeneralSettingsPage(
@@ -711,6 +715,7 @@ FeatureRegistry createAppFeatureRegistry(
       tradeStrip: (_, view) => ProfileTradeStripHost(market, view: view),
       achievements: achievementSession,
       scmAchievements: scmAchievementSession,
+      telemetry: telemetry.port,
     ),
     createAchievementsFeature(
       account,
@@ -718,11 +723,9 @@ FeatureRegistry createAppFeatureRegistry(
       port: achievementPort,
       session: achievementSession,
       leaderboard: leaderboard,
+      telemetry: telemetry.port,
       scmPort: scmAchievementSession.port,
       scmSession: scmAchievementSession,
-      ideas: nativeHost == null
-          ? const UnavailableAchievementIdeas()
-          : BridgeAchievementIdeas(nativeHost.session),
     ),
   ]);
 }

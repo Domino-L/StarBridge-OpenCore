@@ -126,13 +126,9 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          // Only an active saved configuration receives new membership defaults.
-          final initialized = consent == true
-              ? saved!.copyWith(communities: [_scope('A', 0), _scope('B', 0)])
-              : saved;
-          final fills = consent == true ? 2 : 0;
-          expect(port.writes, fills);
-          expect(port.settings?.toJson(), initialized?.toJson());
+          // Opening the page saves nothing for organizations without a choice.
+          expect(port.writes, 0);
+          expect(port.settings?.toJson(), saved?.toJson());
           if (editLocal) {
             local.edit(
               local.draft!.copyWith(fleetFields: LocalPrivacySettings.ship),
@@ -151,13 +147,13 @@ void main() {
             account.projection.value.failure,
             DirectMessagePrivacyFailure.writeFailed,
           );
-          expect(port.writes, fills + (editLocal ? 1 : 0));
+          expect(port.writes, editLocal ? 1 : 0);
           expect(port.actions, beforeFailure);
           final expected = editLocal
-              ? (initialized ?? _unshared()).copyWith(
+              ? (saved ?? _unshared()).copyWith(
                   fleetFields: LocalPrivacySettings.ship,
                 )
-              : initialized;
+              : saved;
           expect(port.settings?.toJson(), expected?.toJson());
           expect(find.byKey(const Key('privacy-save')), findsNothing);
           expect(
@@ -198,34 +194,16 @@ void main() {
             app(PrivacySettingsPage(localPrivacy: local, syncPrivacy: sync)),
           );
           await tester.pumpAndSettle();
-          // Filling happens on load when active, or after switching on when paused.
-          expect(port.writes, missing && !enabled ? 2 : 0);
+          expect(port.writes, 0);
           await tester.tap(find.byKey(settingsRowKey('privacy-live-sharing')));
           await tester.pumpAndSettle();
-          final active = saved.copyWith(publicationEnabled: true);
-          final fills = [
-            active.copyWith(communities: scopes.take(1).toList()),
-            active.copyWith(communities: scopes),
-          ];
-          final expected = [
-            if (missing && !enabled) ...fills,
-            enabled
-                ? active
-                : saved.copyWith(
-                    publicationEnabled: false,
-                    communities: scopes,
-                  ),
-            if (missing && enabled) ...fills,
-          ];
+          // An organization without a choice gets none from the master switch.
           expect(
-            port.history.map((s) => s.toJson()),
-            expected.map((s) => s.toJson()),
+            port.history.single.toJson(),
+            saved.copyWith(publicationEnabled: enabled).toJson(),
           );
-          final scopedActions = List.filled(2, 'applyPreservingPause');
           expect(port.actions.where((a) => a != 'status'), [
-            if (missing && !enabled) ...scopedActions,
             enabled ? 'apply' : 'stop',
-            if (missing && enabled) ...scopedActions,
           ]);
           expect(local.dirty, isFalse);
           await tester.pumpWidget(const SizedBox.shrink());

@@ -39,6 +39,8 @@ constexpr UINT kFrameReady = WM_APP + 0x73;
 constexpr UINT kViewportChanged = WM_APP + 0x74;
 constexpr UINT_PTR kReadyTimeout = 0x5346;
 constexpr UINT_PTR kRetiredTimeout = 0x5347;
+// D725：与 Dart 端 WindowIdleReclaim.hiddenLifetime 一致
+constexpr UINT kRetiredTimeoutMilliseconds = 60000;
 const Value* Field(const Map& map, const char* name) {
   const auto it = map.find(Value(name));
   return it == map.end() ? nullptr : &it->second;
@@ -147,6 +149,10 @@ class FriendsWindowBridge::Impl {
         result->Success(Value(state)); return;
       }
 #ifdef STARBRIDGE_FRIENDS_TEST
+      if (call.method_name() == "fixtureNoActivate") {
+        fixture_no_activate_ = true;
+        result->Success(); return;
+      }
       if (call.method_name() == "fixtureStatus") {
         result->Success(Value(Map{{Value("dartReady"), Value(dart_ready_)},
           {Value("engineAlive"), Value(controller_ != nullptr)},
@@ -174,7 +180,7 @@ class FriendsWindowBridge::Impl {
         // A retired primary lease must never expose its retained pixels to a
         // later account/shell. Ordinary WM_CLOSE still reuses painted content.
         if (controller_) ShowWindow(controller_->view()->GetNativeWindow(), SW_HIDE);
-        if (window_) retired_timer_ = SetTimer(window_, kRetiredTimeout, 600000, nullptr) != 0;
+        if (window_) retired_timer_ = SetTimer(window_, kRetiredTimeout, kRetiredTimeoutMilliseconds, nullptr) != 0;
         result->Success(); return;
       }
       if (call.method_name() == "reclaim") {
@@ -462,7 +468,7 @@ class FriendsWindowBridge::Impl {
         if ((!wanted_ && !HiddenDraftRpc(kind_, op)) || !map || Number(*map, "opening") != Number(snapshot_, "opening")) {
           result->Error("window.closed", "Window is not current."); return;
         }
-        if (op && (*op == "navigate" || *op == "openInvite" || *op == "sendInvite" || *op == "profile" || *op == "openOrder")) {
+        if (op && (*op == "serviceUpdate" || *op == "navigate" || *op == "openInvite" || *op == "sendInvite" || *op == "profile" || *op == "openOrder")) {
           ShowWindow(owner_, IsIconic(owner_) ? SW_RESTORE : SW_SHOW);
           SetForegroundWindow(owner_);
         }
@@ -493,7 +499,8 @@ class FriendsWindowBridge::Impl {
         result->Success(Value(false)); return;
       }
       const auto* action = Field(*map, "action") ? std::get_if<std::string>(Field(*map, "action")) : nullptr;
-      if (action && (*action == "chat" || *action == "profile" || *action == "messages" || *action == "openMain")) {
+      if (action && (*action == "serviceUpdate" || *action == "chat" || *action == "profile" || *action == "messages" ||
+                     *action == "accountSafety" || *action == "openMain")) {
         ShowWindow(owner_, IsIconic(owner_) ? SW_RESTORE : SW_SHOW);
         SetForegroundWindow(owner_);
       }
@@ -611,6 +618,13 @@ class FriendsWindowBridge::Impl {
           width, height, SWP_NOACTIVATE | SWP_NOZORDER);
     }
     EnableWindow(window_, TRUE);
+#ifdef STARBRIDGE_FRIENDS_TEST
+    // Repeated teardown probes must not take focus from the maintainer.
+    if (fixture_no_activate_) {
+      ShowWindow(window_, SW_SHOWNOACTIVATE);
+      WindowState(); return;
+    }
+#endif
     ShowWindow(window_, restore_zoomed_ ? SW_MAXIMIZE : IsIconic(window_) ? SW_RESTORE : SW_SHOW);
     restore_zoomed_ = false;
     // New direct messages now flash this window instead of the main one.
@@ -790,6 +804,7 @@ class FriendsWindowBridge::Impl {
   uint32_t surface_colour_ = 0; bool surface_known_ = false;
 #ifdef STARBRIDGE_FRIENDS_TEST
   bool frame_before_engine_ = false;
+  bool fixture_no_activate_ = false;
 #endif
   OpeningFrame opening_frame_{};
   bool frame_valid_ = false, native_frame_ = false, has_content_ = false, awaiting_paint_ = false;

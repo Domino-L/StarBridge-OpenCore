@@ -24,6 +24,7 @@ Widget? buildProfileShowcaseItem(
   bool visitorView = false,
   GameplayTimeController? gameplayTime,
   List<String>? achievementPicks,
+  List<List<String>>? achievementExtras,
   ValueChanged<int>? onEmpty,
   Widget? controls,
 }) {
@@ -37,12 +38,17 @@ Widget? buildProfileShowcaseItem(
       );
   switch (id) {
     case final key when ProfileAchievementSlots.ids.contains(key):
-      final extra = ProfileAchievementSlots.isExtra(key);
+      final index = ProfileAchievementSlots.ids.indexOf(key);
+      final extra = index > 0;
+      final extras =
+          achievementExtras ??
+          ProfileAchievementSlots.groups(projection.moduleLayout);
       if (isVisitor) {
         // Only what the server returned for this viewer; never local data.
         final items = extra
             ? <ProfileShownAchievement>[
-                for (final pick in achievementPicks ?? const <String>[])
+                for (final pick
+                    in extras.elementAtOrNull(index - 1) ?? const <String>[])
                   if (achievementCatalog.where((d) => d.id == pick).firstOrNull
                       case final definition?)
                     (definition: definition, earnedAt: null),
@@ -72,9 +78,13 @@ Widget? buildProfileShowcaseItem(
       return ValueListenableBuilder<AchievementCollection>(
         valueListenable: scope.collection,
         builder: (context, collection, _) {
-          final items = extra && (achievementPicks?.isEmpty ?? true)
-              ? const <ProfileShownAchievement>[]
-              : profileOwnerAchievements(collection, achievementPicks);
+          final items =
+              profileOwnerAchievementGroups(
+                collection,
+                achievementPicks,
+                extras,
+              ).elementAtOrNull(index) ??
+              const <ProfileShownAchievement>[];
           if (visitorView && items.isEmpty) return const SizedBox.shrink();
           return band(
             'profile.showcase.achievements',

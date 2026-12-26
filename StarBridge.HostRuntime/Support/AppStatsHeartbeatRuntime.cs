@@ -32,6 +32,7 @@ public sealed class AppStatsHeartbeatRuntime : IDisposable
     // statistics; production supplies AccountBridgeRuntime.AppStatsHeartbeatScope.
     private readonly Func<long?> _usageScope;
     private long? _pendingScope;
+    private CancellationToken _pendingCancellation;
     private readonly RelayCapability _capability;
     private DateTimeOffset _v2RetryAtUtc;
     private int _busy;
@@ -40,6 +41,7 @@ public sealed class AppStatsHeartbeatRuntime : IDisposable
     internal Func<Func<Task>, Task>? ScheduleHeartbeat { get; set; }
     // The production account owner supplies cancellation for the captured
     // generation. This also fences a logout racing scope capture and SendAsync.
+    // Switching sharing off cancels it and supplies a new token.
     internal Func<long, CancellationToken>? AccountCancellation { get; init; }
 
     public AppStatsHeartbeatRuntime(Uri? origin, IInformationOverlayUsageMeter? meter,
@@ -57,7 +59,7 @@ public sealed class AppStatsHeartbeatRuntime : IDisposable
         _time = timeProvider;
         _dataRoot = dataRoot;
         _diagnostic = diagnostic ?? (message => Trace.WriteLine(message));
-        _client = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        _client = new(new RelayServicePolicy.Guard(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, unavailableAsNetworkError: true))
         { Timeout = TimeSpan.FromSeconds(10) };
         RelayClientVersion.Apply(_client);
         _stopToken = _stop.Token;
@@ -92,6 +94,17 @@ public sealed class AppStatsHeartbeatRuntime : IDisposable
                 return;
             }
             var accountCancellation = AccountCancellation?.Invoke(scope.Value) ?? CancellationToken.None;
+            if (accountCancellation != _pendingCancellation)
+            {
+                // Sharing was off at some point since the last heartbeat, however
+                // briefly: neither the earlier pending nor this interval may be sent.
+                _pendingCancellation = accountCancellation;
+                _pending = previousPending = 0;
+                includeSample = false;
+                // Sharing may have been off after the seconds above were taken.
+                // The meter keeps its fraction of a second (under 1 s, accepted).
+                _ = _meter?.TakeOpenSeconds();
+            }
             accountCancellation.ThrowIfCancellationRequested();
             using var work = _network.Enter(_stopToken);
             if (work is null) return;

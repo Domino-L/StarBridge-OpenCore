@@ -152,12 +152,15 @@ LocalPrivacySettings? keepEdits(
 ) {
   if (code == null || result == null) return result;
   final rebased = rebaseFirstPrivacyEdits(result, kept, previouslySaved);
+  final saved = result.communities ?? const <CommunitySharingScope>[];
   return rebased.copyWith(
-    communities: privacyScopesReplacing(
-      rebased.communities,
-      code,
-      privacyScopeIn(result, code),
-    ),
+    communities: [
+      // In the saved order, so that only a real edit makes a difference.
+      for (final row in saved)
+        _sameCode(row, code) ? row : privacyScopeIn(rebased, row.code) ?? row,
+      for (final row in rebased.communities ?? const <CommunitySharingScope>[])
+        if (!saved.any((other) => _sameCode(other, row.code))) row,
+    ],
   );
 }
 
@@ -172,7 +175,8 @@ CommunitySharingTargets withTargetNames(
 
 bool communityScopesUnavailable(Object error) =>
     error is BridgeClientException &&
-    error.code == 'privacy_publication.community_scopes_unavailable';
+    (error.code == 'privacy_publication.community_scopes_unavailable' ||
+        error.code == 'service.retired');
 
 const localPrivacyOwnerUnavailableCode = 'privacy_local.owner_unavailable';
 

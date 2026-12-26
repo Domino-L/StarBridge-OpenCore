@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:starbridge_flutter/design_system/components/starbridge_page_state.dart';
 import 'package:starbridge_flutter/app/routing/open_destination_intent.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/features/local_records/local_records_page.dart';
@@ -222,7 +223,20 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('从游戏日志补录'));
+    // The import button belongs to the empty state, not alone at the bottom.
+    final import = find.text('从游戏日志补录');
+    expect(
+      find.descendant(
+        of: find.byType(StarBridgePageState),
+        matching: import,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.getRect(import).top - tester.getRect(find.text('还没有记录')).bottom,
+      inInclusiveRange(0, 80),
+    );
+    await tester.tap(import);
     await tester.pumpAndSettle();
     expect(find.text('已处理 12 / 40 个文件'), findsOneWidget);
     expect(
@@ -238,5 +252,148 @@ void main() {
       LocalRecordsImportAction.cancel,
     ]);
     expect(find.text('从游戏日志补录'), findsOneWidget);
+  });
+
+  for (final (refused, words) in [
+    ('empty', '无法完成补录，请重试'),
+    ('consentMissing', '请先在设置中开启游戏时长记录，再从日志补录'),
+  ]) {
+    testWidgets('an import refused as $refused stays with the empty state', (
+      tester,
+    ) async {
+      final port = FakeRecordsPort()
+        ..refused = refused
+        ..projection = const LocalRecordsSummary(LocalRecordsState.empty);
+      addTearDown(port.changes.close);
+      await tester.pumpWidget(
+        recordsApp(
+          LocalRecordsPage(port: port, sectionBuilder: ProfileShowcaseBand.new),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('从游戏日志补录'));
+      await tester.pumpAndSettle();
+      for (final text in [
+        '还没有记录',
+        words,
+        '从游戏日志补录',
+        if (refused == 'consentMissing') '去设置',
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byType(StarBridgePageState),
+            matching: find.text(text),
+          ),
+          findsOneWidget,
+          reason: text,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final action in [
+    LocalRecordsImportAction.status,
+    LocalRecordsImportAction.cancel,
+  ]) {
+    testWidgets('a failed ${action.name} during an import can be retried', (
+      tester,
+    ) async {
+      final port = FakeRecordsPort()
+        ..failing.add(action)
+        ..projection = const LocalRecordsSummary(LocalRecordsState.empty);
+      addTearDown(port.changes.close);
+      await tester.pumpWidget(
+        recordsApp(
+          LocalRecordsPage(port: port, sectionBuilder: ProfileShowcaseBand.new),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('从游戏日志补录'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      if (action == LocalRecordsImportAction.cancel) {
+        await tester.tap(find.text('取消补录'));
+      } else {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(port.imports.last, action);
+      expect(find.text('正在从游戏日志补录…'), findsOneWidget);
+      expect(find.text('无法完成补录，请重试'), findsOneWidget);
+      expect(find.text('取消补录'), findsOneWidget);
+      port.failing.clear();
+      await tester.tap(find.text('重试'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(port.imports.last, LocalRecordsImportAction.status);
+      expect(find.text('无法完成补录，请重试'), findsNothing);
+      await tester.tap(find.text('取消补录'));
+      await tester.pumpAndSettle();
+      expect(find.text('从游戏日志补录'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('large English text wraps in a narrow window', (tester) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(420, 560);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final port = FakeRecordsPort()
+      ..projection = const LocalRecordsSummary(LocalRecordsState.empty);
+    addTearDown(port.changes.close);
+    await tester.pumpWidget(
+      recordsApp(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(420, 560),
+            textScaler: TextScaler.linear(3),
+          ),
+          child: LocalRecordsPage(
+            port: port,
+            sectionBuilder: ProfileShowcaseBand.new,
+          ),
+        ),
+        locale: const Locale('en', 'US'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Import from game logs'), findsOneWidget);
+    expect(
+      tester.getSize(find.byKey(const Key('page-state-empty-action'))).width,
+      lessThanOrEqualTo(420),
+    );
+  });
+
+  testWidgets('an import that found nothing says when it finished', (
+    tester,
+  ) async {
+    final port = FakeRecordsPort()
+      ..lastFinished = '2026-12-02'
+      ..projection = const LocalRecordsSummary(LocalRecordsState.empty);
+    addTearDown(port.changes.close);
+    await tester.pumpWidget(
+      recordsApp(
+        LocalRecordsPage(port: port, sectionBuilder: ProfileShowcaseBand.new),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('从游戏日志补录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消补录'));
+    await tester.pumpAndSettle();
+    for (final text in ['上次补录完成于', '从游戏日志补录']) {
+      expect(
+        find.descendant(
+          of: find.byType(StarBridgePageState),
+          matching: find.textContaining(text),
+        ),
+        findsOneWidget,
+      );
+    }
   });
 }

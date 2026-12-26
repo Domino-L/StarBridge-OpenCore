@@ -42,6 +42,10 @@ final _communityTime = DateTime.utc(2026, 10, 16, 20, 30);
 final _images = <Map<String, Object?>>[];
 final _comparisons = <Map<String, Object?>>[];
 
+const _unknownField = OfficialFleetMemberField(
+  OfficialFleetMemberFieldState.unknown,
+);
+
 List<OfficialFleetMember> _members(int count) => [
   for (var index = 1; index <= count; index++)
     OfficialFleetMember(
@@ -51,15 +55,9 @@ List<OfficialFleetMember> _members(int count) => [
       officialRankName: index % 3 == 0 ? 'Officer' : 'Member',
       officialRankValue: index % 3 == 0 ? 4 : 1,
       presence: OfficialFleetMemberPresence.unknown,
-      server: const OfficialFleetMemberField(
-        OfficialFleetMemberFieldState.unknown,
-      ),
-      ship: const OfficialFleetMemberField(
-        OfficialFleetMemberFieldState.unknown,
-      ),
-      location: const OfficialFleetMemberField(
-        OfficialFleetMemberFieldState.unknown,
-      ),
+      server: _unknownField,
+      ship: _unknownField,
+      location: _unknownField,
       starBridgeConnected: null,
       identityState: OfficialFleetMemberIdentityState.scm,
     ),
@@ -376,11 +374,8 @@ void _sharedPresentation(WidgetTester tester, int expectedRows) {
   expect(find.byType(OrganizationMemberRow), findsNWidgets(expectedRows));
   expect(find.byType(OrganizationMemberRoleBadge), findsNWidgets(expectedRows));
   expect(find.textContaining('组织列表暂时读不到'), findsNothing);
-  expect(find.textContaining('组织暂時無法載入'), findsNothing);
-  expect(
-    find.byKey(const ValueKey('community-shortcut-$_communityRef')),
-    findsOneWidget,
-  );
+  expect(find.textContaining('組織列表暫時讀不到，稍後自動重新整理'), findsNothing);
+  expect(_key('community-shortcut-$_communityRef'), findsOneWidget);
 }
 
 Future<void> _scroll(
@@ -403,6 +398,21 @@ Future<void> _scroll(
     await settleCommunityImages(tester);
   }
   fail('Real scroll did not reach ${bottom ? 'footer' : 'top'}');
+}
+
+Future<void> _captureFleet(
+  WidgetTester tester,
+  GlobalKey key,
+  AppComposition app,
+  _Roster roster,
+  String scenario,
+) async {
+  Future<void> capture(String frame) =>
+      _capture(tester, key, app, roster, scenario, 'fleet', frame);
+  await capture('top');
+  await _scroll(tester, 'fleet', bottom: true);
+  _footerVisible(tester);
+  await capture('footer');
 }
 
 Future<void> _capture(
@@ -441,40 +451,24 @@ Future<void> _capture(
     'runtimeCapabilities': 'none',
     'community': _communityInput(),
   };
-  final rows = [
-    for (final row in tester.widgetList<OrganizationMemberRow>(
-      find.byType(OrganizationMemberRow),
-    ))
-      {
-        'reference': row.entry.reference,
-        'role': row.entry.role,
-        'rect': _rect(
-          tester.getRect(
-            find.byKey(ValueKey('member-row-${row.entry.reference}')),
-          ),
-        ),
-        'fullyVisible':
-            viewport.contains(
-              tester
-                  .getRect(
-                    find.byKey(ValueKey('member-row-${row.entry.reference}')),
-                  )
-                  .topLeft,
-            ) &&
-            viewport.contains(
-              tester
-                      .getRect(
-                        find.byKey(
-                          ValueKey('member-row-${row.entry.reference}'),
-                        ),
-                      )
-                      .bottomRight -
-                  const Offset(.01, .01),
-            ),
-        'rowWidget': row.runtimeType.toString(),
-        'identityWidget': row.entry.identity.runtimeType.toString(),
-      },
-  ];
+  final rows = <Map<String, Object?>>[];
+  for (final row in tester.widgetList<OrganizationMemberRow>(
+    find.byType(OrganizationMemberRow),
+  )) {
+    final rect = tester.getRect(
+      find.byKey(ValueKey('member-row-${row.entry.reference}')),
+    );
+    rows.add({
+      'reference': row.entry.reference,
+      'role': row.entry.role,
+      'rect': _rect(rect),
+      'fullyVisible':
+          viewport.contains(rect.topLeft) &&
+          viewport.contains(rect.bottomRight - const Offset(.01, .01)),
+      'rowWidget': row.runtimeType.toString(),
+      'identityWidget': row.entry.identity.runtimeType.toString(),
+    });
+  }
   final geometry = _geometry(tester, kind);
   final filename = '$scenario-$frame-1280x1000-dark.png';
   final fingerprints = <String, String>{};
@@ -607,7 +601,7 @@ Future<(GlobalKey, AppComposition, _JoinedCommunity)> _open(
   await settleCommunityImages(tester);
   expect(find.byType(OfficialFleetPage), findsOneWidget);
   // Two screens: the top screen's rail opens the member list.
-  await tester.tap(find.byKey(const Key('official-fleet-tab-members')));
+  await tester.tap(_key('official-fleet-tab-members'));
   await settleCommunityImages(tester);
   return (boundary, composition, community);
 }
@@ -685,31 +679,16 @@ void main() {
         );
       }
       final fleetGeometry = _geometry(tester, 'fleet');
-      await _capture(
+      await _captureFleet(
         tester,
         boundary,
         composition,
         roster,
         'fleet-single-3',
-        'fleet',
-        'top',
-      );
-      await _scroll(tester, 'fleet', bottom: true);
-      _footerVisible(tester);
-      await _capture(
-        tester,
-        boundary,
-        composition,
-        roster,
-        'fleet-single-3',
-        'fleet',
-        'footer',
       );
       await tester.tap(find.byKey(const ValueKey('/communities')));
       await settleCommunityImages(tester);
-      await tester.tap(
-        find.byKey(const ValueKey('community-shortcut-$_communityRef')),
-      );
+      await tester.tap(_key('community-shortcut-$_communityRef'));
       await settleCommunityImages(tester);
       await enterCommunitySection(tester);
       expect(find.byType(CommunityWorkspaceView), findsOneWidget);
@@ -748,13 +727,12 @@ void main() {
         'top',
       );
       // The header itself intentionally differs (main-fleet holo header).
-      for (final gap in ['searchToHeaderTextGap']) {
-        expect(
-          fleetGeometry[gap] as double,
-          closeTo(communityGeometry[gap] as double, .01),
-          reason: gap,
-        );
-      }
+      const gap = 'searchToHeaderTextGap';
+      expect(
+        fleetGeometry[gap] as double,
+        closeTo(communityGeometry[gap] as double, .01),
+        reason: gap,
+      );
       expect(fleetSubmit['width'], communitySubmit['width']);
       expect(fleetSubmit['height'], communitySubmit['height']);
       for (final field in ['summary', 'updated']) {
@@ -794,25 +772,12 @@ void main() {
         expect(_key('official-fleet-members-jump-input'), findsOneWidget);
         expect(_key('official-fleet-members-jump'), findsOneWidget);
         expect(find.text('第 $page / 3 页'), findsOneWidget);
-        await _capture(
+        await _captureFleet(
           tester,
           boundary,
           composition,
           roster,
           'fleet-120-page$page',
-          'fleet',
-          'top',
-        );
-        await _scroll(tester, 'fleet', bottom: true);
-        _footerVisible(tester);
-        await _capture(
-          tester,
-          boundary,
-          composition,
-          roster,
-          'fleet-120-page$page',
-          'fleet',
-          'footer',
         );
         if (page < 3) {
           await tester.tap(_key('official-fleet-members-next-page'));

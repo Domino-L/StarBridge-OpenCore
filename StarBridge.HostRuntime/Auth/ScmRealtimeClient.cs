@@ -1,3 +1,4 @@
+using StarBridge.HostRuntime.Realtime;
 using System.Net.Http;
 using System.Net.WebSockets;
 using System.Text;
@@ -24,18 +25,32 @@ internal sealed class ScmRealtimeClient(
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan AckTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan AckTimeout = TimeSpan.FromSeconds(15);
     private CancellationTokenSource? _lifetime;
     private Task? _runTask;
     private Task _stopCompletion = Task.CompletedTask;
     internal Task StopCompletion => _stopCompletion;
     internal event Action<long>? PointsInvalidated;
+    internal event Action<long>? ReconnectFailed;
+    internal event Action? ReticketFailed;
+    private volatile bool _reticketing;
+    internal bool Reticketing => _reticketing;
     private ScmOAuthSession? _session;
     private readonly object _fleetBroadcastScopeGate = new();
     private ScmFleetBroadcastScope? _fleetBroadcastScope;
     private long _fleetBroadcastScopeRevision;
     private TaskCompletionSource _subscriptionChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long _generation;
+    private ScmRouteState? _routing;
+    private Func<bool>? _isCurrent;
+
+    internal void TrackRoute(ScmRouteState routing, Func<bool> isCurrent)
+    {
+        _routing = routing;
+        _isCurrent = isCurrent;
+    }
 
     internal void Start(ScmOAuthSession session)
     {
@@ -59,6 +74,7 @@ internal sealed class ScmRealtimeClient(
     {
         var retiring = _runTask;
         _generation++;
+        _reticketing = false;
         _lifetime?.Cancel();
         _lifetime?.Dispose();
         _lifetime = null;
@@ -99,11 +115,19 @@ internal sealed class ScmRealtimeClient(
     private async Task RunAsync(long generation, CancellationToken cancellationToken)
     {
         var attempt = 0;
+        long? lastFailure = null;
         while (!cancellationToken.IsCancellationRequested)
         {
+            // One revision covers ticket, connect and heartbeats, even if settings change mid-attempt.
+            var observed = _routing?.Capture();
+            var diagnostic = new RealtimeAttempt(_clock, attempt + 1, lastFailure,
+                (outcome, detail) => ScmAuthDiagnostics.Write(
+                    _session?.CorrelationId ?? "realtime", "presence-websocket", outcome, detail));
             var probePhase = SessionProbePhase.Ticket;
             var probeStatus = 0;
             var connected = false;
+            long? attemptFailure = null;
+            var delay = TimeSpan.Zero;
             try
             {
                 var session = _session ?? throw new InvalidOperationException("SCM session is unavailable.");
@@ -113,12 +137,18 @@ internal sealed class ScmRealtimeClient(
                 cancellationToken.ThrowIfCancellationRequested();
                 _session = result.ActiveSession;
                 sessionUpdated(generation, result.ActiveSession);
+                diagnostic.Phase = RealtimePhase.Connect;
                 await using var transport = transportFactory?.Invoke() ?? new ClientWebSocketChatTransport(realtime: true);
                 var endpoint = TicketUri(options.WebSocketEndpoint, result.Ticket.Ticket);
                 using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                connectTimeout.CancelAfter(AckTimeout);
+                connectTimeout.CancelAfter(ConnectTimeout);
                 probePhase = SessionProbePhase.Connect;
-                try { await transport.ConnectAsync(endpoint, connectTimeout.Token); connected = true; }
+                try
+                {
+                    await transport.ConnectAsync(endpoint, connectTimeout.Token);
+                    connected = true;
+                    diagnostic.ConnectedAt = _clock.GetTimestamp();
+                }
                 catch
                 {
                     probeStatus = (int)((transport as ClientWebSocketChatTransport)?.HttpStatusCode ?? 0);
@@ -134,7 +164,7 @@ internal sealed class ScmRealtimeClient(
                 // member-online-heartbeat, fleet-broadcast-(un)subscribe and ping, and closes on anything
                 // else before the first heartbeat registers the device. Never send message-subscribe
                 // here (hotfix 10-29); the inbox stays on its periodic REST read.
-                await HeartbeatLoopAsync(transport, generation, cancellationToken);
+                await HeartbeatLoopAsync(transport, generation, cancellationToken, diagnostic, observed);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -142,29 +172,61 @@ internal sealed class ScmRealtimeClient(
             }
             catch (Exception exception) when (exception is WebSocketException or HttpRequestException
                                                or TimeoutException or InvalidOperationException or JsonException
-                                               or OperationCanceledException)
+                                               or OperationCanceledException or IOException)
             {
+                if (cancellationToken.IsCancellationRequested) return;
+                if (connected && diagnostic.CloseStatus == (WebSocketCloseStatus)4000)
+                {
+                    _reticketing = true;
+                    attempt = 0;
+                    lastFailure = null;
+                    continue; // finally withdraws presence before the immediate ticket request.
+                }
+                if (_reticketing && probePhase == SessionProbePhase.Ticket && Reticket.Transient(exception))
+                    delay = Reticket.Delay(attempt + 1);
+                else
+                {
+                    if (_reticketing)
+                    {
+                        _reticketing = false;
+                        ReticketFailed?.Invoke();
+                    }
+                    delay = RetryDelay(attempt + 1);
+                }
+                lastFailure = diagnostic.FailedAt ?? _clock.GetTimestamp();
                 ScmSessionProbeDiagnostics.Realtime(probePhase, options.WebSocketEndpoint, probeStatus, attempt + 1, exception);
-                ScmAuthDiagnostics.Write(
-                    _session?.CorrelationId ?? "realtime",
-                    "presence-websocket",
-                    "reconnecting",
-                    $"exceptionType={exception.GetType().Name} attempt={attempt + 1}");
+                diagnostic.Failed(exception, attempt + 1, lastFailure.Value,
+                    connected ? 0 : probeStatus, delay);
+                if (ScmRouteState.CountRealtime(exception, probeStatus) &&
+                    (probePhase != SessionProbePhase.Ticket || ScmRouteState.TransportFailure(exception)))
+                    attemptFailure = lastFailure;
             }
             // Failed ticket/connect attempts are not additional disconnects.
             // Otherwise each retry would trigger another full marketplace read.
-            finally { if (connected) disconnected?.Invoke(generation); }
+            finally
+            {
+                if (connected && !cancellationToken.IsCancellationRequested) disconnected?.Invoke(generation);
+                if (attemptFailure is long failedAt)
+                {
+                    ReconnectFailed?.Invoke(failedAt);
+                    if (observed is not null && _isCurrent!()) _ = _routing!.RuntimeFailureAsync(observed);
+                }
+            }
 
             attempt++;
-            var delaySeconds = Math.Min(30, 2 * Math.Pow(1.5, Math.Max(0, attempt - 1)));
-            await Task.Delay(TimeSpan.FromSeconds(delaySeconds), cancellationToken);
+            await Task.Delay(delay, _clock, cancellationToken);
         }
     }
+
+    private static TimeSpan RetryDelay(int attempt) =>
+        TimeSpan.FromSeconds(Math.Min(30, 2 * Math.Pow(1.5, Math.Max(0, attempt - 1))));
 
     internal async Task HeartbeatLoopAsync(
         IScmChatTransport socket,
         long generation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RealtimeAttempt? diagnostic = null,
+        ScmRouteState.Observation? observed = null)
     {
         using var connectionLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var connectionToken = connectionLifetime.Token;
@@ -174,8 +236,12 @@ internal sealed class ScmRealtimeClient(
             SingleReader = true,
             SingleWriter = true
         });
-        var receiveTask = ReceiveLoopAsync(
-            socket, generation, acknowledgements.Writer, connectionToken);
+        async Task ReceiveUntilClosed()
+        {
+            try { await ReceiveLoopAsync(socket, generation, acknowledgements.Writer, connectionToken, diagnostic); }
+            finally { connectionLifetime.Cancel(); } // Interrupt a pending send or ACK on receiver failure.
+        }
+        var receiveTask = ReceiveUntilClosed();
         ScmFleetBroadcastScope? activeBroadcastScope = null;
         var activeBroadcastScopeRevision = -1L;
         var nextHeartbeatAt = DateTimeOffset.MinValue;
@@ -186,6 +252,7 @@ internal sealed class ScmRealtimeClient(
                 // Capture before reading the desired subscription: a change
                 // during synchronization must not be lost before we sleep.
                 Task subscriptionChanged;
+                if (diagnostic != null) diagnostic.Phase = RealtimePhase.Receive;
                 lock (_fleetBroadcastScopeGate) subscriptionChanged = _subscriptionChanged.Task;
                 (activeBroadcastScope, activeBroadcastScopeRevision) =
                     await SynchronizeFleetBroadcastSubscriptionAsync(
@@ -216,12 +283,19 @@ internal sealed class ScmRealtimeClient(
                     timestamp = _clock.GetUtcNow().ToUnixTimeMilliseconds(),
                     deviceId
                 });
-                await socket.SendAsync(Encoding.UTF8.GetString(payload), connectionToken);
+                if (diagnostic != null) diagnostic.Phase = RealtimePhase.HeartbeatSend;
+                await socket.SendAsync(Encoding.UTF8.GetString(payload), connectionToken)
+                    .WaitAsync(SendTimeout, _clock, connectionToken);
+                if (diagnostic != null) diagnostic.Phase = RealtimePhase.HeartbeatAck;
                 using var ackDeadline = new CancellationTokenSource(AckTimeout, _clock);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(connectionToken, ackDeadline.Token);
                 try
                 {
-                    statusUpdated(generation, await acknowledgements.Reader.ReadAsync(timeout.Token));
+                    var status = await acknowledgements.Reader.ReadAsync(timeout.Token);
+                    connectionToken.ThrowIfCancellationRequested();
+                    _reticketing = false;
+                    if (observed is not null && _isCurrent!()) _routing!.RuntimeSuccess(observed);
+                    statusUpdated(generation, status);
                 }
                 catch (OperationCanceledException) when (!connectionToken.IsCancellationRequested)
                 {
@@ -229,6 +303,11 @@ internal sealed class ScmRealtimeClient(
                 }
                 nextHeartbeatAt = _clock.GetUtcNow().Add(HeartbeatInterval);
             }
+        }
+        catch
+        {
+            if (diagnostic != null) diagnostic.FailedAt = _clock.GetTimestamp();
+            throw;
         }
         finally
         {
@@ -240,6 +319,17 @@ internal sealed class ScmRealtimeClient(
             catch (OperationCanceledException) when (connectionToken.IsCancellationRequested)
             {
             }
+            catch
+            {
+                // A receiver fault can supersede the ACK timeout during cleanup.
+                if (diagnostic != null)
+                {
+                    diagnostic.Phase = RealtimePhase.Receive;
+                    diagnostic.FailedAt = diagnostic.ReceiveFailedAt;
+                    diagnostic.CloseStatus = socket.ReceivedCloseStatus;
+                }
+                throw;
+            }
         }
     }
 
@@ -247,12 +337,22 @@ internal sealed class ScmRealtimeClient(
         IScmChatTransport socket,
         long generation,
         ChannelWriter<int> acknowledgements,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RealtimeAttempt? diagnostic = null)
     {
         while (!cancellationToken.IsCancellationRequested)
         {
-            var text = await socket.ReceiveAsync(cancellationToken);
-            if (text is null) throw new WebSocketException("SCM Presence connection closed.");
+            string? text;
+            try
+            {
+                text = await socket.ReceiveAsync(cancellationToken);
+                if (text is null) throw new WebSocketException("SCM Presence connection closed.");
+            }
+            catch
+            {
+                if (diagnostic != null) diagnostic.ReceiveFailedAt = _clock.GetTimestamp();
+                throw;
+            }
             if (Encoding.UTF8.GetByteCount(text) > 65536) { DiscardFrame(); continue; }
             JsonDocument document;
             try { document = JsonDocument.Parse(text); }
@@ -305,6 +405,7 @@ internal sealed class ScmRealtimeClient(
                 status.TryGetInt32(out var value) && value is >= 0 and <= 3)
             {
                 await acknowledgements.WriteAsync(value, cancellationToken);
+                diagnostic?.Acknowledged();
                 continue;
             }
             if (type.GetString() == "device-force-logout" &&

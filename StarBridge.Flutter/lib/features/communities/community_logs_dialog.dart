@@ -1,5 +1,5 @@
+import '../../design_system/interaction/starbridge_text_context_menu.dart';
 import '../../shared/visible_surface.dart';
-import '../../design_system/icons/standard_icon.dart';
 
 import 'dart:async';
 
@@ -10,17 +10,12 @@ import 'package:flutter/material.dart';
 import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
-import '../../design_system/interaction/starbridge_icon_action.dart';
-import '../../design_system/interaction/starbridge_choice_chip.dart';
-import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
-import '../../design_system/interaction/starbridge_activation_origin.dart';
 import '../../design_system/scrolling/starbridge_edge_scroll.dart';
-
-import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../party_rooms/room_display.dart' show roomDate;
 import '../common/social_read_activity.dart';
+import '../common/organization_audit_log.dart';
 import 'community_logs_controller.dart';
 import 'community_logs_copy.dart';
 import 'community_logs_port.dart';
@@ -46,9 +41,19 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
     with
         VisibleSurface<CommunityLogsDialog>,
         CommunityVisibleRefresh<CommunityLogsDialog> {
-  StarBridgeActionKind get _secondaryKind => widget.embedded
-      ? StarBridgeActionKind.quiet
-      : StarBridgeActionKind.secondary;
+  StarBridgeActionKind get _secondaryKind => StarBridgeActionKind.secondary;
+  bool _opened = false;
+  // A deferred initial or post-delete read already covers this resume.
+  @override
+  bool get communityCatchUpOnShow => !model.loading;
+
+  @override
+  void communityVisibilityChanged(bool visible, bool initial) {
+    if (visible && (!_opened || model.refreshPending)) {
+      _opened = true;
+      unawaited(model.load());
+    }
+  }
 
   @override
   Future<void> refreshVisibleCommunity() => model.snapshot == null
@@ -78,7 +83,7 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
     _contextSubscription = widget.contextInvalidations?.listen(
       (_) => model.invalidate(),
     );
-    unawaited(model.load());
+    model.isVisible = () => surfaceVisible;
   }
 
   void _changed() {
@@ -109,68 +114,67 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
     return '${roomDate(context, start)} – ${roomDate(context, end)}';
   }
 
-  Widget _entry(CommunityLogEntry row, {bool confirmation = false}) =>
-      Container(
+  OrganizationAuditEntry _record(CommunityLogEntry row) =>
+      OrganizationAuditEntry(
         key: ValueKey('log-${row.logRef}'),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: context.tokens.surfaces.raised.fill,
-          border: Border.all(
-            color: confirmation
-                ? context.tokens.colors.danger
-                : context.tokens.surfaces.panel.border,
-          ),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        at: row.timestamp,
+        action: row.title,
+        detail: row.detail,
+        interval: row.endTimestamp != null && row.endTimestamp != row.timestamp
+            ? _time(row)
+            : null,
+        repeat: row.occurrenceCount > 1
+            ? t('repeated').replaceAll('{count}', '${row.occurrenceCount}')
+            : null,
+        trailing: model.canDelete
+            ? StarBridgeActionButton(
+                controlKey: ValueKey('log-delete-${row.logRef}'),
+                kind: _secondaryKind,
+                tone: ActionTone.danger,
+                onActivate: (_) => model.selectForDeletion(row),
+                child: Text(t('delete')),
+              )
+            : null,
+      );
+
+  Widget _confirmation(CommunityLogEntry row) => Container(
+    key: ValueKey('log-${row.logRef}'),
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: context.tokens.surfaces.raised.fill,
+      border: Border.all(color: context.tokens.colors.danger),
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
           children: [
-            Wrap(
-              spacing: 12,
-              runSpacing: 4,
-              children: [
-                Text(
-                  _time(row),
-                  style: TextStyle(color: context.tokens.colors.textSecondary),
-                ),
-                if (row.occurrenceCount > 1)
-                  Text(
-                    t('repeated')
-                        .replaceAll('{count}', '${row.occurrenceCount}'),
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-              ],
+            Text(
+              _time(row),
+              style: TextStyle(color: context.tokens.colors.textSecondary),
             ),
-            const SizedBox(height: 8),
-            Text(row.title, style: Theme.of(context).textTheme.titleMedium),
-            if (row.detail.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              SelectableText(
-                row.detail,
-                contextMenuBuilder: starBridgeTextContextMenu,
-              ),
-            ],
-            if (!confirmation && model.canDelete)
-              Align(
-                alignment: Alignment.centerRight,
-                child: StarBridgeActionButton(
-                  controlKey: ValueKey('log-delete-${row.logRef}'),
-                  kind: _secondaryKind,
-                  tone: ActionTone.danger,
-                  onActivate: (_) => model.selectForDeletion(row),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const StandardIcon(StandardIconSemantic.delete, size: 18),
-                      const SizedBox(width: 8),
-                      Text(t('delete')),
-                    ],
-                  ),
-                ),
+            if (row.occurrenceCount > 1)
+              Text(
+                t('repeated').replaceAll('{count}', '${row.occurrenceCount}'),
+                style: Theme.of(context).textTheme.labelLarge,
               ),
           ],
         ),
-      );
+        const SizedBox(height: 8),
+        Text(row.title, style: Theme.of(context).textTheme.titleMedium),
+        if (row.detail.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          SelectableText(
+            row.detail,
+            contextMenuBuilder: starBridgeTextContextMenu,
+          ),
+        ],
+      ],
+    ),
+  );
   @override
   Widget build(BuildContext context) {
     final page = model.snapshot, selected = model.pendingDeletion;
@@ -180,7 +184,9 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
       child: CommunityEditorAlertSurface(
         embedded: widget.embedded,
         edgeScroll: true,
-        title: Text(t(selected == null ? 'title' : 'confirm')),
+        title: widget.embedded && selected == null
+            ? null
+            : Text(t(selected == null ? 'title' : 'confirm')),
         content: SizedBox(
           // 820 of text plus the end padding the lists now carry.
           width: widget.embedded ? null : 820 + StarBridgeEdgeScroll.dialogEnd,
@@ -206,7 +212,9 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
                     ),
                     height: 4,
                   ),
-                ),
+                )
+              else
+                const SizedBox(height: 4),
               if (selected != null) ...[
                 Expanded(
                   child: Builder(
@@ -215,7 +223,7 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _entry(selected, confirmation: true),
+                          _confirmation(selected),
                           const SizedBox(height: 16),
                           Text(t('consequence')),
                         ],
@@ -224,136 +232,51 @@ class CommunityLogsDialogState extends State<CommunityLogsDialog>
                   ),
                 ),
               ] else ...[
-                if (page != null) ...[
+                if (!widget.embedded && !model.invalidated)
                   Text(
-                    page.name,
+                    page?.name ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
-                  const SizedBox(height: 12),
-                ],
-                if (!model.invalidated) ...[
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final type in communityLogFilters)
-                        StarBridgeChoiceChip(
-                          controlKey: ValueKey('log-filter-$type'),
-                          label: t(type),
-                          selected: model.type == type,
-                          onSelected: model.loading
-                              ? null
-                              : (_) => model.load(
-                                  filter: type,
-                                  search: search.text,
-                                ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  StarBridgeFieldFrame(
-                    builder: (_, focus) => TextField(
-                      key: const Key('log-search'),
-                      focusNode: focus,
-                      controller: search,
-                      maxLength: 128,
-                      enabled: !model.loading,
-                      onSubmitted: (_) => unawaited(
-                        runStarBridgeActivation<void>(
-                          InteractionSource.keyboard,
-                          () => model.load(search: search.text),
-                        ),
-                      ),
-                      decoration: InputDecoration(
-                        labelText: t('search'),
-                        counterText: '',
-                        suffixIcon: StarBridgeIconAction(
-                          controlKey: const Key('log-search-submit'),
-                          label: t('search'),
-                          onActivate: model.loading
-                              ? null
-                              : (_) => model.load(search: search.text),
-                          icon: const StandardIcon(StandardIconSemantic.search),
-                        ),
-                      ),
-                      contextMenuBuilder: starBridgeTextContextMenu,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (model.error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(
-                      t(model.error!),
-                      style: TextStyle(color: context.tokens.colors.warning),
-                    ),
-                  ),
                 if (model.lastOutcome == 'accepted')
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      t('deleted'),
-                      style: TextStyle(color: context.tokens.colors.success),
-                    ),
+                  Text(
+                    t('deleted'),
+                    style: TextStyle(color: context.tokens.colors.success),
                   ),
                 Expanded(
-                  child: page == null
-                      ? const SizedBox.shrink()
-                      : page.items.isEmpty
-                      ? Center(
-                          child: Text(
-                            t(page.totalCount == 0 ? 'empty' : 'noMatches'),
-                          ),
-                        )
-                      : Builder(
-                          builder: (context) => ListView.separated(
-                            padding: StarBridgeEdgeScroll.padding(context),
-                            itemCount: page.items.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 10),
-                            itemBuilder: (_, index) =>
-                                _entry(page.items[index]),
-                          ),
-                        ),
-                ),
-                if (page != null && page.matchedCount > 0)
-                  Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        t('page')
-                            .replaceAll('{start}', '${page.offset + 1}')
-                            .replaceAll(
-                              '{end}',
-                              '${page.offset + page.items.length}',
-                            )
-                            .replaceAll('{total}', '${page.matchedCount}'),
-                      ),
-                      StarBridgeActionButton(
-                        controlKey: const Key('log-previous'),
-                        kind: _secondaryKind,
-                        onActivate: page.offset == 0 || model.loading
-                            ? null
-                            : (_) => model.load(
-                                offset: (page.offset - 20).clamp(
-                                  0,
-                                  page.offset,
-                                ),
-                              ),
-                        child: Text(t('previous')),
-                      ),
-                      StarBridgeActionButton(
-                        controlKey: const Key('log-next'),
-                        kind: _secondaryKind,
-                        onActivate: page.next == null || model.loading
-                            ? null
-                            : (_) => model.load(offset: page.next!),
-                        child: Text(t('next')),
-                      ),
-                    ],
+                  child: Builder(
+                    builder: (context) => OrganizationAuditLog(
+                      bounded: true,
+                      padding: StarBridgeEdgeScroll.padding(context),
+                      entries: model.visibleEntries.map(_record).toList(),
+                      types: {
+                        if (!model.invalidated)
+                          for (final type in communityLogFilters) type: t(type),
+                      },
+                      type: model.type,
+                      query: model.query,
+                      search: search,
+                      loading: model.loading,
+                      onFilter: (type, query) =>
+                          unawaited(model.load(filter: type, search: query)),
+                      count: page == null || page.matchedCount == 0
+                          ? null
+                          : t('page')
+                                .replaceAll('{start}', '1')
+                                .replaceAll(
+                                  '{end}',
+                                  '${model.visibleEntries.length}',
+                                )
+                                .replaceAll('{total}', '${page.matchedCount}'),
+                      error: model.error == null ? null : t(model.error!),
+                      onRetry: model.invalidated ? null : () => model.load(),
+                      onMore: page?.next == null
+                          ? null
+                          : () => model.load(offset: page!.next!, append: true),
+                    ),
                   ),
+                ),
               ],
             ]),
           ),

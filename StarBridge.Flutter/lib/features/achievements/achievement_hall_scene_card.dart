@@ -76,7 +76,9 @@ class AchievementHallSceneCard extends StatelessWidget {
             key: Key('achievement-hall-scene-progress-$title'),
             value: entries.isEmpty ? 0 : earned.length / entries.length,
             minHeight: 4,
-            color: journeyComplete ? AchievementHallPalette.gold.frame : accent,
+            color: journeyComplete
+                ? AchievementHallPalette.gold.frame
+                : context.tokens.colors.stateAccent,
             backgroundColor: palette.wallText.withValues(alpha: .18),
             borderRadius: BorderRadius.circular(2),
           ),

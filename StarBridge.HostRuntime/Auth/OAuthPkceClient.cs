@@ -191,6 +191,9 @@ public sealed record ScmPersonalProfileResult(
 {
     /// <summary>Set (with a null Profile) when a visitor read returned only the public header.</summary>
     internal StarBridge.HostRuntime.Account.PersonalProfilePublicHeader? Restricted { get; init; }
+
+    /// <summary>The visited account as the server confirmed it. Host only; never sent to Flutter.</summary>
+    internal string? VisitorSubject { get; init; }
 }
 
 public sealed record ScmTimeZoneDirectoryEntry(
@@ -237,6 +240,8 @@ public sealed partial class OAuthPkceClient(
     Func<string>? deviceIdProvider = null,
     Action<Uri>? authorizationBrowser = null) : IIdentityLinkAuthorizationClient, IProfileWriteAuthorizationClient
 {
+    internal Uri SupportResourceBaseUri => options.ResourceServerBaseUri;
+
     private const string IdentityLinkScope = "openid profile.read identity.link";
     // Resource requests include Java introspection plus an upstream SCM
     // operation. Leave room for both bounded 20-second integration hops.
@@ -301,6 +306,7 @@ public sealed partial class OAuthPkceClient(
         Action? onRouteFailure = null, Action<Uri?>? browserFallback = null, Action? credentialStored = null)
     {
         await WaitForRouteAsync(cancellationToken).ConfigureAwait(false);
+        ThrowIfSignInBlocked();
         var correlationId = ScmAuthDiagnostics.NewCorrelationId();
         var signInStopwatch = ScmAuthDiagnostics.Start(
             correlationId,
@@ -465,6 +471,7 @@ public sealed partial class OAuthPkceClient(
     {
         ArgumentNullException.ThrowIfNull(currentSession);
         await WaitForRouteAsync(cancellationToken).ConfigureAwait(false);
+        ThrowIfSignInBlocked();
         var correlationId = ScmAuthDiagnostics.NewCorrelationId();
         var authorizeStopwatch = ScmAuthDiagnostics.Start(
             correlationId,
@@ -556,7 +563,9 @@ public sealed partial class OAuthPkceClient(
     {
         var cancellationToken = flight.Token;
         var correlationId = ScmAuthDiagnostics.NewCorrelationId();
-        var restoreStopwatch = ScmAuthDiagnostics.Start(correlationId, "session-restore");
+        var quiet = RestoreQuiet;
+        var restoreStopwatch = quiet ? Stopwatch.StartNew() : ScmAuthDiagnostics.Start(correlationId, "session-restore");
+        var waiting = false;
         await _refreshGate.WaitAsync(cancellationToken);
         try
         {
@@ -592,7 +601,8 @@ public sealed partial class OAuthPkceClient(
                 return _currentSession;
             }
 
-            var vaultLoadStopwatch = ScmAuthDiagnostics.Start(correlationId, "refresh-token-vault-load");
+            var vaultLoadStopwatch = quiet ? Stopwatch.StartNew()
+                : ScmAuthDiagnostics.Start(correlationId, "refresh-token-vault-load");
             // Carry the installed owner's own stamp into capture. Reading the
             // selected same-account credential cannot create refresh ancestry.
             var restoreCredential = tokenVault is WindowsTokenVault selectedVault
@@ -603,6 +613,12 @@ public sealed partial class OAuthPkceClient(
             var accountKey = tokenVault is WindowsTokenVault
                 ? restoreCredential?.AccountKey : tokenVault.LoadActiveAccountKey();
             SelectRestoreBackoffAccount(accountKey);
+            if (quiet && !RestoreQuiet)
+            {
+                // Another account: this is a real attempt after all.
+                quiet = false;
+                ScmAuthDiagnostics.Write(correlationId, "session-restore", "started");
+            }
             if (string.IsNullOrWhiteSpace(accountKey) || !accountKey.StartsWith(options.AuthorityId + ":", StringComparison.Ordinal))
             {
                 // A retired sign-in asks to sign in again rather than looking like
@@ -634,7 +650,7 @@ public sealed partial class OAuthPkceClient(
                 ScmAuthDiagnostics.Completed(correlationId, "session-restore", restoreStopwatch, "outcome=no-refresh-token");
                 return null;
             }
-            ScmAuthDiagnostics.Completed(
+            if (!quiet) ScmAuthDiagnostics.Completed(
                 correlationId,
                 "refresh-token-vault-load",
                 vaultLoadStopwatch,
@@ -643,7 +659,9 @@ public sealed partial class OAuthPkceClient(
             LastSessionRestoreOutcome = ScmSessionRestoreOutcome.CredentialTemporarilyUnavailable;
             cancellationToken.ThrowIfCancellationRequested();
             CaptureOfflineDisplayOwner(restoreCredential, cancellationToken, displayOwnerCancellation, observeDisplay);
+            waiting = quiet;
             ThrowIfRestoreBackoff(correlationId);
+            waiting = false;
             // Only a failed server/network call starts or extends the backoff
             // window. Local credential races keep their immediate retry.
             var remoteFailure = false;
@@ -830,10 +848,10 @@ public sealed partial class OAuthPkceClient(
                 LastSessionRestoreOutcome = ScmSessionRestoreOutcome.CredentialTemporarilyUnavailable;
                 throw new ScmRefreshTemporarilyUnavailableException(RotationSettlementFailure);
             }
-            catch (ScmApiAuthenticationException)
+            catch (ScmApiAuthenticationException error)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                RecordRestoreFailure();
+                RecordRestoreFailure(error);
                 // /me, bootstrap and device-status are resources too. Their 401
                 // cannot reject the newly committed refresh credential.
                 if (_currentSession is { } current)
@@ -861,7 +879,7 @@ public sealed partial class OAuthPkceClient(
             catch (Exception error) when (remoteFailure && error is HttpRequestException or OperationCanceledException or TimeoutException)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                RecordRestoreFailure();
+                RecordRestoreFailure(error);
                 // An I/O cancellation while the flight is still active is a remote failure.
                 if (error is OperationCanceledException)
                     throw new ScmRefreshTemporarilyUnavailableException("Session recovery transport was interrupted.");
@@ -880,7 +898,7 @@ public sealed partial class OAuthPkceClient(
         }
         catch (Exception exception) when (exception is not RetryRefreshCapture)
         {
-            ScmAuthDiagnostics.Failed(correlationId, "session-restore", restoreStopwatch, exception);
+            if (!waiting) ScmAuthDiagnostics.Failed(correlationId, "session-restore", restoreStopwatch, exception);
             _offlineDisplayReady = !cancellationToken.IsCancellationRequested && !displayOwnerCancellation.IsCancellationRequested &&
                 LastSessionRestoreOutcome == ScmSessionRestoreOutcome.CredentialTemporarilyUnavailable &&
                 exception is HttpRequestException or OperationCanceledException;
@@ -1301,6 +1319,7 @@ public sealed partial class OAuthPkceClient(
     {
         if (!session.Capabilities.Contains("profile.read", StringComparer.Ordinal))
             throw new ScmApiForbiddenException("当前授权不包含 profile.read。");
+        string? visited = null;
         var result = await SendResourceRequestWithRefreshAndSessionAsync(session, async (active, ct) =>
         {
             // The factory owns fresh content on every send, including refresh/retry.
@@ -1314,6 +1333,7 @@ public sealed partial class OAuthPkceClient(
                 subjects.ToArray() is not [var confirmed] || !ValidVisitorSubject(confirmed) ||
                 expectedSubject is not null && !string.Equals(confirmed, expectedSubject, StringComparison.Ordinal))
                 throw new ScmApiProtocolException("个人页面身份未得到确认。");
+            visited = confirmed;
             using var json = await StarBridge.HostRuntime.Account.LegacyPasswordRecoveryClient.ReadBoundedJsonAsync(
                 response.Content, ct, 8 * 1024 * 1024);
             if (StarBridge.HostRuntime.Account.PersonalProfilePublicHeader.IsRestricted(json.RootElement))
@@ -1330,7 +1350,7 @@ public sealed partial class OAuthPkceClient(
             return (Profile: profile with { Content = NormalizeVisitorContent(profile.Content) },
                 Header: (StarBridge.HostRuntime.Account.PersonalProfilePublicHeader?)null);
         }, token);
-        return new ScmPersonalProfileResult(result.Result.Profile!, result.ActiveSession) { Restricted = result.Result.Header };
+        return new ScmPersonalProfileResult(result.Result.Profile!, result.ActiveSession) { Restricted = result.Result.Header, VisitorSubject = visited };
     }
 
     public sealed record PersonalProfileVisibilityResult(int SchemaVersion, long Revision, string Visibility);
@@ -1651,10 +1671,12 @@ public sealed partial class OAuthPkceClient(
         using var tokenDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         tokenDeadline.CancelAfter(TokenRequestTimeout);
         cancellationToken = tokenDeadline.Token;
+        var observed = RouteState?.Capture();
+        var endpoint = (observed?.Options ?? options).TokenEndpoint;
         var stopwatch = ScmAuthDiagnostics.Start(
             correlationId,
             "token-exchange",
-            $"endpoint={ScmAuthDiagnostics.Endpoint(options.TokenEndpoint)}");
+            $"endpoint={ScmAuthDiagnostics.Endpoint(endpoint)}");
         var form = new Dictionary<string, string>
         {
             ["grant_type"] = "authorization_code",
@@ -1663,8 +1685,8 @@ public sealed partial class OAuthPkceClient(
             ["redirect_uri"] = redirectUri.AbsoluteUri,
             ["code_verifier"] = codeVerifier
         };
-        using var response = await SendRouteTokenRequestAsync(
-            () => SendExchangeHeadersAsync(correlationId, form, responseReceived, cancellationToken),
+        using var response = await SendRouteTokenRequestAsync(observed,
+            () => SendExchangeHeadersAsync(endpoint, correlationId, form, responseReceived, cancellationToken),
             cancellationToken, callerToken, interactiveLogin: responseReceived is not null);
         if (!response.IsSuccessStatusCode)
         {
@@ -1722,11 +1744,13 @@ public sealed partial class OAuthPkceClient(
         using var tokenDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         tokenDeadline.CancelAfter(TokenRequestTimeout);
         cancellationToken = tokenDeadline.Token;
+        var observed = RouteState?.Capture();
+        var endpoint = (observed?.Options ?? options).TokenEndpoint;
         var stopwatch = ScmAuthDiagnostics.Start(
             correlationId,
             "refresh-token",
-            $"endpoint={ScmAuthDiagnostics.Endpoint(options.TokenEndpoint)}");
-        using var request = new HttpRequestMessage(HttpMethod.Post, options.TokenEndpoint)
+            $"endpoint={ScmAuthDiagnostics.Endpoint(endpoint)}");
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = new FormUrlEncodedContent(new Dictionary<string, string>
             {
@@ -1737,7 +1761,7 @@ public sealed partial class OAuthPkceClient(
         };
         request.Headers.TryAddWithoutValidation(ScmAuthDiagnostics.CorrelationHeader, correlationId);
         callerToken.ThrowIfCancellationRequested();
-        using var response = await SendRouteTokenRequestAsync(
+        using var response = await SendRouteTokenRequestAsync(observed,
             () => SendTokenHeadersAsync(request, cancellationToken), cancellationToken, callerToken);
         if (!response.IsSuccessStatusCode)
         {
@@ -1897,6 +1921,7 @@ public sealed partial class OAuthPkceClient(
         }
         catch (ScmApiAuthenticationException) { throw new ScmApiAuthenticationException(failure); }
         catch (ScmApiForbiddenException) { throw new ScmApiForbiddenException(failure); }
+        catch (ScmUpstreamBlockedException) { throw; }
         catch (ScmApiUnavailableException error) { throw new ScmApiUnavailableException(failure, error.StatusCode); }
         catch (OperationCanceledException) { throw new OperationCanceledException(failure, cancellationToken); }
         catch (HttpRequestException error) { throw new HttpRequestException(failure, null, error.StatusCode); }

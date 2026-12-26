@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../achievements/achievement_catalog.dart';
 import '../achievements/achievement_collection_port.dart';
 import '../achievements/achievement_sources.dart';
+import '../game_log/game_telemetry_port.dart';
 
 /// What the profile counts and shows: the same achievements the achievements
 /// page counts (its catalog plus the SCM ones). The Host read carries no
@@ -32,8 +33,13 @@ AchievementCollection profileAchievementCollection(
 /// and nothing may read before the profile or achievements are shown.
 final class ProfileAchievementSources extends ChangeNotifier
     implements ValueListenable<AchievementCollection> {
-  ProfileAchievementSources(this.bridge, this.scm);
+  ProfileAchievementSources(this.bridge, this.scm, {this.telemetry});
   var _following = false;
+
+  /// Same rule as the achievements page (D1647). Touched only by a shown
+  /// profile: the first read of the port's state asks the Host.
+  final GameTelemetryPort? telemetry;
+  late final _judging = telemetry?.state;
 
   @override
   void addListener(VoidCallback listener) {
@@ -42,6 +48,7 @@ final class ProfileAchievementSources extends ChangeNotifier
     _following = true;
     bridge.addListener(notifyListeners);
     scm?.addListener(notifyListeners);
+    _judging?.addListener(notifyListeners);
   }
 
   @override
@@ -51,6 +58,7 @@ final class ProfileAchievementSources extends ChangeNotifier
     _following = false;
     bridge.removeListener(notifyListeners);
     scm?.removeListener(notifyListeners);
+    _judging?.removeListener(notifyListeners);
   }
 
   final ValueListenable<AchievementCollection> bridge;
@@ -58,13 +66,22 @@ final class ProfileAchievementSources extends ChangeNotifier
 
   @override
   AchievementCollection get value =>
-      profileAchievementCollection(bridge.value, scm?.value);
+      profileAchievementCollection(
+        bridge.value,
+        scm?.value,
+        availableAchievements(
+          achievementCatalog,
+          bridge.value,
+          telemetry: _judging?.value.judgesAchievements ?? false,
+        ),
+      );
 
   @override
   void dispose() {
     if (_following) {
       bridge.removeListener(notifyListeners);
       scm?.removeListener(notifyListeners);
+      _judging?.removeListener(notifyListeners);
     }
     super.dispose();
   }

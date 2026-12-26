@@ -14,23 +14,20 @@ import '../../design_system/interaction/starbridge_snack_bar.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import 'application_update_announcement.dart';
 import 'application_update_hero.dart';
+import 'application_update_install_guard.dart';
 import 'application_update_panel.dart';
 import 'application_update_poster.dart';
+import 'application_update_requests.dart';
 import 'application_update_status.dart';
 import 'application_update_strings.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
 import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
-final _announcedVersions = Expando<Set<String>>();
+export 'application_update_requests.dart';
+
 // Host: at most 3 origins x 8s; leave 11s for Bridge chunks and validation.
 const _heroReadTimeout = Duration(seconds: 35);
-Set<String> applicationUpdateShownVersions(BridgeClientSession session) =>
-    _announcedVersions[session] ??= <String>{};
 
-typedef ApplicationUpdateRead = Future<Map<String, dynamic>> Function();
-typedef ApplicationUpdatePrepare = Future<Map<String, dynamic>> Function(
-  String version,
-);
 Future<void> showApplicationUpdateDialog(
   BuildContext context,
   BridgeClientSession? session, {
@@ -280,6 +277,7 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
   Uint8List? _hero;
   String? _heroVersion;
   Timer? _retry;
+  final _installGuard = UpdateInstallGuard();
   int _attempt = 0;
   StreamSubscription<Map<String, dynamic>>? _progressSubscription;
   int _preparation = 0;
@@ -300,6 +298,7 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
   @override
   void dispose() {
     _retry?.cancel();
+    _installGuard.dispose();
     _preparation++;
     unawaited(_progressSubscription?.cancel());
     widget.cancelCheck?.call();
@@ -337,6 +336,7 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
         throw const FormatException('Invalid prepared update');
       }
       if (!mounted || attempt != _preparation) return;
+      _installGuard.hold();
       setState(() {
         _ticket = reply['ticket'] as String;
         _state = 'ready';
@@ -728,18 +728,21 @@ class _ApplicationUpdateDialogState extends State<ApplicationUpdateDialog> {
         child: Text(t(_recovering ? 'cancel-recovery' : 'cancel-download')),
       ),
     if (_state == 'ready' && _ticket != null)
-      StarBridgeActionButton(
-        kind: StarBridgeActionKind.primary,
-        controlKey: const Key('update-install'),
-        onActivate: (source) {
-          widget.onInstallSource?.call(source);
-          dismissStarBridgeDialog<String>(
-            context,
-            source: source,
-            result: _ticket,
-          );
-        },
-        child: Text(t(_recovering ? 'recover-restart' : 'install')),
+      _installGuard.track(
+        StarBridgeActionButton(
+          kind: StarBridgeActionKind.primary,
+          controlKey: const Key('update-install'),
+          onActivate: (source) {
+            if (_installGuard.blocks(source)) return;
+            widget.onInstallSource?.call(source);
+            dismissStarBridgeDialog<String>(
+              context,
+              source: source,
+              result: _ticket,
+            );
+          },
+          child: Text(t(_recovering ? 'recover-restart' : 'install')),
+        ),
       ),
   ];
 

@@ -1,5 +1,92 @@
 # Game.log 监听算法说明
 
+## 诊断页「游戏日志识别」的会话结束
+
+Host 从已连接状态开始记录。先按 SC_Default、分片和频道端点核对断线归属。
+切换后旧频道的迟到行直接忽略。30076 / DisconnectLight 和 30010 / Nub destroyed
+沿用切换期的 30 秒歧义保护，有新活动时取消候选。该保护与下面的历史合并窗口独立。
+
+- 连接状态即时更新。仅在跟随阶段、完成读取且身份校验通过后，才提交待定结束证据。
+  同一频道的 Channel Disconnected / Channel Process Disconnection 取首次断线时间，
+  从 cause 的正整数和引号内的 reason 提取原因，不保存原文。配对行可补充同码原因。
+- Error Popup Opened 的 errorCode=30028 可先到，跨批次暂存。其他弹窗不单独证明离开。
+  频道断线后若已重新连接，断线起 30 秒内无频道归属的迟到弹窗随旧记录定稿而丢弃，
+  不结束新连接。窗口过后仍可用单独的弹窗补记离开。
+  Change Server End 的 IsPersistedInGameMode[0] 表示返回菜单。先到的弹窗或菜单
+  在 30 秒内以频道断线为准，后到的同码弹窗和菜单不重复记，也不改写明确原因。
+- 窗口从断线时间算起，只有弹窗或菜单时从首次证据算起。满 30 秒或换分片、换频道时
+  定稿一条 ServerLeft。没有频道标识的证据不能带入新会话。清空历史后旧候选失效。
+- 窗内同时有 SystemQuit / CSystem::Quit 和本机进程监控确认退出（连续消失 10 秒），
+  仅记 GameStopped，原因在详情另起一行。仅有退出日志不代替进程确认。
+  正常关闭或最终刷盘时，尚未收到进程确认的有效候选按 ServerLeft 写入，清空前的候选仍失效。
+- 本地历史及 diagnostics.getLocalEvents 只增加可选 reasonCode 和 reasonKind，
+  旧记录缺省时沿用原展示。航行手记不参与合并。
+
+| cause 与 reason 证据 | reasonKind | 简中显示 |
+|---|---|---|
+| 30028 且有 player inactive | inactive | 挂机时间过长，被服务器断开（30028） |
+| 30016 且有 ExitToMenu | menu | 返回主菜单（30016） |
+| 30016 且有 Player requested disconnect | requested | 已离开游戏服务器（30016） |
+| 其他已确认的断线码，或只有 30028 弹窗 | unknown | 与服务器断开（错误码 N） |
+| 只有菜单，无错误码 | 省略 | 已离开游戏服务器 |
+
+## 收集物成就（海拉的 12 张卡）
+
+`RegexLogEventParser.CollectionItems.cs` 认两类完整行，类名必须以 `harvestable_` 开头。以下为脱敏结构示例：
+
+```text
+<TS> [Notice] <AttachmentReceived> Player[SyntheticPilot] Attachment[Harvestable_X_1, Harvestable_X, 1] Status[persistent] Port[weapon_attach_hand_left] Elapsed[0.1] [Team_CoreGameplayFeatures][Inventory]
+<TS> [Notice] <InventoryManagement> New request[1] Player[SyntheticPilot] Type[Move] SourceInventory[A] TargetInventory[B] ItemClass[[Harvestable_X] [Harvestable_Y] ] StoredEntity[C] … [Team_CoreGameplayFeatures][Inventory]
+```
+
+- 拿到左手或右手里算，自己在背包里挪过也算（Move、Stack、Split、Store、Swap、Interaction）。Drop 不算。`<Add Inventory Management Move>` 与 `<InventoryManagement>` 写法相同。
+- 一次挪很多样时，游戏会把长行截断并以 `...` 结尾，只认截断前写完整的类名。
+- 只收实时行，且已连接、行内玩家就是本人。
+- 类名表和别名都在 `CollectionItemPolicy`。暗橄榄石、冰碛棉、食草兽舌的类名没有实机样本，常见写法先列在 `Aliases`，只做整名匹配。服务器只收表内的正式类名，改别名不用改服务器。
+- 不在表内的采集物只在本机按账号留下类名（`achievements-collection-names-v1`），不上传。以后改了表或别名，客户端启动后会从这份名单补记，不重读旧日志。文件里只有类名和账号身份的摘要，没有地点和玩家名。约两百个名字，满了以后保留先记下的，新来的丢掉。补记得到的成就不当作刚拿到，走积压提醒：逐张显示，游戏在前台时至少隔 30 秒，同一张只提醒一次。
+
+上传 `POST /app-api/starbridge/v1/achievements/observations/collection-items`，带累计的正式类名，见 [合成合同](../contracts/achievements/collection-items-observation.json)。
+
+## Narrow Escape 死里逃生
+
+以下为脱敏结构示例，时间、名称、编号均为占位。Core 的 `RegexLogEventParser.Escape.cs` 在通用 HUD 规则之前识别两类完整行，不保留原文。
+
+```text
+<TS> [Notice] <SHUDEvent_OnNotification> Added notification "Severe Injury Detected - Head - Tier 1 Treatment Required : " [0000] to queue. New queue size: 1
+<TS> [Notice] <SHUDEvent_OnNotification> Added notification "检测到重度伤势 - 左臂 - 需要接受 1 级治疗： " [0001] to queue. New queue size: 2
+<TS> [Notice] <MED BED HEAL> Actor: SyntheticPilot (Non-Authoritative CLIENT: SyntheticPilot) | [CEntityComponentMedBed::HandleComponentEvent:861] | -> Perform surgery event Success, med bed name: SyntheticBed, vehicle name: none, head: true torso: false leftArm: true rightArm: false leftLeg: true rightLeg: false [Team_ActorFeatures][Actor]
+```
+
+- Host 在已连接且本人身份已识别时，只收实时行。HUD 视为本人，只收 Added notification 的 Severe + Tier 1 或重度 + 1 级，支持中英文冒号和可变空格。更新、队列转储和 Next、StartFade、Remove 均忽略。按编号去重，头、躯干、左右臂、左右腿各占一位。
+- Actor 必须匹配当前本人 handle。一次成功手术的 true 位与待治集合交集达到三处才产生事件。每次都移除 true 位，保留其他部位，已消费的通知编号不能再次计入。死亡、重生、离线、断开、换 shard、身份切换和会话重置清空部位及编号。
+- 已有简中实测，繁体「檢測到重度傷勢」「需要接受 1 級治療」为推断。本机历史仅有单部位 T1 样本，三处同时治愈只有合成夹具。本人 handle 缺失会丢弃事件。未提示的伤势无法得知，缺失伤势通知只会漏计，不会凭手术布尔值补算。
+
+Java 待接入 `POST /app-api/starbridge/v1/achievements/observations/narrow-escape`。沿用碰撞成就的身份校验与单项回执，见 [合成合同](../contracts/achievements/narrow-escape-observation.json)。
+
+```json
+{"schemaVersion":1,"handleHash":"<64 lowercase hex>","evidence":"medbed-t1x3"}
+```
+
+仅发送以上三项，handleHash 复用 FirstEntryObservation.HashHandle。回执的 earnedAt 必须包含 journey-narrow-escape，只有 newlyEarned 为 true 才庆祝。按账号持久化待传、确认和退避状态。404/405 从五分钟起翻倍，最长六小时。历史补录不生成待传。
+
+## FatalCollision 致命撞击
+
+单行脱敏格式示例（尖括号内为占位符）：
+
+```text
+<TS> [Notice] <FatalCollision> Fatal Collision occured for vehicle TEST_Model_F8C_12345 [Part: body, Pos: x: N, y: N, z: N, Zone: <zone>, PlayerPilot: 1] after hitting entity: <name> [Zone: <zone>]. Hit Pos: ..., Distance: N, Relative Vel: ..., Collider [Id: N, Name: <name>, PhysType: N, Entity: <entity>, LocalExtents: ...], LastFrameTime (ms): N [Team_LiveExperience]...
+```
+
+专用规则先于通用规则，区分大小写。载具名必须符合 `[A-Za-z0-9_]+_[0-9]+`，最后一段为实例号。标签后只允许一个独立的 `PlayerPilot` 字段，须位于载具方括号内且值恰为 1。载具缺失、格式异常、括号不完整、驾驶字段缺失或重复均拒绝，只记录原因代码。
+
+仅实时、已连接、已识别本地驾驶员且当前采样与账号身份核对通过时记录。按碰撞发生时的本船证据核对完整载具名，型号和实例号都须相同。优先用当前实例，缺失时沿用量子航行的 30 分钟导航及最近实例证据，已撤销的实例不放行。断线、换分线或角色变更时清空证据。
+
+Host 追踪器先用去掉实例号的完整型号匹配本地舰船目录。唯一命中且定位或隐藏标签明确标为地面载具或其他非飞船时拒绝，记录 `code=non-ship-vehicle`。目录未随包提供、型号未知、映射有歧义或类型不明确时，继续按原本船证据规则判断，不以图标缺失或尺寸推断类型。
+
+通过上述筛选后，本船实例未知时仍接受合规日志。已抽样的 20/20 条真实记录均为飞船且均有 `PlayerPilot: 1`。将它解读为“本地玩家正在驾驶”来自样本推断，未经官方文档确认。缺少本船证据时无法独立排除其他驾驶员或目录未识别的地面载具。载具名仅供本地比对，上传仍只有版本、角色名哈希和固定证据类型，服务器确认首次授予后才通知。
+
+换船时，若频道通知先把本船型号改为 B 而旧实例仍是 A，追踪器会在新船的明确驾驶事件（型号与本船一致）到达时清除旧实例；撞船还须与本船型号一致，完整载具名只在控制信号被接受后更新。已知限制：两艘同型号的船互换时型号相同，不触发清除，沿用 FleetState 原规则。
+
 本文档说明 StarBridge 当前的 `Game.log` 监听、解析和状态推理算法。它覆盖本地日志输入、首次回放、实时追踪、正则事件解析、飞船/地点置信度推理、服务器分线识别、网络状态合并和 UI/Overlay 消费链路。
 
 更新时间：2026-07-07
@@ -1046,3 +1133,13 @@ NavigationTarget = None
 ### 飞行学校战斗试炼
 
 任务标记的合约代码以 `GillysPilotSchool_Mission01` 至 `GillysPilotSchool_Mission08` 开头，版本后缀参与原始代码保留。试炼按合约完成终态和前置成就预判，目标撤销和 `completeRun` 不影响资格。毕业成就由服务端按八个关卡的完成记录确认。
+
+## 本机已获得蓝图
+
+Host 的 GameLogSessionTracker 在通用事件解析前独立调用 BlueprintReceipt，既有规则顺序不变。简繁体“已收到蓝图／已收到藍圖”仅检查紧邻的下一物理行，插行或续行名称不安全时保留合规首行，英文名留空。英文单行只认带有效时间戳的 <SHUDEvent_OnNotification> Added notification "Received Blueprint: 名称" [编号] to queue，大小写不敏感，允许多空白，名称取到闭合双引号，编号和任务字段可缺。显示、淡出、移除或单独的 <EM4>[蓝图]</EM4> 标记都不计入。实时与补录共用解析器，按账号内规范化名称键和通知编号去重，缺编号时按规范化名称键和时间去重。详见[本机已获得蓝图](BLUEPRINT_RECORDS_HOST.md)。
+
+## 5.0 载具被毁致死的直接证据（2026-12-20）
+
+5.0 日志里，本人所在载具被摧毁而死亡时，会写一行 `<[ActorState] Dead>`（`CSCActorControlStateDead::PrePhysicsUpdate`，`Actor '<Handle>' [id] ejected from zone '<飞船区>' … due to previous zone being in a destroyed vehicle with detached interior`）。5.0 起这类死亡常常没有尸体线索行，原有「尸体 + 解绑 + 重绑」推断会漏判。
+
+`RegexLogEventParser` 现在把 Actor 名等于本机玩家名的这一行直接当作死亡确认（`PlayerDied`，时间取该行），同一次死亡周期只确认一次：之后的尸体、解绑、重绑路径照常产出重生，但不再发第二个死亡。别人的 Dead 行不产生事件。这行只覆盖「载具被毁致死」，不是所有死亡的通用信号，其它死亡仍走原有推断。依据：本机 613 份日志里的 34 行 Dead 全是本人，34/34 与该正则匹配。

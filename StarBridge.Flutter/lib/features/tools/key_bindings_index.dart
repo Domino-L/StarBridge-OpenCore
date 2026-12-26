@@ -94,9 +94,26 @@ final class KeyBindingRef {
 final class KeyBindingsIndex {
   KeyBindingsIndex(AppStrings strings, this.snapshot) {
     for (final map in snapshot.maps) {
-      final names = keyBindingActionNames(strings, map.actions);
+      // The bundled fallback is English. Prefer our translations in a Chinese
+      // interface while preserving names from a player's chosen language file.
+      final translate =
+          snapshot.namesState == 'bundled' &&
+          strings.locale.languageCode == 'zh';
+      final names = translate
+          ? {
+              for (final action in map.actions)
+                action.name: keyBindingOwnName(strings, action.name),
+            }
+          : keyBindingActionNames(strings, map.actions);
       actionNames[map.name] = names;
-      mapNames[map.name] = keyBindingMapName(strings, map);
+      final group = keyBindingMapName(
+        strings,
+        translate ? KeyBindingMap(map.name, map.actions) : map,
+      );
+      mapNames[map.name] =
+          group == map.name && strings.locale.languageCode == 'zh'
+          ? strings.text('keyBindings.detail.unnamed')
+          : group;
       for (final action in map.actions) {
         for (final entry in action.bindings) {
           if (entry.cleared) continue;
@@ -114,6 +131,29 @@ final class KeyBindingsIndex {
   final mapNames = <String, String>{};
 
   bool get hasDefaults => snapshot.defaultsVersion != null;
+
+  String defaultLabel(
+    AppStrings strings,
+    KeyBindingAction action,
+    KeyBindingEntry? entry,
+  ) {
+    final unknown = strings.text('keyBindings.detail.unknown');
+    if (!hasDefaults) return unknown;
+    if (entry == null) return strings.text('keyBindings.unbound');
+    if (!entry.customized) {
+      return keyBindingLabel(strings, entry, includeMode: false);
+    }
+    final defaults = action.defaultBindings;
+    if (defaults == null) return unknown;
+    // Host replaces all instances of the same device together.
+    final labels = defaults
+        .where((b) => b.device == entry.device && !b.cleared)
+        .map((b) => keyBindingLabel(strings, b, includeMode: false))
+        .toSet();
+    return labels.isEmpty
+        ? strings.text('keyBindings.unbound')
+        : labels.join(' / ');
+  }
 
   static bool inScene(String map, String scene) =>
       scene == 'all' || keyBindingScene(map) == scene;

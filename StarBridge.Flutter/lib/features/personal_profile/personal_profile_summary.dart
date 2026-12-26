@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../shared/time_zone_label.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../app/localization/account_card_title.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/surfaces/starbridge_surface.dart';
@@ -359,10 +358,7 @@ class PersonalProfileSummaryStrip extends StatelessWidget {
                     '${strings.text('gameplay.importedTotal')}: '
                         '${_formatPlaytime(context, gameplay.historicalSeconds ~/ 60)}',
                   strings.text('gameplay.deviceStorage'),
-                  withAccountCardTitle(
-                    context,
-                    gameplayAccountTotal(strings, gameplay),
-                  ),
+                  gameplayAccountTotal(strings, gameplay),
                 ].join('\n'),
         ),
       _SummaryMetric(

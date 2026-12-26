@@ -59,6 +59,7 @@ internal sealed class GameProcessSnapshotCache(IGameProcessSource source, TimePr
     private long _capturedAt;
     private long? _watchedAt;
 
+    internal event Action<GameProcessSession>? SessionObserved;
     private GameProcessSession? _presenceContinuity;
 
     internal GameProcessSession PresenceSession()
@@ -191,6 +192,7 @@ internal sealed class GameProcessSnapshotCache(IGameProcessSource source, TimePr
             // Transient enumeration/target failures are retried by the next caller.
             _cached = result.Any(IsUncertain) ? null : result;
             _capturedAt = now;
+            SessionObserved?.Invoke(Resolve(result));
             return result;
         }
     }
@@ -256,6 +258,12 @@ internal sealed class GameProcessSnapshotCache(IGameProcessSource source, TimePr
 public static class SharedGameProcesses
 {
     private static readonly GameProcessSnapshotCache Cache = new(new WindowsGameProcessSource());
+
+    internal static event Action<GameProcessSession> SessionObserved
+    {
+        add => Cache.SessionObserved += value;
+        remove => Cache.SessionObserved -= value;
+    }
 
     public static GameProcessSession Session() => GameProcessSnapshotCache.Resolve(Cache.Observe());
     internal static GameProcessSession PresenceSession() => Cache.PresenceSession();

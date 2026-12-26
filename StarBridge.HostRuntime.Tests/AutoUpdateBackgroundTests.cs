@@ -29,6 +29,8 @@ internal static class AutoUpdateBackgroundTests
         await DisabledStartupCheckAsync();
         RenameFiles();
         await ConcurrentMetadataPublishAsync();
+        await OtherFilesKeepSavingAsync();
+        FoldersStayPut();
         await ResumeAsync("206");
         await ResumeAsync("206", shortRoot: true);
         await ResumeAsync("206", extendedRoot: true);
@@ -51,6 +53,8 @@ internal static class AutoUpdateBackgroundTests
         await DecisionsAsync();
         await ReplayAndFallbackAsync();
         await PreferencesAsync();
+        await DisabledStillReportsAsync();
+        await ManualFollowsPauseAndBlockAsync();
         await ReplaceMetadataAsync();
         await ReplaceInvalidInstallIdentityAfterFallbackAsync();
         await RejectLinkedMetadataAsync();
@@ -83,6 +87,113 @@ internal static class AutoUpdateBackgroundTests
         await bridge.DispatchAsync(automatic);
         Require(requests == 2, "Turning automatic checks off again sent a request");
         bridge.Dispose();
+    }
+
+    // Settings sit directly in the data folder and are replaced by renaming, by us and by other programs
+    // next to it. Neither side may turn the other away.
+    private static async Task OtherFilesKeepSavingAsync()
+    {
+        await using var fixture = new Fixture();
+        var inner = Path.Combine(fixture.Root, "data");
+        var store = new AutoUpdateStore(inner);
+        store.UpdateState(state => state);
+        var refused = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var stop = new CancellationTokenSource();
+        var updates = 0;
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var update = Task.Run(() =>
+        {
+            for (; !stop.IsCancellationRequested; updates++)
+            {
+                try { if (updates % 8 == 0) store.UpdateState(state => state); else store.ValidateDirectories(); }
+                catch (IOException error) { refused.Enqueue($"update 0x{error.HResult:X8}"); }
+                running.TrySetResult();
+            }
+        });
+        await WithTimeout(running.Task);
+        foreach (var folder in new[] { inner, fixture.Root })
+        {
+            var settings = Path.Combine(folder, "settings.json");
+            for (var i = 0; i < 400; i++)
+            {
+                File.WriteAllText(settings + ".tmp", "saved " + i);
+                try { File.Move(settings + ".tmp", settings, overwrite: true); }
+                catch (IOException error) { refused.Enqueue($"settings 0x{error.HResult:X8}"); }
+            }
+        }
+        stop.Cancel();
+        await update;
+        Require(updates > 0 && refused.IsEmpty, $"saving next to an update check: {refused.Count} refused, first {refused.FirstOrDefault()}");
+    }
+
+    // Sharing the folders for writing must not let one be moved away, deleted or turned into a link meanwhile.
+    private static void FoldersStayPut()
+    {
+        var top = Directory.CreateTempSubdirectory("starbridge-update-folders-").FullName;
+        var elsewhere = Directory.CreateTempSubdirectory("starbridge-update-elsewhere-").FullName;
+        try
+        {
+            var parent = Path.Combine(top, "parent");
+            var data = Path.Combine(parent, "data");
+            var updates = Path.Combine(data, "auto-update");
+            lock (AutoUpdateDirectoryChain.Gate)
+            {
+                using var chain = AutoUpdateDirectoryChain.Open(data, create: true)!;
+                foreach (var folder in new[] { parent, data, updates, Path.Combine(updates, "downloads") })
+                {
+                    Require(Refused(() => Directory.Move(folder, folder + "-moved")), "a folder in use can not be renamed: " + folder);
+                    Require(Refused(() => Directory.Delete(folder)), "a folder in use can not be deleted: " + folder);
+                    var linked = false;
+                    _ = Refused(() => linked = TryJunction(folder, elsewhere)); // Its cleanup is refused as well.
+                    Require(!linked && IsPlain(folder), "a folder in use can not become a link: " + folder);
+                }
+                Require(Refused(() =>
+                {
+                    File.WriteAllText(Path.Combine(updates, "a.tmp"), "a");
+                    File.Move(Path.Combine(updates, "a.tmp"), Path.Combine(updates, "a.json"));
+                }), "the update folder itself stays closed to others");
+            }
+
+            // The first start: the data folder is still empty, so nothing inside it holds it in place yet.
+            var fresh = Path.Combine(top, "fresh");
+            Directory.CreateDirectory(fresh);
+            var handles = new List<SafeFileHandle> { AutoUpdateFiles.OpenDrive(char.ToUpperInvariant(fresh[0]) + ":\\") };
+            try
+            {
+                foreach (var part in fresh[3..].Split('\\'))
+                    handles.Add(AutoUpdateFiles.OpenRelative(handles[^1], part, AutoUpdateFiles.ReadData,
+                        FileShare.ReadWrite, AutoUpdateFiles.OpenExisting, directory: true)!);
+                Require(TryJunction(fresh, elsewhere), "the fixture turns the empty folder into a link");
+                var stopped = false;
+                try
+                {
+                    handles.Add(AutoUpdateFiles.OpenRelative(handles[^1], "auto-update", AutoUpdateFiles.ReadData,
+                        FileShare.Read, AutoUpdateFiles.OpenIf, directory: true)!);
+                    AutoUpdateFiles.CheckDirectory(handles[^1], Path.Combine(fresh, "auto-update"));
+                }
+                catch (Exception error) when (error is IOException or InvalidDataException)
+                { stopped = true; }
+                Require(stopped, "a link made after the folder was opened is noticed");
+                Require(Directory.GetFileSystemEntries(elsewhere).Length == 0, "nothing is created behind the link");
+            }
+            finally
+            {
+                foreach (var handle in handles) handle.Dispose();
+                if (!IsPlain(fresh)) Directory.Delete(fresh);
+            }
+        }
+        finally
+        {
+            Directory.Delete(top, recursive: true);
+            Directory.Delete(elsewhere, recursive: true);
+        }
+
+        static bool IsPlain(string folder) => (File.GetAttributes(folder) & FileAttributes.ReparsePoint) == 0;
+        static bool Refused(Action action)
+        {
+            try { action(); return false; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return true; }
+        }
     }
 
     private static async Task ConcurrentMetadataPublishAsync()
@@ -702,11 +813,183 @@ internal static class AutoUpdateBackgroundTests
             value.Payload.GetProperty("state").GetString() == "disabled") &&
             events.All(value => value.Payload.EnumerateObject().All(property =>
                 property.Name is "schemaVersion" or "enabled" or "testChannel" or "state" or "version" or "progress"
-                    or "currentVersionBlocked" or "endOfServiceAt" or "updateUnavailableReason")),
+                    or "currentVersionBlocked" or "endOfServiceAt" or "updateUnavailableReason" or "serviceModes" or "manualInstallable")),
             "events publish only public state");
 
         async Task<BridgeEnvelope> Request(string name, object payload) =>
             (await bridge.DispatchAsync(BridgeEnvelope.Request(name, "auto-test", 1, payload))).Response;
+    }
+
+    // Automatic updates off, the app stays open: a newer release is reported, never fetched.
+    private static async Task DisabledStillReportsAsync()
+    {
+        await using var fixture = new Fixture();
+        fixture.Scheduler.SetPreferences(false, null);
+        var older = fixture.Release with { Version = "0.7.4", AutoInstallFrom = "0.7.4" };
+        fixture.Manifest = fixture.SignedV3(older, Now);
+        await fixture.CheckAndWait();
+        Quiet(null, "no newer release, no notice");
+        var told = new List<AutoUpdateSnapshot>();
+        fixture.Scheduler.Changed += told.Add;
+        fixture.Manifest = fixture.SignedV3(fixture.Release, Now.AddSeconds(1));
+        await fixture.CheckAndWait();
+        Quiet(Version, "the next check reports the new release");
+        Require(told.Any(value => value is { State: "disabled", Version: Version }), "an open client is told without a restart");
+
+        var next = 1;
+        foreach (var useV1 in new[] { false, true })
+        {
+            fixture.Manifest = fixture.SignedV3(older, Now.AddSeconds(++next));
+            await fixture.CheckAndWait();
+            Quiet(null, "dark before the older feed answers");
+            fixture.Manifest = null;
+            fixture.V2Unavailable = useV1;
+            fixture.LegacyProtocols.Clear();
+            await fixture.CheckAndWait();
+            Quiet(Version, "the older signed feeds light it by themselves");
+            Require(fixture.LegacyProtocols.SequenceEqual(useV1 ? new[] { "/v2.json", "/v1.json" } : ["/v2.json"]), "which feed answered");
+        }
+        fixture.Online = false;
+        await fixture.CheckAndWait();
+        Quiet(Version, "a check that cannot run keeps the last answer");
+        fixture.Online = true;
+
+        // Named only when the user can install it by hand.
+        foreach (var (release, blocked, version) in new (FlutterUpdateChannelRelease, string[], string?)[] {
+            (older, [], null), (fixture.Release with { RolloutPercent = 0 }, [], Version),
+            (older, [], null), (fixture.Release with { AutoInstallFrom = "0.7.4.1" }, [], Version),
+            (fixture.Release with { Paused = true }, [], null), (fixture.Release, [], Version),
+            (fixture.Release, [Version], null), (fixture.Release, [], Version), (older, [], null) })
+        {
+            fixture.Manifest = fixture.SignedV3(release, Now.AddSeconds(++next), blocked);
+            await fixture.CheckAndWait();
+            Quiet(version, "step " + next);
+        }
+
+        // Turning updates off keeps what is already known; another channel starts over.
+        fixture.Scheduler.SetPreferences(true, null);
+        fixture.Manifest = null;
+        await fixture.CheckAndWait();
+        Require(fixture.Scheduler.Snapshot is { State: "notifyOnly", Version: Version }, "enabled fallback is unchanged");
+        fixture.Scheduler.SetPreferences(false, null);
+        Quiet(Version, "turning updates off keeps the notice");
+        fixture.Scheduler.SetPreferences(null, true);
+        Quiet(null, "another channel starts over");
+        fixture.Scheduler.SetPreferences(null, false);
+
+        // Known before a game started: still known when updates are turned off during it.
+        fixture.Scheduler.SetPreferences(true, null);
+        await fixture.CheckAndWait();
+        fixture.Game = true;
+        await fixture.CheckAndWait();
+        Require(fixture.Scheduler.Snapshot is { State: "pausedForGame", Version: Version }, "paused for the game");
+        fixture.Scheduler.SetPreferences(false, null);
+        Quiet(Version, "a game does not make it forget");
+        fixture.Game = false;
+
+        // Found by hand, then taken back.
+        fixture.Manifest = fixture.SignedV3(older, Now.AddSeconds(++next));
+        await fixture.CheckAndWait();
+        Quiet(null, "nothing newer");
+        var scheduler = fixture.Scheduler;
+        var manual = new ManualSource(() => { }, () => scheduler.Snapshot.TestChannel ? "0.7.4.9" : Version);
+        using var bridge = new FlutterUpdateBridgeDispatcher(manual, () => "0.7.4", () => 1, null, null, fixture.Scheduler,
+            (generation, payload) => BridgeEnvelope.Event(FlutterUpdateBridgeDispatcher.AutoChangedEventName, generation, 0, payload));
+        await CheckByHand(Version);
+        Quiet(Version, "a check by hand is known here too");
+        fixture.Manifest = fixture.SignedV3(fixture.Release with { Paused = true }, Now.AddMinutes(10));
+        await fixture.CheckAndWait();
+        Quiet(Version, "a manifest a check by hand refuses is no news");
+        fixture.Manifest = fixture.SignedV3(fixture.Release with { Paused = true }, Now.AddMinutes(10).AddSeconds(1));
+        fixture.Clock = Now.AddMinutes(10);
+        await fixture.CheckAndWait();
+        Quiet(null, "a paused release is taken back");
+
+        // The channel is switched while a check by hand is running.
+        var switches = 1;
+        manual.Before = () => { if (switches-- > 0) scheduler.SetPreferences(null, !scheduler.Snapshot.TestChannel); };
+        await CheckByHand("0.7.4.9");
+        Quiet("0.7.4.9", "the answer belongs to the chosen channel");
+        switches = 2;
+        await CheckByHand("0.7.4.9");
+        Quiet("0.7.4.9", "switched there and back");
+        switches = int.MaxValue;
+        var refused = (await Ask()).Status;
+        Require(refused == BridgeResponseStatuses.Error, "an answer about the wrong channel is never handed out");
+        Quiet(null, "nor shown");
+        switches = 0;
+        scheduler.SetPreferences(null, false);
+
+        // A check by hand that is overtaken by a newer answer asks again.
+        var overtaken = true;
+        manual.Before = () =>
+        {
+            if (!overtaken) return;
+            overtaken = false;
+            fixture.Manifest = fixture.SignedV3(fixture.Release with { Paused = true }, Now.AddMinutes(10).AddSeconds(2));
+            fixture.CheckAndWait().GetAwaiter().GetResult();
+            manual.Answer = () => null;
+        };
+        var late = await Ask();
+        Require(late.Payload.GetProperty("state").GetString() == "up-to-date", "the late answer is dropped");
+        Quiet(null, "a paused release is not lit again");
+
+        // Turning updates on and off does not bring back what a fallback check took back.
+        manual.Before = () => { };
+        manual.Answer = () => Version;
+        await CheckByHand(Version);
+        fixture.Manifest = fixture.SignedV3(older, Now.AddMinutes(10).AddSeconds(3));
+        await fixture.CheckAndWait();
+        scheduler.SetPreferences(true, null);
+        scheduler.SetPreferences(false, null);
+        Quiet(null, "off and on again");
+
+        // Found by hand with updates on, then taken back: the client is told although nothing else shows.
+        scheduler.SetPreferences(true, null);
+        await CheckByHand(Version);
+        Require(scheduler.Snapshot is { Enabled: true, ManualInstallable: true }, "found with updates on");
+        fixture.Manifest = fixture.SignedV3(fixture.Release, Now.AddMinutes(10).AddSeconds(4), [Version]);
+        await fixture.CheckAndWait();
+        Require(scheduler.Snapshot is { State: "idle", Version: null, ManualInstallable: false }, "taken back with updates on");
+        // An outdated manifest says nothing, and neither do the older feeds next to it.
+        fixture.Manifest = fixture.SignedV3(fixture.Release, Now.AddMinutes(10));
+        fixture.LegacyProtocols.Clear();
+        await fixture.CheckAndWait();
+        Require(scheduler.Snapshot is { State: "idle", ManualInstallable: false } && fixture.LegacyProtocols.Count == 0, "outdated manifest");
+        scheduler.SetPreferences(false, null);
+        Quiet(null, "still taken back after turning updates off");
+
+        // Paused, then a game: neither the game state nor turning updates off offers it.
+        scheduler.SetPreferences(true, null);
+        fixture.Manifest = fixture.SignedV3(fixture.Release with { Paused = true }, Now.AddMinutes(10).AddSeconds(5));
+        await fixture.CheckAndWait();
+        Require(scheduler.Snapshot is { State: "paused", Version: Version }, "paused while updates are on");
+        fixture.Game = true;
+        for (var i = 0; i < 2; i++)
+        {
+            await fixture.CheckAndWait();
+            Require(scheduler.Snapshot is { State: "pausedForGame", Version: null }, "a game does not offer it");
+        }
+        scheduler.SetPreferences(false, null);
+        Quiet(null, "nor does turning updates off");
+
+        async Task<BridgeEnvelope> Ask() => (await bridge.DispatchAsync(BridgeEnvelope.Request(
+            FlutterUpdateBridgeDispatcher.RequestName, "manual-test", 1, new { schemaVersion = 1 }))).Response;
+        async Task CheckByHand(string version)
+        {
+            var reply = await Ask();
+            Require(reply.Payload.GetProperty("state").GetString() == "available" &&
+                reply.Payload.GetProperty("availableVersion").GetString() == version, "found by hand: " + version);
+        }
+
+        void Quiet(string? version, string step)
+        {
+            var snapshot = fixture.Scheduler.Snapshot;
+            Require(snapshot is { State: "disabled", Enabled: false } && snapshot.Version == version,
+                $"{step} (state={snapshot.State} version={snapshot.Version})");
+            Require(fixture.DownloadRequests == 0 && fixture.Store.ReadReady() is null && !fixture.Store.ReadState().Enabled,
+                step + ": nothing is downloaded or prepared and the choice stays");
+        }
     }
 
     private static async Task ReplaceMetadataAsync()
@@ -892,7 +1175,7 @@ internal static class AutoUpdateBackgroundTests
     private static bool TryJunction(string link, string target)
     {
         Directory.CreateDirectory(link);
-        using var handle = CreateFileW(link, 0x40000000, FileShare.None, IntPtr.Zero, 3,
+        using var handle = CreateFileW(link, 0x40000000, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, 3,
             0x02200000, IntPtr.Zero); // GENERIC_WRITE, OPEN_EXISTING, BACKUP_SEMANTICS | OPEN_REPARSE_POINT
         var error = Marshal.GetLastWin32Error();
         if (!handle.IsInvalid)
@@ -975,12 +1258,146 @@ internal static class AutoUpdateBackgroundTests
         if (!condition) throw new InvalidOperationException("Auto update: " + message);
     }
 
+    // The older feeds always offer the release here, so only the v3 answer can hold it back.
+    private static async Task ManualFollowsPauseAndBlockAsync()
+    {
+        await using var fixture = new Fixture(manualV3: true) { ManualV3 = _ => null };
+        fixture.Scheduler.SetPreferences(false, null);
+        using var source = fixture.CreateSource(fixture.Root, () => { });
+        var second = 0;
+        byte[] Next(FlutterUpdateChannelRelease release, params string[] blocked) =>
+            fixture.SignedV3(release, Now.AddSeconds(++second), blocked);
+        var paused = fixture.Release with { Paused = true };
+        foreach (var (step, bytes, offered) in new[] {
+            ("paused", Next(paused), false), ("the pause is lifted", Next(fixture.Release), true),
+            ("blocked", Next(fixture.Release, Version), false), ("no longer blocked", Next(fixture.Release), true),
+            ("another version is blocked", Next(fixture.Release, "0.7.4.1"), true),
+            ("not in the rollout yet", Next(fixture.Release with { RolloutPercent = 0 }), true),
+            ("too old for the automatic install", Next(fixture.Release with { AutoInstallFrom = "0.7.4.1" }), true) })
+        {
+            fixture.ManualV3 = _ => bytes;
+            fixture.LegacyProtocols.Clear();
+            var check = await source.CheckForUpdateAsync();
+            Require(offered ? check is { Status: "available", Version: Version } : check is { Status: "up-to-date", Version: null },
+                $"by hand: {step} ({check.Status})");
+            Require(fixture.LegacyProtocols.All(path => path == "/v3.json"), "the older feeds do not overrule it: " + step);
+        }
+
+        // One mirror fails: the one that was read decides, whichever it is.
+        foreach (var broken in new[] { "jp.example.invalid", "hk.example.invalid" })
+            foreach (var release in new[] { paused, fixture.Release })
+            {
+                var bytes = Next(release);
+                fixture.ManualV3 = host => host == broken ? null : bytes;
+                var check = await source.CheckForUpdateAsync();
+                Require(check.Status == (release.Paused ? "up-to-date" : "available"), $"{broken} fails, paused={release.Paused}");
+            }
+
+        // Nothing can be read: a failed check, never "no update".
+        fixture.ManualV3 = _ => null;
+        fixture.OlderFeedsFail = true;
+        string outcome;
+        try { outcome = (await source.CheckForUpdateAsync()).Status; }
+        catch (HttpRequestException) { outcome = "failed"; }
+        Require(outcome == "failed", "unreadable is a failure: " + outcome);
+        fixture.OlderFeedsFail = false;
+
+        // In the background the first read fails and the fallback reads v3 again.
+        fixture.Manifest = null;
+        foreach (var (step, bytes, version) in new (string, byte[], string?)[] {
+            ("paused", Next(paused), null), ("lifted", Next(fixture.Release), Version),
+            ("blocked", Next(fixture.Release, Version), null), ("unblocked", Next(fixture.Release), Version) })
+        {
+            fixture.ManualV3 = _ => bytes;
+            await Background(step, version);
+        }
+        // Updates on and off without a new answer: what the fallback took back stays out.
+        fixture.ManualV3 = _ => null;
+        fixture.OlderFeedsFail = true;
+        fixture.Scheduler.NoteManualCheck(new("available", Version), fixture.Scheduler.NewsVersion);
+        var withdrawn = Next(paused);
+        fixture.ManualV3 = _ => withdrawn;
+        await Background("taken back by the fallback", null);
+        fixture.Scheduler.SetPreferences(true, null);
+        fixture.Scheduler.SetPreferences(false, null);
+        Require(fixture.Scheduler.Snapshot is { State: "disabled", Version: null }, "it does not come back with the switch");
+        var again = Next(fixture.Release);
+        fixture.ManualV3 = _ => again;
+        await Background("offered again", Version);
+
+        // A newer manifest is accepted while an older one is on its way: the older one is not used.
+        var old = Next(fixture.Release);
+        var newest = Next(paused);
+        var reads = 0;
+        fixture.ManualV3 = _ =>
+        {
+            if (++reads > 1) return newest;
+            var accepted = FlutterInstallerManifestV3.Read(newest);
+            Require(fixture.Store.AcceptManifest(accepted.ReadIssuedAt(), accepted.PayloadSha256(), null), "newer manifest accepted");
+            return old;
+        };
+        Require((await source.CheckForUpdateAsync()).Status == "up-to-date" && reads == 2, "the overtaken manifest is read again");
+        // Only outdated or no manifests are left: the older feeds, which still offer it, are not asked.
+        fixture.OlderFeedsFail = false;
+        foreach (var overtaken in new[] { false, true })
+            foreach (var next in new[] { old, null })
+            {
+                if (!overtaken && next is null) continue;
+                reads = 0;
+                var current = Next(fixture.Release);
+                var newer = Next(paused);
+                fixture.ManualV3 = _ =>
+                {
+                    if (!overtaken || ++reads > 1) return next;
+                    var accepted = FlutterInstallerManifestV3.Read(newer);
+                    fixture.Store.AcceptManifest(accepted.ReadIssuedAt(), accepted.PayloadSha256(), null);
+                    return current;
+                };
+                fixture.LegacyProtocols.Clear();
+                var check = await source.CheckForUpdateAsync();
+                Require(check is { Status: "channel-unavailable", Version: null } && fixture.LegacyProtocols.All(path => path == "/v3.json"),
+                    $"outdated, overtaken={overtaken} readable={next is not null}: {check.Status}");
+            }
+        fixture.OlderFeedsFail = true;
+        var restored = Next(fixture.Release);
+        fixture.ManualV3 = _ => restored;
+        await Background("restored", Version);
+
+        fixture.ManualV3 = _ => null;
+        await Background("a failed check keeps the last answer", Version);
+        fixture.OlderFeedsFail = false;
+        fixture.Store.UpdateState(state => { state.BlockedVersions.Add(Version); return state; });
+        await Background("rolled back on this computer", null);
+
+        async Task Background(string step, string? version)
+        {
+            await fixture.CheckAndWait();
+            var snapshot = fixture.Scheduler.Snapshot;
+            Require(snapshot is { State: "disabled", Enabled: false } && snapshot.Version == version && fixture.DownloadRequests == 0,
+                $"in the background: {step} (version={snapshot.Version})");
+        }
+    }
+
+    private sealed class ManualSource(Action before, Func<string?> answer) : IApplicationUpdateSource
+    {
+        internal Action Before = before;
+        internal Func<string?> Answer = answer;
+        public Task<ApplicationUpdateCheck> CheckForUpdateAsync(CancellationToken cancellationToken)
+        {
+            // The answer is decided when the request leaves, not when it returns.
+            var version = Answer();
+            Before();
+            return Task.FromResult(version is null ? new ApplicationUpdateCheck("up-to-date") : new("available", version, "notes"));
+        }
+        public void Dispose() { }
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         private const string KeyId = "auto-update-fixture";
         private readonly RSA _rsa = RSA.Create(2048);
         private readonly Dictionary<string, string> _keys;
-        private readonly bool _twoMirrors;
+        private readonly bool _twoMirrors, _manualV3;
         internal string Root { get; }
         internal bool UsesShortRoot { get; }
         internal byte[] Package { get; } = "test-package"u8.ToArray();
@@ -996,7 +1413,11 @@ internal static class AutoUpdateBackgroundTests
         internal volatile bool GameObservationFailed;
         internal volatile bool Online = true;
         internal long FreeBytes = long.MaxValue;
+        internal DateTimeOffset Clock = Now;
         internal bool V2Unavailable;
+        internal bool OlderFeedsFail;
+        // With manualV3 the source reads v3 first, like the released one; by host, null is a failure.
+        internal Func<string, byte[]?>? ManualV3;
         internal bool RejectPublisher;
         internal int PublisherChecks;
         internal string? PublisherFile;
@@ -1008,8 +1429,9 @@ internal static class AutoUpdateBackgroundTests
             string.Join(" ", Diagnostics.Where(d => d.Contains("exceptionType=", StringComparison.Ordinal))) + ")";
         internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Download;
 
-        internal Fixture(bool twoMirrors = false, bool shortRoot = false, bool extendedRoot = false)
+        internal Fixture(bool twoMirrors = false, bool shortRoot = false, bool extendedRoot = false, bool manualV3 = false)
         {
+            _manualV3 = manualV3;
             _twoMirrors = twoMirrors;
             Root = Path.Combine(Path.GetTempPath(), "starbridge-auto-test-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Root);
@@ -1044,16 +1466,7 @@ internal static class AutoUpdateBackgroundTests
                 return Task.FromResult(response is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : Ok(response));
             }),
             new FakeHandler((request, token) => { DownloadRequests++; return Download(request, token); }),
-            beforeSend => new FlutterInstallerUpdateSource(new Uri("https://jp.example.invalid/v1.json"),
-                [new("jp", "https://jp.example.invalid/v2.json")], Platform, "0.7.4", _keys, new FakeHandler((request, _) =>
-                {
-                    beforeSend();
-                    var path = request.RequestUri!.AbsolutePath;
-                    LegacyProtocols.Add(path);
-                    return Task.FromResult(path == "/v2.json"
-                        ? V2Unavailable ? new HttpResponseMessage(HttpStatusCode.NotFound) : Ok(SignedV2())
-                        : Ok(SignedV1()));
-                }), diagnostic: Diagnostics.Enqueue),
+            beforeSend => CreateSource(dataRoot ?? Root, beforeSend),
             () => _twoMirrors, () => GameObservationFailed ? GameNetworkObservation.Unknown :
                 Game ? GameNetworkObservation.Running : GameNetworkObservation.NotRunning, () => FreeBytes,
             (file, _, _) =>
@@ -1061,7 +1474,27 @@ internal static class AutoUpdateBackgroundTests
                 PublisherChecks++;
                 PublisherFile = Path.GetFileName(file);
                 return RejectPublisher ? Task.FromException(new InvalidDataException()) : Task.CompletedTask;
-            }, () => Now, Diagnostics.Enqueue, markCurrentBlocked: _ => { });
+            }, () => Clock, Diagnostics.Enqueue, markCurrentBlocked: _ => { });
+
+        internal FlutterInstallerUpdateSource CreateSource(string dataRoot, Action beforeSend)
+        {
+            var source = new FlutterInstallerUpdateSource(new Uri("https://jp.example.invalid/v1.json"),
+                [new("jp", "https://jp.example.invalid/v2.json")], Platform, "0.7.4", _keys, new FakeHandler((request, _) =>
+                {
+                    beforeSend();
+                    var path = request.RequestUri!.AbsolutePath;
+                    LegacyProtocols.Add(path);
+                    if (path == "/v3.json")
+                        return Task.FromResult(ManualV3!(request.RequestUri.Host) is { } bytes
+                            ? Ok(bytes) : new HttpResponseMessage(HttpStatusCode.NotFound));
+                    if (OlderFeedsFail) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                    return Task.FromResult(path == "/v2.json"
+                        ? V2Unavailable ? new HttpResponseMessage(HttpStatusCode.NotFound) : Ok(SignedV2())
+                        : Ok(SignedV1()));
+                }), diagnostic: Diagnostics.Enqueue);
+            return _manualV3 ? source.ConfigureV3([new("jp", "https://jp.example.invalid/v3.json"),
+                new("hk", "https://hk.example.invalid/v3.json")], _keys, dataRoot) : source;
+        }
 
         internal byte[] SignedV3(FlutterUpdateChannelRelease release, DateTimeOffset issued, string[]? blocked = null)
         {

@@ -51,6 +51,8 @@ class SharingStatusNotice extends StatelessWidget {
         ? tokens.colors.info
         : tokens.colors.warning;
     final needsConfirmation = issue == 'organizationPending';
+    final named =
+        needsConfirmation || issue == 'notStopped' || issue == 'maybeShared';
     final settingsAction = StarBridgeActionButton(
       controlKey: const Key('sharing-status-settings'),
       kind: StarBridgeActionKind.quiet,
@@ -147,7 +149,7 @@ class SharingStatusNotice extends StatelessWidget {
                             ),
                       ),
                       Text(
-                        needsConfirmation
+                        named
                             ? (unconfirmedNames?.call() ?? const <String>[])
                                   .join(' · ')
                             : strings.text('privacy.notice.$messageIssue.body'),

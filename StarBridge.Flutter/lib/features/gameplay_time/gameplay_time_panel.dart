@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../app/localization/account_card_title.dart';
 import '../../app/routing/local_records_entry.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../design_system/controls/semantic_action_style.dart';
@@ -365,10 +364,7 @@ class _GameplayTimePanelState extends State<GameplayTimePanel> {
             else
               SettingsRow(
                 id: 'gameplay-time-account-total',
-                title: withAccountCardTitle(
-                  context,
-                  gameplayAccountTotal(strings, state),
-                ),
+                title: gameplayAccountTotal(strings, state),
                 enabled: false,
               ),
             if (records != null)

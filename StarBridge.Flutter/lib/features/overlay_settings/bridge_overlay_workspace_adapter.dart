@@ -401,8 +401,8 @@ final class BridgeOverlayWorkspaceAdapter
         body['appearanceProgressIds'],
         appearances,
       ),
-      // Optional line; a malformed value only hides the hint.
-      visorSwitchNotice: body['visorSwitchNotice'] == true,
+      // Optional lines; a malformed value only hides the hint.
+      appAudioSupported: body['appAudioSupported'] != false,
       nightShadowNotice: body['nightShadowNotice'] == true,
       verdictNotice: body['verdictNotice'] == true,
     );
@@ -429,18 +429,6 @@ final class BridgeOverlayWorkspaceAdapter
     if (response.payload['schemaVersion'] != 1 ||
         response.payload['dismissed'] != true) {
       throw const FormatException('Unexpected notice receipt.');
-    }
-  }
-
-  @override
-  Future<void> dismissVisorNotice() async {
-    final response = await _session.request(
-      'overlay.visorNotice.dismiss',
-      payload: const {'schemaVersion': 1},
-    );
-    if (response.payload['schemaVersion'] != 1 ||
-        response.payload['dismissed'] != true) {
-      throw const FormatException('Invalid visor notice dismissal.');
     }
   }
 

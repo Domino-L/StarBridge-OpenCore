@@ -8,6 +8,9 @@ final List<IconSpec> statusIconsV2 = [
     g.oct(12, 12, 9);
     g.p([7.5, 12.2, 10.6, 15.2, 16.5, 9.2]);
   }),
+  IconSpec('check', '完成', iconGroups[6], ['SB.check'], (g) {
+    g.p([5, 12.5, 10, 17.5, 19, 7]);
+  }),
   IconSpec('connected', '已连接', iconGroups[6], ['SB.connected'], (g) {
     g.rot(-45, () {
       g.l(0.5, 12, 6, 12);

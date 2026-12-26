@@ -5,6 +5,7 @@ internal static class SilentUpdateReviewTests
 {
     internal static async Task Verify()
     {
+        await SilentUpdateStagingTests.Verify();
         var passed = 0;
         void Check(bool value, string label) { if (!value) throw new Exception(label); passed++; }
         foreach (var silent in new[] { false, true }) {

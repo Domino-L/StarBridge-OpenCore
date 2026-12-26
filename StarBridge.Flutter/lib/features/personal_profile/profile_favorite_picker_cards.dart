@@ -112,28 +112,11 @@ class ProfileFavoriteCard extends StatelessWidget {
                     child: ProfilePickerNumber(order + 1),
                   ),
                 if (reason != null)
-                  Align(
-                    alignment: Alignment.bottomCenter,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: tokens.surfaces.ground.fill,
-                        borderRadius: tokens.shape.small,
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 3,
-                      ),
-                      margin: const EdgeInsets.all(4),
-                      child: Text(
-                        strings.text(
-                          reserved
-                              ? 'profile.favorites.usedBadge'
-                              : 'profile.favorites.modelBadge',
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelSmall,
-                      ),
+                  ProfilePickerUsedBadge(
+                    strings.text(
+                      reserved
+                          ? 'profile.favorites.usedBadge'
+                          : 'profile.favorites.modelBadge',
                     ),
                   ),
               ],

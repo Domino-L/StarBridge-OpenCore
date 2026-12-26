@@ -6,18 +6,139 @@ using StarBridge.NativeBridge;
 
 internal static partial class WallpaperDownloadTests
 {
+    private static ScmAccountBridgeHost UnlockHost(HttpMessageHandler handler)
+    {
+        var uri = new Uri("https://profile-fixture.invalid/");
+        var oauth = new OAuthPkceClient(new ScmHttpClient(handler), new UnlockObservationVault(),
+            new("fixture", uri, uri, uri, "fixture", "fixture", "openid profile.read profile.write", "/callback"));
+        return new ScmAccountBridgeHost(oauth, new ScmProfileCacheStore(), "integration", () => null,
+            initialSession: new("fixture", "owner", "Synthetic", "fixture-access", DateTimeOffset.MaxValue, ["profile.read", "profile.write"]));
+    }
+
+    private sealed class LedgerHandler : HttpMessageHandler
+    {
+        private bool _redeemed;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            string body;
+            if (path.EndsWith("/redemptions", StringComparison.Ordinal) && request.Method == HttpMethod.Post)
+            {
+                _redeemed = true;
+                body = """{"itemId":"w93","price":1,"balance":2}""";
+            }
+            else if (path.EndsWith("/unlocks", StringComparison.Ordinal) && request.Method == HttpMethod.Get)
+                body = _redeemed
+                    ? """{"schemaVersion":1,"unlocked":[{"itemId":"w93","unlockedAt":"2026-11-23T12:34:56Z"}]}"""
+                    : """{"schemaVersion":1,"unlocked":[]}""";
+            else throw new InvalidOperationException("Unexpected ledger request");
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
+    private static async Task RedemptionReopensObservedLedger()
+    {
+        using var fixture = new Fixture(Path.GetTempPath());
+        using var handler = new LedgerHandler();
+        using var host = UnlockHost(handler);
+        using var runtime = new AccountBridgeRuntime(host);
+        await using var downloads = fixture.Service(currentGeneration: () => runtime.Generation);
+        downloads.SetSettings(new("jp", true));
+        downloads.Accept(fixture.Signed(1, Pack("mixed", Image("w93"), Image("w94"))));
+        var tracker = new WallpaperUnlocks(downloads);
+        var reads = new WallpaperUnlockReadSchedule(TimeProvider.System);
+        var initial = runtime.ProfileUnlocksState!;
+        async Task ObserveOnce()
+        {
+            var state = runtime.ProfileUnlocksState!;
+            tracker.SelectOwner(state.Owner);
+            if (!reads.ShouldRead(state)) return;
+            tracker.Observe(await runtime.ReadProfileUnlocksAsync(state, CancellationToken.None));
+            reads.MarkObserved();
+            tracker.QueuePending();
+        }
+
+        await ObserveOnce();
+        Check(!reads.ShouldRead(initial), "initial empty ledger settled");
+        await host.SendPointsAsync(initial.Context, initial.Generation,
+            new(AccountBridgeRuntime.PointsRedeem, Redemption: new(Guid.NewGuid().ToString(), "w93", 1)),
+            CancellationToken.None);
+        Equal(initial with { Redemption = initial.Redemption + 1 }, runtime.ProfileUnlocksState,
+            "only redemption changed");
+        var bridge = new WallpaperBridge(downloads, () => runtime.Generation,
+            () => (initial.Context, runtime.Generation), IgnoreImages);
+        var request = BridgeEnvelope.Request("wallpapers.downloadPack", "fixture", initial.Generation,
+            new { schemaVersion = 1, packId = "mixed", reason = "automatic", imageIds = new[] { "w93" } }, initial.Context);
+        var reply = (await bridge.DispatchAsync(request)).Response;
+        Equal("w93", reply.Payload.GetProperty("result").GetProperty("skipped")[0].GetString(), "stale list reports skip");
+        Equal("thumbnailOnly", downloads.Status("w93").State, "candidate alone cannot grant ownership");
+        await ObserveOnce();
+        tracker.Observe(null);
+        Equal("downloading", downloads.Status("w93").State, "redemption queued and failed read retained it");
+        Equal("thumbnailOnly", downloads.Status("w94").State, "locked sibling still excluded");
+    }
+
+    private static async Task LogoutFencesTransfersBeforeObservation()
+    {
+        using var fixture = new Fixture(Path.GetTempPath());
+        using var handler = new LedgerHandler();
+        using var host = UnlockHost(handler);
+        var owner = host.ProfileUnlocksOwner!.Value;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = Image("w93");
+        var waiting = Image("w94");
+        var waitingCalls = 0;
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith(active.FileName, StringComparison.Ordinal))
+            {
+                started.TrySetResult();
+                await release.Task.WaitAsync(Timeout, token);
+            }
+            if (path.EndsWith(waiting.FileName, StringComparison.Ordinal)) Interlocked.Increment(ref waitingCalls);
+            return Bytes(Original);
+        }));
+        await using var downloads = fixture.Service(http, currentGeneration: () => host.Generation);
+        downloads.SetSettings(new("jp", true));
+        downloads.Accept(fixture.Signed(1, Pack("mixed", active, waiting, Image("w54"))));
+        downloads.SelectGeneration(owner.Generation);
+        downloads.ObserveOwned(owner.Generation, ["w93", "w94"]);
+        downloads.QueueUnlockedPacks();
+        var directory = Path.Combine(fixture.Root, "mixed");
+        Directory.CreateDirectory(directory);
+        File.WriteAllBytes(Path.Combine(directory, waiting.FileName) + ".part", [1]);
+        downloads.Start();
+        await started.Task.WaitAsync(Timeout);
+        try
+        {
+            await host.LogoutAsync(owner.Context, CancellationToken.None);
+            Check(host.Generation != owner.Generation, "real logout advanced generation");
+        }
+        finally { release.TrySetResult(); }
+        await CelebrationTestClock.Until(() => downloads.Status("w54").ReadyForUse);
+        Equal(0, Volatile.Read(ref waitingCalls), "stale queued transfer never started");
+        foreach (var image in new[] { active, waiting })
+        {
+            var path = Path.Combine(directory, image.FileName);
+            Check(!File.Exists(path) && !File.Exists(path + ".part"), "no stale final or partial file");
+            Equal("thumbnailOnly", downloads.Status(image.Id).State, "stale job removed");
+        }
+    }
+
     internal static async Task ProfileUnlocksQueueAndEvent()
     {
         using var fixture = new Fixture(Path.GetTempPath());
         var gameRunning = 1;
         using var http = ImagesHttp(_ => Bytes(Original));
         await using var downloads = fixture.Service(http, game: () => Volatile.Read(ref gameRunning) == 1);
-        var uri = new Uri("https://profile-fixture.invalid/");
         using var handler = new Handler((_, _) => throw new InvalidOperationException("Unexpected HTTP request"));
-        var oauth = new OAuthPkceClient(new ScmHttpClient(handler), new UnlockObservationVault(),
-            new("fixture", uri, uri, uri, "fixture", "fixture", "openid profile.read", "/callback"));
-        using var host = new ScmAccountBridgeHost(oauth, new ScmProfileCacheStore(), "integration", () => null,
-            initialSession: new("fixture", "owner", "Synthetic", "fixture-access", DateTimeOffset.MaxValue, ["profile.read"]));
+        using var host = UnlockHost(handler);
         using var runtime = new AccountBridgeRuntime(host);
         var state = runtime.ProfileUnlocksState!;
         var tracker = new WallpaperUnlocks(downloads);
@@ -46,11 +167,11 @@ internal static partial class WallpaperDownloadTests
         downloads.Accept(fixture.Signed(1, Pack("p1", Image("w93"), Image("w94")), Pack("p2", Image("w95"))));
         tracker.QueuePending();
         Equal("downloading", downloads.Status("w93").State, "unlocked image queued");
-        Equal("downloading", downloads.Status("w94").State, "entire pack queued");
+        Equal("thumbnailOnly", downloads.Status("w94").State, "locked sibling excluded");
         downloads.Start();
         Equal("downloading", downloads.Status("w93").State, "P2 waits during gameplay");
         Interlocked.Exchange(ref gameRunning, 0);
-        await CelebrationTestClock.Until(() => downloads.Status("w93").State == "local" && downloads.Status("w94").State == "local");
+        await CelebrationTestClock.Until(() => downloads.Status("w93").State == "local");
 
         downloads.SetSettings(new("jp", false));
         Observe(item, disabled);
@@ -61,11 +182,10 @@ internal static partial class WallpaperDownloadTests
         Equal(2, events.Count, "stale generation does not publish");
     }
 
-    internal static async Task ProfileUnlocksFirstListLeavesHistoryUnqueued()
+    internal static async Task ProfileUnlocksFirstListBackfillsSilently()
     {
         using var fixture = new Fixture(Path.GetTempPath());
-        using var http = ImagesHttp(_ => throw new InvalidOperationException("Historical pack must not be downloaded."));
-        await using var downloads = fixture.Service(http);
+        await using var downloads = fixture.Service();
         downloads.SetSettings(new("jp", true));
         downloads.Accept(fixture.Signed(1, Pack("p1", Image("w93"))));
         var tracker = new WallpaperUnlocks(downloads);
@@ -75,7 +195,7 @@ internal static partial class WallpaperDownloadTests
         tracker.QueuePending();
 
         Equal(0, added.Length, "historical unlock is silent");
-        Equal("thumbnailOnly", downloads.Status("w93").State, "historical pack is not queued");
+        Equal("downloading", downloads.Status("w93").State, "missing historical image queued");
     }
 
     internal static Task ProfileUnlocksObservationRetriesWithBackoff()

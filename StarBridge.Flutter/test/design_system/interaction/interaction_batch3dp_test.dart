@@ -10,6 +10,7 @@ import 'package:starbridge_flutter/design_system/interaction/starbridge_alert_di
 import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
 import 'package:starbridge_flutter/features/settings/community_sharing.dart';
+import 'package:starbridge_flutter/features/settings/community_join_answer.dart';
 import 'package:starbridge_flutter/features/settings/community_sharing_dialog.dart';
 import 'package:starbridge_flutter/features/settings/event_scope_editor.dart';
 import 'package:starbridge_flutter/features/settings/help_support_waiting.dart';
@@ -32,20 +33,24 @@ class SharingProbe {
   static const order = ['status', 'events', 'hangar'];
   CommunitySharingDialog dialog() => CommunitySharingDialog(
     target: sharingTarget,
-    onSaveHangar: (value) {
-      calls.add('hangar');
-      hangar.add(value);
-      return gates[2].future;
-    },
-    onSaveEvents: (value) {
-      calls.add('events');
-      events.add(value);
-      return gates[1].future;
-    },
-    onSave: (value) {
+    shown: () => JoinShown(sharingTarget.choice(fields: 0)),
+    offersHangar: true,
+    offersEvents: true,
+    onConfirm: (answer, _) async {
+      final result = JoinResult();
       calls.add('status');
-      fields.add(value.fields);
-      return gates[0].future;
+      fields.add(answer.fields);
+      result
+        ..events = false
+        ..hangar = false;
+      if (!(result.scope = await gates[0].future)) return result;
+      calls.add('events');
+      events.add(answer.events);
+      result.events = await gates[1].future;
+      calls.add('hangar');
+      hangar.add(answer.hangar);
+      result.hangar = await gates[2].future;
+      return result;
     },
   );
 }
@@ -294,13 +299,17 @@ void main() {
             p.calls,
             failedStage == 0
                 ? ['status', 'status']
-                : [...SharingProbe.order, SharingProbe.order[failedStage]],
+                // Each press goes through all of it again.
+                : [
+                    ...SharingProbe.order,
+                    ...SharingProbe.order.take(failedStage + 1),
+                  ],
           );
           p.gates[failedStage].complete(true);
           await t.pumpAndSettle();
+          expect(p.fields, [7, 7]);
           if (failedStage == 0) {
             expect(p.calls, ['status', 'status', 'events', 'hangar']);
-            expect(p.fields, [7, 7]);
             expect(p.events.single.effectiveTypes, EventSharingChoice.allTypes);
             expect(p.hangar, [true]);
           }
@@ -309,7 +318,7 @@ void main() {
         },
       );
       testWidgets(
-        '${suite.name} unmount during stage $failedStage blocks later stages and stale pop',
+        '${suite.name} unmount during stage $failedStage leaves the next route alone',
         (t) async {
           fixture.size(t, const Size(960, 900));
           final p = SharingProbe();
@@ -324,7 +333,6 @@ void main() {
           await t.pumpWidget(const MaterialApp(home: Text('New owner')));
           p.gates[failedStage].complete(true);
           await t.pumpAndSettle();
-          expect(p.calls.length, failedStage + 1);
           expect(find.text('New owner'), findsOneWidget);
           expect(t.takeException(), isNull);
         },
@@ -357,9 +365,10 @@ void main() {
           t,
           CommunitySharingDialog(
             target: sharingTarget,
-            onSave: (value) async {
-              fields.add(value.fields);
-              return true;
+            shown: () => JoinShown(sharingTarget.choice(fields: 0)),
+            onConfirm: (answer, _) async {
+              fields.add(answer.fields);
+              return JoinResult()..scope = true;
             },
           ),
           suite,

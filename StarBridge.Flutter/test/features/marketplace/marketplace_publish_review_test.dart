@@ -174,13 +174,41 @@ void main() {
     });
   }
 
-  for (final multiple in [true, false]) {
-    testWidgets('LS11 bundle publish hint only when a line is above 1 ($multiple)', (
+  // SCM may be unable to take a quality right now; the message then tells the member to remove it.
+  testWidgets('a quality can always be removed before publishing', (tester) async {
+    final c = MarketplaceListingsController(ListingsFixture())
+      ..items = [
+        {'id': 1, 'name': 'Fixture ore', 'hasQuality': true},
+        {'id': 2, 'name': 'Fixture helmet', 'hasQuality': false},
+      ];
+    final draft = ListingDraft(item: c.items.first, quality: '702', location: '1', price: '100');
+    await tester.pumpWidget(preview(ListingPublishDialog(c, draft, initialStep: 3), AppearanceMode.dark));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      await tester.ensureVisible(find.byKey(const Key('market-publish-back')));
+      await tester.tap(find.byKey(const Key('market-publish-back')));
+      await tester.pumpAndSettle();
+    }
+    await tester.enterText(find.byType(TextFormField), '');
+    expect(draft.toInput().containsKey('quality'), isFalse);
+    await tester.enterText(find.byType(TextFormField), '702');
+    expect(draft.toInput()['quality'], '702');
+    await tester.ensureVisible(find.text('Fixture helmet'));
+    await tester.tap(find.text('Fixture helmet'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextFormField), findsNothing);
+    expect(draft.toInput().containsKey('quality'), isFalse, reason: 'no box is left to remove it with');
+    await tester.pumpWidget(const SizedBox.shrink());
+    c.dispose();
+  });
+
+  for (final (multiple, multiplied) in [(true, null), (true, false), (false, null), (true, true)]) {
+    testWidgets('LS11 bundle publish hint only when SCM omits a quantity above 1 ($multiple, $multiplied)', (
       tester,
     ) async {
       final c = MarketplaceListingsController(ListingsFixture())
         ..manifests = [
-          {'id': 9, 'name': 'Fixture manifest', 'items': [
+          {'id': 9, 'name': 'Fixture manifest', 'bundlePriceMultiplied': ?multiplied, 'items': [
             {'itemId': 1, 'price': 100000, 'quantity': multiple ? 2 : 1},
             {'itemId': 2, 'price': 50000, 'quantity': 1},
           ]},
@@ -196,7 +224,7 @@ void main() {
       final hint = find.text(
         '清单里有数量大于 1 的物品。发布后 SCM 会按各行价格直接相加显示每套价格，没有乘数量，和这里的合计会不一样。',
       );
-      expect(hint, multiple ? findsOneWidget : findsNothing);
+      expect(hint, multiple && multiplied != true ? findsOneWidget : findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       c.dispose();
     });

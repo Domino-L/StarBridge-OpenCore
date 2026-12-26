@@ -1,3 +1,5 @@
+import 'blueprint_records_port.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../app/feature_registry.dart';
@@ -24,6 +26,7 @@ List<FeatureDescriptor> createToolsFeatures({
   Future<Set<String>> Function()? readShortcuts,
   Listenable? shortcutsChanged,
   CatalogPort Function()? createCatalog,
+  BlueprintRecordsPort? Function()? createBlueprintRecords,
   MissionRecordsPort? Function()? createMissionRecords,
   CatalogRecent? recent,
   VoidCallback? onShown,
@@ -47,6 +50,7 @@ List<FeatureDescriptor> createToolsFeatures({
   }
 
   recent?.addListener(scopeChanged);
+  BlueprintRecordsPort? blueprints;
   MissionRecordsPort? records;
   CatalogPort catalogPort() => catalog ??= ObservedCatalogPort(
     createCatalog?.call() ?? const UnavailableCatalogPort(),
@@ -62,6 +66,7 @@ List<FeatureDescriptor> createToolsFeatures({
             child: CatalogPage(
               kind: entry.kind,
               port: catalogPort(),
+              blueprintPort: blueprints ??= createBlueprintRecords?.call(),
               recordsPort: recordsPort(),
               recent: recent,
               selection: entry.id,
@@ -95,6 +100,7 @@ List<FeatureDescriptor> createToolsFeatures({
       onDispose: () {
         recent?.removeListener(scopeChanged);
         records?.dispose();
+        blueprints?.dispose();
         catalog?.dispose();
         snapshots.dispose();
         disposeRecent?.call();
@@ -136,6 +142,7 @@ List<FeatureDescriptor> createToolsFeatures({
           return CatalogPage(
             kind: kind,
             port: catalogPort(),
+            blueprintPort: blueprints ??= createBlueprintRecords?.call(),
             recordsPort: recordsPort(),
             recent: recent,
             onBack: () =>

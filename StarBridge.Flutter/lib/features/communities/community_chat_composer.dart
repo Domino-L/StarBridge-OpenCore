@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_field_frame.dart';
+import '../common/user_focus_read_trigger.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../common/organization_holo.dart';
@@ -12,6 +13,8 @@ import 'community_chat_holo_typing.dart';
 /// Shared presentation only; sending and permission checks remain with callers.
 class CommunityChatComposer extends StatelessWidget {
   const CommunityChatComposer({
+    this.onUserFocus,
+    this.confirmTapScope,
     super.key,
     required this.controller,
     required this.onChanged,
@@ -26,6 +29,8 @@ class CommunityChatComposer extends StatelessWidget {
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
   final VoidCallback? onSend;
+  final VoidCallback? onUserFocus;
+  final Object? confirmTapScope;
   final bool enabled, readOnly, canSend;
   final Key? inputKey, sendKey;
   final int maxLength;
@@ -70,28 +75,35 @@ class CommunityChatComposer extends StatelessWidget {
             onSend: onSend,
             child: StarBridgeFieldFrame(
               enabled: enabled,
-              builder: (_, focus) => CommunityChatFocusLine(
+              builder: (_, focus) => UserFocusReadTrigger(
+                confirmTapScope: confirmTapScope,
                 focus: focus,
-                child: TextField(
-                  focusNode: focus,
-                  key: inputKey,
-                  controller: controller,
-                  enabled: enabled,
-                  readOnly: readOnly,
-                  minLines: 1,
-                  maxLines: 4,
-                  maxLength: maxLength,
-                  onChanged: onChanged,
-                  decoration: organizationHoloField(
-                    context,
-                    InputDecoration(
-                      counterText: '',
-                      hintText:
-                          '${communityChatText(context, 'draft')} · '
-                          '${communityChatText(context, 'keys')}',
+                onUserFocus: enabled && !readOnly
+                  ? onUserFocus ?? UserFocusReadScope.maybeOf(context)
+                  : null,
+                child: CommunityChatFocusLine(
+                  focus: focus,
+                  child: TextField(
+                    focusNode: focus,
+                    key: inputKey,
+                    controller: controller,
+                    enabled: enabled,
+                    readOnly: readOnly,
+                    minLines: 1,
+                    maxLines: 4,
+                    maxLength: maxLength,
+                    onChanged: onChanged,
+                    decoration: organizationHoloField(
+                      context,
+                      InputDecoration(
+                        counterText: '',
+                        hintText:
+                            '${communityChatText(context, 'draft')} · '
+                            '${communityChatText(context, 'keys')}',
+                      ),
                     ),
+                    contextMenuBuilder: starBridgeTextContextMenu,
                   ),
-                  contextMenuBuilder: starBridgeTextContextMenu,
                 ),
               ),
             ),
@@ -130,20 +142,27 @@ class CommunityChatComposer extends StatelessWidget {
         onSend: onSend,
         child: StarBridgeFieldFrame(
           enabled: enabled,
-          builder: (_, focus) => TextField(
-            focusNode: focus,
-            key: inputKey,
-            controller: controller,
-            enabled: enabled,
-            readOnly: readOnly,
-            minLines: 1,
-            maxLines: 4,
-            maxLength: maxLength,
-            onChanged: onChanged,
-            decoration: InputDecoration(
-              labelText: communityChatText(context, 'draft'),
+          builder: (_, focus) => UserFocusReadTrigger(
+            confirmTapScope: confirmTapScope,
+            focus: focus,
+            onUserFocus: enabled && !readOnly
+                ? onUserFocus ?? UserFocusReadScope.maybeOf(context)
+                : null,
+            child: TextField(
+              focusNode: focus,
+              key: inputKey,
+              controller: controller,
+              enabled: enabled,
+              readOnly: readOnly,
+              minLines: 1,
+              maxLines: 4,
+              maxLength: maxLength,
+              onChanged: onChanged,
+              decoration: InputDecoration(
+                labelText: communityChatText(context, 'draft'),
+              ),
+              contextMenuBuilder: starBridgeTextContextMenu,
             ),
-            contextMenuBuilder: starBridgeTextContextMenu,
           ),
         ),
       ),

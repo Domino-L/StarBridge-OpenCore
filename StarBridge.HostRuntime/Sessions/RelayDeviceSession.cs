@@ -53,7 +53,7 @@ internal sealed class RelayDeviceSession : IDisposable
         NetworkChange.NetworkAvailabilityChanged += NetworkAvailabilityChanged;
         DeviceId = deviceId;
         _origin = origin;
-        _http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, handler is null)
+        _http = new(new RelayServicePolicy.Guard(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, unavailableAsNetworkError: true), handler is null)
             { Timeout = TimeSpan.FromSeconds(2) };
         Support.RelayClientVersion.Apply(_http);
     }
@@ -266,8 +266,10 @@ internal sealed class RelayDeviceSession : IDisposable
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(bearer)));
 
     internal HttpMessageHandler CreateHandler(HttpMessageHandler? inner = null, bool decompress = false) => new DeviceHandler(this,
+        new RelayServicePolicy.Guard(
         inner ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false,
-            AutomaticDecompression = decompress ? DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli : DecompressionMethods.None });
+            AutomaticDecompression = decompress ? DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli : DecompressionMethods.None },
+        unavailableAsNetworkError: true, relayOrigin: _origin));
     private sealed class DeviceHandler(RelayDeviceSession owner, HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)

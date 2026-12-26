@@ -170,7 +170,7 @@ internal sealed partial class ScmAccountBridgeHost
                     new { schemaVersion = 1, items = visible, unreadCount, result.Result.UpdatedAt, scmPushHealthy = pushHealthy,
                         hallInboxReady = requestedSources ? host.HallInboxReady(hallInbox, result.ActiveSession.Scm, merged) : null,
                         sources = requestedSources ? merged.Sources with {
-                            Relay = merged.Sources.Relay with { Count = visible.Count - merged.Sources.Scm.Count }
+                            Relay = merged.Sources.Relay with { Count = client.UsesNativeActivities ? ordinary.Count - merged.Sources.Scm.Count : visible.Count - merged.Sources.Scm.Count }
                         } : null };
                 return (Payload(items, unread), Payload(ordinary, ordinaryUnread));
             }
@@ -217,17 +217,18 @@ internal sealed partial class ScmAccountBridgeHost
                 .Select(reference => (Reference: reference, Id: ordinaryLease.Ids[reference]))
                 .Where(row => !IsActivityInboxId(row.Id)).ToArray();
             var confirmed = new HashSet<string>(StringComparer.Ordinal);
+            var localOnly = new HashSet<string>(StringComparer.Ordinal);
             var anyConfirmed = false;
             try
             {
                 var continueBatch = await host.MarkOrdinaryInboxAsync(client, session, sources, CurrentOrdinary,
-                    token, detailed, confirmed, () => anyConfirmed = true);
-                if (!continueBatch && !detailed) return InboxMarkResult(refs, confirmed, detailed);
+                    token, detailed, confirmed, localOnly, () => anyConfirmed = true);
+                if (!continueBatch && !detailed) return InboxMarkResult(refs, confirmed, localOnly, detailed);
                 CurrentOrdinary();
                 try
                 {
                     var activityFailure = await MarkActivityInboxBatchAsync(client, context, session, lease, refs,
-                        CurrentOrdinary, CurrentSession, token, detailed, () => anyConfirmed = true, reference => {
+                        CurrentOrdinary, CurrentSession, token, detailed, localOnly, () => anyConfirmed = true, reference => {
                             confirmed.Add(reference);
                             anyConfirmed = true;
                         });
@@ -239,7 +240,7 @@ internal sealed partial class ScmAccountBridgeHost
                     CurrentSession();
                 }
                 CurrentSession();
-                return InboxMarkResult(refs, confirmed, detailed);
+                return InboxMarkResult(refs, confirmed, localOnly, detailed);
             }
             finally
             {

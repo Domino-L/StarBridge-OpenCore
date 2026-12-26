@@ -11,6 +11,10 @@ import 'key_bindings_layouts.dart';
 
 const _modifierKeys = {'lalt', 'ralt', 'lctrl', 'rctrl', 'lshift', 'rshift'};
 
+// A compact key needs two 13 px rows (10.5 × 1.16 for the short name),
+// 4 px padding, up to 3 px border and a 3 px gap. Use one unit for all keys.
+const _minUnitForShortName = 36.0;
+
 /// What the keyboard shows right now. The page owns it, so the list stays in step.
 final class KeyboardViewState {
   const KeyboardViewState({
@@ -22,6 +26,7 @@ final class KeyboardViewState {
     required this.selected,
     required this.shortcuts,
     this.quiet = false,
+    this.panelOpen = false,
     this.onlyChanged = false,
   });
   final bool onlyChanged;
@@ -34,41 +39,7 @@ final class KeyboardViewState {
   final Set<String> shortcuts;
 
   /// The file could not be read: the shape stays, and nothing is lit.
-  final bool quiet;
-}
-
-/// Key text never scales with the system setting: the key is a fixed shape, and
-/// the hover, the opened key and the list carry the same words at full scale.
-KeyCapFitter keyCapFitterFor(
-  BuildContext context,
-  double unit,
-  double keys, [
-  double rows = 1,
-]) {
-  final tight = unit < 56;
-  final family = Theme.of(context).textTheme.bodyMedium?.fontFamily;
-  final fallback = Theme.of(context).textTheme.bodyMedium?.fontFamilyFallback;
-  return KeyCapFitter(
-    style: TextStyle(
-      fontFamily: family,
-      fontFamilyFallback: fallback,
-      fontSize: tight ? 10 : 10.5,
-      height: tight ? 1.15 : 1.19,
-    ),
-    smallStyle: TextStyle(
-      fontFamily: family,
-      fontFamilyFallback: fallback,
-      fontSize: tight ? 9 : 9.5,
-      height: 1.16,
-    ),
-    // Key gap, side padding, then border and a pixel to spare: what the Text gets.
-    width: keys * unit - 3 - (tight ? 10 : 12) - 3,
-    // Below the key's own letter, which takes one line of its size.
-    height:
-        rows * unit - 3 - (tight ? 6 : 8) - 3 - (tight ? 11.5 : 12.5) * 1.15,
-    textDirection: Directionality.of(context),
-    textScaler: TextScaler.noScaling,
-  );
+  final bool quiet, panelOpen;
 }
 
 final class KeyBindingsKeyboard extends StatelessWidget {
@@ -101,7 +72,6 @@ final class KeyBindingsKeyboard extends StatelessWidget {
             onlyChanged: view.onlyChanged,
           );
     final fade = view.query.isNotEmpty;
-    final fitters = <double, KeyCapFitter>{};
     return SizedBox(
       key: const Key('key-bindings-keyboard'),
       width: layout.width * unit,
@@ -117,12 +87,8 @@ final class KeyBindingsKeyboard extends StatelessWidget {
               child: _KeyCap(
                 spec: spec,
                 refs: bound[spec.token] ?? const [],
-                fitter: fitters.putIfAbsent(
-                  spec.width * 10 + spec.height,
-                  () => keyCapFitterFor(context, unit, spec.width, spec.height),
-                ),
                 view: view,
-                tight: unit < 56,
+                unit: unit,
                 faded: fade && !bound.containsKey(spec.token),
                 anchor: anchor,
                 onTap: () => onKey(spec.token),
@@ -134,37 +100,21 @@ final class KeyBindingsKeyboard extends StatelessWidget {
   }
 }
 
-/// The action a key names: the player's own choice first, then one that fits.
-KeyBindingRef _mainRef(
-  List<KeyBindingRef> refs,
-  KeyCapFitter fitter,
-  AppStrings strings,
-) {
-  for (final ref in refs) {
-    if (ref.entry.customized) return ref;
-  }
-  for (final ref in refs) {
-    if (!fitter.resolve(strings, ref.action.name, ref.name).small) return ref;
-  }
-  return refs.first;
-}
-
 final class _KeyCap extends StatelessWidget {
   const _KeyCap({
     required this.spec,
     required this.refs,
-    required this.fitter,
     required this.view,
-    required this.tight,
+    required this.unit,
     required this.faded,
     required this.anchor,
     required this.onTap,
   });
   final KeyCapSpec spec;
   final List<KeyBindingRef> refs;
-  final KeyCapFitter fitter;
   final KeyboardViewState view;
-  final bool tight, faded;
+  final double unit;
+  final bool faded;
   final LayerLink anchor;
   final VoidCallback onTap;
 
@@ -173,6 +123,7 @@ final class _KeyCap extends StatelessWidget {
     final strings = AppStrings.of(context);
     String t(String key) => strings.text('keyBindings.$key');
     final colors = context.tokens.colors;
+    final tight = unit < 56;
     final on = refs.isNotEmpty;
     final changed = refs.any((r) => r.entry.customized);
     final shared =
@@ -180,7 +131,9 @@ final class _KeyCap extends StatelessWidget {
         refs.any((r) => matchingShortcut(r.entry, view.shortcuts) != null);
     final held = view.layer.split('+').contains(spec.token);
     final selected = view.selected == spec.token;
-    final main = on ? _mainRef(refs, fitter, strings) : null;
+    final main = on
+        ? (refs.where((r) => r.entry.customized).firstOrNull ?? refs.first)
+        : null;
     final via =
         main != null &&
             main.modifiers.isNotEmpty &&
@@ -199,34 +152,15 @@ final class _KeyCap extends StatelessWidget {
         : refs.length > 1
         ? t('tag.count').replaceFirst('{0}', '${refs.length}')
         : null;
-    // A tag that would touch the key's own letter moves in front of the name.
-    final tagInline =
-        tag != null &&
-        _width(
-                  keyCapLegend(strings, spec.token),
-                  tight ? 11.5 : 12.5,
-                  fitter.style,
-                ) +
-                _width(tag, tight ? 9 : 10, fitter.style) +
-                6 >
-            fitter.width;
-    final label = main == null
-        ? null
-        : fitter.resolve(
-            strings,
-            main.action.name,
-            main.name,
-            prefix: tagInline ? tag : null,
-          );
     final edge = selected
         ? colors.focusRing
         : changed
         ? colors.warning
         : held || on
-        ? colors.accent.withValues(alpha: held ? 1 : .68)
+        ? colors.stateAccent.withValues(alpha: held ? 1 : .68)
         : context.tokens.surfaces.panel.border;
     final hoverText = on
-        ? refs.map((r) => r.name ?? r.action.name).toSet().join(' / ')
+        ? refs.map((r) => r.name ?? t('noName')).toSet().join(' / ')
         : '';
     Widget cap = Semantics(
       button: true,
@@ -269,87 +203,97 @@ final class _KeyCap extends StatelessWidget {
                           end: Alignment.bottomCenter,
                           colors: [
                             Color.alphaBlend(
-                              colors.accent.withValues(
+                              colors.stateAccent.withValues(
                                 alpha: selected ? .3 : .1,
                               ),
-                              colors.accentSoft,
+                              colors.stateAccentSoft,
                             ),
-                            colors.accentSoft,
+                            colors.stateAccentSoft,
                           ],
                         )
                       : null,
                 ),
                 child: Padding(
                   padding: EdgeInsets.symmetric(
-                    horizontal: tight ? 5 : 6,
-                    vertical: tight ? 3 : 4,
+                    horizontal: tight ? 2 : 4,
+                    vertical: tight ? 2 : 3,
                   ),
-                  child: Stack(
-                    fit: StackFit.expand,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Align(
-                        alignment: Alignment.topLeft,
-                        child: Text(
-                          keyCapLegend(strings, spec.token),
-                          textScaler: TextScaler.noScaling,
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.clip,
-                          style: TextStyle(
-                            fontSize: tight ? 11.5 : 12.5,
-                            height: 1.15,
-                            fontWeight: on || held
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: on || held
-                                ? colors.textPrimary
-                                : colors.textDisabled,
-                          ),
-                        ),
-                      ),
-                      if (tag != null && !tagInline)
-                        Align(
-                          alignment: Alignment.topRight,
-                          child: Text(
-                            tag,
-                            textScaler: TextScaler.noScaling,
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.clip,
-                            style: TextStyle(
-                              fontSize: tight ? 9 : 10,
-                              height: 1.2,
-                              color: changed || shared
-                                  ? colors.warning
-                                  : colors.textSecondary,
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.topLeft,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  keyCapLegend(strings, spec.token),
+                                  key: Key('key-legend-${spec.token}'),
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  textScaler: TextScaler.noScaling,
+                                  style: TextStyle(
+                                    fontSize: tight ? 11.5 : 13,
+                                    height: 1.15,
+                                    fontWeight: on || held
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: on || held
+                                        ? colors.textPrimary
+                                        : colors.textDisabled,
+                                  ),
+                                ),
+                                if (tag != null) ...[
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    tag,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    textScaler: TextScaler.noScaling,
+                                    style: TextStyle(
+                                      fontSize: tight ? 9 : 10,
+                                      color: changed || shared
+                                          ? colors.warning
+                                          : colors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                         ),
-                      if (label != null)
-                        Align(
-                          alignment: Alignment.bottomLeft,
-                          child: _CapLabel(
-                            label: label,
-                            fitter: fitter,
-                            tag: tagInline ? tag : null,
-                            tagColor: changed || shared
-                                ? colors.warning
-                                : colors.textSecondary,
-                            color: selected
-                                ? colors.textPrimary
-                                : colors.accent,
-                          ),
-                        )
-                      else if (held)
-                        Align(
-                          alignment: Alignment.bottomLeft,
-                          child: Text(
-                            t('tag.held'),
-                            textScaler: TextScaler.noScaling,
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.clip,
-                            style: fitter.style.copyWith(color: colors.accent),
+                      ),
+                      if (unit >= _minUnitForShortName &&
+                          (main != null || held))
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.bottomLeft,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                main == null
+                                    ? t('tag.held')
+                                    : keyBindingShortName(
+                                        strings,
+                                        main.action.name,
+                                        main.name,
+                                      ),
+                                key: Key('key-short-${spec.token}'),
+                                textScaler: TextScaler.noScaling,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  fontSize: tight ? 10.5 : 12,
+                                  height: 1.16,
+                                  color: selected
+                                      ? colors.textPrimary
+                                      : colors.stateAccent,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                     ],
@@ -364,100 +308,13 @@ final class _KeyCap extends StatelessWidget {
     if (hoverText.isNotEmpty) {
       cap = StarBridgeTooltip(
         // An opened key's panel would sit under the hint, so hints wait until it closes.
-        message: view.selected.isEmpty ? hoverText : '',
+        message: view.panelOpen ? '' : hoverText,
         waitDuration: Duration.zero,
         child: cap,
       );
     }
     if (selected) cap = CompositedTransformTarget(link: anchor, child: cap);
     return Opacity(opacity: faded ? .26 : 1, child: cap);
-  }
-}
-
-double _width(String text, double size, TextStyle family) {
-  final painter = TextPainter(
-    text: TextSpan(
-      text: text,
-      style: family.copyWith(fontSize: size, height: 1),
-    ),
-    textDirection: TextDirection.ltr,
-  )..layout();
-  final width = painter.width;
-  painter.dispose();
-  return width;
-}
-
-final class _CapLabel extends StatelessWidget {
-  const _CapLabel({
-    required this.label,
-    required this.fitter,
-    required this.color,
-    this.tag,
-    this.tagColor,
-  });
-  final KeyCapText label;
-  final KeyCapFitter fitter;
-  final Color color;
-  final String? tag;
-  final Color? tagColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final style = (label.small ? fitter.smallStyle : fitter.style).copyWith(
-      color: color,
-    );
-    // Nothing we wrote fits: shrink the whole name into the room rather than cut it.
-    if (!label.fits) {
-      return SizedBox(
-        width: fitter.width,
-        height: fitter.height,
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.bottomLeft,
-          child: SizedBox(
-            width: fitter.width,
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  if (tag != null)
-                    TextSpan(
-                      text: '$tag ',
-                      style: TextStyle(color: tagColor),
-                    ),
-                  TextSpan(text: label.text),
-                ],
-              ),
-              textScaler: TextScaler.noScaling,
-              style: fitter.smallStyle.copyWith(color: color),
-            ),
-          ),
-        ),
-      );
-    }
-    if (tag case final tag?) {
-      return Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(
-              text: '$tag ',
-              style: TextStyle(color: tagColor),
-            ),
-            TextSpan(text: label.text),
-          ],
-        ),
-        textScaler: TextScaler.noScaling,
-        maxLines: 3,
-        overflow: TextOverflow.clip,
-        style: fitter.smallStyle.copyWith(color: color),
-      );
-    }
-    return Text(
-      label.text,
-      textScaler: TextScaler.noScaling,
-      maxLines: label.small ? 3 : 2,
-      overflow: TextOverflow.clip,
-      style: style,
-    );
   }
 }
 
@@ -503,8 +360,10 @@ final class KeyBindingsMissingKeys extends StatelessWidget {
         vertical: tokens.space.sm,
       ),
       decoration: BoxDecoration(
-        color: tokens.colors.accentSoft.withValues(alpha: .35),
-        border: Border(left: BorderSide(color: tokens.colors.accent, width: 2)),
+        color: tokens.colors.stateAccentSoft.withValues(alpha: .35),
+        border: Border(
+          left: BorderSide(color: tokens.colors.stateAccent, width: 2),
+        ),
       ),
       child: Wrap(
         spacing: 8,
@@ -518,7 +377,7 @@ final class KeyBindingsMissingKeys extends StatelessWidget {
           for (final entry in missing)
             _MissingKey(
               token: entry.key,
-              name: entry.value.first.name ?? entry.value.first.action.name,
+              name: entry.value.first.name ?? t('noName'),
               selected: view.selected == entry.key,
               anchor: anchor,
               onTap: () => onKey(entry.key),
@@ -556,12 +415,12 @@ final class _MissingKey extends StatelessWidget {
         child: Ink(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           decoration: BoxDecoration(
-            color: colors.accentSoft,
+            color: colors.stateAccentSoft,
             borderRadius: BorderRadius.circular(3),
             border: Border.all(
               color: selected
                   ? colors.focusRing
-                  : colors.accent.withValues(alpha: .68),
+                  : colors.stateAccent.withValues(alpha: .68),
             ),
           ),
           child: Text.rich(
@@ -573,7 +432,7 @@ final class _MissingKey extends StatelessWidget {
                 ),
                 TextSpan(
                   text: keyCapShortened(name),
-                  style: TextStyle(color: colors.accent),
+                  style: TextStyle(color: colors.stateAccent),
                 ),
               ],
             ),
@@ -692,13 +551,19 @@ final class KeyBindingsKeyPanel extends StatelessWidget {
                             ],
                           ),
                           Text(
-                            '${index.mapNames[ref.map.name] ?? ref.map.name}  ${ref.action.name}',
+                            index.mapNames[ref.map.name] ?? ref.map.name,
                             style: secondary,
                           ),
-                          if (matchingShortcut(ref.entry, shortcuts)
-                              case final shared?)
+                          if (matchingShortcut(ref.entry, shortcuts) != null)
                             Text(
-                              t('sharedShortcut').replaceFirst('{0}', shared),
+                              t('sharedShortcut').replaceFirst(
+                                '{0}',
+                                keyBindingLabel(
+                                  strings,
+                                  ref.entry,
+                                  includeMode: false,
+                                ),
+                              ),
                               style: TextStyle(
                                 color: tokens.colors.warning,
                                 fontSize: 12.5,
@@ -719,7 +584,7 @@ final class KeyBindingsKeyPanel extends StatelessWidget {
                   ),
                   for (final ref in other)
                     Text(
-                      '${title(ref.modifiers)}: ${ref.name ?? ref.action.name}',
+                      '${title(ref.modifiers)}: ${ref.name ?? t('noName')}',
                       style: secondary,
                     ),
                 ],

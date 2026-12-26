@@ -323,6 +323,7 @@ class OnboardingStepBody extends StatelessWidget {
           Text('${copy.text('evidenceTime')} · ${f.observedAt!.toLocal()}'),
           SizedBox(height: t.space.md),
           Text(copy.text('localOnly')),
+          if (!f.localIdentityConfirmed) Text(copy.text('confirmStartsListening')),
         ] else ...[
           Semantics(
             liveRegion: true,

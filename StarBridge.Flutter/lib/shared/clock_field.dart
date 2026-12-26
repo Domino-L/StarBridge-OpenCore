@@ -105,16 +105,79 @@ class StarBridgeClockField extends StatelessWidget {
   final ClockOption Function(int minutes)? describe;
 
   @override
+  Widget build(BuildContext context) => _TimeLists(
+    clock: clockMinutes(value),
+    keyPrefix: keyPrefix,
+    minuteSteps: minuteSteps,
+    describe: describe,
+    onChanged: onChanged == null ? null : (v) => onChanged!(clockText(v)),
+  );
+}
+
+/// Elapsed minutes, including the 24:00 endpoint. A draft may be outside
+/// 1..1440 until the user explicitly resolves it in the owning form.
+class StarBridgeDurationField extends StatelessWidget {
+  const StarBridgeDurationField({
+    super.key,
+    required this.keyPrefix,
+    required this.value,
+    required this.hoursLabel,
+    required this.minutesLabel,
+    required this.onChanged,
+    this.minuteSteps = clockMinuteSteps,
+    this.validator,
+    this.keyOnControl = false,
+  });
+
+  final String keyPrefix, hoursLabel, minutesLabel;
+  final int value;
+  final List<int> minuteSteps;
+  final ValueChanged<int>? onChanged;
+  final FormFieldValidator<int>? validator;
+
+  /// Preserve existing shortcuts that address the tap target by its bare key.
+  final bool keyOnControl;
+
+  @override
+  Widget build(BuildContext context) => _TimeLists(
+    clock: value,
+    keyPrefix: keyPrefix,
+    minuteSteps: minuteSteps,
+    onChanged: onChanged,
+    duration: this,
+  );
+}
+
+class _TimeLists extends StatelessWidget {
+  const _TimeLists({
+    required this.clock,
+    required this.keyPrefix,
+    required this.minuteSteps,
+    required this.onChanged,
+    this.describe,
+    this.duration,
+  });
+  final int clock;
+  final String keyPrefix;
+  final List<int> minuteSteps;
+  final ValueChanged<int>? onChanged;
+  final ClockOption Function(int)? describe;
+  final StarBridgeDurationField? duration;
+
+  @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final clock = clockMinutes(value);
     final hour = clock < 0 ? null : clock ~/ 60;
     final minute = clock < 0 ? null : clock % 60;
-    final twelve = clockUses12Hour(context);
-    final minutes = [
-      if (minute != null && !minuteSteps.contains(minute)) minute,
-      ...minuteSteps,
-    ];
+    final elapsed = duration != null;
+    final twelve = !elapsed && clockUses12Hour(context);
+    final atLimit = elapsed && hour == 24;
+    final minutes = atLimit
+        ? const [0]
+        : [
+            if (minute != null && !minuteSteps.contains(minute)) minute,
+            ...minuteSteps,
+          ];
     ClockOption option(int at) =>
         describe?.call(at) ?? (nextDay: false, note: null, enabled: true);
     // An hour is open when any listed minute fits; its note uses the current
@@ -129,7 +192,7 @@ class StarBridgeClockField extends StatelessWidget {
     void pick(int h, int? m) {
       final keep = m ?? minute ?? 0;
       final next = option(h * 60 + keep).enabled ? keep : fitting(h) ?? keep;
-      onChanged?.call(clockText(h * 60 + next));
+      onChanged?.call(h * 60 + next);
     }
 
     Widget tag(String text) => Container(
@@ -179,80 +242,106 @@ class StarBridgeClockField extends StatelessWidget {
       return (nextDay: o.nextDay, note: o.note, enabled: m != null);
     }
 
-    Widget select<V>({
+    Widget select({
       required String list,
-      required V? current,
-      required List<V> values,
-      required String Function(V) label,
-      required ClockOption Function(V) describeValue,
-      required ValueChanged<V> onPick,
+      required int? current,
+      required List<int> values,
+      required String Function(int) label,
+      required ClockOption Function(int) describeValue,
+      required ValueChanged<int> onPick,
       String? hint,
-    }) => StarBridgeSelectFormField<V>(
-      identity: '$keyPrefix-$list',
-      controlKey: ValueKey('$keyPrefix-$list-control'),
-      key: ValueKey('$keyPrefix-$list'),
-      semanticLabel: hint,
-      initialValue: current,
-      isExpanded: true,
-      menuFitsContent: true,
-      hint: hint == null ? null : Text(hint),
-      decoration: const InputDecoration(isDense: true),
-      optionLabel: (item) => label(item.value as V),
-      selectedItemBuilder: (_) => [
-        for (final v in values)
-          Row(
-            children: [
-              Flexible(
-                child: Text(
-                  label(v),
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.fade,
-                ),
-              ),
-              if (describeValue(v).nextDay)
-                tag(clockCopy(context, 'nextDayShort')),
-            ],
-          ),
-      ],
-      items: [
-        for (final v in values)
-          DropdownMenuItem(
-            value: v,
-            enabled: describeValue(v).enabled,
-            child: row(
-              label(v),
-              describeValue(v),
-              extra:
-                  list == 'minute' &&
-                      v == minute &&
-                      minutes.first == v &&
-                      !minuteSteps.contains(v)
-                  ? clockCopy(context, 'current')
-                  : null,
-            ),
-          ),
-      ],
-      onChanged: onChanged == null
-          ? null
-          : (v) {
-              if (v != null) onPick(v);
-            },
-    );
-
-    return Row(
-      children: [
-        Expanded(
-          child: select<int>(
-            list: 'hour',
-            current: hour,
-            values: [for (var h = 0; h < 24; h++) h],
-            label: hourLabel,
-            describeValue: hourOption,
-            onPick: (h) => pick(h, null),
-            hint: clockCopy(context, 'hour'),
-          ),
+    }) {
+      final id = '$keyPrefix-$list${elapsed ? 's' : ''}';
+      final bareControl = duration?.keyOnControl ?? false;
+      return StarBridgeSelectFormField<int>(
+        identity: id,
+        controlKey: ValueKey(bareControl ? id : '$id-control'),
+        key: bareControl ? null : ValueKey(id),
+        validator: duration?.validator,
+        semanticLabel: hint,
+        initialValue: current,
+        isExpanded: true,
+        menuFitsContent: true,
+        hint: atLimit && list == 'minute' && minute != null && minute != 0
+            ? Text(two(minute))
+            : hint == null
+            ? null
+            : Text(hint),
+        decoration: InputDecoration(
+          isDense: true,
+          labelText: elapsed ? hint : null,
         ),
+        optionLabel: (item) => label(item.value!),
+        selectedItemBuilder: (_) => [
+          for (final v in values)
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    label(v),
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.fade,
+                  ),
+                ),
+                if (describeValue(v).nextDay)
+                  tag(clockCopy(context, 'nextDayShort')),
+              ],
+            ),
+        ],
+        items: [
+          for (final v in values)
+            DropdownMenuItem(
+              value: v,
+              enabled: describeValue(v).enabled,
+              child: row(
+                label(v),
+                describeValue(v),
+                extra:
+                    list == 'minute' &&
+                        v == minute &&
+                        minutes.first == v &&
+                        !minuteSteps.contains(v)
+                    ? clockCopy(context, 'current')
+                    : null,
+              ),
+            ),
+        ],
+        onChanged: onChanged == null
+            ? null
+            : (v) {
+                if (v != null) onPick(v);
+              },
+      );
+    }
+
+    final hoursField = select(
+      list: 'hour',
+      current: hour,
+      values: [for (var h = 0; h < (elapsed ? 25 : 24); h++) h],
+      label: hourLabel,
+      describeValue: hourOption,
+      onPick: (h) => pick(h, null),
+      hint: duration?.hoursLabel ?? clockCopy(context, 'hour'),
+    );
+    final minutesField = select(
+      list: 'minute',
+      // Keep an invalid draft visible, but offer only 00 for correction.
+      current: atLimit && minute != 0 ? null : minute,
+      values: minutes,
+      label: two,
+      describeValue: (m) => hour == null
+          ? (nextDay: false, note: null, enabled: true)
+          : (() {
+              final o = option(hour * 60 + m);
+              return (nextDay: false, note: o.note, enabled: o.enabled);
+            })(),
+      onPick: (m) => pick(hour ?? 0, m),
+      hint: duration?.minutesLabel ?? clockCopy(context, 'minute'),
+    );
+    final pair = Row(
+      children: [
+        Expanded(child: hoursField),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 5),
           child: Text(
@@ -263,23 +352,21 @@ class StarBridgeClockField extends StatelessWidget {
             ),
           ),
         ),
-        Expanded(
-          child: select<int>(
-            list: 'minute',
-            current: minute,
-            values: minutes,
-            label: two,
-            describeValue: (m) => hour == null
-                ? (nextDay: false, note: null, enabled: true)
-                : (() {
-                    final o = option(hour * 60 + m);
-                    return (nextDay: false, note: o.note, enabled: o.enabled);
-                  })(),
-            onPick: (m) => pick(hour ?? 0, m),
-            hint: clockCopy(context, 'minute'),
-          ),
-        ),
+
+        Expanded(child: minutesField),
       ],
+    );
+    if (!elapsed) return pair;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 200) return pair;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [hoursField, minutesField],
+        );
+      },
     );
   }
 }

@@ -317,7 +317,9 @@ class _StarBridgeActionButtonState extends State<StarBridgeActionButton> {
             brightness: p.brightness,
             accent: color ?? p.accent,
             accentBright: color ?? p.accentBright,
-            onAccent: p.onAccent,
+            onAccent: color != null && tokens != null
+                ? tokens.colors.onSemantic
+                : p.onAccent,
             selectedFill: p.selectedFill,
             surface: p.surface,
             raised: nativeFill ?? p.raised,

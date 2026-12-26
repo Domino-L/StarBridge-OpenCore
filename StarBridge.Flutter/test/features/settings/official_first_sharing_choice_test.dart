@@ -166,7 +166,7 @@ void main() {
     viewport(tester, const Size(1280, 1100));
     final port = OfficialPrivacyFixture()
       ..choiceRequired = true
-      ..firstUseRequired = true
+      ..firstUseRequired = false
       ..publicationStatusError = 'privacy_publication.consent_required'
       ..audienceSupported = true;
     final model = LocalPrivacyController(port);
@@ -183,6 +183,38 @@ void main() {
     expect(port.lastFirstOfficialDefault, isTrue);
     expect(port.calls, isNot(contains('publication.apply')));
     expect(find.textContaining('已开始按默认'), findsOneWidget);
+  });
+
+  // He has not answered the first question, for example went to settings
+  // from it. Opening this page is no answer.
+  testWidgets('before the first answer the page saves nothing', (tester) async {
+    viewport(tester, const Size(1280, 1100));
+    final port = OfficialPrivacyFixture()
+      ..neverAnswered = true
+      ..revision = 0
+      ..choiceRequired = true
+      ..firstUseRequired = true
+      ..audienceSupported = true;
+    final model = LocalPrivacyController(port);
+    addTearDown(model.dispose);
+    await tester.pumpWidget(page(model));
+    await tester.pumpAndSettle();
+    expect(find.text('fleet-content'), findsOneWidget);
+    expect(model.hasSaved, isFalse);
+    expect(port.calls, isNot(contains('officialSave')));
+    expect(port.applies, 0);
+    expect(applied, findsNothing);
+    // Once he has answered, it does what it does for everyone.
+    await tester.pumpWidget(const SizedBox());
+    port
+      ..neverAnswered = false
+      ..revision = 1
+      ..firstUseRequired = false;
+    await model.refresh();
+    await tester.pumpWidget(page(model));
+    await tester.pumpAndSettle();
+    expect(port.savedFields, 15);
+    expect(port.applies, 1);
   });
 
   for (final (name, state, enabled, receipt) in [
@@ -222,7 +254,7 @@ void main() {
       viewport(tester, const Size(1280, 1100));
       final port = OfficialPrivacyFixture()
         ..choiceRequired = true
-        ..firstUseRequired = true
+        ..firstUseRequired = false
         ..publicationState = state
         ..applyReceipt = receipt;
       port.settings = port.settings.copyWith(publicationEnabled: enabled);

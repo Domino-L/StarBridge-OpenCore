@@ -8,6 +8,24 @@ using StarBridge.NativeBridge;
 
 internal static partial class S2CompatibilityReadTests
 {
+    internal static async Task RetiredRelay()
+    {
+        var coordinator = new Coordinator();
+        var relay = new Relay();
+        using var reader = new S2CompatibilityReader(coordinator, relay);
+        var session = new ScmOAuthSession("fixture", "subject", "Fixture", Guid.NewGuid().ToString("N"),
+            DateTimeOffset.UtcNow.AddMinutes(5), []);
+        try
+        {
+            RelayServicePolicy.Current.Apply(FlutterServiceStatusTests.Modes("retired"));
+            var entered = false;
+            var result = await reader.ReadAsync(session, default, () => entered = true);
+            Check(coordinator.Reads == 1 && result.IdentityState == "linked" && !result.LegacyFeaturesAvailable &&
+                !entered && relay.Calls == 0 && relay.Resets > 0, "SCM verification retained without legacy probe");
+        }
+        finally { RelayServicePolicy.Current.Apply(FlutterServiceStatusTests.Modes("normal")); }
+    }
+
     internal static async Task VerifyLocalPrivacyInheritance()
     {
         var root = Directory.CreateTempSubdirectory("sb-linked-privacy-").FullName;

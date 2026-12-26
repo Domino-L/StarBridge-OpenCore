@@ -561,7 +561,10 @@ void main() {
             );
           }
           await action(t, const Key('role-custom_navigation'), 'keyboard');
-          expect(find.byKey(const ValueKey('broadcasts.publish')), findsNothing);
+          expect(
+            find.byKey(const ValueKey('broadcasts.publish')),
+            findsNothing,
+          );
           expect(port.writes, 0);
           expect(state.model.dirty, false);
           await t.pumpWidget(const SizedBox());
@@ -618,7 +621,8 @@ void main() {
         addTearDown(port.changes.close);
         addTearDown(port.roles.events.close);
         await mount(t, settings(port), suite, width: 1000);
-        await action(t, const Key('settings-nav-roles'), 'pointer');
+        await action(t, const Key('settings-nav-memberManagement'), 'pointer');
+        await action(t, const Key('member-mgmt-tab-roles'), 'pointer');
         final state = t.state<CommunityRolesDialogState>(
           find.byType(CommunityRolesDialog),
         );
@@ -830,7 +834,7 @@ void main() {
         capture: capture,
       );
       await action(t, const Key('role-custom_navigation'), 'pointer');
-      final rect = t.getRect(find.text('成员角色').first);
+      final rect = t.getRect(find.textContaining('配置角色的名称'));
       final nameLabel = t.getRect(find.text('角色名称'));
       final editorViewport = t.getRect(
         find

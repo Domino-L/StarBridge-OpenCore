@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/composition/app_room_features.dart';
 import 'package:starbridge_flutter/app/composition/core_space_reminders.dart';
+import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_interaction_theme.dart';
 import 'package:starbridge_flutter/features/common/user_avatar_menu.dart';
 import 'package:starbridge_flutter/features/common/user_interaction.dart';
@@ -17,6 +18,7 @@ import 'package:starbridge_flutter/features/direct_messages/chat_message_bubble.
 import 'package:starbridge_flutter/features/party_rooms/party_rooms_module.dart';
 import 'package:starbridge_flutter/features/social_spaces/bridge_social_spaces.dart';
 import 'package:starbridge_flutter/features/social_spaces/lobby/space_avatar.dart';
+import 'package:starbridge_flutter/features/social_spaces/social_spaces_controller.dart';
 import 'package:starbridge_flutter/features/social_spaces/social_spaces_page.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_client_session.dart';
 import 'package:starbridge_flutter/platform/bridge/bridge_connection.dart';
@@ -73,6 +75,183 @@ Future<void> openPage(
 }
 
 void main() {
+  const locales = [Locale('zh', 'CN'), Locale('zh', 'TW'), Locale('en', 'US')];
+  for (final (code, admission, key, texts) in [
+    (
+      'socialSpaces.already_member',
+      RoomAdmission.acceptInvitation,
+      'alreadyMemberInvite',
+      ['你已经在这个房间里了。', '你已經在這個房間裡了。', "You're already in this room."],
+    ),
+    (
+      'socialSpaces.already_member',
+      RoomAdmission.approveApplication,
+      'alreadyMemberApproval',
+      [
+        '对方已经在这个房间里了，无需批准。',
+        '對方已經在這個房間裡了，不需要核准。',
+        "They're already in this room. No approval needed.",
+      ],
+    ),
+    (
+      'socialSpaces.invitation_not_pending',
+      RoomAdmission.revokeInvitation,
+      'invitationNotPending',
+      [
+        '这条邀请已被处理或已过期，无法撤回。',
+        '這則邀請已被處理或已過期，無法撤回。',
+        "This invitation was already answered or has expired, so it can't be withdrawn.",
+      ],
+    ),
+  ]) {
+    test('PARTY $admission resolves $code in all three locales', () {
+      final reason = socialSpaceError(
+        BridgeClientException(code),
+        write: true,
+        admission: admission,
+      );
+      expect(reason, key);
+      for (final (index, locale) in locales.indexed) {
+        expect(
+          AppStrings.resolve(locale).text('spaces.error.$reason'),
+          texts[index],
+        );
+      }
+    });
+  }
+
+  test('PARTY conflict copy has no placeholders or service name', () {
+    for (final locale in locales) {
+      for (final reason in [
+        'alreadyMemberInvite',
+        'alreadyMemberApproval',
+        'invitationNotPending',
+      ]) {
+        final text = AppStrings.resolve(locale).text('spaces.error.$reason');
+        expect(text, isNot(contains(RegExp(r'[{}]|SCM'))));
+      }
+    }
+  });
+
+  test('PARTY conflicts reject unrelated actions', () {
+    for (final admission in <RoomAdmission?>[null, ...RoomAdmission.values]) {
+      for (final code in ['already_member', 'invitation_not_pending']) {
+        if (code == 'already_member' &&
+            (admission == RoomAdmission.acceptInvitation ||
+                admission == RoomAdmission.approveApplication)) {
+          continue;
+        }
+        if (code == 'invitation_not_pending' &&
+            admission == RoomAdmission.revokeInvitation) {
+          continue;
+        }
+        expect(
+          socialSpaceError(
+            BridgeClientException('socialSpaces.$code'),
+            write: true,
+            admission: admission,
+          ),
+          'rejected',
+        );
+      }
+    }
+  });
+
+  test('room admission errors resolve in Traditional Chinese and English', () {
+    final tw = AppStrings.resolve(const Locale('zh', 'TW'));
+    final en = AppStrings.resolve(const Locale('en', 'US'));
+    for (final (admission, traditional, english) in [
+      (
+        RoomAdmission.create,
+        '你已在另一個房間裡，請先離開該房間再建立房間。',
+        "You're already in another room. Leave it before creating a room.",
+      ),
+      (
+        RoomAdmission.acceptInvitation,
+        '你已在另一個房間裡，請先離開該房間再接受邀請。',
+        "You're already in another room. Leave it before accepting the invitation.",
+      ),
+      (
+        RoomAdmission.approveApplication,
+        '對方已在另一個房間裡，目前無法核准申請。',
+        "The applicant is already in another room. You can't approve this request yet.",
+      ),
+    ]) {
+      final reason = socialSpaceError(
+        const BridgeClientException('socialSpaces.already_in_room'),
+        write: true,
+        admission: admission,
+      );
+      expect(tw.text('spaces.error.$reason'), traditional);
+      expect(en.text('spaces.error.$reason'), english);
+      final legacy = socialSpaceError(
+        const BridgeClientException('socialSpaces.conflict'),
+        write: true,
+        admission: admission,
+      );
+      expect(tw.text('spaces.error.$legacy'), 'SCM 拒絕了請求。請檢查目前設定後重試。');
+      expect(
+        en.text('spaces.error.$legacy'),
+        'SCM rejected the request. Check the current settings and try again.',
+      );
+    }
+  });
+
+  for (final (operation, message) in [
+    ('create', '你已在另一个房间里，先退出那个房间再建房。'),
+    ('decideInvitation', '你已在另一个房间里，先退出那个房间再接受邀请。'),
+    ('decideApplication', '对方已在另一个房间里，暂时无法批准。'),
+  ]) {
+    for (final (code, expected) in [
+      ('socialSpaces.already_in_room', message),
+      if (operation == 'decideInvitation')
+        ('socialSpaces.already_member', '你已经在这个房间里了。'),
+      if (operation == 'decideApplication')
+        ('socialSpaces.already_member', '对方已经在这个房间里了，无需批准。'),
+      if (operation == 'create') ...[
+        ('socialSpaces.already_member', 'SCM 拒绝了请求。请检查当前设置后重试。'),
+        ('socialSpaces.invitation_not_pending', 'SCM 拒绝了请求。请检查当前设置后重试。'),
+      ],
+      ('socialSpaces.conflict', 'SCM 拒绝了请求。请检查当前设置后重试。'),
+    ]) {
+      testWidgets('PARTY $operation shows $code in its dialog', (tester) async {
+        final fixture = SpaceFixture(
+          failedWrite: (operation: operation, code: code),
+        );
+        addTearDown(fixture.close);
+        await openPage(tester, fixture);
+        if (operation == 'create') {
+          await tester.tap(action('create'));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const Key('space-room-title')),
+            '训练小队',
+          );
+          await tester.tap(find.byKey(const Key('space-room-submit')));
+        } else {
+          if (operation == 'decideApplication') {
+            await tester.tap(find.text('训练组队'));
+            await tester.pumpAndSettle();
+            await tester.tap(action('applications'));
+          } else {
+            await tester.tap(action('invitations'));
+          }
+          await tester.pumpAndSettle();
+          await tester.tap(action('accept'));
+        }
+        await tester.pumpAndSettle();
+        final request = fixture.operations(operation).single;
+        expect(request.name, 'socialSpaces.write');
+        expect(request.payload['kind'], 'PARTY');
+        if (operation != 'create') {
+          expect(request.payload['decision'], 'ACCEPT');
+        }
+        expect(find.text(expected), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
   for (final long in [true, false]) {
     testWidgets('空间列表说明 long=$long', (tester) async {
       final body = long ? textFitLongBody : textFitShortBody;
@@ -546,10 +725,12 @@ final class SpaceFixture {
   SpaceFixture({
     bool enabled = true,
     this.deniedOperation,
+    this.failedWrite,
     this.targetChangedOperation,
     this.ownsParty = true,
     this.includeBlocked = false,
     this.peerHasProfile = true,
+    this.peerAvatar,
     this.description = '',
   }) {
     final pair = InMemoryBridgeConnection.createPair();
@@ -579,6 +760,8 @@ final class SpaceFixture {
       }
       if (request.name == 'account.getCurrent') {
         _reply(request, account: true);
+      } else if (failedWrite != null && op == failedWrite!.operation) {
+        _reply(request, error: failedWrite!.code);
       } else if (op == deniedOperation && deniedOperation != null) {
         _reply(request, error: 'socialSpaces.scope_required');
       } else if (op == targetChangedOperation &&
@@ -591,7 +774,10 @@ final class SpaceFixture {
   }
 
   final String? deniedOperation, targetChangedOperation;
+  final ({String operation, String code})? failedWrite;
+  bool get hasApplication => failedWrite?.operation == 'decideApplication';
   final bool ownsParty, includeBlocked, peerHasProfile;
+  final String? peerAvatar;
   final String description;
   bool transferred = false;
   late final BridgeConnection host;
@@ -645,6 +831,7 @@ final class SpaceFixture {
                     partyKey,
                     '训练组队',
                     isOwner: ownsParty && !transferred,
+                    joinMode: hasApplication ? 'APPROVAL' : 'INVITE_ONLY',
                     description: description,
                   )
                 : _space(false, groupKey, '舰船讨论'),
@@ -692,6 +879,7 @@ final class SpaceFixture {
           {
             'isSelf': false,
             'memberRef': peerRef,
+            'avatar': ?peerAvatar,
             if (peerHasProfile) 'profileRef': peerProfileRef,
             if (ownsParty && !transferred) 'manageRef': peerManageRef,
             'membershipVersion': memberVersion,
@@ -753,7 +941,12 @@ final class SpaceFixture {
       case 'decideInvitation':
         return _request('ACCEPTED');
       case 'applications':
-        return {'items': const [], 'nextAfter': null};
+        return {
+          'items': [
+            if (hasApplication) {..._request('PENDING'), 'kind': 'APPLICATION'},
+          ],
+          'nextAfter': null,
+        };
     }
     throw StateError('Unexpected fixture frame: ${request.name}');
   }
@@ -802,6 +995,7 @@ Map<String, Object?> _space(
   String key,
   String label, {
   bool isOwner = true,
+  String joinMode = 'INVITE_ONLY',
   String description = '',
 }) => {
   'kind': party ? 'PARTY' : 'GROUP',
@@ -809,7 +1003,7 @@ Map<String, Object?> _space(
   'isOwner': isOwner,
   'name': label,
   'description': description,
-  'joinMode': 'INVITE_ONLY',
+  'joinMode': joinMode,
   'capacity': 8,
   'expiresAt': party ? '2026-11-27T12:00:00Z' : null,
   'createdAt': '2026-11-26T12:00:00Z',

@@ -15,8 +15,6 @@ import 'package:starbridge_flutter/features/party_rooms/party_rooms_module.dart'
 import 'menu_channel_media_session_test.dart' show PhotoPort;
 import 'menu_comms_invitations_test.dart' show InvitePort;
 import 'menu_comms_session_test.dart' show Port;
-import '../../features/communities/community_admission_test.dart'
-    show AdmissionPrivacy;
 import '../../features/communities/community_workspace_test.dart'
     show workspacePayload;
 import '../../features/communities/community_chat_test.dart' show chatPage;
@@ -125,26 +123,17 @@ Future<void> verifyEnglishSessions(WidgetTester tester) async {
   await flush();
   comms.dispose();
   final invites = _Invites(), views = <Map<String, Object?>>[];
-  final privacy = AdmissionPrivacy(invites.calls);
   final session = MenuCommsInvitations(
     invites,
     views.add,
     locale: () => locale,
-    createPrivacy: () => privacy,
   );
   session.openAttachment('synthetic-invite');
   await flush();
   check(views.last);
-  final review = MenuFeatureView.parse(views.last).buttons
-      .singleWhere((b) => b.role == 'reviewSharing');
-  session.act(review.key, '');
-  await flush();
-  check(views.last);
   expect(
-    MenuFeatureView.parse(views.last).rows
-        .expand((r) => r.buttons)
-        .any((b) => b.role == 'togglePublication'),
-    isTrue,
+    MenuFeatureView.parse(views.last).buttons.map((b) => b.role),
+    contains('joinOrganization'),
   );
   session.dispose();
   await tester.pump(const Duration(seconds: 3));

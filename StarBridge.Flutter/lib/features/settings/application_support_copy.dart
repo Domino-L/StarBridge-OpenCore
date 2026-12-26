@@ -145,7 +145,7 @@ const _english = <String, String>{
       'Connection could not be checked. Local results remain valid.',
   'detail.connectionPaused':
       'Online checks are paused. Local results remain valid.',
-  'title': 'Diagnostics & maintenance',
+  'title': 'Diagnostics',
   'cardTitle': 'Device check',
   'description': 'Check local data, Game.log, Windows startup, and installation status on this device.',
   'summary.healthy': 'All checked items look good',

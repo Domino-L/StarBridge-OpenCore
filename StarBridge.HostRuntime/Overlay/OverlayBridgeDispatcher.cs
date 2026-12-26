@@ -12,6 +12,8 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
     public static IReadOnlyList<string> AdvertisedCapabilities { get; } =
         ["hotkeys.temporary", "overlay.settings", "overlay.workspace", "overlay.runtime", "overlay.presetSharing", "overlay.presetInspection", "overlay.appearancePreview", "overlay.appearanceProgress", RuntimeEventsCapability, EditorPreviewCapability];
 
+    internal Func<bool> AppAudioSupported { get; init; } = static () => OverlayAppAudioSupport.IsSupported;
+
     private readonly IOverlaySettingsStore _store;
     private readonly IOverlayWorkspaceStore _workspaceStore;
     private readonly Func<long> _generation;
@@ -105,7 +107,6 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
                     request, InformationOverlayRuntimeCommand.Retry, cancellationToken),
                 OverlayRequestNames.AppearancePreviewOpen => await OpenAppearancePreviewAsync(request, cancellationToken),
                 OverlayRequestNames.AppearancePreviewClose => await CloseAppearancePreviewAsync(request, cancellationToken),
-                OverlayRequestNames.VisorNoticeDismiss => DismissVisorNotice(request),
                 OverlayRequestNames.VerdictNoticeDismiss => DismissVerdictNotice(request),
                 OverlayRequestNames.NightShadowNoticeDismiss => DismissNightShadowNotice(request),
                 OverlayRequestNames.Preview => throw new BridgeProtocolException(
@@ -173,13 +174,6 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
     {
         RejectUnknown(request.Payload, "schemaVersion");
         if (_workspaceStore is OverlayWorkspaceStore store) store.DismissNightShadowNotice();
-        return BridgeEnvelope.Response(request, new { schemaVersion = 1, dismissed = true });
-    }
-
-    private BridgeEnvelope DismissVisorNotice(BridgeEnvelope request)
-    {
-        RejectUnknown(request.Payload, "schemaVersion");
-        if (_workspaceStore is OverlayWorkspaceStore store) store.DismissVisorNotice();
         return BridgeEnvelope.Response(request, new { schemaVersion = 1, dismissed = true });
     }
 
@@ -435,7 +429,8 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
             renderMode = workspace.RenderMode,
             sourcePresetsEnabled = workspace.SourcePresetsEnabled,
             removedOrganizationBindings = workspace.RemovedOrganizationBindings,
-            visorSwitchNotice = workspace.VisorSwitchNotice,
+            // False: the rhythm sound falls back to all audio, and the settings page says so (D243).
+            appAudioSupported = AppAudioSupported(),
             verdictNotice = workspace.VerdictNotice,
             nightShadowNotice = workspace.NightShadowNotice,
             appearances = appearances.Select(appearance => new
@@ -456,7 +451,8 @@ public sealed partial class OverlayBridgeDispatcher : IBridgeRequestDispatcher
                 requiresEntitlement = appearance.RequiresEntitlement,
                 isReleased = appearance.IsReleased,
                 isPreviewAvailable = appearance.IsPreviewAvailable ?? appearance.IsReleased,
-                isAvailable = appearance.IsAvailable
+                isAvailable = appearance.IsAvailable,
+                isOwnershipPending = appearance.IsOwnershipPending
             }).ToArray(),
             hotkey = new
             {

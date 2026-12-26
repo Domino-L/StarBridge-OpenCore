@@ -2,7 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
-import '../../app/shell/chrome/presence_color.dart';
+import '../../app/presence/manual_presence_widgets.dart';
+import '../../app/presence/own_presence_builder.dart';
 import '../../app/shell/chrome/presence_label.dart';
 import '../../app/shell/chrome/shell_chrome_projection.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -144,22 +145,23 @@ class PersonalProfileSideRail extends StatelessWidget {
         ProfileShowcaseBand(
           key: const Key('profile-rail-status'),
           title: copy('onlineTitle'),
-          child: ValueListenableBuilder<ShellChromeProjection>(
-            valueListenable: presence!,
-            builder: (context, current, _) => Column(
+          child: OwnPresenceBuilder(
+            presence: presence!,
+            builder: (context, current, presenceKey, showsGame) => Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  AppStrings.of(context).text(current.presenceKey),
+                  manualPresenceText(context, presenceKey),
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
-                    color: presenceColor(tokens.colors, current.presenceKey),
+                    color: manualPresenceColor(tokens.colors, presenceKey),
                   ),
                 ),
-                ProfileCaption(
-                  gamePresenceLabel(AppStrings.of(context), current),
-                ),
+                if (showsGame)
+                  ProfileCaption(
+                    gamePresenceLabel(AppStrings.of(context), current),
+                  ),
               ],
             ),
           ),

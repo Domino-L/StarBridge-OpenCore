@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../design_system/icons/marketplace_icon.dart';
@@ -99,7 +101,8 @@ class MarketCategoryTreeRow extends StatelessWidget {
     final t = context.tokens;
     final tint = accent ?? t.colors.accent;
     return SizedBox(
-      height: child ? 30 : 34,
+      // Grows with large text; 30 and 34 at the normal size.
+      height: (child ? 30 : 34) + math.max(0, MediaQuery.textScalerOf(context).scale(13) - 13) * 1.5,
       child: Material(
         color: selected ? tint.withValues(alpha: .15) : Colors.transparent,
         borderRadius: BorderRadius.circular(6),

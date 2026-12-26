@@ -27,10 +27,11 @@ internal sealed partial class FriendsReader
         bool community = false)
     {
         var (instance, version) = ParseActivity(payload);
+        RelayServicePolicy.Current.Require(community ? Updates.RelayFeature.Organizations : Updates.RelayFeature.Friends);
         // Realtime v1: answer from the pushed stream when connected. The community
         // projection also needs the relay's presence capability, learned once from
         // an HTTP response, so the stream takes over only after that is known.
-        if (RealtimeClient is { } realtime && (!community || _communityPresenceEvents is not null))
+        if (!RelayServicePolicy.Current.GatewayBlocked && RealtimeClient is { } realtime && (!community || _communityPresenceEvents is not null))
         {
             Dictionary<string, string[]> targets;
             var credentialOwner = Owner(bearer, "");
@@ -59,7 +60,8 @@ internal sealed partial class FriendsReader
         var path = $"/api/{resource}/activity?instance={Uri.EscapeDataString(instance)}&after={version}&waitSeconds=8";
         var json = await Realtime.ActivityWaitRead.JsonAsync(_http, _origin, bearer, path,
             status => status == HttpStatusCode.Unauthorized
-                ? new("friends.identity_unavailable") : new("friends.read_unavailable", true), Invalid, token);
+                ? new("friends.identity_unavailable") : new("friends.read_unavailable", true), Invalid, token,
+            new(reason => _activityDiagnostic?.Invoke("retry", reason)));
         RejectDuplicates(json);
         var nextInstance = json.GetProperty("instanceId").GetString();
         var nextVersion = json.GetProperty("version").GetInt64();
@@ -73,5 +75,6 @@ internal sealed partial class FriendsReader
                 directMessagesPushHealthy = false };
     }
 
+    private readonly Action<string, string>? _activityDiagnostic;
     private bool? _communityPresenceEvents;
 }

@@ -45,6 +45,28 @@ internal static partial class SharingReviewRegressionTests
         Check(f.Publication.Status.State == "applied" && !f.PausedOnDisk(), "next tick stays resumed");
     }
 
+    internal static async Task PausedPresenceKeepsJavaVisibility()
+    {
+        using var f = new VisibilityResumeFixture();
+        await f.Start();
+        var policy = StarBridge.HostRuntime.RelayServicePolicy.Current;
+        try
+        {
+            policy.Apply(FlutterServiceStatusTests.Modes("paused"));
+            var puts = 0;
+            f.Handler.BeforeReceipt = () => puts++;
+            f.Handler.Status = 3;
+            await f.Set("invisible");
+            Check(f.PausedOnDisk(), "invisible persisted");
+            f.Handler.Status = 1;
+            await f.Set("online");
+            await f.Publication.TickAsync();
+            Check(!f.PausedOnDisk() && puts == 2 && f.Positives == 1 && f.Clears == 0,
+                "only the initial publication preceded the pause");
+        }
+        finally { policy.Apply(FlutterServiceStatusTests.Modes("normal")); }
+    }
+
     private static async Task InvisibleReceiptPersistsPause()
     {
         using var f = new VisibilityResumeFixture();

@@ -6,6 +6,8 @@
 #include <map>
 #include <chrono>
 #include <functional>
+#include <atomic>
+#include <thread>
 
 using Value = flutter::EncodableValue;
 using Map = flutter::EncodableMap;
@@ -541,6 +543,161 @@ int wmain(int argc, wchar_t** argv) {
       TranslateMessage(&queued); DispatchMessageW(&queued);
     }
     check(IsWindow(window), "prepare disarms retired timer including queued WM_TIMER");
+  }
+  {
+    // D725: a bounded pump alone cannot interrupt a stuck controller destructor.
+    // This watchdog belongs only to this fixture and exits it with a failure.
+    const auto stress_start = GetTickCount64();
+    const ULONGLONG stress_deadline = stress_start + 55000;
+    std::atomic<ULONGLONG> deadline{stress_deadline};
+    const HANDLE finished = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    check(finished != nullptr, "stress watchdog event created");
+    if (!finished) return 1;
+    std::thread watchdog([&]() {
+      while (WaitForSingleObject(finished, 5) == WAIT_TIMEOUT) {
+        if (GetTickCount64() >= deadline.load()) {
+          fprintf(stderr, "FAIL|D725 stress deadline exceeded (blocked native call or teardown)\n");
+          fflush(stderr);
+          // Skip DLL teardown too: a stuck engine may hold its teardown locks.
+          TerminateProcess(GetCurrentProcess(), 1);
+          ExitProcess(1);
+        }
+      }
+    });
+    const auto arm = [&]() {
+      const auto until = GetTickCount64() + 5000;
+      deadline.store(until < stress_deadline ? until : stress_deadline);
+    };
+    const auto pump = [&](const std::function<bool()>& done) {
+      while (!done() && GetTickCount64() < deadline.load()) {
+        MSG message{};
+        while (GetTickCount64() < deadline.load() &&
+               PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+          TranslateMessage(&message); DispatchMessageW(&message);
+          if (done()) break;
+        }
+        if (!done()) Sleep(1);
+      }
+      return done();
+    };
+    {
+      FriendsWindowBridge cycling(owner, &messenger, argv[1], messenger.kind);
+      messenger.Call("fixtureNoActivate");
+      Map snapshot{{Value("opening"), Value(1)}, {Value("revision"), Value(1)},
+                   {Value("frame"), Value(frame)},
+                   {Value("view"), Value("{\"state\":\"loading\",\"scope\":\"fixture\",\"targetVersion\":0}")}};
+      if (messenger.kind == "messages") snapshot[Value("activityScope")] = Value("fixture");
+      struct Resources { DWORD handles = 0, gdi = 0, user = 0; } baseline;
+      bool cycles_ok = true;
+      int completed = 0;
+      for (int round = 1; round <= 20; ++round) {
+        printf("D725|show/reclaim round=%d\n", round); fflush(stdout);
+        arm();
+        snapshot[Value("opening")] = Value(round);
+        snapshot[Value("revision")] = Value(round);
+        messenger.Call("show", Value(snapshot));
+        const bool shown = messenger.answered && messenger.reply == Value(true);
+        const HWND window = FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr);
+        const HWND child = GetWindow(window, GW_CHILD);
+        check(shown && window && child, "stress show creates both HWNDs");
+        if (!shown || !window || !child) { cycles_ok = false; break; }
+        MONITORINFO monitor{sizeof(monitor)};
+        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
+        SetWindowPos(window, nullptr, monitor.rcWork.left + 65, monitor.rcWork.top + 75,
+            660, 510, SWP_NOZORDER | SWP_NOACTIVATE);
+        const bool painted = pump([&]() { return IsWindowVisible(child) != FALSE; });
+        check(painted, "stress child paints within bounded wait");
+        if (!painted) { cycles_ok = false; break; }
+        check(GetForegroundWindow() != window, "stress show never takes the foreground");
+        printf("D725|focus round=%d active=%d focusInView=%d\n", round,
+            GetActiveWindow() == window ? 1 : 0, IsChild(window, GetFocus()) ? 1 : 0);
+        SendMessageW(window, WM_CLOSE, 0, 0);
+        check(!IsWindowVisible(window), "stress WM_CLOSE hides frame");
+        arm();
+        const auto reclaim_start = GetTickCount64();
+        messenger.Call("reclaim");
+        const bool answered = pump([&]() { return messenger.answered; });
+        const auto elapsed = GetTickCount64() - reclaim_start;
+        printf("D725|reclaim round=%d elapsedMs=%llu\n", round,
+            static_cast<unsigned long long>(elapsed));
+        const bool reclaimed = answered && messenger.reply == Value(true);
+        check(reclaimed, "stress reclaim answers true");
+        check(elapsed <= 5000, "stress reclaim answers within 5000 ms");
+        const bool destroyed = !IsWindow(window) && !IsWindow(child);
+        check(destroyed, "stress reclaim destroys both HWNDs");
+        messenger.Call("fixtureStatus");
+        const bool released = std::get<Map>(messenger.reply).at(Value("engineAlive")) == Value(false);
+        check(released, "stress reclaim releases engine");
+        if (!reclaimed || elapsed > 5000 || !destroyed || !released) {
+          cycles_ok = false; break;
+        }
+        completed = round;
+        if (round % 5 == 0) {
+          Resources resources;
+          const bool counted = GetProcessHandleCount(GetCurrentProcess(), &resources.handles) != FALSE;
+          SetLastError(ERROR_SUCCESS);
+          resources.gdi = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+          const bool gdi_counted = resources.gdi != 0 || GetLastError() == ERROR_SUCCESS;
+          SetLastError(ERROR_SUCCESS);
+          resources.user = GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
+          const bool user_counted = resources.user != 0 || GetLastError() == ERROR_SUCCESS;
+          check(counted && gdi_counted && user_counted, "stress resource counters available");
+          if (!counted || !gdi_counted || !user_counted) { cycles_ok = false; break; }
+          printf("D725|resources round=%d handles=%lu GDI=%lu USER=%lu\n",
+              round, resources.handles, resources.gdi, resources.user);
+          if (round == 5) baseline = resources;
+          if (round == 20) {
+            check(resources.handles <= baseline.handles + 64, "stress handles growth from round 5 <= 64");
+            check(resources.gdi <= baseline.gdi + 16, "stress GDI growth from round 5 <= 16");
+            check(resources.user <= baseline.user + 16, "stress USER growth from round 5 <= 16");
+            printf("D725|baseline handles=%lu GDI=%lu USER=%lu\n",
+                baseline.handles, baseline.gdi, baseline.user);
+          }
+        }
+      }
+      check(completed == 20, "stress completes 20 show/reclaim rounds");
+      int retired_completed = 0;
+      for (int round = 1; cycles_ok && round <= 10; ++round) {
+        printf("D725|prepare/retire round=%d\n", round); fflush(stdout);
+        arm();
+        messenger.Call("prepare");
+        const bool prepared = messenger.answered && messenger.reply == Value(true);
+        const HWND window = FindWindowW(L"StarBridge.Flutter.Friends.Fixture", nullptr);
+        const HWND child = GetWindow(window, GW_CHILD);
+        check(prepared && window && child, "stress retired prepare creates engine");
+        if (!prepared || !window || !child) break;
+        // Real channel readiness is required for captureIdleState to answer.
+        const bool ready = pump([&]() {
+          messenger.Call("fixtureStatus");
+          return std::get<Map>(messenger.reply).at(Value("dartReady")) == Value(true);
+        });
+        check(ready, "stress retired engine handshake completes");
+        if (!ready) break;
+        messenger.Call("fixturePainted");
+        arm();
+        const auto retire_start = GetTickCount64();
+        messenger.Call("detach");
+        constexpr UINT_PTR kRetiredTimeout = 0x5347;
+        SendMessageW(window, WM_TIMER, kRetiredTimeout, 0);
+        const bool destroyed = pump([&]() { return !IsWindow(window) && !IsWindow(child); });
+        const auto elapsed = GetTickCount64() - retire_start;
+        printf("D725|retire round=%d elapsedMs=%llu\n", round,
+            static_cast<unsigned long long>(elapsed));
+        check(destroyed, "stress retired timer destroys both HWNDs");
+        check(elapsed <= 5000, "stress retired engine released within 5000 ms");
+        messenger.Call("fixtureStatus");
+        const bool released = std::get<Map>(messenger.reply).at(Value("engineAlive")) == Value(false);
+        check(released, "stress retired timer releases engine");
+        if (!destroyed || elapsed > 5000 || !released) break;
+        retired_completed = round;
+      }
+      check(retired_completed == 10, "stress completes 10 prepare/retire rounds");
+      // Keep teardown protected if a failed round left an engine alive.
+      arm();
+    }
+    SetEvent(finished); watchdog.join(); CloseHandle(finished);
+    printf("D725|stress totalMs=%llu\n",
+        static_cast<unsigned long long>(GetTickCount64() - stress_start));
   }
   DestroyWindow(owner); CoUninitialize(); return failed ? 1 : 0;
 }

@@ -5,12 +5,14 @@ namespace StarBridge.HostRuntime.Account;
 
 internal sealed partial class ScmAccountBridgeHost : IAchievementRemote
 {
-    public Task<TsgSwiftLeaderboard> ReadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token) =>
-        WithAchievementSession(owner, generation, (session, ready) => _oauth.ReadLeaderboardAsync(session, token, ready), token);
-    public Task<LeaderboardConsent> ReadLeaderboardConsentAsync(BridgeAccountContext owner, long generation, CancellationToken token) =>
-        WithAchievementSession(owner, generation, (session, ready) => _oauth.ReadLeaderboardConsentAsync(session, token, ready), token);
-    public Task<LeaderboardConsent> WriteLeaderboardConsentAsync(BridgeAccountContext owner, long generation, bool optIn, CancellationToken token) =>
-        WithAchievementSession(owner, generation, (session, ready) => _oauth.WriteLeaderboardConsentAsync(session, optIn, token, ready), token);
+    public Task<SquadLeaderboard> ReadSquadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token, SwiftTrack track = SwiftTrack.Tsg) =>
+        WithAchievementSession(owner, generation, (session, ready) => _oauth.ReadSquadLeaderboardAsync(session, token, ready, track), token);
+    public Task<TsgSwiftLeaderboard> ReadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token, SwiftTrack track = SwiftTrack.Tsg) =>
+        WithAchievementSession(owner, generation, (session, ready) => _oauth.ReadLeaderboardAsync(session, token, ready, track), token);
+    public Task<LeaderboardConsent> ReadLeaderboardConsentAsync(BridgeAccountContext owner, long generation, CancellationToken token, SwiftTrack track = SwiftTrack.Tsg) =>
+        WithAchievementSession(owner, generation, (session, ready) => _oauth.ReadLeaderboardConsentAsync(session, token, ready, track), token);
+    public Task<LeaderboardConsent> WriteLeaderboardConsentAsync(BridgeAccountContext owner, long generation, bool optIn, CancellationToken token, SwiftTrack track = SwiftTrack.Tsg) =>
+        WithAchievementSession(owner, generation, (session, ready) => _oauth.WriteLeaderboardConsentAsync(session, optIn, token, ready, track), token);
     public async Task<AchievementRarity?> ReadRarityAsync(BridgeAccountContext owner, long generation, CancellationToken token) =>
         await WithAchievementSession(owner, generation, (session, ready) => _oauth.ReadAchievementRarityAsync(session, token, ready), token);
     public Task<ContractAchievementReceipt> ObserveContractAsync(BridgeAccountContext owner, long generation, ContractObservation observation, CancellationToken token) =>
@@ -23,6 +25,18 @@ internal sealed partial class ScmAccountBridgeHost : IAchievementRemote
         WithAchievementSession(owner, generation, (session, ready) => _oauth.ReadAchievementsAsync(session, token, ready), token);
     public Task<AchievementReceipt> ObserveFirstEntryAsync(BridgeAccountContext owner, long generation, FirstEntryObservation observation, CancellationToken token) =>
         WithAchievementSession(owner, generation, (session, ready) => _oauth.ObserveFirstEntryAsync(session, observation, token, ready), token);
+    public Task<AchievementReceipt> ObserveCrashAsync(BridgeAccountContext owner, long generation, CrashObservation observation, CancellationToken token) =>
+        WithAchievementSession(owner, generation, (session, ready) => _oauth.ObserveCrashAsync(session, observation, token, ready), token);
+    public Task<AchievementReceipt> ObserveEscapeAsync(BridgeAccountContext owner, long generation, EscapeObservation observation, CancellationToken token) =>
+        WithAchievementSession(owner, generation, (session, ready) => _oauth.ObserveEscapeAsync(session, observation, token, ready), token);
+    public Task<AchievementReceipt> ObserveCollectionAsync(BridgeAccountContext owner, long generation, CollectionObservation observation, CancellationToken token) =>
+        WithAchievementSession(owner, generation, (session, ready) => _oauth.ObserveCollectionAsync(session, observation, token, ready), token);
+    public Task<AchievementReceipt> ObserveFirstDeathAsync(BridgeAccountContext owner, long generation, FirstDeathObservation observation, CancellationToken token) =>
+        WithAchievementSession(owner, generation, (session, ready) => _oauth.ObserveFirstDeathAsync(session, observation, token, ready), token);
+    public Task<AchievementReceipt> ObserveLastDrinkAsync(BridgeAccountContext owner, long generation, LastDrinkObservation observation, CancellationToken token, Func<bool>? allowed = null) =>
+        WithAchievementSession(owner, generation, (session, ready) => _oauth.ObserveLastDrinkAsync(session, observation, token, ready, allowed), token);
+    public Task<CollectionItemsReceipt> ObserveCollectionItemsAsync(BridgeAccountContext owner, long generation, CollectionItemsObservation observation, CancellationToken token) =>
+        WithAchievementSession(owner, generation, (session, ready) => _oauth.ObserveCollectionItemsAsync(session, observation, token, ready), token);
     public Task<CityAchievementReceipt> ObserveCityAsync(BridgeAccountContext owner, long generation, CityObservation observation, CancellationToken token) =>
         WithAchievementSession(owner, generation, (session, ready) => _oauth.ObserveCityAsync(session, observation, token, ready), token);
     public Task<HangarAchievementReceipt> ObserveHangarAsync(BridgeAccountContext owner, long generation, HangarAchievementObservation observation, CancellationToken token) =>

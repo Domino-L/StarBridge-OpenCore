@@ -41,6 +41,14 @@ internal static class CommunityNotificationAudioTests
                 () => allowed, clock, canPlaySocial: () => allowed);
             var source = new CommunityNotificationSource("source", "Fleet", now.AddDays(-1), true, null, true, [], key);
             CommunityNotificationNotice Notice(NotificationEventKind kind) => new(owner, source, kind, () => current);
+            // D1740: announcements never sound and never use up the shared cooldown.
+            var community = source with { Announcements = new(now, []), AnnouncementIdentity = "community:SYNTHETIC" };
+            var official = community with { ManagementAvailable = false, JoinedAt = null, SourceKind = OrganizationNotificationSourceKind.OfficialFleet,
+                PolicyKey = NotificationPolicyStore.OfficialFleet("officialFleet:7"), AnnouncementIdentity = "officialFleet:7", AnnouncementSource = "officialFleet:7" };
+            foreach (var from in new[] { community, official })
+                foreach (var count in new[] { 0, 3 })
+                    Check(!audio.TryPlayCommunity(Notice(NotificationEventKind.OrganizationAnnouncement) with { Source = from, AnnouncementSummaryCount = count }) &&
+                        output.Plays == 0, "Announcements are silent: " + from.SourceKind);
             Check(audio.TryPlayCommunity(Notice(NotificationEventKind.OrganizationManagement)), "Fresh authorized management event plays.");
             Check(output.Last!.SequenceEqual(NotificationWaveGain.Apply(wave, .5)), "Community sound applies the configured gain exactly once.");
             Check(!audio.TryPlayCommunity(Notice(NotificationEventKind.OrganizationChat)), "Community sounds share the one-second cooldown.");

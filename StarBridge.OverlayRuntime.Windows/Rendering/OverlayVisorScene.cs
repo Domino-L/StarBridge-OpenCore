@@ -20,7 +20,37 @@ internal sealed record OverlayVisorMember(string Name, string Ship, string Place
 /// <param name="Leave">How far it has gone while leaving (0..1, 0 until it leaves).</param>
 /// <param name="LeaveFrom">How far it had opened when it began to leave (an event can leave before it has fully opened).</param>
 internal sealed record OverlayVisorEvent(string Title, string Detail, string Time, float Reveal, float Opacity, float Leave = 0, float LeaveFrom = 1,
-    OverlayVisorEventTone Tone = OverlayVisorEventTone.None, bool ControlsGroupVisibility = true, int NameLength = 0);
+    OverlayVisorEventTone Tone = OverlayVisorEventTone.None, bool ControlsGroupVisibility = true, int NameLength = 0)
+{
+    internal IReadOnlyList<(string Text, int? Emphasis)>? TitleRuns { get; init; }
+    internal IReadOnlyList<(string Text, int? Emphasis)>? DetailRuns { get; init; }
+
+    internal OverlayVisorEvent WithContract(string? markup, OverlayEventNotificationTypes type)
+    {
+        if (markup is null || type != OverlayEventNotificationTypes.Contracts) return this;
+        var runs = StarBridge.Core.Parsing.GameTextMarkup.Runs(markup);
+        var name = string.Concat(runs.Select(r => r.Text));
+        if (name.Length == 0) return this;
+        // Shared notices end their detail with the name. Own outcomes put it in the title.
+        if (Detail.EndsWith(" · " + name, StringComparison.Ordinal) || Detail == name)
+            return this with { DetailRuns = Wrap(Detail, Detail.Length - name.Length) };
+        var start = Title.IndexOf(name, StringComparison.Ordinal);
+        return start < 0 ? this : this with { TitleRuns = Wrap(Title, start) };
+
+        IReadOnlyList<(string Text, int? Emphasis)> Wrap(string line, int at)
+        {
+            var parts = new List<(string Text, int? Emphasis)>();
+            if (at > 0) parts.Add((line[..at], null));
+            parts.AddRange(runs);
+            if (at + name.Length < line.Length) parts.Add((line[(at + name.Length)..], null));
+            return parts;
+        }
+    }
+
+    internal string EmphasisKey => Key(TitleRuns) + "/" + Key(DetailRuns);
+    private static string Key(IReadOnlyList<(string Text, int? Emphasis)>? parts) =>
+        parts is null ? "" : string.Join(",", parts.Select(r => $"{r.Text.Length}:{r.Emphasis}"));
+}
 
 /// <summary>
 /// What kind of event a line is, for its title colour (user, 11-12: "根据事件不同定不一样的状态色"): arrivals and moves, ship
@@ -218,6 +248,9 @@ internal sealed record OverlayVisorScene(
     /// visor's other text ("B过长时使用其他文字同样的滚动"); the count stays whole beside it.
     /// </summary>
     public string TeamCount { get; init; } = "";
+    public OverlayQuantumTravelFacts? Quantum { get; init; }
+    public string QuantumText { get; init; } = "";
+    public string? TelemetryHint { get; init; }
     public string MembersLocalReason { get; init; } = "";
     public string TeamStatusText => MembersLocalReason.Length > 0 ? MembersLocalReason : RealtimeUnknown;
     /// <summary>The members title line as one piece: the source, then the count.</summary>
@@ -247,6 +280,10 @@ internal sealed record OverlayVisorScene(
     public string RealtimeUnknown { get; init; } = "";
     /// <summary>The rally at the bottom centre instead of the top centre (user, 11-06: two fixed spots).</summary>
     public bool RallyBottom { get; init; }
+    /// <summary>D1478 round 4: the top-100 notice's place (1–100) when the top slot carries it; 0 otherwise.</summary>
+    public int RankPlace { get; init; }
+    /// <summary>The overlay's language tag, for a look's own words; empty takes it from the count labels.</summary>
+    public string Language { get; init; } = "";
     /// <summary>When the rally in the notice slot is due (a rally only; null for a fleet notice or none).</summary>
     public DateTimeOffset? NoticeExpiresAt { get; init; }
     /// <summary>Where the DM badge sits: its default spot, or where the user placed it.</summary>

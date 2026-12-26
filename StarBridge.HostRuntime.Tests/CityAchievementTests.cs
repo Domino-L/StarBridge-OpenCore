@@ -14,10 +14,43 @@ internal static partial class CityAchievementTests
         public override DateTimeOffset GetUtcNow() => UtcNow;
         internal void Advance(int seconds) => UtcNow = UtcNow.AddSeconds(seconds);
     }
-    private sealed class Cloud : IAchievementRemote
+    private sealed partial class Cloud : IAchievementRemote
     {
         internal bool Offline, LoseReceipt, IncludeStanton, IncludePyro, HangarOffline;
         internal int Reports, Reads;
+        internal int CrashReports;
+        internal Exception? CrashFailure;
+        internal int EscapeReports;
+        internal Exception? EscapeFailure;
+        internal int FirstDeathReports;
+        internal Exception? FirstDeathFailure;
+        internal Func<FirstDeathObservation, CancellationToken, Task<AchievementReceipt>>? FirstDeathTransport;
+        internal bool AlreadyEarned;
+        public Task<AchievementReceipt> ObserveCrashAsync(BridgeAccountContext owner, long generation,
+            CrashObservation observation, CancellationToken token)
+        {
+            Require(observation.IsValid && observation.HandleHash == FirstEntryObservation.HashHandle("Pilot_A"), "collision evidence");
+            CrashReports++;
+            if (CrashFailure is not null) throw CrashFailure;
+            return Task.FromResult(new AchievementReceipt(1, new() { [JourneyAchievementPolicy.FatalCollisionId] = Now }, !AlreadyEarned));
+        }
+        public Task<AchievementReceipt> ObserveEscapeAsync(BridgeAccountContext owner, long generation,
+            EscapeObservation observation, CancellationToken token)
+        {
+            Require(observation.IsValid && observation.HandleHash == FirstEntryObservation.HashHandle("Pilot_A"), "escape evidence");
+            EscapeReports++;
+            if (EscapeFailure is not null) throw EscapeFailure;
+            return Task.FromResult(new AchievementReceipt(1, new() { [JourneyAchievementPolicy.NarrowEscapeId] = Now }, !AlreadyEarned));
+        }
+        public Task<AchievementReceipt> ObserveFirstDeathAsync(BridgeAccountContext owner, long generation,
+            FirstDeathObservation observation, CancellationToken token)
+        {
+            Require(observation.IsValid && observation.HandleHash == FirstEntryObservation.HashHandle("Pilot_A"), "first death evidence");
+            FirstDeathReports++;
+            if (FirstDeathTransport is not null) return FirstDeathTransport(observation, token);
+            if (FirstDeathFailure is not null) throw FirstDeathFailure;
+            return Task.FromResult(new AchievementReceipt(1, new() { [JourneyAchievementPolicy.FirstDeathId] = Now }, !AlreadyEarned));
+        }
         internal int HangarReports;
         internal Exception? CityFailure;
         internal string? FailedCity;
@@ -30,6 +63,8 @@ internal static partial class CityAchievementTests
             if (Offline) throw new IOException("synthetic outage");
             return Task.FromResult(new AchievementSnapshot(1, new(Earned.GetValueOrDefault(owner) ?? [])));
         }
+        public Task<SquadLeaderboard> ReadSquadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token,
+            SwiftTrack track = SwiftTrack.Tsg) => throw new NotSupportedException();
         public Task<AchievementReceipt> ObserveFirstEntryAsync(BridgeAccountContext owner, long generation, FirstEntryObservation observation, CancellationToken token) =>
             Task.FromResult(new AchievementReceipt(1, new() { ["first-entry"] = Now }, false));
         public Task<HangarAchievementReceipt> ObserveHangarAsync(BridgeAccountContext owner, long generation, HangarAchievementObservation observation, CancellationToken token)
@@ -68,6 +103,7 @@ internal static partial class CityAchievementTests
         internal string Expected = "Pilot_A";
         internal readonly Cloud Remote;
         internal readonly GameLogRuntime Game;
+        internal readonly Clock UploadClock = new();
         internal readonly AchievementRuntime Runtime;
         internal readonly List<CityArrivalEvidence> Evidence = [];
         internal readonly List<string> Celebrated = [];
@@ -79,7 +115,7 @@ internal static partial class CityAchievementTests
             File.WriteAllText(Log, Identity + Join + (history ?? ""), new UTF8Encoding(false));
             Game = new(new GameLogSettingsStore(Root), () => Current, () => Expected,
                 () => new("running", Log, Now.AddMinutes(-1), "synthetic-process"), new Clock(), false);
-            Runtime = new(new(Root), Remote, () => Current, () => null, _ => { }, new Clock(), false,
+            Runtime = new(new(Root), Remote, () => Current, () => null, _ => { }, UploadClock, false,
                 cityStore: new(Root), seriesEarned: (_, id, rank, _) => { Require(rank == 0, "city rank"); Celebrated.Add(id); });
             Game.CityArrival += e => { Evidence.Add(e); Runtime.ObserveCity(e); };
         }
@@ -636,6 +672,7 @@ internal static partial class CityAchievementTests
         h.Remote.Offline = true; await h.Runtime.TickAsync(true);
         Require(h.Read().Pending.Length == 3 && h.Remote.Reports == 0 && h.Celebrated.Count == 0, "network outage retains evidence without local grants");
         h.Remote.Offline = false; h.Remote.IncludePyro = true;
+        h.UploadClock.Advance(4);
         await h.Runtime.TickAsync(true);
         Require(h.Read().Confirmed.Length == 3 && h.Read().Pending.Length == 0, "station marker acknowledges and drains");
         Require(h.Celebrated.SequenceEqual(new[] { JourneyAchievementPolicy.PyroMajorsId, JourneyAchievementPolicy.PyroAllId, JourneyAchievementPolicy.LevskiId, JourneyAchievementPolicy.GrimhexId }),

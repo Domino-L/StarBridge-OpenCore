@@ -676,7 +676,7 @@ final class OverlayWorkspaceSnapshot {
     this.appearanceConfigurations = const [],
     this.livePreviewAppearanceIds = const {},
     this.appearanceProgressIds = const {},
-    this.visorSwitchNotice = false,
+    this.appAudioSupported = true,
     this.nightShadowNotice = false,
     this.verdictNotice = false,
   });
@@ -706,7 +706,7 @@ final class OverlayWorkspaceSnapshot {
     Set<String> appearanceProgressIds = const {},
     OverlayAppearanceOptions appearanceOptions =
         const OverlayAppearanceOptions.empty(),
-    bool visorSwitchNotice = false,
+    bool appAudioSupported = true,
     bool nightShadowNotice = false,
     bool verdictNotice = false,
   }) : this._(
@@ -727,7 +727,7 @@ final class OverlayWorkspaceSnapshot {
          livePreviewAppearanceIds: livePreviewAppearanceIds,
          appearanceProgressIds: appearanceProgressIds,
          appearanceOptions: appearanceOptions,
-         visorSwitchNotice: visorSwitchNotice,
+         appAudioSupported: appAudioSupported,
          nightShadowNotice: nightShadowNotice,
          verdictNotice: verdictNotice,
        );
@@ -751,9 +751,8 @@ final class OverlayWorkspaceSnapshot {
   final Set<String> appearanceProgressIds;
   final OverlayAppearanceOptions appearanceOptions;
 
-  /// 0.7.3 switched this standard overlay to the visor once and the line
-  /// saying so has not been shown yet. False on an older Host.
-  final bool visorSwitchNotice;
+  /// False: this Windows only captures all audio, never one app (D243).
+  final bool appAudioSupported;
 
   /// 0.7.4: the earlier 夜影 was switched to the new 夜影; the line is unseen.
   final bool nightShadowNotice;

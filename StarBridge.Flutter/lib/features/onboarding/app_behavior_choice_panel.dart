@@ -334,7 +334,7 @@ class _OptionCard extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(t.shape.radiusSmall),
         side: BorderSide(
-          color: selected ? t.colors.accent : t.surfaces.raised.border,
+          color: selected ? t.colors.stateAccent : t.surfaces.raised.border,
           width: selected ? 2 : 1,
         ),
       ),

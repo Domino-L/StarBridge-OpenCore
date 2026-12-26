@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
-import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_dialog.dart';
 import 'package:starbridge_flutter/features/communities/communities_module.dart';
 import 'package:starbridge_flutter/features/communities/community_invite_dialog.dart';
@@ -16,12 +15,11 @@ import 'package:starbridge_flutter/features/communities/community_invitation_out
 import 'package:starbridge_flutter/features/communities/community_invitation_send_dialog.dart';
 import 'package:starbridge_flutter/features/communities/community_invitation_send_port.dart';
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_module.dart';
-import 'package:starbridge_flutter/features/settings/local_privacy_settings.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../_support/visual_output_dir.dart';
 import '../../features/communities/community_admission_test.dart'
-    show AdmissionInvites, AdmissionPrivacy;
+    show AdmissionInvites;
 import '../../features/communities/community_invitation_send_controller_test.dart'
     show InvitationSendTestPort;
 import '../../features/communities/community_invitation_send_dialog_test.dart'
@@ -30,7 +28,6 @@ import '../../features/friends/social_layout_test.dart' show loadFonts, size;
 import 'interaction_batch3i_test.dart' show scopedApp;
 import 'interaction_batch3fw_workspace_test.dart' show activate;
 import 'interaction_batch3fv_directory_test.dart' show frames, changed;
-import 'interaction_batch3af_test.dart' as draft show activate;
 
 final _review = visualOutputDir(
   'interaction_motion_batch3fy_20261017',
@@ -94,24 +91,12 @@ class _Send extends SendPort {
   }
 }
 
-class _Privacy extends AdmissionPrivacy {
-  _Privacy(super.calls);
-  LocalPrivacySettings? submitted;
-  @override
-  Future<LocalPrivacySnapshot> save(LocalPrivacySettings settings) {
-    submitted = settings;
-    return super.save(settings);
-  }
-}
-
 class _Probe {
   _Probe(this.kind, this.suite, {this.light = false, this.large = false}) {
-    privacy = _Privacy(invites.calls);
     organizations = CommunitiesModule(send);
   }
   final String kind;
   final invites = AdmissionInvites();
-  late final _Privacy privacy;
   final outbox = InvitationSendTestPort();
   final send = _Send();
   late CommunitiesModule organizations;
@@ -122,7 +107,6 @@ class _Probe {
   Widget dialog() => switch (kind) {
     'admission' => CommunityInviteDialog(
       port: invites,
-      privacy: privacy,
       initialCode: 'code',
     ),
     'outbox' => CommunityInvitationOutboxDialog(port: outbox),
@@ -181,7 +165,6 @@ class _Probe {
     await t.pumpWidget(const SizedBox());
     organizations.dispose();
     await invites.events.close();
-    await privacy.events.close();
     await outbox.events.close();
     await send.events.close();
     expect(t.takeException(), isNull);
@@ -389,53 +372,14 @@ void moreCases() {
             try {
               await open(t, p, 'pointer');
               if (kind == 'admission') {
-                p.privacy.holdRead = Completer();
-                await activate(
-                  t,
-                  const Key('community-admission-join-review'),
-                  source,
-                );
-                waitState(t, kind, animated: source == 'pointer');
-                expect(p.invites.calls, ['read']);
-                p.privacy.holdRead!.complete(p.privacy.snapshot);
-                await frames(t);
-                final ack = find.byWidgetPredicate(
-                  (w) =>
-                      w is StarBridgeCheckboxTile &&
-                      w.controlKey ==
-                          const Key('community-admission-acknowledge'),
-                );
-                await t.ensureVisible(ack);
-                await frames(t);
-                await draft.activate(t, ack, source);
-                p.privacy.holdSave = Completer();
                 p.invites.holdAccept = Completer();
-                await t.ensureVisible(
-                  find.byKey(const Key('community-admission-join-review')),
-                );
-                await frames(t, 2);
                 await activate(
                   t,
                   const Key('community-admission-join-review'),
                   source,
                 );
                 waitState(t, kind, animated: source == 'pointer');
-                expect(p.invites.calls, ['read', 'save']);
-                expect(
-                  p.privacy.submitted!.toJson(),
-                  LocalPrivacySettings.editorDefaults.toJson(),
-                );
-                p.privacy.holdSave!.complete(
-                  LocalPrivacySnapshot(
-                    revision: 1,
-                    settings: LocalPrivacySettings.editorDefaults,
-                  ),
-                );
-                // Semantics dispatch can await the async fake port outside the
-                // test's fake-microtask zone; deliver its actual event turn too.
-                await t.runAsync(() => Future<void>.delayed(Duration.zero));
-                await frames(t);
-                expect(p.invites.calls, ['read', 'save', 'accept']);
+                expect(p.invites.calls, ['accept']);
                 waitState(t, kind, animated: source == 'pointer');
                 p.invites.holdAccept!.complete(
                   const CommunityInviteOutcome(
@@ -446,7 +390,7 @@ void moreCases() {
                 await t.runAsync(() => Future<void>.delayed(Duration.zero));
                 await frames(t);
                 expect(marker(kind), findsNothing);
-                expect(p.invites.calls, ['read', 'save', 'accept']);
+                expect(p.invites.calls, ['accept']);
                 expect(
                   t
                       .getSemantics(

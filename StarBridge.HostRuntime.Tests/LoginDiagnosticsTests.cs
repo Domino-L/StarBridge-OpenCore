@@ -13,6 +13,7 @@ internal static class LoginDiagnosticsTests
         ("Login report reads only bounded tail", Large),
         ("Login report falls back to latest rotated file", Rotation),
         ("Login report bounds lines and UTF-8 bytes", Bounds),
+        ("Login report names a sign-in stopped by the game identity", IdentityStop),
         ("Login report bridge works without account or first-use setup", SignedOutBridge)
     ];
 
@@ -136,6 +137,25 @@ internal static class LoginDiagnosticsTests
         Check(LoginDiagnosticsReport.Read().Contains("step=sign-in outcome=started"), "correlation is optional");
         f.Write(Line("last", "step=sign-in outcome=started") + string.Concat(Enumerable.Repeat(Line("last", "step=authorize reason=" + new string('中', 300)), 40)));
         Check(Encoding.UTF8.GetByteCount(LoginDiagnosticsReport.Read()) <= LoginDiagnosticsReport.ReportBytes, "byte cap");
+        return Task.CompletedTask;
+    }
+
+    private static Task IdentityStop()
+    {
+        using var f = new Fixture();
+        var start = Line("last", "step=sign-in outcome=started") + Line("last", "step=sign-in outcome=completed");
+        foreach (var (reason, text) in new[] { ("verificationRequired", "还没有绑定游戏身份"), ("reverifyRequired", "需要重新验证"),
+            ("revoked", "需要重新验证"), ("verificationPending", "等待 SCM 确认"), ("mismatch", "与所选日志不一致") })
+        {
+            f.Write(start + Line("id", $"step=game-identity outcome=blocked reason={reason}"));
+            var report = LoginDiagnosticsReport.Read();
+            Check(report.Contains(text) && report.Contains("reason=" + reason), "identity stop " + reason);
+        }
+        f.Write(start + Line("id", "step=game-identity outcome=blocked reason=verificationRequired") +
+            Line("id2", "step=game-identity outcome=completed reason=confirmedForHandoff"));
+        Check(!LoginDiagnosticsReport.Read().Contains("登录结果"), "a later success clears the stop");
+        f.Write(start + Line("id", "step=game-identity outcome=blocked reason=verificationRequired") + start);
+        Check(!LoginDiagnosticsReport.Read().Contains("登录结果"), "an older attempt is not reported");
         return Task.CompletedTask;
     }
 

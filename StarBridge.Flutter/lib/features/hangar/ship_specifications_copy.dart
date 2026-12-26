@@ -44,6 +44,7 @@ extension ShipSpecificationsCopy on LocalHangarCopy {
   };
   String get specsRefresh => pick('刷新参数', '重新整理參數', 'Refresh specifications');
   String get specsRetry => pick('重试', '重試', 'Try again');
+  String get specsEmpty => pick('暂无参数。', '暫無參數。', 'No specifications yet.');
   String get specsBasis => pick(
     'SCM 参考数据 · 组件为默认配置，未列出的参数暂无数据。',
     'SCM 參考資料 · 組件為預設配置，未列出的參數暫無資料。',

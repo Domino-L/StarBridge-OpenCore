@@ -204,7 +204,7 @@ Future<void> _applications(
                         ),
                       ),
                     if (module.commandMessage != null)
-                      RoomFeedback(module.commandMessage!),
+                      RoomFeedback(module.commandMessage!, sanction: module.commandSanction),
                   ],
                 ),
               ),

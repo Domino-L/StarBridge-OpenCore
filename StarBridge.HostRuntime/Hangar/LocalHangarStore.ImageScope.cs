@@ -63,7 +63,7 @@ public sealed partial class LocalHangarStore
     }
 
     /// <summary>The relay list after a merge: its revision and instance IDs.</summary>
-    internal sealed record ImageScopeRemote(long Revision, string[] Ids);
+    internal sealed record ImageScopeRemote(long Revision, string[] Ids, bool MediaPending = false);
 
     /// <summary>Null when no hangar is saved. <see cref="ImageScopeWork.Dirty"/>: local choices still to merge.</summary>
     internal ImageScopeWork? ReadImageScopeWork(BridgeAccountContext owner, Func<bool> canCommit)

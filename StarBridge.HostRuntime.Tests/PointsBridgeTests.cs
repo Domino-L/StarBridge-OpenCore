@@ -769,6 +769,79 @@ internal static partial class AccountSessionRestoreTests
             AssertEqual(false, items[1].TryGetProperty("pricePeriod", out _), "absent price period is omitted");
         }
 
+        /// <summary>
+        /// The fixture is the live server's own catalog reply, and the Flutter shop test reads the same file. Every field
+        /// the server sends must pass, so a new one cannot be lost here unnoticed. Shop previews use this route too:
+        /// STARBRIDGE_POINTS_CATALOG_OUT keeps the bridge reply, STARBRIDGE_POINTS_CATALOG_IN swaps the server reply.
+        /// </summary>
+        internal static async Task LiveCatalogReachesTheShopUnchanged()
+        {
+            string body;
+            if (Environment.GetEnvironmentVariable("STARBRIDGE_POINTS_CATALOG_IN") is { Length: > 0 } input)
+                body = await File.ReadAllTextAsync(input);
+            else
+            {
+                using var stream = typeof(PointsBridgeTests).Assembly.GetManifestResourceStream("Points.live_catalog.json")!;
+                using var reader = new StreamReader(stream);
+                body = await reader.ReadToEndAsync();
+            }
+            using var handler = new ScriptedHandler(_ => JsonResponse(HttpStatusCode.OK, body));
+            using var host = CreateHost(handler, ["profile.read"]);
+            using var runtime = new AccountBridgeRuntime(host);
+            Demand(runtime);
+            await runtime.PointsOwnershipRefresh.WaitAsync(OwnedTimeout);
+
+            var reply = (await Send(runtime, host, PointsReadCatalog)).Response;
+
+            AssertEqual(BridgeResponseStatuses.Ok, reply.Status, "live catalog succeeds");
+            if (Environment.GetEnvironmentVariable("STARBRIDGE_POINTS_CATALOG_OUT") is { Length: > 0 } output)
+                await File.WriteAllTextAsync(output, reply.Payload.GetRawText());
+            using var server = JsonDocument.Parse(body);
+            var items = reply.Payload.GetProperty("items");
+            AssertEqual(server.RootElement.GetProperty("items").GetArrayLength(), items.GetArrayLength(), "item count");
+            foreach (var (sent, received) in server.RootElement.GetProperty("items").EnumerateArray().Zip(items.EnumerateArray()))
+                foreach (var field in sent.EnumerateObject())
+                    AssertEqual(true, received.TryGetProperty(field.Name, out _),
+                        $"{sent.GetProperty("id").GetString()} keeps {field.Name}");
+            AssertEqual(true, System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(body),
+                System.Text.Json.Nodes.JsonNode.Parse(reply.Payload.GetRawText())), "the whole reply is unchanged");
+        }
+
+        internal static async Task CatalogKeepsBackgroundSetFields()
+        {
+            using var handler = new ScriptedHandler(_ => JsonResponse(HttpStatusCode.OK, """
+                {"schemaVersion":1,"quality":{},"milestones":{},"items":[
+                  {"id":"wallpapers.ship.p09","kind":"wallpaper_set","default":false,"showcase":false,"price":600,"regularPrice":1200,
+                   "wallpapers":["w29","w30","w33"],"owned":false,
+                   "discountCondition":{"kind":"ship","ids":["AEGS_Idris"],"rate":50,"met":true,"extra":1}},
+                  {"id":"wallpapers.far-stars","kind":"wallpaper_set","default":false,"showcase":false,"price":2000,
+                   "wallpapers":["w02",3],"owned":"yes","discountCondition":null},
+                  {"id":"visor.verdict-v2","kind":"visor_appearance","default":false,"showcase":true,"price":7000}
+                ]}
+                """));
+            using var host = CreateHost(handler, ["profile.read"]);
+            using var runtime = new AccountBridgeRuntime(host);
+            Demand(runtime);
+            await runtime.PointsOwnershipRefresh.WaitAsync(OwnedTimeout);
+
+            var reply = (await Send(runtime, host, PointsReadCatalog)).Response;
+
+            AssertEqual(BridgeResponseStatuses.Ok, reply.Status, "catalog succeeds with background sets");
+            var items = reply.Payload.GetProperty("items");
+            AssertEqual("w29,w30,w33", string.Join(',',
+                items[0].GetProperty("wallpapers").EnumerateArray().Select(id => id.GetString())), "set pictures in order");
+            AssertEqual(false, items[0].GetProperty("owned").GetBoolean(), "whole-set ownership");
+            var condition = items[0].GetProperty("discountCondition");
+            AssertEqual("ship", condition.GetProperty("kind").GetString(), "condition kind");
+            AssertEqual("AEGS_Idris", condition.GetProperty("ids")[0].GetString(), "condition id");
+            AssertEqual(50, condition.GetProperty("rate").GetInt32(), "condition rate");
+            AssertEqual(true, condition.GetProperty("met").GetBoolean(), "condition met");
+            AssertEqual(4, condition.EnumerateObject().Count(), "only the four condition fields pass");
+            foreach (var index in new[] { 1, 2 })
+                foreach (var name in new[] { "wallpapers", "owned", "discountCondition" })
+                    AssertEqual(false, items[index].TryGetProperty(name, out _), $"item {index} omits {name}");
+        }
+
         internal static async Task RedemptionValidationAndRejections()
         {
             var status = HttpStatusCode.Created;

@@ -36,11 +36,16 @@ const accountAgnosticRequests = <String>{
   'ships.specifications',
   'publicImages.open',
   'publicImages.read',
+  'home.news',
   'home.officialStatus',
+  'home.openNews',
+  'home.openNewsSource',
   // Local record RPCs can return signed-out/local-mode gate reasons with no
   // context. Signed-in callers send the Host-resolved owner; Host validates it.
   'missionRecords.summary', 'missionRecords.importStart',
   'missionRecords.importRead', 'missionRecords.importCancel',
+  'blueprintRecords.read', 'blueprintRecords.importStart',
+  'blueprintRecords.importRead', 'blueprintRecords.importCancel',
   'marketplace.preferences',
   // Exact read-only route; Host validates its short-lived selection, not a caller account ID.
   'account.offlineData.read',
@@ -50,7 +55,6 @@ const accountAgnosticRequests = <String>{
   'account.scmRouteRedetect',
   'account.sendPasswordResetCode',
   'account.confirmPasswordReset',
-  'account.loginLegacy',
   'account.login',
   'account.cancelLogin',
   'applicationPreferences.get',
@@ -132,7 +136,6 @@ const accountAgnosticRequests = <String>{
   'overlay.appearancePreview.open',
   'overlay.appearancePreview.close',
   // Device-local one-time hint after the 0.7.3 visor switch.
-  'overlay.visorNotice.dismiss',
   // Device-local one-time hint after the 0.7.4 switch to the new 夜影.
   'overlay.nightShadowNotice.dismiss',
   'overlay.verdictNotice.dismiss',
@@ -159,6 +162,8 @@ const accountAgnosticRequests = <String>{
   'diagnostics.openInstalledApps',
   'diagnostics.flutterInstallation',
   'diagnostics.flutterInstallationExecute',
+  // The signed-in account is exactly what is no longer usable here.
+  'application.restart',
   'dataLocation.chooseMigration',
   'dataLocation.confirmMigration',
   'dataLocation.getMigrationResult',
@@ -194,6 +199,11 @@ const accountAgnosticRequests = <String>{
   // D415: per-profile shop tab, resolved by Host like guide memory.
   'points.shopTab.read',
   'points.shopTab.write',
+  'gameTelemetry.getStatus',
+  'gameTelemetry.setReadingsVisible',
+  'gameTelemetry.setHomeTelemetryNoticeDismissed',
+  'gameTelemetry.setAchievementsByTelemetry',
+  'gameTelemetry.setInGameHint',
   'diagnostics.getRuntimeFacts',
   'diagnostics.getOverlayRuntimeStatus',
   'diagnostics.getLocalEvents',

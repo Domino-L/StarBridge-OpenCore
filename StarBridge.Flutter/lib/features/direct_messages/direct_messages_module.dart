@@ -317,20 +317,41 @@ final class DirectMessagesModule extends ChangeNotifier
   Timer? _readRetry;
   bool Function()? isViewportCurrent;
   int _readFailures = 0;
-  Future<void> markVisibleRead(int through) async {
+  bool get receiptBusy => busy || _markingRead || _receiving;
+  void _displayUnread(Conversation target, int count) {
+    rows = List.unmodifiable(rows.map((row) =>
+        row.ref == target.ref ||
+                target.conversationKey != null &&
+                    row.conversationKey == target.conversationKey
+            ? row.withUnread(count)
+            : row));
+    selected = selected!.withUnread(count);
+  }
+
+  Future<void> markVisibleRead(
+    int through, {
+    bool userFocus = false,
+    bool localOnly = false,
+  }) async {
     final target = selected;
     if (isDisposed ||
-        busy ||
-        _markingRead ||
-        _receiving ||
+        receiptBusy ||
         identityRefused ||
         authorizationExpired ||
         isSignedOut ||
-        hasNewer ||
+        hasNewer && !userFocus ||
         target == null ||
-        !supportsReadReceipts ||
+        userFocus && target.unread == 0 ||
+        !localOnly && !supportsReadReceipts ||
         through <= 0 ||
         !messages.any((m) => m.incoming && m.sequence == through)) {
+      return;
+    }
+    if (localOnly) {
+      if (userFocus && !hasNewer) {
+        _displayUnread(target, 0);
+        notifyListeners();
+      }
       return;
     }
     if (_readRef == target.ref && through <= _readThrough) return;
@@ -359,30 +380,7 @@ final class DirectMessagesModule extends ChangeNotifier
       _readRef = target.ref;
       _readThrough = receipt.through;
       _readFailures = 0;
-      Conversation update(Conversation row) => Conversation(
-        row.ref,
-        row.name,
-        row.preview,
-        row.time,
-        receipt.unread,
-        row.state,
-        avatar: row.avatar,
-        conversationKey: row.conversationKey,
-        gameId: row.gameId,
-        presence: row.presence,
-        lastOnlineDays: row.lastOnlineDays,
-      );
-      rows = List.unmodifiable(
-        rows.map(
-          (row) =>
-              row.ref == target.ref ||
-                  (target.conversationKey != null &&
-                      row.conversationKey == target.conversationKey)
-              ? update(row)
-              : row,
-        ),
-      );
-      selected = update(selected!);
+      _displayUnread(target, receipt.unread);
     } on DiscardedAsyncResult {
       discarded = true;
     } catch (e) {

@@ -38,15 +38,16 @@ class HomeShelfData {
   });
 
   /// Fixed Updates slots, independent of priority badges: the executive
-  /// hangar first, then official status and a live rally (user 12-12).
+  /// hangar first, then official status, news and a live rally.
   factory HomeShelfData.today({
     HomeShelfCard? status,
+    HomeShelfCard? news,
     HomeShelfCard? rally,
     HomeShelfCard? hangar,
     VoidCallback? onOpenAll,
   }) => HomeShelfData(
     id: HomeShelfId.today,
-    cards: [?hangar, ?status, ?rally],
+    cards: [?hangar, ?status, ?news, ?rally],
     onOpenAll: onOpenAll,
     cardWidth: 300,
     cardHeight: 252,

@@ -32,6 +32,7 @@ internal sealed partial class ScmAccountBridgeHost
     private async Task<T> ExecuteHangarMediaAsync<T>(BridgeAccountContext context,
         Func<string, string, Action, CancellationToken, Task<T>> execute, CancellationToken token)
     {
+        RelayServicePolicy.Current.Require(Updates.RelayFeature.ShipImages);
         if (_hangarMedia is null) throw new AccountBridgeHostException("hangar.image_unavailable");
         if (_credentialTemporarilyUnavailable && !_reauthorizationRequired)
             throw new AccountBridgeHostException(AccountBridgeStableErrors.CredentialTemporarilyUnavailable, retryable: true);

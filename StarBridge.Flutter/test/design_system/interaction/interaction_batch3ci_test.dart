@@ -428,13 +428,13 @@ void main() {
         final painted = find.descendant(
           of: find.byKey(avatarKey),
           matching: find.byWidgetPredicate(
-            (w) => w is Container && w.decoration is BoxDecoration,
+            (w) => w is Container && w.foregroundDecoration is BoxDecoration,
           ),
         );
         expect(
           painted.evaluate().any(
             (e) =>
-                ((e.widget as Container).decoration! as BoxDecoration)
+                ((e.widget as Container).foregroundDecoration! as BoxDecoration)
                     .border
                     ?.bottom
                     .color

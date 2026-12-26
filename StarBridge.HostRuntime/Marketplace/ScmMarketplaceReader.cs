@@ -13,28 +13,46 @@ namespace StarBridge.HostRuntime.Marketplace;
 internal sealed partial class ScmMarketplaceReader : IDisposable
 {
     private readonly HttpClient _http;
-    private readonly Lazy<Uri> _base;
+    private readonly Uri? _base;
     private readonly ScmRouteState? _route;
     private readonly SemaphoreSlim _gate = new(4);
     private readonly CancellationTokenSource _lifetime = new();
+    private static Uri Validate(Uri uri) => uri.Scheme == "https" || uri.IsLoopback
+        ? uri : throw new ArgumentException("HTTPS required.");
+
     internal ScmMarketplaceReader(Uri? baseUri, HttpMessageHandler? handler = null, ScmRouteState? route = null)
     {
-        static Uri Validate(Uri uri) => uri.Scheme == "https" || uri.IsLoopback ? uri : throw new ArgumentException("HTTPS required.");
         _route = route;
         if (route is null) Validate(baseUri ?? throw new ArgumentNullException(nameof(baseUri)));
-        _base = new(() => Validate(route?.Resolved.Options.AuthorizationServerBaseUri ?? baseUri!));
+        _base = baseUri;
         _http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = Timeout.InfiniteTimeSpan };
     }
 
-    internal async Task<object> ReadAsync(string operation, long id, string keyword, long category, int side, int page,
+    internal TimeSpan ReadTimeout { get; init; } = TimeSpan.FromSeconds(18);
+    // Only full reads have a network deadline. Short enrichment budgets are not outages.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<CancellationToken, CancellationToken> _callers = new();
+
+    private async Task<T> WithReadDeadlineAsync<T>(CancellationToken caller, Func<CancellationToken, Task<T>> read)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(caller, _lifetime.Token);
+        if (_route is not null) await _route.WaitAsync(deadline.Token).ConfigureAwait(false);
+        var ct = deadline.Token;
+        deadline.CancelAfter(ReadTimeout);
+        _callers[ct] = caller;
+        try { return await read(ct).ConfigureAwait(false); }
+        finally { _callers.TryRemove(ct, out _); }
+    }
+
+    internal Task<object> ReadAsync(string operation, long id, string keyword, long category, int side, int page,
         CancellationToken token, string language = "CN", JsonElement options = default,
         Func<JsonElement, string?>? traderReference = null)
+        => WithReadDeadlineAsync(token, ct => ReadCoreAsync(operation, id, keyword, category, side, page,
+            ct, language, options, traderReference));
+
+    private async Task<object> ReadCoreAsync(string operation, long id, string keyword, long category, int side,
+        int page, CancellationToken ct, string language, JsonElement options, Func<JsonElement, string?>? traderReference)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
-        if (_route is not null) await _route.WaitAsync(deadline.Token).ConfigureAwait(false);
-        deadline.CancelAfter(TimeSpan.FromSeconds(18));
-        var ct = deadline.Token;
         object value;
         switch (operation)
         {
@@ -117,7 +135,9 @@ internal sealed partial class ScmMarketplaceReader : IDisposable
                 break;
             case "search":
                 value = Page(await Get("product/items/search-list?pageNo=" + page + "&pageSize=20&keyword=" +
-                    Uri.EscapeDataString(keyword) + (category > 0 ? "&categoryId=" + category : ""), ct), Item);
+                    Uri.EscapeDataString(keyword) + (category > 0 ? "&categoryId=" + category : "") +
+                    // SCM before 2026-12-25 has no scope and ignores the parameter.
+                    (Text(options, "scope") == "TRADABLE" ? "&scope=TRADABLE" : ""), ct), Item);
                 break;
             case "item":
                 value = Item(await Get("product/items/get?id=" + id, ct));
@@ -219,6 +239,9 @@ internal sealed partial class ScmMarketplaceReader : IDisposable
         var result = Pick(p, "id", "categoryId", "uuid", "itemName", "itemNameEn", "description", "descriptionEn",
             "thumbnailUrl", "thumbnailUrlHd", "sellOrderCount", "buyOrderCount", "checklistSellCount", "checklistBuyCount",
             "dataVersion", "itemType", "variantGroupId", "baseItemKey", "variantType", "qualityInfo");
+        if (MarketplaceQuality.FromProfile(p, out var info)) result["qualityInfo"] = info;
+        if (MarketplaceQuality.Rule(p) is { } rule) result["qualityRule"] = rule;
+        if (At(p, "tradable").ValueKind == JsonValueKind.False) result["tradable"] = false;
         if (At(p, "variants").ValueKind == JsonValueKind.Array)
             result["variants"] = Rows(At(p, "variants"), x => Pick(x, "id", "itemName", "itemNameEn", "thumbnailUrl", "variantType"));
         return result;
@@ -256,10 +279,20 @@ internal sealed partial class ScmMarketplaceReader : IDisposable
         result["point"] = Number(p, "point");
         var status = Long(p, "creatorStatus");
         result["presence"] = status == 1 ? "online" : status == 2 ? "game" : status is null ? "unknown" : "offline";
+        // The SCM that writes qualitySpec also multiplies line prices by quantity; the one before only added them up.
+        if (MarketplaceQuality.Modern(p) is { } multiplied) result["bundlePriceMultiplied"] = multiplied;
         if (At(p, "itemDetails").ValueKind == JsonValueKind.Array)
-            result["items"] = Rows(At(p, "itemDetails"), x => Pick(x, "itemId", "itemName", "thumbnailUrl", "quantity", "unitPrice", "qualityData", "qualityInfo"));
+            result["items"] = Rows(At(p, "itemDetails"), x => QuoteItem(x, true));
         if (At(p, "wantedItems").ValueKind == JsonValueKind.Array)
-            result["wantedItems"] = Rows(At(p, "wantedItems"), x => Pick(x, "itemId", "itemName", "thumbnailUrl", "quantity", "unitPrice", "qualityData"));
+            result["wantedItems"] = Rows(At(p, "wantedItems"), x => QuoteItem(x, false));
+        return result;
+    }
+    private static Dictionary<string, object?> QuoteItem(JsonElement item, bool rules)
+    {
+        var result = Pick(item, "itemId", "itemName", "thumbnailUrl", "quantity", "unitPrice", "qualityData");
+        if (MarketplaceQuality.FromSpec(item, out var quality)) result["qualityData"] = quality;
+        if (rules) result["qualityInfo"] = MarketplaceQuality.FromProfile(item, out var info) ? info : Pick(item, "qualityInfo")["qualityInfo"];
+        if (rules && MarketplaceQuality.Rule(item) is { } rule) result["qualityRule"] = rule;
         return result;
     }
     private static string? QuoteWeekdays(JsonElement value)
@@ -369,10 +402,7 @@ internal sealed partial class ScmMarketplaceReader : IDisposable
             {
                 // Owned by the reader, not by the first caller: one caller giving up must not cancel the
                 // read the others are waiting on. The usual per-read deadline still applies.
-                var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-                deadline.CancelAfter(TimeSpan.FromSeconds(18));
-                current = Get("product/items/category-list", deadline.Token);
-                _ = current.ContinueWith(_ => deadline.Dispose(), TaskScheduler.Default);
+                current = WithReadDeadlineAsync(default, token => Get("product/items/category-list", token));
                 _tree = current;
                 _treeStarted = Clock();
             }
@@ -387,30 +417,47 @@ internal sealed partial class ScmMarketplaceReader : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             if (admitCategory is not null && !admitCategory()) throw new CategoryBudgetUnavailableException();
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_base.Value, "app-api/" + route));
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (admitCategory is not null && response.StatusCode == HttpStatusCode.TooManyRequests)
-                PauseCategories(response);
-            response.EnsureSuccessStatusCode();
-            const int max = 1024 * 1024;
-            if (response.Content.Headers.ContentLength > max) throw new JsonException("Public response too large.");
-            await using var input = await response.Content.ReadAsStreamAsync(ct);
-            using var bytes = new MemoryStream();
-            var buffer = new byte[16384];
-            int count;
-            while ((count = await input.ReadAsync(buffer, ct)) > 0)
+            var observed = _route?.Capture();
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Validate(observed?.Route.ApiBaseUri ?? _base!), "app-api/" + route));
+            byte[] body;
+            try { body = await ReadBodyAsync(request, admitCategory is not null, ct); }
+            catch (Exception ex) when (observed is not null && !_lifetime.IsCancellationRequested &&
+                ScmRouteState.TransportFailure(ex) && (_callers.TryGetValue(ct, out var caller)
+                    ? !caller.IsCancellationRequested : !ct.IsCancellationRequested))
             {
-                if (bytes.Length + count > max) throw new JsonException("Public response too large.");
-                bytes.Write(buffer, 0, count);
+                _ = _route!.RuntimeFailureAsync(observed);
+                throw;
             }
-            using var json = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
+            using var json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 32 });
             if (Long(json.RootElement, "code") != 0) throw new HttpRequestException("Public read rejected.");
             var data = At(json.RootElement, "data");
             if (data.ValueKind is not (JsonValueKind.Array or JsonValueKind.Object)) throw new JsonException("Invalid public data.");
+            if (observed is not null) _route!.RuntimeSuccess(observed);
             return data.Clone();
         }
         finally { _gate.Release(); }
     }
+
+    private async Task<byte[]> ReadBodyAsync(HttpRequestMessage request, bool category, CancellationToken ct)
+    {
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (category && response.StatusCode == HttpStatusCode.TooManyRequests)
+            PauseCategories(response);
+        response.EnsureSuccessStatusCode();
+        const int max = 1024 * 1024;
+        if (response.Content.Headers.ContentLength > max) throw new JsonException("Public response too large.");
+        await using var input = await response.Content.ReadAsStreamAsync(ct);
+        using var bytes = new MemoryStream();
+        var buffer = new byte[16384];
+        int count;
+        while ((count = await input.ReadAsync(buffer, ct)) > 0)
+        {
+            if (bytes.Length + count > max) throw new JsonException("Public response too large.");
+            bytes.Write(buffer, 0, count);
+        }
+        return bytes.ToArray();
+    }
+
     public void Dispose() { _lifetime.Cancel(); _http.Dispose(); }
 }
 internal static class MarketplaceJson

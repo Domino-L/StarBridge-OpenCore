@@ -5,6 +5,20 @@ using StarBridge.HostRuntime.Achievements;
 public sealed partial class AccountBridgeRuntime
 {
     private AchievementCelebrationDelivery? _achievementCelebration;
+    private LeaderboardPlaceDelivery? _leaderboardPlaces;
+
+    private void ConfigureLeaderboardPlaces(Overlay.ILeaderboardPlaceSink? sink, Notifications.GlobalQuietRuntime? quiet,
+        Func<Notifications.AchievementReminderSettings>? reminders)
+    {
+        using var configuration = EnterAccountBusinessConfiguration();
+        if (configuration is null) throw new InvalidOperationException("Account background work has retired.");
+        _leaderboardPlaces?.Configure(sink, quiet, reminders);
+    }
+
+    // The client's own banner; the overlay is not asked again for a place published here.
+    private void PublishLeaderboardPlace(long generation, LeaderboardPlaceNotice notice) =>
+        _dispatcher.PublishDomainEvent(LeaderboardPlaceDelivery.ClientEvent, generation, LeaderboardPlaceDelivery.Payload(notice));
+
     private ContractRecordStore? _contractRecordStore;
     private readonly HangarAchievementClassifier _hangarAchievementClassifier = new(Hangar.HangarShipNames.Resource("StarBridge.ShipDisplayCatalog.tsv"));
     private HangarAchievementEvidence? CaptureHangarAchievementEvidence()
@@ -19,6 +33,39 @@ public sealed partial class AccountBridgeRuntime
             return observation is not null && GameplayOwner() == owner && _host.CurrentContext == account ? new(owner.Context, owner.Generation, observation) : null;
         }
         catch (Hangar.LocalHangarStoreException) { return null; }
+    }
+    private void ObserveCrash(CrashEvidence evidence)
+    {
+        _achievements?.ObserveCrash(evidence);
+        _achievements?.Wake();
+    }
+    private void ObserveCollection(CollectionEvidence evidence)
+    {
+        if (_achievements?.ObserveCollection(evidence) == true) _achievements.Wake();
+    }
+    private void ObserveCollectionItem(CollectionItemEvidence evidence)
+    {
+        if (_achievements?.ObserveCollectionItem(evidence) == true) _achievements.Wake();
+    }
+    private void ObserveEscape(EscapeEvidence evidence)
+    {
+        _achievements?.ObserveEscape(evidence);
+        _achievements?.Wake();
+    }
+    private void ObserveFirstDeath(FirstDeathEvidence evidence)
+    {
+        _achievements?.ObserveFirstDeath(evidence);
+        _achievements?.Wake();
+    }
+    internal LastDrinkDetector LastDrinkDetector { get; } = new();
+    // Set by the native composition once the saved settings are read; until then the switch counts as off.
+    internal Func<bool>? TelemetryAchievementsEnabled { get; set; }
+    internal void TelemetryAchievementsSwitched() => _achievements?.LastDrinkSwitched();
+    internal void NoteLastDrinkQualified() => _gameLog?.NoteLastDrinkQualified();
+    private void ObserveLastDrink(LastDrinkEvidence evidence)
+    {
+        _achievements?.ObserveLastDrink(evidence);
+        _achievements?.Wake();
     }
     private void ObserveCityArrival(CityArrivalEvidence evidence)
     {

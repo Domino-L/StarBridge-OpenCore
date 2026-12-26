@@ -201,10 +201,11 @@ void main() {
   test(
     'presence without realtimeStatus loses realtime authority (the old wire)',
     () async {
-      final session = _session(
-        () => (_withoutNulls(_fixture('presence-read', 'empty')) as Map)
-            .cast<String, Object?>(),
-      );
+      final session = _session(() {
+        return _fixture('presence-read', 'empty')
+          ..remove('realtimeStatus')
+          ..remove('networkTakeover');
+      });
       addTearDown(session.close);
       final account = ValueNotifier(
         const PresenceAccountScope(
@@ -241,6 +242,7 @@ void main() {
       }
       expect(source.value.hasRealtimeAuthority, isTrue);
       expect(source.value.realtimeStatus, state == 'empty' ? isNull : 1);
+      expect(source.value.networkTakeover, isFalse);
     });
   }
 

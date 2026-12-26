@@ -102,10 +102,6 @@ public sealed partial class AccountBridgeRuntime
                     break;
                 case "localRecords.journal.month" when HasOnly("month"):
                 case "localRecords.journal.history" when HasOnly():
-                    records.CatchUp(account, Consent, Current, _gameLog?.BoundLivePathForHistory,
-                        GameRecordingIdentityReady ? GameplayHandle() : null,
-                        commit => _gameplayTime?.WithLocalRecordsConsent(commit) == true,
-                        gameRunning: Presence.SharedGameProcesses.IsRunning);
                     reply = records.Journal(account, request.Name == "localRecords.journal.history",
                         body.TryGetProperty("month", out var month) ? month.GetString() ?? throw new FormatException() : null,
                         () => _localMissionRecords is { } local ? LocalMissionRecordsStoreRead(local, account) : null,
@@ -173,8 +169,12 @@ public sealed partial class AccountBridgeRuntime
     private void RecordOwnAchievements(BridgeAccountContext owner, Achievements.AchievementSnapshot snapshot, Func<bool> current)
     {
         var generation = Generation;
+        var completed = new Dictionary<string, DateTimeOffset>();
+        try { if (_contractRecordStore is not null) completed = _contractRecordStore.ReadCompletions(owner, snapshot); }
+        catch (Exception error) when (Achievements.ContractRecordStore.IsStorageError(error)) { }
         _localRecords?.Achievements(owner, snapshot.EarnedAt.Select(pair => new EarnedRecord(
-            LocalRecordsRuntime.Date(pair.Value, TimeZoneInfo.Local), pair.Key, "starbridge")),
+            LocalRecordsRuntime.Date(completed.TryGetValue(pair.Key, out var done) && done < pair.Value ? done : pair.Value, TimeZoneInfo.Local),
+            pair.Key, "starbridge")),
             () => current() && OwnsRecords(owner, generation));
     }
 

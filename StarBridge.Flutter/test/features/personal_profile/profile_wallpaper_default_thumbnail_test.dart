@@ -49,6 +49,7 @@ void main() {
       tester,
     ) async {
       final port = FakeWallpaperPacks()
+        ..owned = const ProfileWallpaperUnlocks({'w180'})
         ..catalog = [
           const ProfileWallpaperPack('v5-stanton', 'Stanton', ['w180']),
         ];
@@ -70,6 +71,29 @@ void main() {
         findsOneWidget,
       );
       final choice = find.byKey(const Key('profile-wallpaper-choice-none'));
+      final other = find.byKey(const Key('profile-wallpaper-choice-w180'));
+      for (final tile in [choice, other]) {
+        expect(tester.widget(tile), isA<SizedBox>());
+        expect(
+          find.descendant(of: tile, matching: find.byType(StarBridgeActionRow)),
+          findsOneWidget,
+        );
+      }
+      final label = find.descendant(of: choice, matching: find.text('默认背景'));
+      expect(
+        tester.getTopLeft(label).dy,
+        greaterThanOrEqualTo(
+          tester
+              .getBottomLeft(
+                find.descendant(of: choice, matching: find.byType(Image)),
+              )
+              .dy,
+        ),
+      );
+      expect(
+        find.descendant(of: choice, matching: find.text('使用中')),
+        findsOneWidget,
+      );
       final image = tester.widget<Image>(
         find.descendant(of: choice, matching: find.byType(Image)),
       );
@@ -84,15 +108,11 @@ void main() {
         find.descendant(of: choice, matching: find.byType(StarBridgeActionRow)),
       );
       expect(row.semanticSelected, selected == 'none');
-      // Same left edge as the pack card's visible face below.
-      final card = find.byType(Card).first;
-      final margin =
-          (tester.widget<Card>(card).margin ?? const EdgeInsets.all(4)).resolve(
-            TextDirection.ltr,
-          );
       expect(
         tester.getTopLeft(choice).dx,
-        tester.getTopLeft(card).dx + margin.left,
+        tester
+            .getTopLeft(find.byKey(const Key('profile-wallpaper-choice-w180')))
+            .dx,
       );
       expect(
         find.descendant(of: choice, matching: find.text('默认背景')),

@@ -94,9 +94,8 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
       (_) => ListingPublishDialog(
         c,
         draft,
-        initialStep: row == null ? 0 : 2,
-        initialError: row != null && draft.side == 'barter' && draft.wanted.isEmpty
-            ? '没有读到想要的物品，请重新选择' : null,
+        initialStep: row == null ? 0 : draft.startStep,
+        initialError: draft.startNotice,
         editProfile: widget.editProfile,
       ),
     );
@@ -359,7 +358,7 @@ class _ListingsState extends State<MarketplaceListingsPage> with MarketListingBa
           Expanded(
             child: manifests
                 ? c.manifests.isEmpty
-                    ? Center(child: Text(listingText(context, loading ? '正在读取清单…' : '还没有清单，请先在 SCM 创建')))
+                    ? manifestListState(context, loading: loading)
                     : GridView.builder(
                     gridDelegate:
                         const SliverGridDelegateWithMaxCrossAxisExtent(

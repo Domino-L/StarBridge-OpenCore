@@ -29,14 +29,16 @@ class MenuBrowserSettingsSection extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     children: [
       MenuBrowserEditor(
+        showTitle: false,
+        rowDivider: Divider(height: 1, color: Theme.of(context).dividerColor),
         value: tools.browser,
         onChanged: (value) => tools.settings(browser: value),
       ),
       if (externalBrowser case final port?) ...[
-        const SizedBox(height: 12),
+        const Divider(height: 24),
         _OpenModeRow(port: port, call: tools.call),
       ],
-      const SizedBox(height: 12),
+      const Divider(height: 24),
       MenuBrowserDataCard(
         favorites: tools.browserFavorites,
         onFavorites: (value) => tools.settings(favorites: value),

@@ -54,10 +54,15 @@ internal static class InstalledUpdate
                     return restored ? 0 : 5;
                 }
                 using var preparation = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-                await operations.VerifyInstallerAsync(preparation.Token);
+                if (!plan.Silent) await operations.VerifyInstallerAsync(preparation.Token);
                 // Use the verified version for v1/v2/v3, never a v1-only re-read.
                 var state = await transaction.ApplyAsync(operations.Version, operations,
-                    token => FlutterUpdateHandoff.ReportPreparedAsync(token, required: true),
+                    async token => {
+                        await FlutterUpdateHandoff.ReportPreparedAsync(token, required: true);
+                        // Leaving the application must not wait for this. It still comes before
+                        // anything moves: a refusal here ends as not-started.
+                        if (plan.Silent) await operations.VerifyInstallerAsync(token);
+                    },
                     committing: plan.Silent ? committed => {
                         var health = InstalledLaunchHealth.Create(root, plan, committed, DateTimeOffset.UtcNow);
                         using var healthLock = InstalledLaunchHealth.Lock(health.Workspace);

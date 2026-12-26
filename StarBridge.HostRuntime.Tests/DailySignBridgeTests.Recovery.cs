@@ -45,6 +45,16 @@ internal static partial class DailySignBridgeTests
             "missing ship data preserves pending selection and unknown ownership");
     }
 
+    // An unknown write result is sent once more with the same operation; the brake
+    // answers that second attempt, and the read-back, on this computer.
+    internal static async Task BlockedDraw()
+    {
+        using var f = new Fixture();
+        f.Answer(_ => ScmBlockTests.Blocked());
+        Status(await f.Send("draw", DrawBody), "unavailable");
+        f.Routes("draw");
+    }
+
     private static async Task TruncatedWrites()
     {
         foreach (var body in new[] { "", """{"schemaVersion":1,"time":{"serverTime":"2030-""" })

@@ -59,16 +59,28 @@ public sealed partial class OAuthPkceClient
             var data = await Send(HttpMethod.Get, "sc/item-list-template/system-templates");
             return (new { rows = data.EnumerateArray().Take(100).Select(MarketplaceListingProjection.Manifest).ToArray() }, active);
         }
+        // Two SCM versions know two different quality fields: only a write that states one has to ask first.
+        // An empty market says nothing, so SCM's own checklist templates are asked next.
+        Task<bool> Modern() => MarketplaceQuality.AskAsync(token,
+            () => Send(HttpMethod.Get, "sc/orders/page?pageNo=1&pageSize=20&displayType=1&language=CN"),
+            () => Send(HttpMethod.Get, "sc/item-list-template/system-templates"));
         object? result;
         if (op == "create")
         {
             var manifest = input.TryGetProperty("manifestId", out var manifestId) && manifestId.ValueKind != JsonValueKind.Null
                 ? await Send(HttpMethod.Get, "sc/item-list/get?id=" + MarketplaceListingRequest.Integer(input, "manifestId", 1, long.MaxValue)) : default;
-            result = await Send(HttpMethod.Post, "sc/orders/create", MarketplaceListingRequest.Create(input, manifest));
+            result = await Send(HttpMethod.Post, "sc/orders/create", MarketplaceListingRequest.Create(input, manifest,
+                modern: manifest.ValueKind == JsonValueKind.Undefined && MarketplaceListingRequest.Quality(input) is not null && await Modern()));
         }
         else if (op is "listCreate" or "listUpdate")
+        {
+            var stored = op == "listCreate" ? default : await MarketplaceQuality.ReadFirstAsync(() => Send(HttpMethod.Get,
+                "sc/item-list/get?id=" + MarketplaceListingRequest.Integer(input, "id", 1, long.MaxValue)), token);
+            var modern = MarketplaceListingRequest.ChecklistQuality(input) && (MarketplaceQuality.Modern(stored) ?? await Modern());
             result = await Send(op == "listCreate" ? HttpMethod.Post : HttpMethod.Put,
-                "sc/item-list/" + (op == "listCreate" ? "create" : "update"), MarketplaceListingRequest.Checklist(input, op == "listUpdate"));
+                "sc/item-list/" + (op == "listCreate" ? "create" : "update"),
+                MarketplaceListingRequest.Checklist(input, op == "listUpdate", modern, stored));
+        }
         else if (op == "listDelete") result = await Send(HttpMethod.Delete,
             "sc/item-list/delete?id=" + MarketplaceListingRequest.Integer(input, "id", 1, long.MaxValue));
         else
@@ -84,8 +96,16 @@ public sealed partial class OAuthPkceClient
                 var side = order.ValueKind == JsonValueKind.Object && order.TryGetProperty("creatorType", out var creator) &&
                     creator.ValueKind == JsonValueKind.Number && creator.TryGetInt32(out var parsed) && parsed is 0 or 1
                     ? parsed : throw MarketplaceListingRequest.Invalid();
+                var quality = MarketplaceListingRequest.Quality(input);
+                var modern = false;
+                if (quality is { } wanted)
+                {
+                    var known = MarketplaceQuality.Modern(order);
+                    modern = known ?? await Modern();
+                    if (known is not null && MarketplaceQuality.Holds(order.GetProperty("itemDetails")[0], wanted, minimum: side == 0)) quality = null;
+                }
                 result = await Send(HttpMethod.Put, "sc/orders/update", MarketplaceListingRequest.Update(input,
-                    MarketplaceTradePolicy.Number(order, "displayType") == 3, buy: side == 0));
+                    MarketplaceTradePolicy.Number(order, "displayType") == 3, quality, buy: side == 0, modern));
             }
             else result = await Send(op == "delete" ? HttpMethod.Delete : HttpMethod.Put,
                 "sc/orders/" + (op == "delete" ? "delete" : op == "quantityAdd" ? "quantity-add" : "orderStatus") +

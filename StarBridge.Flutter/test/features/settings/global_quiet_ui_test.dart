@@ -149,7 +149,7 @@ void main() {
     await _mount(tester, GlobalQuietSettingsSection(source: host.source));
     await _tap(tester, find.text('自定义…'));
     final hours = find.byKey(const Key('quiet-hours'));
-    await tester.enterText(hours, '5');
+    await pickClock(tester, 'quiet', 'hours', 5);
     await _tap(tester, find.byKey(const Key('quiet-confirm')));
     expect(host.last.payload['defaultDuration'], {
       'kind': 'minutes',
@@ -162,7 +162,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(tester.widget<TextField>(hours).controller!.text, '5');
+    expect(
+      find.descendant(of: hours, matching: find.text('05')),
+      findsOneWidget,
+    );
     await _tap(tester, find.byKey(const Key('quiet-confirm')));
     expect(host.source.value.defaultDuration.minutes, 300);
     expect(hours, findsNothing);

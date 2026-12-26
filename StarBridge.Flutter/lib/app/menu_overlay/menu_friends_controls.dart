@@ -1,3 +1,5 @@
+import '../../shared/relay_services.dart';
+import '../../features/common/sanction_notice.dart';
 import 'menu_overlay_locale.dart';
 
 import 'dart:async';
@@ -95,6 +97,26 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
   bool _adding = false;
   final _account = TextEditingController();
 
+  Widget _refreshButton(MenuFriendsView view, {bool compact = false}) {
+    final label = menuText(context, 'menu.overlay.friends.refresh');
+    return MenuChromeHint(
+      message: label,
+      child: BridgeMenuAction(
+        key: const ValueKey('friends-refresh-'),
+        label: label,
+        onPressed: view.busy || RelayService.friends.blocked
+            ? null
+            : () => widget.onAction('refresh', '', ''),
+        padding: EdgeInsets.all(compact ? 6 : 8),
+        child: MenuGlyphView(
+          MenuGlyph.refresh,
+          size: compact ? 16 : 18,
+          color: ink.muted,
+        ),
+      ),
+    );
+  }
+
   Widget _compactBar(MenuFriendsView view) {
     Widget icon(
       String id,
@@ -141,7 +163,7 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
                         key: const ValueKey('friends-section-friends'),
                         label: menuText(context, 'menu.overlay.friends.back'),
                         padding: const EdgeInsets.symmetric(vertical: 6),
-                        onPressed: view.busy
+                        onPressed: view.busy || RelayService.friends.blocked
                             ? null
                             : () => widget.onAction('section', '', 'friends'),
                         child: Text(
@@ -150,6 +172,7 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
                         ),
                       ),
               ),
+              if (view.requiresRefresh) _refreshButton(view, compact: true),
               if (view.section == 'friends')
                 icon(
                   'friends-filter-toggle',
@@ -169,14 +192,16 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
                 'friends-add-toggle',
                 menuText(context, 'menu.overlay.friends.addFriend'),
                 MenuGlyph.addFriend,
-                () => setState(() {
-                  _adding = !_adding;
-                  if (_adding && _filtering) {
-                    _filtering = false;
-                    _query.clear();
-                    widget.onFilter?.call('');
-                  }
-                }),
+                RelayService.friends.blocked
+                    ? null
+                    : () => setState(() {
+                        _adding = !_adding;
+                        if (_adding && _filtering) {
+                          _filtering = false;
+                          _query.clear();
+                          widget.onFilter?.call('');
+                        }
+                      }),
                 active: _adding,
               ),
               _manage(view, compact: true),
@@ -203,11 +228,13 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
                   vertical: 7,
                 ),
                 filled: true,
-                fillColor: ink.ground,
-                enabledBorder: UnderlineInputBorder(
+                fillColor: ink.field,
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(BridgeRadius.control),
                   borderSide: BorderSide(color: ink.line),
                 ),
-                focusedBorder: UnderlineInputBorder(
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(BridgeRadius.control),
                   borderSide: BorderSide(color: ink.blue),
                 ),
               ),
@@ -235,7 +262,7 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
               selected: view.section == section.key,
               controlKey: ValueKey('friends-section-${section.key}'),
               label: section.value,
-              onActivate: view.busy
+              onActivate: view.busy || RelayService.friends.blocked
                   ? null
                   : (_) => widget.onAction('section', '', section.key),
               child: Text(section.value),
@@ -301,9 +328,9 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
                 autofocus: true,
                 key: const ValueKey('friends-account-search'),
                 controller: _account,
-                readOnly: view.busy,
+                readOnly: view.busy || RelayService.friends.blocked,
                 style: TextStyle(fontSize: 13, color: ink.text),
-                onSubmitted: view.busy
+                onSubmitted: view.busy || RelayService.friends.blocked
                     ? null
                     : (_) => search(InteractionSource.keyboard),
                 textInputAction: TextInputAction.search,
@@ -322,11 +349,13 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
                     vertical: 7,
                   ),
                   filled: true,
-                  fillColor: ink.ground,
-                  enabledBorder: UnderlineInputBorder(
+                  fillColor: ink.field,
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(BridgeRadius.control),
                     borderSide: BorderSide(color: ink.line),
                   ),
-                  focusedBorder: UnderlineInputBorder(
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(BridgeRadius.control),
                     borderSide: BorderSide(color: ink.blue),
                   ),
                 ),
@@ -339,7 +368,7 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
             child: BridgeMenuAction(
               key: const ValueKey('friends-search'),
               label: menuText(context, 'menu.overlay.friends.search'),
-              onPressed: view.busy
+              onPressed: view.busy || RelayService.friends.blocked
                   ? null
                   : () => widget.onAction('search', '', _account.text.trim()),
               padding: const EdgeInsets.all(6),
@@ -507,7 +536,7 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
                     focusNode: focus,
                     key: ValueKey('friends-account-search'),
                     controller: _query,
-                    readOnly: view.busy,
+                    readOnly: view.busy || RelayService.friends.blocked,
                     style: TextStyle(
                       fontSize: 13,
                       color: ink.text,
@@ -515,7 +544,7 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
                       fontFamilyFallback: ['Source Han Sans CN'],
                     ),
                     onChanged: widget.onFilter,
-                    onSubmitted: view.busy
+                    onSubmitted: view.busy || RelayService.friends.blocked
                         ? null
                         : (value) => runStarBridgeSynchronousActivation(
                             InteractionSource.keyboard,
@@ -545,11 +574,17 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
                         vertical: 10,
                       ),
                       filled: true,
-                      fillColor: ink.ground,
-                      enabledBorder: UnderlineInputBorder(
+                      fillColor: ink.field,
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(
+                          BridgeRadius.control,
+                        ),
                         borderSide: BorderSide(color: ink.line),
                       ),
-                      focusedBorder: UnderlineInputBorder(
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(
+                          BridgeRadius.control,
+                        ),
                         borderSide: BorderSide(color: ink.blue),
                       ),
                     ),
@@ -562,7 +597,7 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
                 child: BridgeMenuAction(
                   key: ValueKey('friends-search'),
                   label: menuText(context, 'menu.overlay.friends.search'),
-                  onPressed: view.busy
+                  onPressed: view.busy || RelayService.friends.blocked
                       ? null
                       : () => widget.onAction('search', '', _query.text),
                   padding: EdgeInsets.all(8),
@@ -573,22 +608,7 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
                   ),
                 ),
               ),
-              MenuChromeHint(
-                message: menuText(context, 'menu.overlay.friends.refresh'),
-                child: BridgeMenuAction(
-                  key: ValueKey('friends-refresh-'),
-                  label: menuText(context, 'menu.overlay.friends.refresh'),
-                  onPressed: view.busy
-                      ? null
-                      : () => widget.onAction('refresh', '', ''),
-                  padding: EdgeInsets.all(8),
-                  child: MenuGlyphView(
-                    MenuGlyph.refresh,
-                    size: 18,
-                    color: ink.muted,
-                  ),
-                ),
-              ),
+              _refreshButton(view),
             ],
           ),
           SizedBox(height: 8),
@@ -611,7 +631,7 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
                         key: ValueKey('friends-section-friends'),
                         label: menuText(context, 'menu.overlay.friends.back'),
                         padding: EdgeInsets.symmetric(vertical: 8),
-                        onPressed: view.busy
+                        onPressed: view.busy || RelayService.friends.blocked
                             ? null
                             : () => widget.onAction('section', '', 'friends'),
                         child: Text(
@@ -626,7 +646,13 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
         ],
         if (view.busy)
           BridgeCaption(menuText(context, 'menu.overlay.friends.busy')),
-        if (_pageFeedback(view.feedback))
+        if (view.sanction case final restriction?)
+          SanctionNotice(
+            restriction,
+            key: _feedbackAnchor,
+            onOpen: () => widget.onAction('accountSafety', '', ''),
+          )
+        else if (_pageFeedback(view.feedback))
           BridgeCaption(key: _feedbackAnchor, switch (view.feedback) {
             'invalidSearch' => menuText(
               context,
@@ -643,7 +669,7 @@ class _MenuFriendsControlsState extends State<MenuFriendsControls> {
               ),
             }),
           }),
-        if (view.requiresRefresh)
+        if (view.requiresRefresh && view.sanction == null)
           BridgeCaption(
             menuText(context, 'menu.overlay.friends.reviewRequired'),
           ),

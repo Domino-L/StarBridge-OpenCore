@@ -14,9 +14,12 @@ internal static class HangarAchievementTests
             if (Offline) throw new IOException();
             return Task.FromResult(_saved.GetValueOrDefault(owner) ?? new(1, []));
         }
+        public Task<SquadLeaderboard> ReadSquadLeaderboardAsync(BridgeAccountContext owner, long generation, CancellationToken token,
+            SwiftTrack track = SwiftTrack.Tsg) => throw new NotSupportedException();
         public Task<AchievementReceipt> ObserveFirstEntryAsync(BridgeAccountContext owner, long generation, FirstEntryObservation observation, CancellationToken token) => throw new Exception("No game evidence in hangar tests");
         public Task<HangarAchievementReceipt> ObserveHangarAsync(BridgeAccountContext owner, long generation, HangarAchievementObservation observation, CancellationToken token)
         {
+            if (Offline) throw new IOException();
             Reports++; var previous = _saved.GetValueOrDefault(owner) ?? new(1, []);
             var progress = new Dictionary<string, int>(previous.Progress ?? []); var earned = new Dictionary<string, DateTimeOffset>(previous.EarnedAt); var newly = new List<string>();
             foreach (var id in HangarAchievementPolicy.Ids)

@@ -198,7 +198,12 @@ class _CommunityShortcutRowState extends State<CommunityShortcutRow>
         ? null
         : t('Presence')
               .replaceAll('{inGame}', '${presence.inGame}')
-              .replaceAll('{online}', '${presence.online}');
+              // D1618: online here means online and not in game, so the two
+              // numbers add up to the online total.
+              .replaceAll(
+                '{online}',
+                '${presence.online > presence.inGame ? presence.online - presence.inGame : 0}',
+              );
     final staleSince = widget.presenceStaleSince;
     final age = counts == null || staleSince == null
         ? null
@@ -392,7 +397,7 @@ class _CommunityShortcutRowState extends State<CommunityShortcutRow>
                                                     const SizedBox(width: 6),
                                                     _PresenceCount(
                                                       presence.online,
-                                                      tokens.colors.accent,
+                                                      tokens.colors.stateAccent,
                                                     ),
                                                   ],
                                                 ),

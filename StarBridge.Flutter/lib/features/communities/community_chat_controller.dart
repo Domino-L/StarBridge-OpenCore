@@ -1,3 +1,4 @@
+import '../common/sanction.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -175,11 +176,12 @@ final class CommunityChatController extends ChangeNotifier {
       latestSequence = 0,
       confirmedReadThrough = 0,
       _unreadCount = 0;
-  int _visibleReadThrough = 0;
+  int _visibleReadThrough = 0, _localRead = 0;
   // Presentation only: the server cursor remains confirmedReadThrough.
-  int get displayedReadThrough => markingRead
-      ? max(confirmedReadThrough, _visibleReadThrough)
-      : confirmedReadThrough;
+  int get displayedReadThrough => max(
+    _localRead,
+    markingRead ? max(confirmedReadThrough, _visibleReadThrough) : confirmedReadThrough,
+  );
   int get unreadCount =>
       latestSequence <= displayedReadThrough ? 0 : _unreadCount;
   String? error, receiptError, _pendingVisibleRef;
@@ -204,6 +206,7 @@ final class CommunityChatController extends ChangeNotifier {
   }
 
   String? sendError;
+  Sanction? sendSanction;
 
   /// Mentions and the reply target for the next message (todo 60).
   late final compose = CommunityChatCompose(onChanged: notifyListeners);
@@ -340,7 +343,8 @@ final class CommunityChatController extends ChangeNotifier {
           'notAllowed',
           'notFound',
         }.contains(sendError)) {
-          _failure(sendError!);
+          // Keep the previous access revocation and discard the transcript.
+          invalidate(code: sendError!, sanction: result.sanction);
         }
       } else {
         sendError = result.error ?? 'outcomeUnknown';
@@ -663,12 +667,22 @@ final class CommunityChatController extends ChangeNotifier {
   Future<void> acknowledgeVisible(
     String messageRef, {
     bool retry = false,
+    bool userFocus = false,
+    bool Function()? mayPublish,
   }) async {
-    if (!canAcknowledge || receiptError != null && !retry) return;
+    if (!_active || !_visible || !_foreground || _readOnly) return;
     final message = _messages
         .where((m) => m.messageRef == messageRef)
         .firstOrNull;
     if (message == null || message.sequence <= confirmedReadThrough) return;
+    if (mayPublish?.call() == false) {
+      if (userFocus && message.sequence > _localRead) {
+        _localRead = message.sequence;
+        notifyListeners();
+      }
+      return;
+    }
+    if (!canAcknowledge || receiptError != null && !retry) return;
     if (markingRead && message.sequence <= _visibleReadThrough) return;
     final pending = _messages
         .where((m) => m.messageRef == _pendingVisibleRef)
@@ -694,6 +708,7 @@ final class CommunityChatController extends ChangeNotifier {
         if (visible == null || visible.sequence <= confirmedReadThrough) {
           continue;
         }
+        if (mayPublish?.call() == false) break;
         final result = await port.markChatRead(targetRef, visible);
         if (!_current(epoch)) return;
         if (result.status != 'accepted' ||
@@ -738,8 +753,9 @@ final class CommunityChatController extends ChangeNotifier {
     }
   }
 
-  void invalidate({String code = 'identityUnavailable'}) {
+  void invalidate({String code = 'identityUnavailable', Sanction? sanction}) {
     if (_closed) return;
+    sendSanction = sanction;
     _epoch++;
     _cancelAuthorExpiry();
     seenAuthors.clear();
@@ -755,8 +771,8 @@ final class CommunityChatController extends ChangeNotifier {
     _sendReadbackPending = false;
     sendError = null;
     sending = false;
-    latestSequence = confirmedReadThrough = _unreadCount = _visibleReadThrough =
-        0;
+    latestSequence = confirmedReadThrough = _unreadCount = 0;
+    _visibleReadThrough = _localRead = 0;
     hasOlder = canSend = loading = markingRead = false;
     error = code;
     notifyListeners();

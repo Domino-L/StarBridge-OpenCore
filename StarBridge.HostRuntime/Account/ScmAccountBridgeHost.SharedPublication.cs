@@ -26,9 +26,6 @@ internal sealed partial class ScmAccountBridgeHost
             throw new OperationCanceledException("Positive publication admission has closed.");
     }
 
-    private bool RoomPublicationSuspended(BridgeAccountContext owner, long generation) =>
-        _publicationSuspended?.Invoke(owner, generation) == true;
-
     internal bool CanStartSharingDefaults(BridgeAccountContext owner, long generation) =>
         SharingConsentBlock(owner, generation) is null;
 

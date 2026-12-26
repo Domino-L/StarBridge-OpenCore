@@ -1,4 +1,5 @@
-import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../shared/visible_surface.dart';
+import '../common/organization_audit_log.dart';
 
 import 'dart:async';
 
@@ -24,19 +25,29 @@ class OfficialFleetAuditSettings extends StatefulWidget {
   State<OfficialFleetAuditSettings> createState() => _AuditState();
 }
 
-class _AuditState extends State<OfficialFleetAuditSettings> {
+class _AuditState extends State<OfficialFleetAuditSettings>
+    with VisibleSurface<OfficialFleetAuditSettings> {
+  final _search = TextEditingController();
+  String _type = 'All', _query = '';
+  bool _pending = true;
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
   final _items = <GovernanceRow>[];
   GovernanceRow? _page;
   bool _loading = false;
   String? _error;
   @override
-  void initState() {
-    super.initState();
-    _read();
+  void surfaceVisibilityChanged(bool visible, bool initial) {
+    if (visible && _pending) unawaited(_read());
   }
 
   Future<void> _read({bool next = false}) async {
-    if (_loading) return;
+    if (_loading || !surfaceVisible) return;
+    _pending = false;
     setState(() {
       _loading = true;
       _error = null;
@@ -54,11 +65,6 @@ class _AuditState extends State<OfficialFleetAuditSettings> {
       setState(() {
         if (!next) _items.clear();
         _items.addAll(governanceRows(page['items']));
-        _items.sort(
-          (a, b) =>
-              DateTime.parse(b['occurredAtUtc'] as String)
-                  .compareTo(DateTime.parse(a['occurredAtUtc'] as String)),
-        );
         _page = page;
       });
     } on Object catch (error) {
@@ -71,6 +77,7 @@ class _AuditState extends State<OfficialFleetAuditSettings> {
           _items.clear();
           _page = null;
         });
+        _pending = true;
         await _read();
         if (mounted) setState(() => _error = 'conflict');
         return;
@@ -80,7 +87,7 @@ class _AuditState extends State<OfficialFleetAuditSettings> {
         _items.clear();
         _page = null;
       });
-      unawaited(widget.onAuthorityRead?.call());
+      if (surfaceVisible) unawaited(widget.onAuthorityRead?.call());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -89,34 +96,65 @@ class _AuditState extends State<OfficialFleetAuditSettings> {
   @override
   Widget build(BuildContext context) {
     String t(String key) => fleetGovernanceText(context, key);
+    final types = {
+      'All': auditText(context, 'all'),
+      for (final kind in [
+        'ranks.permissions',
+        'roles.metadata',
+        'roles.permissions',
+        'grant.assign',
+        'grant.revoke',
+        'root.activate',
+        'root.recover',
+        'other',
+      ])
+        kind: fleetGovernanceAuditKind(context, kind),
+    };
+    final entries = <OrganizationAuditEntry>[];
+    for (final row in _items) {
+      final kind = row['kind'];
+      final action = fleetGovernanceAuditKind(context, kind);
+      if (_type != 'All' && types[_type] != action) continue;
+      final actor = _display(row['actorDisplay']),
+          target = _display(row['targetDisplay']);
+      if (![
+        action,
+        actor,
+        target,
+      ].any((value) => value.toLowerCase().contains(_query.toLowerCase()))) {
+        continue;
+      }
+      entries.add(
+        OrganizationAuditEntry(
+          at: DateTime.tryParse('${row["occurredAtUtc"]}'),
+          action: action,
+          actor: actor,
+          target: target,
+        ),
+      );
+    }
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (_loading) const LinearProgressIndicator(),
-        if (_error case final error?) Text(t(error)),
-        if (!_loading && _error == null && _items.isEmpty) Text(t('empty')),
-        for (final row in _items)
-          ListTile(
-            title: Text(fleetGovernanceAuditKind(context, row['kind'])),
-            subtitle: Text(
-              '${_display(row['actorDisplay'])} · ${_display(row['targetDisplay'])}\n'
-              '${MaterialLocalizations.of(context).formatShortDate(DateTime.parse(row['occurredAtUtc'] as String).toLocal())} '
-              '${TimeOfDay.fromDateTime(DateTime.parse(row['occurredAtUtc'] as String).toLocal()).format(context)}',
-            ),
-            isThreeLine: true,
-          ),
-        if (_page?['nextOffset'] != null)
-          StarBridgeActionButton(
-            kind: StarBridgeActionKind.secondary,
-            onActivate: _loading ? null : (_) => _read(next: true),
-            child: Text(t('load')),
-          ),
-        if (_error != null)
-          StarBridgeActionButton(
-            kind: StarBridgeActionKind.secondary,
-            onActivate: _loading ? null : (_) => _read(),
-            child: Text(t('retry')),
-          ),
+        OrganizationAuditLog(
+          entries: entries,
+          types: types,
+          type: _type,
+          query: _query,
+          search: _search,
+          onFilter: (type, query) => setState(() {
+            _type = type;
+            _query = query.trim();
+          }),
+          count: auditText(context, 'loaded')
+              .replaceAll('#', '${_items.length}')
+              .replaceAll('@', '${entries.length}'),
+          loading: _loading,
+          error: _error == null ? null : t(_error!),
+          onRetry: _read,
+          onMore: _page?['nextOffset'] == null ? null : () => _read(next: true),
+        ),
       ],
     );
   }
@@ -125,6 +163,7 @@ class _AuditState extends State<OfficialFleetAuditSettings> {
     'Unavailable member' => fleetGovernanceText(context, 'member'),
     'Affected members' => fleetGovernanceText(context, 'members'),
     'Main fleet' => fleetGovernanceText(context, 'fleet'),
-    _ => value as String,
+    String text => text,
+    _ => '',
   };
 }

@@ -21,8 +21,6 @@ import 'account_login_dialog.dart';
 import 'account_view_components.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import 'account_operation_motion.dart';
-import 'password_recovery_dialog.dart';
-import 'legacy_password_login_dialog.dart';
 import '../../design_system/interaction/starbridge_text_context_menu.dart';
 
 enum AccountSignedOutReason {
@@ -321,80 +319,14 @@ class AccountSignedOutView extends StatelessWidget {
                 ),
               ),
             if (reason == AccountSignedOutReason.noSession &&
-                module.legacyPasswordLogin != null) ...[
-              SizedBox(height: tokens.space.sm),
-              StarBridgeActionButton(
-                controlKey: const Key('account-legacy-login'),
-                onActivate: projection.isBusy
-                    ? null
-                    : (source) async {
-                        final login = module.legacyPasswordLogin;
-                        bool current() =>
-                            context.mounted &&
-                            context.widget is AccountSignedOutView &&
-                            identical(
-                              (context.widget as AccountSignedOutView).module,
-                              module,
-                            ) &&
-                            module.projection.value.generation ==
-                                projection.generation &&
-                            identical(module.legacyPasswordLogin, login);
-                        if (login == null ||
-                            !current() ||
-                            module.projection.value.isBusy) {
-                          return;
-                        }
-                        await showLegacyPasswordLoginDialog(
-                          context,
-                          login,
-                          recovery: module.passwordRecovery,
-                          source: source,
-                          isCurrent: current,
-                          ownerChanges: module.projection,
-                        );
-                        if (current()) {
-                          await runAccountMotionCommand(
-                            module,
-                            AccountOperation.refreshing,
-                            source,
-                            module.refresh,
-                          );
-                        }
-                      },
-                child: Text(strings.text('account.legacyLogin.title')),
-              ),
-            ],
-            if (module.passwordRecovery case final recovery?) ...[
-              SizedBox(height: tokens.space.sm),
-              StarBridgeActionButton(
-                controlKey: const Key('account-password-recovery'),
-                onActivate: projection.isBusy
-                    ? null
-                    : (source) {
-                        bool current() =>
-                            context.mounted &&
-                            context.widget is AccountSignedOutView &&
-                            identical(
-                              (context.widget as AccountSignedOutView).module,
-                              module,
-                            ) &&
-                            module.projection.value.generation ==
-                                projection.generation &&
-                            identical(module.passwordRecovery, recovery);
-                        if (!current() || module.projection.value.isBusy) {
-                          return;
-                        }
-                        unawaited(
-                          showPasswordRecoveryDialog(
-                            context,
-                            recovery,
-                            source: source,
-                            isCurrent: current,
-                            ownerChanges: module.projection,
-                          ),
-                        );
-                      },
-                child: Text(strings.text('account.recovery.title')),
+                !signingIn &&
+                !cancelling) ...[
+              SizedBox(height: tokens.space.md),
+              Text(
+                strings.text('account.signedOut.oldAccountHint'),
+                key: const Key('account-old-account-hint'),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: tokens.colors.textSecondary),
               ),
             ],
           ],
@@ -405,7 +337,9 @@ class AccountSignedOutView extends StatelessWidget {
 }
 
 class AccountLegacySessionView extends StatelessWidget {
+  final Widget? legacyHint;
   const AccountLegacySessionView({
+    this.legacyHint,
     required this.projection,
     required this.module,
     super.key,
@@ -489,6 +423,7 @@ class AccountLegacySessionView extends StatelessWidget {
           ),
           SizedBox(height: tokens.space.sm),
           Text(strings.text('account.legacySession.body')),
+          ?legacyHint,
           SizedBox(height: tokens.space.md),
           if (signingIn || cancelling) ...[
             AccountLoginBrowserFallback(

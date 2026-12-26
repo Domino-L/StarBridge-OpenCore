@@ -1,3 +1,5 @@
+import '../../shared/relay_service_banner.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_segmented_control.dart';
@@ -19,10 +21,14 @@ extension LocalHangarImageScopeCopy on LocalHangarCopy {
     'In shared hangars, others see the image you set for this ship.',
   );
   String get catalogImageHint => pick(
-    '别人只看到图鉴图，服务器上的图片副本会删除。你自己这里照常显示。',
-    '別人只看到圖鑑圖，伺服器上的圖片副本會刪除。你自己這裡照常顯示。',
-    'Others see the catalog image only, and the copy on the server is '
-        'deleted. You still see your image here.',
+    '别人只看到图鉴图。你自己这里照常显示。',
+    '別人只看到圖鑑圖。你自己這裡照常顯示。',
+    'Others see the catalog image only. You still see your image here.',
+  );
+  String get mediaPending => pick(
+    '中转上的旧图片副本待处理。',
+    '中轉上的舊圖片副本待處理。',
+    'Previous relay image copies are pending cleanup.',
   );
   String get imageScopePending => pick(
     '已保存在本机，联网后会自动同步。',
@@ -89,46 +95,52 @@ class _LocalHangarImageScopeSectionState
   }
 
   @override
-  Widget build(BuildContext context) {
-    final c = LocalHangarCopy(context), theme = Theme.of(context);
-    return Column(
-      key: const Key('hangar-image-scope-section'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(c.sharingTitle, style: theme.textTheme.titleSmall),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 12,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(c.othersSeeImage),
-            StarBridgeSegmentedControl<bool>(
-              controlKey: const Key('hangar-image-scope'),
-              value: _catalog,
-              onChanged: _busy ? null : _set,
-              segments: [
-                StarBridgeSegment(value: false, label: c.ownImage),
-                StarBridgeSegment(value: true, label: c.catalogImageOnly),
-              ],
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          _catalog ? c.catalogImageHint : c.ownImageHint,
-          style: theme.textTheme.bodySmall,
-        ),
-        if (_pending || _failed)
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              _failed ? c.imageScopeFailure : c.imageScopePending,
-              key: const Key('hangar-image-scope-status'),
-              style: theme.textTheme.bodySmall,
-            ),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: relayServices,
+    builder: (context, _) {
+      final c = LocalHangarCopy(context), theme = Theme.of(context);
+      return Column(
+        key: const Key('hangar-image-scope-section'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const RelayServiceBanner([RelayService.shipImages]),
+          Text(c.sharingTitle, style: theme.textTheme.titleSmall),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(c.othersSeeImage),
+              StarBridgeSegmentedControl<bool>(
+                controlKey: const Key('hangar-image-scope'),
+                value: _catalog,
+                onChanged: _busy ? null : _set,
+                segments: [
+                  StarBridgeSegment(value: false, label: c.ownImage),
+                  StarBridgeSegment(value: true, label: c.catalogImageOnly),
+                ],
+              ),
+            ],
           ),
-      ],
-    );
-  }
+          const SizedBox(height: 6),
+          Text(
+            _catalog ? c.catalogImageHint : c.ownImageHint,
+            style: theme.textTheme.bodySmall,
+          ),
+          if (_catalog && (RelayService.shipImages.blocked || _pending))
+            Text(c.mediaPending, style: theme.textTheme.bodySmall),
+          if (_failed || (_pending && !RelayService.shipImages.blocked))
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _failed ? c.imageScopeFailure : c.imageScopePending,
+                key: const Key('hangar-image-scope-status'),
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+        ],
+      );
+    },
+  );
 }

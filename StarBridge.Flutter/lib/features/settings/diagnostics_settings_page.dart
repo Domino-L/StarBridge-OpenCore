@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../app/diagnostics/frame_pace_recorder.dart';
 import '../../app/localization/app_strings.dart';
+import '../../app/presence/account_presence_scope.dart';
+import '../../app/presence/manual_presence.dart';
+import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../game_log/contract_history_details.dart';
 import '../game_log/contract_records.dart';
@@ -33,8 +36,12 @@ class DiagnosticsSettingsPage extends StatefulWidget {
     this.contractRecordsPort,
     this.exportPort,
     this.clearPort,
+    this.manualPresence,
+    this.openScmRoute,
     super.key,
   });
+  final ManualPresenceController? manualPresence;
+  final VoidCallback? openScmRoute;
   final ApplicationSupportModule support;
   final RuntimeStatusController Function()? createRuntime;
   final LocalHistoryPort? historyPort;
@@ -132,6 +139,16 @@ class _DiagnosticsSettingsPageState extends State<DiagnosticsSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final manual = widget.manualPresence ??
+        AccountPresenceScope.maybeOf(context)?.connection?.source.controller;
+    if (manual == null) return _page(context, false);
+    return ListenableBuilder(
+      listenable: manual,
+      builder: (context, _) => _page(context, manual.snapshot.networkTakeover),
+    );
+  }
+
+  Widget _page(BuildContext context, bool networkTakeover) {
     final strings = AppStrings.of(context);
     String t(String key) => strings.text('settings.v2.diagnostics.$key');
     return SettingsPageLayout(
@@ -143,6 +160,20 @@ class _DiagnosticsSettingsPageState extends State<DiagnosticsSettingsPage> {
           title: t('runtime'),
           rows: [
             DiagnosticsCheckRow(module: widget.support),
+            if (networkTakeover)
+              SettingsRow(
+                id: 'diagnostics-network-takeover',
+                controlKey: const Key('diagnostics-network-takeover'),
+                title: strings.text('networkTakeover.title'),
+                hint: strings.text('networkTakeover.hint'),
+                hintColor: context.tokens.colors.warning,
+                trailing: widget.openScmRoute == null
+                    ? null
+                    : const SettingsChevron(),
+                onActivate: widget.openScmRoute == null
+                    ? null
+                    : (_) => widget.openScmRoute!(),
+              ),
             SettingsRow(
               id: 'settings-capability-runtime-status',
               controlKey: const Key('settings-capability-runtime-status'),

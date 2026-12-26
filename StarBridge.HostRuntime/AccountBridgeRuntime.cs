@@ -322,7 +322,6 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         AccountBridgeRequestNames.ReadAccountSafety,
         "account.supportRead",
         "account.supportClaim",
-        "account.achievementIdeaSubmit",
         AccountBridgeRequestNames.ReadNotificationInbox,
         AccountBridgeRequestNames.MarkNotificationInboxRead,
         AccountBridgeRequestNames.SubmitAccountAppeal,
@@ -349,6 +348,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         AccountBridgeRequestNames.ReadChatFeatures,
         AccountBridgeRequestNames.DisbandCommunity,
         AccountBridgeRequestNames.ReadCommunityMedia,
+        AccountBridgeRequestNames.ReadCommunityMemberAvatars,
         AccountBridgeRequestNames.ReadCommunityProfile,
         AccountBridgeRequestNames.ReadCommunityAdmissions,
         AccountBridgeRequestNames.ManageCommunityAdmissions,
@@ -451,7 +451,6 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             "accountSafety.read",
             "account.supportRead",
             "account.supportClaim",
-            "account.achievementIdeaSubmit",
             "notificationInbox.read",
             "notificationInbox.markRead",
             ..RegisterActivityMethods(EnabledRequests),
@@ -507,6 +506,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             "communities.chatFeatures",
             "communities.disband",
             "communities.media",
+            "communities.memberAvatars",
             "communities.profile",
             "communities.roles",
             "communities.saveRoles",
@@ -573,6 +573,8 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             "gameplayTime.reset",
             "missionRecords.read",
             "missionRecords.import",
+            "blueprintRecords.read",
+            "blueprintRecords.import",
             "localRecords.settings",
             "localRecords.ship.read",
             "localRecords.ship.assign",
@@ -586,6 +588,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             "gameLog.local",
             "achievements.read",
             "achievements.leaderboard.read",
+            "achievements.leaderboard.squad.read",
             "achievements.leaderboard.consent.read",
             "achievements.leaderboard.consent.write",
             "scmAchievements.read"
@@ -716,6 +719,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
                 sharingScm.ConfigureSharedPublicationAuthorization(_privacyPublication.IsPositivePublicationAllowed,
                     _privacyPublication.IsPublicationSuspended, privacy);
                 sharingScm.ConfigureRallyPrivacy(privacy, _privacyPublication.IsPositivePublicationAllowed);
+                privacy.PublicationWithdrawn += sharingScm.WithdrawHeartbeatSharing;
             }
             // Status changes are pushed so the shell status light no longer polls every 5 s.
             _privacyPublication.StatusChanged += () =>
@@ -775,6 +779,8 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             if (_host is ScmAccountBridgeHost scmRealtime)
             {
                 scmRealtime.RealtimePresenceChanged += PublishRealtimePresence;
+                scmRealtime.RealtimeRecovered += RecoverAchievements;
+                scmRealtime.SelfPresenceChanged += PublishSelfPresence;
                 scmRealtime.UnifiedDirectChanged += PublishUnifiedDirectChanged;
                 _spaceHints = new Notifications.SocialChatHintCoalescer(PublishCoreSpacesChanged);
                 scmRealtime.CoreSpacesChanged += _spaceHints.Hint;
@@ -792,7 +798,9 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
                 var runtime = new Presence.GameLogRuntime(gameLog, GameplayOwner, GameplayHandle, time: backgroundTime,
                     startTimer: false, journal: eventJournal, recordingAllowed: () => GameRecordingIdentityReady,
                     continuity: GameplayOwnerContinuity,
-                    authentication: () => (_host.CurrentContext, _host.Generation));
+                    authentication: () => (_host.CurrentContext, _host.Generation))
+                { LastDrinkDetector = LastDrinkDetector };
+                if (_localBlueprints is not null) runtime.ConfigureBlueprintRecords(_localBlueprints);
                 if (_localMissionRecords is not null) runtime.ConfigureMissionRecords(_localMissionRecords);
                 if (_localRecords is not null) runtime.ConfigureDetailedRecords(_localRecords);
                 return runtime;
@@ -823,6 +831,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         if (achievementDataRoot is not null)
         {
             ConfigureMissionRecords(achievementDataRoot);
+            ConfigureBlueprintRecords(achievementDataRoot);
             ConfigureLocalRecords(achievementDataRoot, backgroundTime ?? TimeProvider.System);
         }
         if (achievementDataRoot is not null && _host is Achievements.IAchievementRemote achievementRemote)
@@ -832,6 +841,8 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             _scmAchievementUnlockStore = new(achievementDataRoot);
             _achievementCelebration = new(GameplayOwner, _scmAchievementUnlockStore, new(achievementDataRoot), ReadOwnCelebrationDetails);
             _host.AccountChanged += _achievementCelebration.Invalidate;
+            _leaderboardPlaces = new(GameplayOwner, Presence.SharedGameProcesses.IsRunning, PublishLeaderboardPlace, backgroundTime);
+            _host.AccountChanged += _leaderboardPlaces.Invalidate;
             _scmAchievementUnlocks = new(achievementDataRoot, GameplayOwner, _host.TriggerScmAchievementsAsync,
                 ReadScmAchievementSnapshotForRecordsAsync, PublishScmAchievementEarned, backgroundTime, summary: PublishScmAchievementSummary);
             _host.AccountChanged += _scmAchievementUnlocks.Invalidate;
@@ -840,11 +851,22 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
                 time: backgroundTime, startTimer: !firstUseCandidate,
                 earned: PublishFirstEntryEarned, hangarStore: new(achievementDataRoot),
                 hangarEvidence: CaptureHangarAchievementEvidence, seriesEarned: PublishSeriesEarned,
-                confirmed: ObservePublishedAchievements, cached: ReadCachedAchievements, cityStore: new(achievementDataRoot), contractStore: contractStore,
+                confirmed: ObservePublishedAchievements, cached: ReadCachedAchievements, cityStore: new(achievementDataRoot), crashStore: new(achievementDataRoot), escapeStore: new(achievementDataRoot),
+                firstDeathStore: new(achievementDataRoot), lastDrinkStore: new(achievementDataRoot),
+                itemsStore: new(achievementDataRoot),
+                lastDrinkAllowed: () => TelemetryAchievementsEnabled?.Invoke() == true,
+                collectionStore: new(achievementDataRoot), contractStore: contractStore,
                 contractRecords: _contractRecordStore, hangarEarned: PublishOwnSeriesEarned,
                 drainCelebrations: _achievementCelebration.DrainOwn, reconcileCelebrations: ObserveConfirmedAchievements,
-                progressObserved: _achievementCelebration.ProgressObserved);
+                progressObserved: _achievementCelebration.ProgressObserved,
+                leaderboardRoot: achievementDataRoot, leaderboardPlace: _leaderboardPlaces.Submit);
             if (_gameLog is not null) _gameLog.CityArrival += ObserveCityArrival;
+            if (_gameLog is not null) _gameLog.FatalCollision += ObserveCrash;
+            if (_gameLog is not null) _gameLog.NarrowEscape += ObserveEscape;
+            if (_gameLog is not null) _gameLog.CollectionPickup += ObserveCollection;
+            if (_gameLog is not null) _gameLog.ItemCollected += ObserveCollectionItem;
+            if (_gameLog is not null) _gameLog.FirstDeath += ObserveFirstDeath;
+            if (_gameLog is not null) _gameLog.LastDrink += ObserveLastDrink;
             if (_gameLog is not null) { _gameLog.ConfigureContracts(contractStore, _contractRecordStore,
                 _contractHistory, observation => _achievements?.MissingGauntletPrerequisite(observation));
                 _gameLog.ContractQueued += WakeContractAchievements; }
@@ -898,8 +920,24 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         _dispatcher.PublishDomainInvalidation("socialSpaces.changed", generation);
     }
 
+    private void PublishSelfPresence(long generation)
+    {
+        if (!_disposed && generation == _host.Generation)
+            _dispatcher.PublishDomainInvalidation("presence.changed", generation);
+    }
+
+    private void RecoverAchievements(BridgeAccountContext owner, long generation)
+    {
+        if (_disposed || _localBusinessRetired || FirstUseBusinessUnavailable ||
+            _achievements is null || GameplayOwner() != (owner, generation)) return;
+        _achievements.Recovered(owner, generation);
+        _dispatcher.PublishDomainInvalidation("achievements.recovered", generation);
+    }
+
     private void PublishRealtimePresence(long generation)
     {
+        // Restored as before RT-GRACE: every realtime change (including a drop)
+        // reaches Flutter and the native overlay; Flutter still reads the grace value.
         _dispatcher.PublishDomainInvalidation("presence.changed", generation);
         if (FirstUseBusinessUnavailable || _disposed || _localBusinessRetired || generation != _host.Generation) return;
         // Existing publishers re-evaluate consent and send withdrawals for
@@ -1012,6 +1050,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         System.Text.Json.JsonElement payload, CancellationToken token)
     {
         var withdrawal = Privacy.PrivacyRelayWriter.IsCompleteWithdrawal(payload);
+        if (!withdrawal) RelayServicePolicy.Current.Require(Updates.RelayFeature.Presence);
         if (!withdrawal) input.RequirePositiveAdmission?.Invoke();
         var now = withdrawal ? PublicationOwnerInput() : PublicationInput();
         if (!withdrawal) _privacyPublication?.RequireNoObservedPause(input);
@@ -1148,7 +1187,7 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
                 new EnvironmentLockedAccountBridgeHost(configuration.EnvironmentId), contractHistory: contractHistory) { RouteState = configuration.RouteState });
         }
 
-        var http = new ScmHttpClient();
+        var http = new ScmHttpClient { RouteState = configuration.RouteState };
         var deviceId = ScmDeviceId.LoadOrCreate(dataRoot);
         var oauth = new OAuthPkceClient(
             http,
@@ -1179,8 +1218,8 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
                     ActivityRoute = configuration.RouteState
                 },
                 dailySupport: new DailySupportClient(configuration.LegacyRelayBaseUri),
-                achievementIdeas: new AchievementIdeaClient(configuration.LegacyRelayBaseUri),
                 communities: new Communities.CommunityClient(configuration.LegacyRelayBaseUri) {
+                    ActivityDiagnostic = new Realtime.RealtimeGatewayJournal(dataRoot).Record,
                     ActivityRoute = configuration.RouteState,
                     ReadDiagnostic = new Privacy.CommunityReadJournal(dataRoot).Record,
                     ChatAuthorDiagnostic = new Privacy.OfficialChatAuthorReadJournal(dataRoot).Record
@@ -1256,6 +1295,8 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             return await Task.Run(() => ReadSignedOutGameStatus(request, cancellationToken), cancellationToken).ConfigureAwait(false);
         if (MissionRecordsRuntime.Handles(request.Name) && MissionRecordsLocalMode)
             return await DispatchMissionRecordsAsync(request, cancellationToken).ConfigureAwait(false);
+        if (BlueprintRecordsRuntime.Handles(request.Name) && MissionRecordsLocalMode)
+            return await DispatchBlueprintRecordsAsync(request, cancellationToken).ConfigureAwait(false);
         if (DailySignBridgeRequestNames.Methods.Contains(request.Name) && DailySignOffline)
             return DailySignSignedOut(request);
         if (request.Name is "account.scmRouteRead" or "account.scmRouteSave" or AccountBridgeRequestNames.ScmRouteRedetect)
@@ -1345,6 +1386,8 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
             return await DispatchConnectedClientAsync(request, cancellationToken).ConfigureAwait(false);
         if (MissionRecordsRuntime.Handles(request.Name))
             return await DispatchMissionRecordsAsync(request, cancellationToken).ConfigureAwait(false);
+        if (BlueprintRecordsRuntime.Handles(request.Name))
+            return await DispatchBlueprintRecordsAsync(request, cancellationToken).ConfigureAwait(false);
         if (DailySignBridgeRequestNames.Methods.Contains(request.Name))
             return await DispatchDailySignAsync(request, cancellationToken).ConfigureAwait(false);
         if (Images.RemoteImageCacheBridge.Requests.Contains(request.Name))
@@ -1355,8 +1398,6 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         if (request.Name == RetainedDataRequest) return ReadRetainedData(request, cancellationToken);
         if (_officialRealtimePrivacy is not null && request.Name is "privacy.officialFleetRead" or "privacy.officialFleetSave")
             return await _officialRealtimePrivacy.DispatchAsync(request, cancellationToken);
-        if (_achievementIdeaImages is not null && request.Name == "achievementIdeas.pickImage")
-            return await _achievementIdeaImages.DispatchAsync(request, cancellationToken);
         if (_sharingDefaults is not null && request.Name is "privacy.readSharingDefaultsNotice" or "privacy.markSharingDefaultsNoticeSeen")
             return await _sharingDefaults.DispatchNoticeAsync(request, cancellationToken);
         if (_eventSharingBridge is not null && request.Name is "eventSharing.read" or "eventSharing.save")
@@ -1645,12 +1686,14 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         _communityLogo?.Dispose();
         _host.AccountChanged -= InvalidateHangarImages;
         _hangarImages?.Dispose();
-        _host.AccountChanged -= InvalidateAchievementIdeaImages;
-        _achievementIdeaImages?.Dispose();
         _host.AccountChanged -= InvalidatePrivacyPublication;
         if (_host is ScmAccountBridgeHost scmRealtime)
         {
+            if (_connectedPrivacyStore is not null)
+                _connectedPrivacyStore.PublicationWithdrawn -= scmRealtime.WithdrawHeartbeatSharing;
             scmRealtime.RealtimePresenceChanged -= PublishRealtimePresence;
+            scmRealtime.RealtimeRecovered -= RecoverAchievements;
+            scmRealtime.SelfPresenceChanged -= PublishSelfPresence;
             scmRealtime.UnifiedDirectChanged -= PublishUnifiedDirectChanged;
             if (_spaceHints is not null) scmRealtime.CoreSpacesChanged -= _spaceHints.Hint;
             _spaceHints?.Dispose();
@@ -1673,15 +1716,24 @@ public sealed partial class AccountBridgeRuntime : IBridgeRequestDispatcher
         _achievements?.Dispose();
         if (_achievementCelebration is not null) _host.AccountChanged -= _achievementCelebration.Invalidate;
         _achievementCelebration?.Dispose();
+        if (_leaderboardPlaces is not null) _host.AccountChanged -= _leaderboardPlaces.Invalidate;
+        _leaderboardPlaces?.Dispose();
         if (_scmAchievementUnlocks is not null) _host.AccountChanged -= _scmAchievementUnlocks.Invalidate;
         _scmAchievementUnlocks?.Dispose();
         if (_gameLog is not null) _gameLog.CityArrival -= ObserveCityArrival;
+        if (_gameLog is not null) _gameLog.FatalCollision -= ObserveCrash;
+        if (_gameLog is not null) _gameLog.NarrowEscape -= ObserveEscape;
+        if (_gameLog is not null) _gameLog.CollectionPickup -= ObserveCollection;
+        if (_gameLog is not null) _gameLog.ItemCollected -= ObserveCollectionItem;
+        if (_gameLog is not null) _gameLog.FirstDeath -= ObserveFirstDeath;
+        if (_gameLog is not null) _gameLog.LastDrink -= ObserveLastDrink;
         if (_gameLog is not null) _gameLog.ContractQueued -= WakeContractAchievements;
         if (_gameLog is not null) _gameLog.PublicationChanged -= WakeGamePublication;
         _gameLog?.Dispose();
         _gameplayTime?.Dispose();
         _host.AccountChanged -= LocalRecordsOwnerChanged;
         _localRecords?.Dispose();
+        if (_blueprintRecords is not null) _blueprintRecords.DisposeAsync().AsTask().GetAwaiter().GetResult();
         if (_missionRecords is not null) _missionRecords.DisposeAsync().AsTask().GetAwaiter().GetResult();
         _dispatcher.Dispose();
         _hangarReader.Dispose();

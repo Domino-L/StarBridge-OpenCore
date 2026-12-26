@@ -19,7 +19,8 @@ internal sealed class DailySupportClient : IDisposable
             (origin.Scheme != "https" && !(origin.Scheme == "http" && origin.IsLoopback)))
             throw new ArgumentException("Trusted Relay origin required.");
         endpoint = new Uri(origin, "/api/support/daily");
-        http = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        http = new(new RelayServicePolicy.Guard(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false },
+            unavailableCode: "support.unavailable"))
             { Timeout = TimeSpan.FromSeconds(15) };
         Support.RelayClientVersion.Apply(http);
     }

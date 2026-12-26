@@ -29,6 +29,80 @@ Future<MissionRecordsController> controller(RecordsPort port) async {
 
 void main() {
   test(
+    'live commits during a read coalesce without publishing the stale reply',
+    () async {
+      final port = RecordsPort();
+      final c = await controller(port);
+      final counts = <int>[];
+      c.addListener(() {
+        if (c.loaded) counts.add(c.groups.single.count);
+      });
+      final pending = port.heldSummary = Completer<CatalogRow>();
+      port.completeLive(4);
+      final stale = port.summary;
+      port.completeLive(5);
+      port.completeLive(6);
+      expect(port.calls, ['summary', 'summary']);
+      port.heldSummary = null;
+      pending.complete(stale);
+      await Future<void>.delayed(Duration.zero);
+      expect(port.calls, ['summary', 'summary', 'summary']);
+      expect(counts, isNot(contains(4)));
+      expect(c.groups.single.count, 6);
+    },
+  );
+
+  testWidgets(
+    'open mission detail keeps its count until live summary arrives',
+    (tester) async {
+      size(tester, 1440);
+      final port = RecordsPort();
+      await tester.pumpWidget(
+        app(
+          CatalogPage(
+            kind: CatalogKind.missions,
+            port: SampleCatalogPort(),
+            recordsPort: port,
+          ),
+        ),
+      );
+      await settle(tester);
+      await tap(tester, Key('catalog-row-$missionGuid'));
+      Finder count(int n) => find.descendant(
+        of: find.byKey(const Key('mission-record-details')),
+        matching: find.text('完成 $n 次'),
+      );
+      expect(count(3), findsOneWidget);
+      final pending = port.heldSummary = Completer<CatalogRow>();
+      port.completeLive(4);
+      await tester.pump();
+      expect(port.calls, ['summary', 'summary']);
+      expect(count(3), findsOneWidget);
+      pending.complete(port.summary);
+      await settle(tester);
+      expect(count(4), findsOneWidget);
+      await disposePage(tester);
+      port.dispose();
+    },
+  );
+
+  test('live commit does not retire an active import', () async {
+    final port = RecordsPort()..heldRead = Completer<CatalogRow>();
+    final c = await controller(port);
+    final start = c.startImport();
+    await Future<void>.delayed(Duration.zero);
+    port.completeLive(4);
+    expect(c.busy, isTrue);
+    expect(port.calls, ['summary', 'importStart', 'importRead']);
+    port.completeImport();
+    port.heldRead!.complete(port.progress);
+    await start;
+    expect(c.groups.single.count, 4);
+    expect(c.result?['added'], 4);
+    expect(port.calls.where((name) => name == 'summary'), hasLength(2));
+  });
+
+  test(
     'cancellation reads the committed Host result when commit won the race',
     () async {
       final port = RecordsPort()..heldRead = Completer<CatalogRow>();

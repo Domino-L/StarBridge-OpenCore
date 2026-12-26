@@ -18,6 +18,8 @@ internal readonly record struct ActivityNoticeKind(string Kind, string? EventId,
 
 internal sealed partial class AccountSafetyClient
 {
+    internal static NotificationInboxContract EmptyInbox() => new([], 0, 0, DateTimeOffset.UtcNow);
+
     internal async Task<NotificationInboxContract> ReadActivitiesInboxAsync(string bearer, CancellationToken token,
         ActivityRequestFence? activityFence = null, Dictionary<string, ActivityNoticeKind>? kinds = null,
         BridgeAccountContext? owner = null,
@@ -25,6 +27,20 @@ internal sealed partial class AccountSafetyClient
     {
         if (ActivityRoute is not null) await ActivityRoute.WaitAsync(token).ConfigureAwait(false);
         kinds?.Clear();
+        var inbox = RelayServicePolicy.Current.Blocked(Updates.RelayFeature.Notifications)
+            ? EmptyInbox()
+            : await ReadRelayActivitiesAsync(bearer, token, activityFence, kinds);
+        if (ActivityResourceBaseUri is null) return inbox;
+        kinds?.Clear();
+        var ordinary = inbox.Items.Where(item => item.Category != "activities").ToArray();
+        var activities = activityFence is null || owner is null
+            ? [] : await ReadNativeActivityInboxAsync(bearer, owner, activityFence, kinds, token, activityAuthority);
+        return inbox with { Items = [.. ordinary, .. activities] };
+    }
+
+    private async Task<NotificationInboxContract> ReadRelayActivitiesAsync(string bearer, CancellationToken token,
+        ActivityRequestFence? activityFence, Dictionary<string, ActivityNoticeKind>? kinds)
+    {
         var bytes = await GetActivitiesInboxAsync("/api/notifications", bearer, token,
             ActivityResourceBaseUri is null ? activityFence : null);
         using var document = Document(bytes);
@@ -38,12 +54,7 @@ internal sealed partial class AccountSafetyClient
                 x.Priority is null || x.ActionTarget is null || x.ActionLabel is null) ||
             inbox.Items.Select(x => x.NotificationId).Distinct(StringComparer.Ordinal).Count() != inbox.Items.Length)
             throw Invalid();
-        if (ActivityResourceBaseUri is null) return inbox;
-        kinds?.Clear();
-        var ordinary = inbox.Items.Where(item => item.Category != "activities").ToArray();
-        var activities = activityFence is null || owner is null
-            ? [] : await ReadNativeActivityInboxAsync(bearer, owner, activityFence, kinds, token, activityAuthority);
-        return inbox with { Items = [.. ordinary, .. activities] };
+        return inbox;
     }
 
     // The shared inbox contract has no activity kind. Schedule rows carry it beside the ordinary fields.

@@ -53,8 +53,15 @@ public sealed partial class OAuthPkceClient
                 1_011_011_002 => "marketplace.listing_limit",
                 1_011_011_004 => "marketplace.listing_same_item_limit",
                 1_011_011_005 => "marketplace.listing_manifest_limit",
-                1_011_011_006 or 1_011_012_007 => "marketplace.listing_item_invalid",
+                1_011_011_006 => "marketplace.listing_item_invalid",
                 1_011_009_005 or 1_011_009_006 or 1_011_009_007 or 1_011_009_008 => "marketplace.listing_invalid",
+                1_011_012_007 => "marketplace.listing_not_tradable",
+                // One SCM code for any malformed order; only its text says that the quality was refused.
+                1_011_009_004 when MarketplaceTradePolicy.Text(envelope, "msg") is { } reason &&
+                    (reason.Contains("品质", StringComparison.Ordinal) || reason.Contains("蓝图", StringComparison.Ordinal))
+                    => "marketplace.listing_quality_invalid",
+                1_011_010_014 => "marketplace.listing_quality_warehouse",
+                1_011_010_018 => "marketplace.listing_quality_locked",
                 1_011_010_010 => "marketplace.listing_has_ongoing",
                 1_011_010_011 or 1_011_010_012 => "marketplace.listing_cannot_publish",
                 1_011_010_013 => "marketplace.listing_quantity_below_ongoing",

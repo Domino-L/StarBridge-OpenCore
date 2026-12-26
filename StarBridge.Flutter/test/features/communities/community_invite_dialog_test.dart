@@ -7,6 +7,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/app/localization/app_strings.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_checkbox_tile.dart';
+import 'package:starbridge_flutter/design_system/interaction/starbridge_switch.dart';
 import 'package:starbridge_flutter/design_system/styles/future_restraint_style.dart';
 import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
@@ -16,7 +17,7 @@ import 'package:starbridge_flutter/features/communities/community_invite_copy.da
 import 'package:starbridge_flutter/features/communities/communities_page.dart';
 import 'package:starbridge_flutter/features/communities/example_communities.dart';
 
-import 'community_admission_test.dart' show AdmissionInvites, AdmissionPrivacy;
+import 'community_admission_test.dart' show AdmissionInvites;
 import '../friends/social_layout_test.dart' show loadFonts;
 
 Widget app(Widget home, Locale locale) => MaterialApp(
@@ -33,7 +34,7 @@ Widget app(Widget home, Locale locale) => MaterialApp(
   home: home,
 );
 
-Future<AdmissionPrivacy> open(
+Future<void> open(
   WidgetTester tester,
   AdmissionInvites invites, {
   Locale locale = const Locale('zh', 'CN'),
@@ -45,8 +46,6 @@ Future<AdmissionPrivacy> open(
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(invites.events.close);
-  final privacy = AdmissionPrivacy(invites.calls);
-  addTearDown(privacy.events.close);
   await tester.pumpWidget(
     app(
       Builder(
@@ -59,7 +58,6 @@ Future<AdmissionPrivacy> open(
                 key: const ValueKey('invite-capture'),
                 child: CommunityInviteDialog(
                   port: invites,
-                  privacy: privacy,
                   initialCode: initialCode,
                 ),
               ),
@@ -74,7 +72,6 @@ Future<AdmissionPrivacy> open(
   await tester.pumpAndSettle();
   await tester.tap(find.text('Open'));
   await tester.pumpAndSettle();
-  return privacy;
 }
 
 String text(WidgetTester tester, String key) =>
@@ -92,24 +89,6 @@ Future<void> verify(WidgetTester tester, {String code = 'code'}) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> review(WidgetTester tester) async {
-  await verify(tester);
-  await tester.tap(find.widgetWithText(FilledButton, text(tester, 'review')));
-  await tester.pumpAndSettle();
-}
-
-Future<void> acknowledge(WidgetTester tester) async {
-  final target = find.byWidgetPredicate(
-    (w) =>
-        w is StarBridgeCheckboxTile &&
-        w.controlKey == const Key('community-admission-acknowledge'),
-  );
-  await tester.ensureVisible(target);
-  await tester.pumpAndSettle();
-  await tester.tap(target);
-  await tester.pumpAndSettle();
-}
-
 void main() {
   setUpAll(loadFonts);
   for (final locale in AppStrings.supportedLocales) {
@@ -121,10 +100,7 @@ void main() {
         await verify(tester);
         expect(find.text('组织 B / B'), findsOneWidget);
         expect(find.text(text(tester, 'membershipConflict')), findsOneWidget);
-        expect(
-          find.widgetWithText(FilledButton, text(tester, 'review')),
-          findsNothing,
-        );
+        expect(find.text(text(tester, 'sharingLater')), findsNothing);
         expect(
           find.widgetWithText(FilledButton, text(tester, 'join')),
           findsNothing,
@@ -141,24 +117,27 @@ void main() {
   for (final locale in AppStrings.supportedLocales) {
     for (final width in [620.0, 1100.0]) {
       testWidgets(
-        'invite review layout $locale / $width, explicit consent and cancel',
+        'invite layout $locale / $width, no sharing choice and cancel',
         (tester) async {
           final invites = AdmissionInvites();
-          final privacy = await open(
+          await open(
             tester,
             invites,
             locale: locale,
             width: width,
           );
-          await review(tester);
+          await verify(tester);
           final join = find.widgetWithText(FilledButton, text(tester, 'join'));
-          expect(tester.widget<FilledButton>(join).onPressed, isNull);
           expect(find.text('组织 B / B'), findsOneWidget);
+          expect(find.text(text(tester, 'sharingLater')), findsOneWidget);
+          // As high as what it says, without an empty middle.
           expect(
-            find.byKey(const ValueKey('admission-field-32')),
-            findsOneWidget,
+            tester.getRect(join).top -
+                tester.getRect(find.text(text(tester, 'sharingLater'))).bottom,
+            lessThan(80),
           );
-          await acknowledge(tester);
+          expect(find.byType(StarBridgeSwitch), findsNothing);
+          expect(find.byType(StarBridgeCheckboxTile), findsNothing);
           expect(tester.widget<FilledButton>(join).onPressed, isNotNull);
           expect(tester.takeException(), isNull);
           if (width == 1100 && locale.toString() == 'zh_CN') {
@@ -181,20 +160,18 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.byType(CommunityInviteDialog), findsNothing);
-          expect(invites.calls, ['read']);
-          expect(privacy.closed, isTrue);
+          expect(invites.calls, isEmpty);
         },
       );
     }
   }
-  testWidgets('accepted join closes only after saving choices', (tester) async {
+  testWidgets('accepted join closes the dialog', (tester) async {
     final invites = AdmissionInvites();
     await open(tester, invites);
-    await review(tester);
-    await acknowledge(tester);
+    await verify(tester);
     await tester.tap(find.widgetWithText(FilledButton, text(tester, 'join')));
     await tester.pumpAndSettle();
-    expect(invites.calls, ['read', 'save', 'accept']);
+    expect(invites.calls, ['accept']);
     expect(find.byType(CommunityInviteDialog), findsNothing);
   });
   testWidgets('unknown outcome remains visible and cannot be retried', (
@@ -206,8 +183,7 @@ void main() {
         error: 'outcomeUnknown',
       );
     await open(tester, invites);
-    await review(tester);
-    await acknowledge(tester);
+    await verify(tester);
     await tester.tap(find.widgetWithText(FilledButton, text(tester, 'join')));
     await tester.pumpAndSettle();
     expect(find.text(text(tester, 'outcomeUnknown')), findsOneWidget);
@@ -220,7 +196,7 @@ void main() {
       find.widgetWithText(OutlinedButton, text(tester, 'close')),
     );
     await tester.pumpAndSettle();
-    expect(invites.calls, ['read', 'save', 'accept']);
+    expect(invites.calls, ['accept']);
   });
   testWidgets('changing code clears old card before another verification', (
     tester,
@@ -236,38 +212,30 @@ void main() {
     await tester.tap(find.byKey(const Key('community-admission-close-icon')));
     await tester.pumpAndSettle();
   });
-  testWidgets('account invalidation removes dialog and private draft', (
+  testWidgets('account invalidation removes dialog', (
     tester,
   ) async {
     final invites = AdmissionInvites();
-    final privacy = await open(tester, invites);
-    await review(tester);
+    await open(tester, invites);
+    await verify(tester);
     invites.events.add(null);
     await tester.pumpAndSettle();
     expect(find.byType(CommunityInviteDialog), findsNothing);
-    expect(invites.calls, ['read']);
-    expect(privacy.closed, isTrue);
+    expect(invites.calls, isEmpty);
     expect(tester.takeException(), isNull);
   });
   testWidgets(
-    'example page join uses isolated privacy, preserves existing organizations',
+    'example page join preserves existing organizations',
     (tester) async {
       tester.view.physicalSize = const Size(850, 1000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final port = ExampleCommunities();
-      var productionPrivacyCalls = 0;
       await tester.pumpWidget(
         app(
           Scaffold(
-            body: CommunitiesPage(
-              createPort: () => port,
-              createAdmissionPrivacy: () {
-                productionPrivacyCalls++;
-                throw StateError('Must not use real settings');
-              },
-            ),
+            body: CommunitiesPage(createPort: () => port),
           ),
           const Locale('zh', 'CN'),
         ),
@@ -277,14 +245,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('EXAMPLE-ORG'), findsOneWidget);
       await verify(tester, code: 'EXAMPLE-ORG');
-      await tester.tap(
-        find.widgetWithText(FilledButton, text(tester, 'review')),
-      );
-      await tester.pumpAndSettle();
-      await acknowledge(tester);
       await tester.tap(find.widgetWithText(FilledButton, text(tester, 'join')));
       await tester.pumpAndSettle();
-      expect(productionPrivacyCalls, 0);
       expect(find.byType(CommunityInviteDialog), findsNothing);
       final mine = await port.read(view: 'mine', query: '');
       expect(mine.items.map((row) => row.targetRef).toSet(), {

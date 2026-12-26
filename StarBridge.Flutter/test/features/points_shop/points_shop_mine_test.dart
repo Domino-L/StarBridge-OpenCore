@@ -36,6 +36,11 @@ final class _Visors extends ChangeNotifier implements PointsVisorSwitch {
   String? blocked;
   final wears = <String>[];
 
+  void updateBlocked(String? value) {
+    blocked = value;
+    notifyListeners();
+  }
+
   @override
   String? blockedReason(String itemId) => blocked;
 
@@ -44,6 +49,16 @@ final class _Visors extends ChangeNotifier implements PointsVisorSwitch {
     wears.add(itemId);
     worn = itemId;
     notifyListeners();
+  }
+}
+
+final class _CountingPort extends FakePointsShopPort {
+  int reads = 0;
+
+  @override
+  Future<PointsRead<List<PointsOwnedItem>>> owned() {
+    reads++;
+    return super.owned();
   }
 }
 
@@ -140,9 +155,10 @@ void main() {
       find.byKey(const ValueKey('points-mine-strip-slot.favorite-showcase')),
       findsOneWidget,
     );
+    // D1178: the free celebration is not a shop item.
     expect(
       find.byKey(const ValueKey('points-mine-strip-celebration.g1')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(tester.takeException(), isNull);
   });
@@ -211,6 +227,95 @@ void main() {
     );
   });
 
+  testWidgets('an owned visor that cannot be worn says why once in details', (
+    tester,
+  ) async {
+    final visors = _Visors(blocked: 'mineVisorUnavailable');
+    final controller = PointsShopController(_port())..lastTab = 'visor';
+    addTearDown(controller.dispose);
+    await _mount(tester, controller: controller, visors: visors);
+
+    await tester.tap(
+      find.byKey(const ValueKey('points-card-visor.verdict-v2')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('这款外观暂时不能用'), findsOneWidget);
+    final action = find.byKey(const ValueKey('points-redeem-confirm-action'));
+    expect(
+      find.descendant(of: action, matching: find.text('这款外观暂时不能用')),
+      findsNothing,
+    );
+    await tester.tap(action, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(visors.wears, isEmpty);
+  });
+
+  testWidgets('an owned visor still being read shows 正在读取 on the button', (
+    tester,
+  ) async {
+    final visors = _Visors(blocked: 'mineVisorReading');
+    final controller = PointsShopController(_port())..lastTab = 'visor';
+    addTearDown(controller.dispose);
+    await _mount(tester, controller: controller, visors: visors);
+
+    await tester.tap(find.byKey(const ValueKey('points-card-visor.verdict-v2')));
+    await tester.pumpAndSettle();
+    final action = find.byKey(const ValueKey('points-redeem-confirm-action'));
+    expect(
+      find.descendant(of: action, matching: find.text('正在读取…')),
+      findsOneWidget,
+    );
+    expect(find.text('正在读取…'), findsOneWidget);
+    expect(find.text('这款外观暂时不能用'), findsNothing);
+  });
+
+  testWidgets('visor switches at 10s, retries ownership and clears on recovery', (
+    tester,
+  ) async {
+    final visors = _Visors();
+    final fixture = _port();
+    final port = _CountingPort()
+      ..catalogRead = fixture.catalogRead
+      ..ownedRead = fixture.ownedRead;
+    final shop = PointsShopController(port)..lastTab = 'visor';
+    addTearDown(shop.dispose);
+    await _mount(tester, controller: shop, visors: visors);
+    await tester.tap(find.byKey(const ValueKey('points-card-visor.verdict-v2')));
+    await tester.pumpAndSettle();
+    final action = find.byKey(const ValueKey('points-redeem-confirm-action'));
+    final reason = find.text('暂时读不到积分记录，正在重试');
+    final retry = find.byKey(const ValueKey('points-visor-retry'));
+    visors.updateBlocked('mineVisorReading');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+    visors.updateBlocked(null);
+    await tester.pump();
+    visors.updateBlocked('mineVisorReading');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 9999));
+    expect(find.text('正在读取…'), findsOneWidget);
+    expect(retry, findsNothing);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(find.text('正在读取…'), findsNothing);
+    expect(
+      find.descendant(of: action, matching: find.text('立即装备')),
+      findsOneWidget,
+    );
+    expect(reason, findsOneWidget);
+    final before = port.reads;
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(port.reads, before + 1);
+    expect(reason, findsOneWidget);
+    visors.updateBlocked(null);
+    await tester.pump();
+    expect(reason, findsNothing);
+    expect(retry, findsNothing);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(visors.wears, ['visor.verdict-v2']);
+  });
+
   testWidgets('D415 Verdict shows its key visual (the opening frame)', (
     tester,
   ) async {
@@ -239,7 +344,7 @@ void main() {
     );
   });
 
-  testWithVisorArt('Verdict card shows Visor without private media', (
+  testWidgets('Verdict card shows Visor without private media', (
     tester,
   ) async {
     await tester.pumpWidget(

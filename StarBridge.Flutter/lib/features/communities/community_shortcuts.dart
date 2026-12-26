@@ -1,3 +1,4 @@
+import '../../shared/relay_services.dart';
 import '../../shared/visible_surface.dart';
 
 import 'dart:async';
@@ -72,6 +73,7 @@ class _CommunityShortcutsState extends State<CommunityShortcuts>
   int _ticks = 0;
   @override
   Future<void> refreshVisibleCommunity() async {
+    if (RelayService.organizations.blocked) return;
     if (!widget.module.joinedLoaded ||
         widget.module.joinedError == 'readTransient') {
       await widget.module.refreshJoined();
@@ -168,6 +170,7 @@ class _CommunityShortcutsState extends State<CommunityShortcuts>
     super.initState();
     _bindReadActivity();
     revision = widget.module.accountRevision;
+    relayServices.addListener(_changed);
     widget.module.addListener(_changed);
     widget.module.chatAttention.addListener(_changed);
     widget.module.sidebarMuted?.addListener(_changed);
@@ -271,6 +274,7 @@ class _CommunityShortcutsState extends State<CommunityShortcuts>
   void dispose() {
     unawaited(_hints?.cancel());
     _readActivity.dispose();
+    relayServices.removeListener(_changed);
     widget.module.removeListener(_changed);
     widget.module.chatAttention.removeListener(_changed);
     widget.module.sidebarMuted?.removeListener(_changed);
@@ -352,7 +356,8 @@ class _CommunityShortcutsState extends State<CommunityShortcuts>
                 StarBridgeActionButton(
                   controlKey: const Key('community-shortcuts-retry'),
                   kind: StarBridgeActionKind.quiet,
-                  onActivate: model.joinedBusy
+                  onActivate:
+                      RelayService.organizations.blocked || model.joinedBusy
                       ? null
                       : (source) => unawaited(
                           runStarBridgeActivation(source, model.refreshJoined),
@@ -483,7 +488,7 @@ class _CommunityShortcutsState extends State<CommunityShortcuts>
             StarBridgeActionButton(
               controlKey: const Key('community-shortcuts-more'),
               kind: StarBridgeActionKind.quiet,
-              onActivate: model.joinedBusy
+              onActivate: RelayService.organizations.blocked || model.joinedBusy
                   ? null
                   : (source) => unawaited(
                       runStarBridgeActivation(

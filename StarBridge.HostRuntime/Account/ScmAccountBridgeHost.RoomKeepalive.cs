@@ -12,6 +12,14 @@ internal sealed partial class ScmAccountBridgeHost
     private Task _roomKeepaliveStopCompletion = Task.CompletedTask;
     private sealed record RoomRenewalScope(BridgeAccountContext Owner, long Generation);
     private RoomRenewalScope? _roomRenewal;
+    // A completed signal stays latched through admission waits and retry backoff.
+    // Only the current loop consumes it, under the same lock as the ACK.
+    private TaskCompletionSource _roomLeaseRecovery = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private bool RoomPublicationSuspended(BridgeAccountContext owner, long generation) =>
+        _publicationSuspended?.Invoke(owner, generation) == true ||
+        RealtimePresenceStatus is not (1 or 2) || Generation != generation ||
+        Volatile.Read(ref _roomLeaseRecovery).Task.IsCompleted;
 
     internal bool HasRoomPublication(BridgeAccountContext owner, long generation) =>
         IsCurrentRoomKeepalive(owner, generation) &&
@@ -72,7 +80,9 @@ internal sealed partial class ScmAccountBridgeHost
                             // No cached successful heartbeat, auth fallback or business write replay.
                             interval = TimeSpan.FromTicks(Math.Min(interval.Ticks * 2, TimeSpan.FromSeconds(60).Ticks));
                         }
-                        await Task.Delay(interval, token).ConfigureAwait(false);
+                        var recovery = Volatile.Read(ref _roomLeaseRecovery).Task;
+                        try { await recovery.WaitAsync(interval, RealtimeClock, token).ConfigureAwait(false); }
+                        catch (TimeoutException) { /* Normal renewal interval. */ }
                     }
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -98,6 +108,12 @@ internal sealed partial class ScmAccountBridgeHost
         RoomRenewalScope? renewal = null;
         try
         {
+            lock (_realtimeGate)
+            {
+                if (!IsCurrentRoomKeepalive(owner, generation)) return;
+                if (_roomLeaseRecovery.Task.IsCompleted)
+                    Volatile.Write(ref _roomLeaseRecovery, new(TaskCreationOptions.RunContinuationsAsynchronously));
+            }
             if (!IsCurrentRoomKeepalive(owner, generation) || RoomPublicationSuspended(owner, generation)) return;
             if (CoreSpacesCutover)
             {
@@ -107,7 +123,7 @@ internal sealed partial class ScmAccountBridgeHost
             // Reconfirm membership before every lease. Reads alone do not renew anything.
             var directory = await GetPartyRoomsCoreAsync(owner, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            if (!IsCurrentRoomKeepalive(owner, generation)) return;
+            if (!IsCurrentRoomKeepalive(owner, generation) || RoomPublicationSuspended(owner, generation)) return;
             _roomOverlay.ApplyDirectory(owner, generation, ProjectRoomOverlayIdentity(directory, owner), OverlayLocalHandle());
             RecordRoomMembership(owner, generation, directory.CurrentRoomId);
             if (!directory.SupportsMembershipKeepalive || directory.CurrentRoomId is null) return;

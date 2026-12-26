@@ -4,7 +4,7 @@ using StarBridge.HostRuntime.Overlay;
 // 0.7.3 overlay v2 storage (user, 11-07: "我觉得需要把之前浮层存的全部重置掉，这完全是一个新的东西了"):
 // v2 keeps its own files in OverlayWorkspaceStore.V2Folder and starts from defaults on the visor. The earlier
 // overlay files are never read, written or deleted, so 0.7.2.1 still finds them as they were. The overlay hotkey
-// stays in the shared desktop.config. The one-time line shows once for users who had the earlier overlay.
+// stays in the shared desktop.config. The one-time upgrade line is gone since 0.7.5.1 (D87).
 // (The 11-06 one-time switch to the visor is gone; this file used to test it.)
 internal static class OverlayVisorSwitchTests
 {
@@ -22,13 +22,11 @@ internal static class OverlayVisorSwitchTests
                 var state = V2(root, versioned).Load();
                 Check(state.Settings.Skin == OverlaySkin.Visor && state.Settings.EffectiveRequestedSkin == OverlaySkin.Visor,
                     "a fresh install starts on the visor" + tag);
-                Check(!Directory.Exists(root) && !state.VisorSwitchNotice, "a fresh install writes nothing and shows no line" + tag);
+                Check(!Directory.Exists(root), "a fresh install writes nothing" + tag);
                 Check(state.Presets.All(preset => preset.Settings.CalmDisplay == OverlayCalmDisplay.Off),
                     "v2 starts with calm display off (user, 11-07)" + tag);
                 Check(new OverlayWorkspaceStore(root, enableSourcePresets: versioned).Load().Settings.CalmDisplay != OverlayCalmDisplay.Off,
                     "the earlier storage keeps its own default" + tag);
-                V2(root, versioned).DismissVisorNotice();
-                Check(!Directory.Exists(root), "dismissing without a line writes nothing" + tag);
             });
 
             // A user of the earlier overlay: v2 starts from defaults, the old files stay byte for byte.
@@ -43,12 +41,11 @@ internal static class OverlayVisorSwitchTests
                 Check(state.Presets.All(preset => preset.Settings.AutoOpenOverlayOnGameStart && preset.Settings.AutoFocusGameWindowOnOpen),
                     "every preset v2 has not saved shows the kept choices" + tag);
                 Check(state.Hotkey.Binding == OldHotkey && !state.Hotkey.Enabled, "the overlay hotkey and its switch stay" + tag);
-                Check(state.VisorSwitchNotice, "the old user gets the one-time line" + tag);
                 Check(Same(before, Snapshot(root)) && !Directory.Exists(Path.Combine(root, OverlayWorkspaceStore.V2Folder)),
                     "a read writes nothing" + tag);
 
                 state = V2(root, versioned).Apply(Save(state, state.Settings with { Opacity = 0.5 }));
-                Check(Math.Abs(state.Settings.Opacity - 0.5) < 0.001 && state.VisorSwitchNotice, "a save keeps the pending line" + tag);
+                Check(Math.Abs(state.Settings.Opacity - 0.5) < 0.001, "the save is read back" + tag);
                 Check(File.Exists(Path.Combine(root, OverlayWorkspaceStore.V2Folder, OverlayWorkspaceStore.CarriedFile)),
                     "the first save stores the kept choices in the v2 folder" + tag);
                 Check(Same(before, Snapshot(root)), "a save leaves every earlier file as it was, desktop.config included" + tag);
@@ -61,13 +58,14 @@ internal static class OverlayVisorSwitchTests
                 Check(!v2Files.Any(name => name!.Contains(".tmp", StringComparison.Ordinal) || name!.Contains(".rollback", StringComparison.Ordinal)),
                     "no temporary files are left" + tag);
 
-                V2(root, versioned).DismissVisorNotice();
+                // The marker an earlier version left in the v2 folder changes nothing and stays as it is.
+                var marker = Path.Combine(root, OverlayWorkspaceStore.V2Folder, "overlay.v2-notice.json");
+                Check(!File.Exists(marker), "no notice marker is written any more" + tag);
+                File.WriteAllText(marker, "{\"schemaVersion\":1}");
                 state = V2(root, versioned).Load();
-                Check(!state.VisorSwitchNotice && Math.Abs(state.Settings.Opacity - 0.5) < 0.001 && state.Settings.Skin == OverlaySkin.Visor,
-                    "the line shows once; the v2 save stays" + tag);
-                Check(File.Exists(Path.Combine(root, OverlayWorkspaceStore.V2Folder, OverlayWorkspaceStore.V2NoticeFile)),
-                    "the marker lives in the v2 folder" + tag);
-                Check(Same(before, Snapshot(root)), "dismissing leaves the earlier files as they were" + tag);
+                Check(Math.Abs(state.Settings.Opacity - 0.5) < 0.001 && state.Settings.Skin == OverlaySkin.Visor,
+                    "the v2 save stays beside an old notice marker" + tag);
+                Check(File.ReadAllText(marker) == "{\"schemaVersion\":1}", "the old marker is left as it was" + tag);
 
                 // The copy happened once: a later change to the earlier file is not read.
                 File.WriteAllText(Path.Combine(root, "overlay.settings"),
@@ -83,13 +81,14 @@ internal static class OverlayVisorSwitchTests
                     "the earlier storage still reads the user's old settings" + tag);
             });
 
-            // Dismissing the line first also stores the copy.
+            // The first save alone stores the copy (closing the removed line used to do it too).
             WithRoot(root =>
             {
                 OldUser(root);
-                V2(root, versioned).DismissVisorNotice();
+                var first = V2(root, versioned).Load();
+                V2(root, versioned).Apply(Save(first, first.Settings with { Opacity = 0.5 }));
                 Check(File.Exists(Path.Combine(root, OverlayWorkspaceStore.V2Folder, OverlayWorkspaceStore.CarriedFile)),
-                    "dismissing the line stores the kept choices" + tag);
+                    "the first save stores the kept choices" + tag);
                 File.Delete(Path.Combine(root, "overlay.settings"));
                 Check(V2(root, versioned).Load().Settings.AutoOpenOverlayOnGameForeground, "the copy stays after the earlier file is gone" + tag);
             });
@@ -173,9 +172,12 @@ internal static class OverlayVisorSwitchTests
             WithRoot(root =>
             {
                 OldUser(root);
-                V2(root, versioned).DismissVisorNotice(); // the v2 folder exists with its two markers
+                var saved = V2(root, versioned).Load();
+                V2(root, versioned).Apply(Save(saved, saved.Settings with { Opacity = 0.5 })); // the v2 folder exists with its files
                 var v2 = Path.Combine(root, OverlayWorkspaceStore.V2Folder);
-                var v2Before = Directory.GetFiles(v2).ToDictionary(path => Path.GetFileName(path)!, File.ReadAllBytes);
+                var v2Before = Directory.GetFiles(v2)
+                    .Where(path => !Path.GetFileName(path).StartsWith("overlay.workspace-backup", StringComparison.Ordinal))
+                    .ToDictionary(path => Path.GetFileName(path)!, File.ReadAllBytes);
                 var before = Snapshot(root);
                 var state = V2(root, versioned).Load();
                 string? code = null;
@@ -253,7 +255,7 @@ internal static class OverlayVisorSwitchTests
             File.WriteAllText(Path.Combine(root, "overlay.settings"),
                 (OverlayDisplaySettings.Default with { Skin = skin, RequestedSkin = skin }).Serialize());
             var state = new OverlayWorkspaceStore(root).Load();
-            Check(state.Settings.EffectiveRequestedSkin == skin && !state.VisorSwitchNotice, skin + " is not switched");
+            Check(state.Settings.EffectiveRequestedSkin == skin, skin + " is not switched");
             Check(Directory.GetFiles(root).Length == 1, skin + ": a read writes nothing");
             state = new OverlayWorkspaceStore(root).Apply(Save(state, state.Settings with { Opacity = 0.7 }));
             state = new OverlayWorkspaceStore(root).Load();

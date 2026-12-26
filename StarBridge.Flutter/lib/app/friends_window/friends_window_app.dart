@@ -1,3 +1,4 @@
+import '../../shared/relay_services.dart';
 import '../../design_system/interaction/faded_name_tip.dart';
 
 import 'dart:async';
@@ -102,6 +103,10 @@ class _FriendsWindowAppState extends State<FriendsWindowApp> {
       _opening = opening;
       _revision = revision;
       _view = MenuFriendsView.parse(payload['view']);
+      relayServices.acceptWindow(
+        _view.services,
+        () => unawaited(_action('serviceUpdate', '', '')),
+      );
       _presentation = WindowPresentation.decode(payload['presentation']);
       _hasSnapshot = true;
       _failed = false;

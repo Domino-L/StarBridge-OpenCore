@@ -1,3 +1,10 @@
+import 'dart:async';
+
+import '../../features/account/account_relay_features.dart';
+import '../../features/account/account_safety_dialog.dart';
+import '../../features/account/bridge_account_safety.dart';
+import '../../features/common/sanction_notice.dart';
+
 import 'dart:convert';
 
 import '../composition/profile_auto_zone_host.dart';
@@ -10,6 +17,7 @@ import '../../design_system/interaction/faded_name_tip.dart';
 import 'package:flutter/material.dart';
 
 import '../../features/account/account_models.dart';
+import '../../features/account/sign_in_verification.dart';
 import '../../features/communities/community_recent_opens.dart';
 import '../../features/settings/notification_settings_common.dart';
 import '../../features/personal_profile/bridge_profile_wallpaper_packs.dart';
@@ -50,6 +58,7 @@ import '../composition/account_menu_motion.dart';
 import '../composition/chat_bubble_composition.dart';
 import '../composition/app_composition.dart';
 import '../composition/own_profile_card_composition.dart';
+import '../composition/sign_in_verification_composition.dart';
 import '../composition/guide_composition.dart';
 import '../../shared/guide/guide_scope.dart';
 import '../composition/message_groups_host.dart';
@@ -215,6 +224,31 @@ class _StarBridgeAppState extends State<StarBridgeApp>
       .registerCache(_inlineImages);
   final _navigationRequests = ValueNotifier<OpenDestinationIntent?>(null);
   late final StartupPromptQueue _prompts;
+  bool _appealOpen = false;
+
+  Future<void> _openAppeal(BuildContext context) async {
+    if (!mounted || !context.mounted || _appealOpen) return;
+    final composition = widget.composition;
+    _appealOpen = true;
+    try {
+      await showAccountSafetyDialog(
+        context,
+        BridgeAccountSafety(
+          composition.firstUseSession,
+          scmOnly: () =>
+              relayAccountFeaturesBlocked(composition.account.projection),
+        ),
+      );
+    } finally {
+      _appealOpen = false;
+    }
+  }
+
+  void _openWindowAppeal() {
+    final overlay = _prompts.navigator?.overlay;
+    if (overlay != null) unawaited(_openAppeal(overlay.context));
+  }
+
   late HandleMismatchFlow _handleMismatch;
   ProductFirstUseFlow? _firstUse;
   void _forwardDestination() =>
@@ -312,6 +346,7 @@ class _StarBridgeAppState extends State<StarBridgeApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.composition.openSanctionAppeal = _openWindowAppeal;
     _background.addListener(_applyUserBackground);
     _bindImages();
     _prompts =
@@ -348,6 +383,8 @@ class _StarBridgeAppState extends State<StarBridgeApp>
       _forwardDestination();
     }
     if (oldWidget.composition != widget.composition) {
+      oldWidget.composition.openSanctionAppeal = null;
+      widget.composition.openSanctionAppeal = _openWindowAppeal;
       _unwatchRecentOpensAccount(oldWidget.composition);
       _watchRecentOpensAccount();
       _releaseImages?.call();
@@ -386,6 +423,7 @@ class _StarBridgeAppState extends State<StarBridgeApp>
 
   @override
   void dispose() {
+    widget.composition.openSanctionAppeal = null;
     _unwatchRecentOpensAccount(widget.composition);
     _recentOpens.dispose();
     widget.navigationRequests?.removeListener(_forwardDestination);
@@ -608,10 +646,18 @@ class _StarBridgeAppState extends State<StarBridgeApp>
                 child: LoginDiagnosticsScope(
                   readReport:
                       widget.composition.applicationSupport.readLoginReport,
-                  child: ProfileAutoZoneHost(
-                    key: ObjectKey(widget.composition),
-                    app: widget.composition,
-                    child: composeOwnProfileCard(widget.composition, app),
+                  child: SignInVerificationScope(
+                    prepare: composeSignInVerification(
+                      widget.composition.firstUseSession,
+                    ),
+                    child: ProfileAutoZoneHost(
+                      key: ObjectKey(widget.composition),
+                      app: widget.composition,
+                      child: SanctionActions(
+                        open: _openAppeal,
+                        child: composeOwnProfileCard(widget.composition, app),
+                      ),
+                    ),
                   ),
                 ),
               );

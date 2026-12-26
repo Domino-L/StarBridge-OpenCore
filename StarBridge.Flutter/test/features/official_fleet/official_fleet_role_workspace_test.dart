@@ -62,18 +62,21 @@ Future<void> _settings(
   WidgetTester tester,
   ManagementFake port, {
   double width = 1000,
+  bool members = false,
 }) async {
   addTearDown(port.changes.close);
-  await pump(
-    tester,
-    OfficialFleetRoleSettings(
+  Widget view(bool show) => SizedBox(
+    height: 900,
+    child: OfficialFleetRoleSettings(
       port: port,
       source: source,
-      viewerIsLeader: true,
+      summary: port,
+      showMembers: show,
       onAuthorityRead: () async {},
     ),
-    window: Size(width, 1000),
   );
+  await pump(tester, view(true), window: Size(width, 1000));
+  if (!members) await pump(tester, view(false), window: Size(width, 1000));
 }
 
 Future<void> _activeEditor(
@@ -210,11 +213,7 @@ void main() {
         find.descendant(of: row, matching: find.byType(FleetRoleSwatch)),
       );
       expect(swatch.value, fleetRoleColorValue(_role()));
-      expect(
-        find.descendant(of: row, matching: find.text('人数待读取')),
-        findsOneWidget,
-      );
-      await _tap(tester, find.text('读取本页成员角色'));
+
       expect(
         find.descendant(of: row, matching: find.text('1 位成员')),
         findsOneWidget,
@@ -235,7 +234,7 @@ void main() {
       'members': [...rows, ...rows],
     };
     await _settings(tester, port);
-    await _tap(tester, find.text('读取本页成员角色'));
+
     final row = _roleRow('召集员');
     expect(
       find.descendant(of: row, matching: find.textContaining('2 位')),
@@ -331,14 +330,15 @@ void main() {
   testWidgets('outdated grant is shown and can be revoked as outdated', (
     tester,
   ) async {
-    await _settings(tester, _observedPort(stale: true));
-    await _tap(tester, find.text('查看角色'));
+    final port = _observedPort(stale: true);
+    await _settings(tester, port, members: true);
     expect(find.textContaining('需要重新确认'), findsOneWidget);
-    expect(find.text('无额外角色'), findsNothing);
-    expect(find.text('撤销'), findsNothing);
-    await _tap(tester, find.text('设置角色'));
+    await _tap(tester, find.text('⋯').first);
+    await _tap(tester, find.text('撤销角色'));
     expect(find.text('需要重新确认'), findsOneWidget);
-    expect(find.text('撤销旧指派'), findsOneWidget);
+    await _tap(tester, find.byKey(const ValueKey('assign-option-rally-lead')));
+    await _tap(tester, find.byKey(const Key('member-role-assign')));
+    expect(port.writes.single.$1, 'revokeRole');
   });
 
   testWidgets('permission edit keeps an existing delegation bit', (
@@ -450,7 +450,7 @@ void main() {
   ) async {
     final port = _observedPort();
     await _settings(tester, port);
-    await _tap(tester, find.text('读取本页成员角色'));
+
     await _tap(tester, find.text('编辑'));
     expect(_action(tester, 'role-delete').kind, StarBridgeActionKind.quiet);
     await _tap(tester, find.byKey(const Key('role-delete')));

@@ -21,7 +21,7 @@ internal sealed class LegacyPasswordRecoveryClient : IDisposable
             baseUri.UserInfo.Length != 0 || baseUri.Query.Length != 0 || baseUri.Fragment.Length != 0)
             throw new ArgumentException("Password recovery requires HTTPS or a loopback test endpoint.", nameof(baseUri));
         _baseUri = baseUri;
-        _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
+        _http = new HttpClient(new RelayServicePolicy.Guard(handler ?? new HttpClientHandler { AllowAutoRedirect = false }, unavailableAsNetworkError: true)) { Timeout = TimeSpan.FromSeconds(20) };
         Support.RelayClientVersion.Apply(_http);
     }
 

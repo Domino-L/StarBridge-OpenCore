@@ -11,7 +11,9 @@ import 'package:flutter/material.dart';
 import '../../design_system/interaction/starbridge_field_frame.dart';
 import '../../design_system/interaction/starbridge_select_form_field.dart';
 
+import '../../design_system/components/starbridge_page_state.dart';
 import '../../app/localization/app_strings.dart';
+import '../../app/routing/open_destination_intent.dart';
 import '../../platform/window/native_viewport_visibility.dart';
 import '../../design_system/controls/semantic_action_style.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
@@ -217,7 +219,7 @@ class _PartyRoomsPageState extends State<PartyRoomsPage> {
                   if (module.commandMessage != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
-                      child: RoomFeedback(module.commandMessage!),
+                      child: RoomFeedback(module.commandMessage!, sanction: module.commandSanction),
                     ),
                   const SizedBox(height: 12),
                 ],
@@ -310,10 +312,7 @@ class _PartyRoomsPageState extends State<PartyRoomsPage> {
                         if (_filterTags.isNotEmpty || _query.text.isNotEmpty)
                           StarBridgeActionButton(
                             kind: StarBridgeActionKind.quiet,
-                            onActivate: (_) => setState(() {
-                              _filterTags = {};
-                              _query.clear();
-                            }),
+                            onActivate: (_) => _clearFilters(),
                             child: Text(tagCopy(context, 'clear')),
                           ),
                       ],
@@ -347,7 +346,15 @@ class _PartyRoomsPageState extends State<PartyRoomsPage> {
                                   AppStrings.of(context)
                                       .text('navigation.rooms'),
                                 ) ??
-                                Center(child: Text(t('signedOut'))),
+                                StarBridgePageState.signedOut(
+                                  body: t('signedOutBody'),
+                                  onAction: (_) => Actions.invoke(
+                                    context,
+                                    const OpenDestinationIntent(
+                                      '/settings/account',
+                                    ),
+                                  ),
+                                ),
                           RoomReadState.unavailable => Center(
                             child: Text(t('error.${module.failure}')),
                           ),
@@ -415,13 +422,14 @@ class _PartyRoomsPageState extends State<PartyRoomsPage> {
       );
     }
     if (rooms.isEmpty) {
-      return Center(
+      final filtered = _filterTags.isNotEmpty || _query.text.isNotEmpty;
+      return StarBridgePageState.empty(
         key: const Key('rooms-empty'),
-        child: Text(
-          _filterTags.isNotEmpty || _query.text.isNotEmpty
-              ? tagCopy(context, 'noMatches')
-              : t('empty'),
-        ),
+        title: filtered ? tagCopy(context, 'noMatches') : t('empty'),
+        body: filtered ? null : t('emptyBody'),
+        // 创建房间 stays in the page header; the card does not repeat it.
+        secondaryLabel: filtered ? tagCopy(context, 'clear') : null,
+        onSecondary: filtered ? (_) => _clearFilters() : null,
       );
     }
     if (!current) {
@@ -479,4 +487,9 @@ class _PartyRoomsPageState extends State<PartyRoomsPage> {
     );
     return RoomWorkspaceLayout(members: members, chat: panel);
   }
+
+  void _clearFilters() => setState(() {
+    _filterTags = {};
+    _query.clear();
+  });
 }

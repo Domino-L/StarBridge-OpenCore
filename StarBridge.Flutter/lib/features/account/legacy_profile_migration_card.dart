@@ -144,7 +144,7 @@ class _LegacyProfileMigrationCardState
               bodyKey: completed
                   ? 'migration.completedBody'
                   : 'migration.scope',
-              color: completed ? tokens.colors.success : tokens.colors.accent,
+              color: completed ? tokens.colors.success : tokens.colors.info,
             ),
             SizedBox(height: tokens.space.sm),
             Text(

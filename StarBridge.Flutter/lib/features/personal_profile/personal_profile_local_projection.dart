@@ -2,8 +2,11 @@ import '../hangar/local_hangar_manufacturers.dart';
 import '../hangar/local_hangar_port.dart';
 import '../../shared/ships/ship_catalog_display.dart';
 import '../ships/ship_info_view.dart';
+import 'profile_showcase_extensions.dart';
+import 'personal_profile_auto_import_validation.dart';
 import 'personal_profile_main_role.dart';
 import 'personal_profile_models.dart';
+import 'profile_background_reset_model.dart';
 import 'personal_profile_showcases.dart';
 import 'personal_profile_collaboration.dart';
 import 'personal_profile_favorite_modules.dart';
@@ -51,8 +54,17 @@ PersonalProfileSnapshot projectLocalProfile(
   bool readOnly = false,
   Set<String> preferLocalGroups = const {},
   bool autoImportPending = false,
+  Set<String> heldGroups = const {},
   ProfileBackgroundReset? backgroundReset,
 }) {
+  final savedLayout = {
+    for (final field in const [
+      'modules',
+      'favoriteShipIds',
+      'achievementShowcase',
+    ])
+      field: ?content?[field],
+  };
   final remoteAvailable =
       remote.availability == PersonalProfileAvailability.available;
   bool preferLocal(String group) =>
@@ -82,11 +94,21 @@ PersonalProfileSnapshot projectLocalProfile(
       if (authoritative(entry.key)) content.remove(entry.value);
     }
     if (authoritative('playStyle')) content.remove('mainRole');
-    if (authoritative('layout')) {
+    // An empty local shell is no layout the owner chose: keep the old page's
+    // own one on screen while other local layout values wait to be saved.
+    final keepsOldLayout =
+        preferLocal('layout') &&
+        remote.presentation!.origins['layout'] == 'linkedLegacy' &&
+        (content['fieldStates'] as Map?)?['modules'] != true &&
+        !hasSavedProfileLayout(content);
+    if (authoritative('layout') || keepsOldLayout) {
       // The remote layout already holds its showcase list and picks.
-      content
-        ..remove('showcases')
-        ..remove('achievementShowcase');
+      content.remove('showcases');
+      if (!keepsOldLayout) {
+        content
+          ..remove('achievementShowcaseExtras')
+          ..remove('achievementShowcase');
+      }
       content['modules'] = [
         for (final module in remote.moduleLayout)
           {
@@ -247,7 +269,12 @@ PersonalProfileSnapshot projectLocalProfile(
               hangar.savedAt?.toLocal().toString().split('.').first ?? '',
           unresolvedFavoriteCount: unresolved,
         );
-  final layout = needsCreation
+  final main =
+      PersonalProfileShowcases.parseAchievements(
+        content?['achievementShowcase'],
+      ) ??
+      remote.showcaseData.achievementShowcase;
+  final sourceLayout = needsCreation
       ? const [
           PersonalProfileModuleLayoutItem(
             moduleId: PersonalProfileModuleIds.favoriteShips,
@@ -268,9 +295,18 @@ PersonalProfileSnapshot projectLocalProfile(
               'modules',
               'showcases',
               'achievementShowcase',
+              'achievementShowcaseExtras',
             ].any(content.containsKey)
       ? remote.moduleLayout
       : savedProfileLayout(content);
+  final layout = content?['achievementShowcaseExtras'] is List
+      ? ProfileAchievementSlots.attach(
+          sourceLayout,
+          content?['achievementShowcaseExtras'],
+          editable: true,
+          main: main,
+        )
+      : ProfileAchievementSlots.uniqueLayout(sourceLayout, main);
   final style = (content?['playStyle'] as Map?)?.cast<String, Object?>();
   final recoverEmptyStyle =
       preferLocal('playStyle') && content?['preserveEmptyFields'] != true;
@@ -370,11 +406,7 @@ PersonalProfileSnapshot projectLocalProfile(
         layout,
         PersonalProfileShowcaseIds.achievementProgress,
       ),
-      achievementShowcase:
-          PersonalProfileShowcases.parseAchievements(
-            content?['achievementShowcase'],
-          ) ??
-          remote.showcaseData.achievementShowcase,
+      achievementShowcase: main,
       mainRoleEditable: true, // Saved beside the local file (11-05).
       achievementCount: remoteAvailable
           ? remote.showcaseData.achievementCount
@@ -399,6 +431,8 @@ PersonalProfileSnapshot projectLocalProfile(
           : const [],
       accountCallSign: accountCallSign,
       autoImportPending: autoImportPending,
+      heldGroups: heldGroups,
+      savedLayout: savedLayout,
       showLocalFavoriteShips:
           preferLocal('favorites') &&
           favoriteIds != null &&

@@ -91,7 +91,7 @@ public sealed partial class OAuthPkceClient
                 "participationInterests" or "shipWishlist" or "favoriteShipCodes" or "mainRole" or
                 "showOnlineTime" or "onlineTimeStart" or "onlineTimeEnd" or "availabilityTimeZoneId" or
                 "availabilityWindows" or "modules" or "showcases" or "achievementShowcase" or
-                "favoriteShowcaseExtra" or "favoriteShowcaseExtras" ? field : "unknown");
+                "favoriteShowcaseExtra" or "favoriteShowcaseExtras" or "achievementShowcaseExtras" ? field : "unknown");
         }
         catch (Exception error) when (error is JsonException or IOException or HttpRequestException or InvalidOperationException or NotSupportedException)
         {
@@ -110,6 +110,8 @@ public sealed partial class OAuthPkceClient
             edit.Content is null || edit.Content.PresenceIntent is not null ||
             !PersonalProfileShowcasePolicy.ValidShowcases(edit.Content.Showcases) ||
             !PersonalProfileShowcasePolicy.ValidAchievements(edit.Content.AchievementShowcase) ||
+            // Not tied to the layout group: every edit sends the whole page back, these included.
+            !PersonalProfileShowcasePolicy.ValidAchievementExtras(edit.Content.AchievementShowcaseExtras) ||
             // The 4th showcase ship travels only here; a module keeps at most 3
             // because released clients reject a module with 4 selections.
             (edit.Content.Modules ?? []).Any(module => module?.FavoriteShipIds is { Length: > PersonalProfileContractPolicy.MaximumFavoriteShips }) ||

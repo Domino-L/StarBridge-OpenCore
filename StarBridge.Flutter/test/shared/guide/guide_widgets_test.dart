@@ -155,6 +155,7 @@ void main() {
   setUp(() => _Probe.inits = 0);
   setUpAll(() async {
     for (final font in <String, String>{
+      'MaterialIcons': 'fonts/MaterialIcons-Regular.otf',
       'Source Sans 3': 'assets/fonts/SourceSans3VF-Upright.ttf',
       'Saira': 'assets/fonts/Saira-VF.ttf',
       'Rajdhani': 'assets/fonts/Rajdhani-SemiBold.ttf',

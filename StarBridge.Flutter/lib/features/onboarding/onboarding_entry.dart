@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_snack_bar.dart';
 import '../../design_system/interaction/starbridge_timed_snack_bar.dart';
+import '../game_log/game_telemetry_port.dart';
 import 'onboarding_controller.dart';
 import 'onboarding_copy.dart';
 import 'onboarding_models.dart';
@@ -18,6 +19,7 @@ typedef RegisterOnboardingClose = VoidCallback Function(
 Future<void> openFirstUseSetup(
   BuildContext context,
   OnboardingPort port, {
+  GameTelemetryPort? telemetry,
   Future<String?> Function()? setupSignIn,
   VoidCallback? onOpening,
   bool Function()? isCurrent,
@@ -64,6 +66,7 @@ Future<void> openFirstUseSetup(
     builder: (routeContext) => OnboardingPage(
       controller: controller,
       setupSignIn: setupSignIn,
+      telemetry: telemetry,
       isCurrent: () => route.isCurrent,
       registerWindowClose: registerWindowClose == null
           ? null

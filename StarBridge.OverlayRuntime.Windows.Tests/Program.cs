@@ -68,10 +68,14 @@ if (args is ["--community-wide-image-only"]) { CommunityWideImageTests.Run(); re
 if (args.Length == 0) CommunityWideImageTests.Run();
 if (args is ["--hud-present-without-renderer-only"]) { OverlayHudPresentWithoutRendererTests.Run(); return; }
 if (args.Length == 0) OverlayHudPresentWithoutRendererTests.Run();
+if (args is ["--room-reminder-card-only"]) { OverlayRoomReminderCardTests.Run(); return; }
+if (args.Length == 0) OverlayRoomReminderCardTests.Run();
 if (args is ["--overlay-rally-only"]) { RallyReminderTests.Run(); return; }
 if (args is ["--overlay-usage-only"]) { OverlayUsageClockTests.Run(); return; }
 if (args.Length == 0) OverlayUsageClockTests.Run();
 if (args.Length == 0) RallyReminderTests.Run();
+if (args is ["--overlay-leaderboard-place-only"]) { await LeaderboardPlaceOverlayTests.Run(); return; }
+if (args.Length == 0) await LeaderboardPlaceOverlayTests.Run();
 if (args is ["--member-paging-boundaries-only"]) { OverlayMemberPagingBoundaryTests.RunAll(); return; }
 if (args.Length == 0) OverlayMemberPagingBoundaryTests.RunAll();
 if (args is ["--verdict-catalog-2050", var verdictCatalogOutput])
@@ -104,6 +108,8 @@ if (args is ["--update-nightfall-goldens"])
 if (args is ["--nightfall-events-fit", var fitOut, ..]) { OverlayVisorTests.NightfallEventsFit(fitOut, args.Length > 2 ? args[2] : null); return; }
 if (args is ["--nightfall-events-chat-only"])
 { OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunNightfallEventsChat), () => OverlayVisorTests.RunNightfallEventsChat()); return; }
+if (args is ["--nightfall-beat-only"])
+{ OverlayVisorTests.RunNightfallBeat(); return; }
 if (args is ["--nightfall-members-only"])
 { OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunNightfallMembers), () => OverlayVisorTests.RunNightfallMembers()); return; }
 if (args is ["--nightfall-hooks-only"])
@@ -123,6 +129,8 @@ if (args is ["--nightfall-banner-only"])
 { OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunNightfallBanner), OverlayVisorTests.RunNightfallBanner); return; }
 if (args.Length is 2 or 3 && args[0] == "--nightfall-rally-frames")
 { OverlayVisorTests.NightfallRallyFrames(args[1], args.Length == 3 ? args[2] : null); return; }
+if (args is ["--visor-game-markup-only"])
+{ OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.GameMarkup), OverlayVisorTests.GameMarkup); return; }
 if (args is ["--visor-open-appearance-only"])
 { OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunOpenAppearance), OverlayVisorTests.RunOpenAppearance); return; }
 if (args is ["--verdict-v2-opening-only"])
@@ -132,17 +140,29 @@ if (args is ["--nightshade-v2-transitions", var transitionOutput, ..]) { Overlay
         if (args is ["--nightshade-v2-hide", var hideOutput, ..]) { OverlayVisorTests.NightshadeHidePictures(hideOutput, args.Length > 2 ? args[2] : null); return; }
 if (args is ["--nightshade-v2-banner", var bandOutput, ..]) { OverlayVisorTests.NightshadeBandPictures(bandOutput, args.Length > 2 ? args[2] : null); return; }
 if (args is ["--visor-notice-frames", var noticeOutput, ..]) { OverlayVisorTests.NoticeBeamPictures(noticeOutput, args.Length > 2 ? args[2] : null); return; }
+if (args is ["--visor-rank-notice-only"])
+{
+    OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunRankNotice), OverlayVisorTests.RunRankNotice);
+    OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunRankCutIn), OverlayVisorTests.RunRankCutIn);
+    return;
+}
+if (args is ["--rank-notice-band", var rankBandOutput, ..]) { OverlayVisorTests.RankNoticeBandPictures(rankBandOutput, args.Length > 2 ? args[2] : null); return; }
 if (args.Length == 0 || args is ["--visor-only"])
     OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunNightshadeAppearance), OverlayVisorTests.RunNightshadeAppearance);
 if (args is ["--visor-intro-frames"]) { OverlayVisorTests.IntroFrames(); return; }
 if (args is ["--visor-health-rings"]) { OverlayVisorTests.HealthRings(); return; }
 if (args is ["--visor-health-motion"]) { OverlayVisorTests.HealthMotion(); return; }
 if (args is ["--visor-catalog"]) { OverlayVisorTests.Catalog(); return; }
+if (args is ["--visor-members-telemetry-only"]) { OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunMembersTelemetry), OverlayVisorTests.RunMembersTelemetry); return; }
+if (args is ["--visor-members-header-only"]) { OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunMembersHeader), OverlayVisorTests.RunMembersHeader); return; }
 if (args is ["--visor-text-widths"]) { OverlayVisorTests.TextWidths(); return; }
 if (args is ["--visor-only"] || args.Length == 0)
 {
+    OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunMembersHeader), OverlayVisorTests.RunMembersHeader);
+    OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunMembersTelemetry), OverlayVisorTests.RunMembersTelemetry);
     OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests), OverlayVisorTests.Run);
     OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorUnknownTests), OverlayVisorUnknownTests.Run);
+    OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.GameMarkup), OverlayVisorTests.GameMarkup);
     OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorEventTests), OverlayVisorEventTests.Run);
     OverlayVisorTests.RunVisorCheck(nameof(ReminderCardPictureTests), ReminderCardPictureTests.Run);
     OverlayVisorTests.RunVisorCheck(nameof(OverlayV2HiddenAppearanceTests), OverlayV2HiddenAppearanceTests.Run);
@@ -152,6 +172,9 @@ if (args is ["--visor-only"] || args.Length == 0)
     OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunVerdictOpening), OverlayVisorTests.RunVerdictOpening);
     OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunOpenAppearance), OverlayVisorTests.RunOpenAppearance);
     OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunAppearanceSwitch), OverlayVisorTests.RunAppearanceSwitch);
+    OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunRankNotice), OverlayVisorTests.RunRankNotice);
+    OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunRankCutIn), OverlayVisorTests.RunRankCutIn);
+    OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunNightfallBeat), OverlayVisorTests.RunNightfallBeat);
     OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunNightfallHooks), OverlayVisorTests.RunNightfallHooks);
     OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunLiveAppearanceOptions), OverlayVisorTests.RunLiveAppearanceOptions);
     OverlayVisorTests.RunVisorCheck(nameof(OverlayVisorTests.RunNightfallMembers), () => OverlayVisorTests.RunNightfallMembers());

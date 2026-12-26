@@ -7,6 +7,7 @@ import '../party_rooms/party_rooms_module.dart';
 import '../tools/mission_records_controller.dart';
 import '../tools/mission_records_port.dart';
 import 'home_live_data.dart';
+import 'home_news.dart';
 import 'home_official_status.dart';
 
 /// Home owns only the foreground refresh lease and the display clock.
@@ -35,6 +36,7 @@ class HomeLiveSession extends StatefulWidget {
     VoidCallback retryHangar,
     ValueListenable<bool> live,
     HomeStatusController? status,
+    HomeNewsController? news,
   )
   builder;
 
@@ -47,6 +49,8 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
   final _ticks = ValueNotifier(0);
   final _live = ValueNotifier(false);
   HomeStatusController? _status;
+  HomeNewsController? _news;
+  String _languageCode = 'zh';
   // Created on first use (the first build), never by dispose: a session that
   // closed before this state was built must not be asked for a port then.
   MissionRecordsPort? _recordsPort;
@@ -54,6 +58,7 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
   MissionRecordsController get _records =>
       _recordsController ??= MissionRecordsController(
         _recordsPort = widget.data.createMissionRecords?.call(),
+        active: false,
       );
   Timer? _clock, _rooms;
   DateTime? _boundary, _attemptedBoundary;
@@ -75,10 +80,20 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
     if (widget.data.officialStatus case final port?) {
       _status = HomeStatusController(port);
     }
+    if (widget.data.news case final port?) {
+      _news = HomeNewsController(port);
+    }
     widget.scrollMetrics.addListener(_queueUpdate);
     widget.data.accountChanges?.addListener(_queueUpdate);
     widget.data.hangar?.addListener(_syncClock);
     widget.data.rally?.addListener(_syncClock);
+    _queueUpdate();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _languageCode = Localizations.localeOf(context).languageCode;
     _queueUpdate();
   }
 
@@ -90,6 +105,12 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
         _status?.dispose();
         final port = widget.data.officialStatus;
         _status = port == null ? null : HomeStatusController(port);
+        _queueUpdate();
+      }
+      if (oldWidget.data.news != widget.data.news) {
+        _news?.dispose();
+        final port = widget.data.news;
+        _news = port == null ? null : HomeNewsController(port);
         _queueUpdate();
       }
       oldWidget.data.hangar?.removeListener(_syncClock);
@@ -128,7 +149,9 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
   }
 
   void _updateWork() {
-    _status?.setActive(widget.active && widget.shown && _foreground);
+    final visible = widget.active && widget.shown && _foreground;
+    _status?.setActive(visible);
+    _news?.setActive(visible, languageCode: _languageCode);
     _live.value = widget.shown && _shelvesInView;
     final kind = widget.data.accountKind();
     if (kind != _readKind) {
@@ -159,6 +182,7 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
       _rooms = null;
     }
 
+    _recordsController?.setActive(_readVisible && widget.shown);
     if (!_readVisible) {
       _clock?.cancel();
       _clock = null;
@@ -176,7 +200,6 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
       _boundary = null;
       unawaited(_readHangar());
     }
-    if (!_records.loaded && !_records.loading) unawaited(_records.load());
     _tick();
     _syncClock();
   }
@@ -273,6 +296,7 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
     _recordsPort?.dispose();
     _ticks.dispose();
     _status?.dispose();
+    _news?.dispose();
     _live.dispose();
     super.dispose();
   }
@@ -284,6 +308,7 @@ class _HomeLiveSessionState extends State<HomeLiveSession>
     () => unawaited(_readHangar()),
     _live,
     _status,
+    _news,
   );
 }
 

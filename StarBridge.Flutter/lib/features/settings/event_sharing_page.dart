@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
-import '../../app/localization/account_card_title.dart';
 import '../../app/localization/app_strings.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/bridge/bridge_client_session.dart';
@@ -249,25 +248,22 @@ class _EventSharingPageState extends State<EventSharingPage> {
                 labelKey: 'settings.privacy.events.pending',
               ),
               Text(
-                withAccountCardTitle(
-                  context,
-                  strings.text(
-                    c.scmOnlyUnavailable
-                        ? 'settings.privacy.events.scmOnly'
-                        : c.error != null
-                        ? 'settings.privacy.events.unavailable'
-                        : c.snapshot == null
-                        ? 'settings.privacy.loading'
-                        : !firstUse && c.state == 'unconfirmed'
-                        ? 'settings.privacy.events.publicationUnconfirmed'
-                        : c.snapshot!['publicationEnabled'] == false
-                        ? (firstUse
-                              ? 'settings.privacy.events.firstUseOff'
-                              : 'settings.privacy.events.off')
-                        : c.state == 'active'
-                        ? 'settings.privacy.events.active'
-                        : 'settings.privacy.events.savedPaused',
-                  ),
+                strings.text(
+                  c.scmOnlyUnavailable
+                      ? 'settings.privacy.events.scmOnly'
+                      : c.error != null
+                      ? 'settings.privacy.events.unavailable'
+                      : c.snapshot == null
+                      ? 'settings.privacy.loading'
+                      : !firstUse && c.state == 'unconfirmed'
+                      ? 'settings.privacy.events.publicationUnconfirmed'
+                      : c.snapshot!['publicationEnabled'] == false
+                      ? (firstUse
+                            ? 'settings.privacy.events.firstUseOff'
+                            : 'settings.privacy.events.off')
+                      : c.state == 'active'
+                      ? 'settings.privacy.events.active'
+                      : 'settings.privacy.events.savedPaused',
                 ),
               ),
             ],
@@ -351,25 +347,22 @@ class _EventSharingPageState extends State<EventSharingPage> {
                   labelKey: 'settings.privacy.events.pending',
                 ),
                 Text(
-                  withAccountCardTitle(
-                    context,
-                    strings.text(
-                      c.scmOnlyUnavailable
-                          ? 'settings.privacy.events.scmOnly'
-                          : c.error != null
-                          ? 'settings.privacy.events.unavailable'
-                          : c.snapshot == null
-                          ? 'settings.privacy.loading'
-                          : !firstUse && c.state == 'unconfirmed'
-                          ? 'settings.privacy.events.publicationUnconfirmed'
-                          : c.snapshot!['publicationEnabled'] == false
-                          ? (firstUse
-                                ? 'settings.privacy.events.firstUseOff'
-                                : 'settings.privacy.events.off')
-                          : c.state == 'active'
-                          ? 'settings.privacy.events.active'
-                          : 'settings.privacy.events.savedPaused',
-                    ),
+                  strings.text(
+                    c.scmOnlyUnavailable
+                        ? 'settings.privacy.events.scmOnly'
+                        : c.error != null
+                        ? 'settings.privacy.events.unavailable'
+                        : c.snapshot == null
+                        ? 'settings.privacy.loading'
+                        : !firstUse && c.state == 'unconfirmed'
+                        ? 'settings.privacy.events.publicationUnconfirmed'
+                        : c.snapshot!['publicationEnabled'] == false
+                        ? (firstUse
+                              ? 'settings.privacy.events.firstUseOff'
+                              : 'settings.privacy.events.off')
+                        : c.state == 'active'
+                        ? 'settings.privacy.events.active'
+                        : 'settings.privacy.events.savedPaused',
                   ),
                 ),
               ],

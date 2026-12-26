@@ -33,6 +33,7 @@ class MenuHudBarButton extends StatelessWidget {
             : selected
             ? BridgeInk.selected
             : Colors.transparent,
+        borderRadius: BorderRadius.circular(BridgeRadius.control),
       ),
       child: BridgeMenuAction(
         label: label,
@@ -131,13 +132,12 @@ class MenuHudPlacementToolbar extends StatelessWidget {
     children: [
       Container(
         key: const ValueKey('menu-hud-place-toolbar'),
-        decoration: const BoxDecoration(
+        // D1040 甲: round corners, a soft edge and the shadow; no rules.
+        decoration: BoxDecoration(
           color: BridgeInk.window,
-          border: Border(
-            top: BorderSide(color: BridgeInk.blue),
-            bottom: BorderSide(color: BridgeInk.line),
-          ),
-          boxShadow: [
+          borderRadius: BorderRadius.circular(BridgeRadius.window),
+          border: Border.all(color: BridgeInk.edge),
+          boxShadow: const [
             BoxShadow(color: BridgeInk.placementBarShadow, blurRadius: 40),
           ],
         ),
@@ -262,9 +262,10 @@ class MenuHudPlacementToolbar extends StatelessWidget {
           width: 240,
           margin: const EdgeInsets.only(top: 6),
           padding: const EdgeInsets.symmetric(vertical: 6),
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             color: BridgeInk.window,
-            border: Border(top: BorderSide(color: BridgeInk.blue)),
+            borderRadius: BorderRadius.circular(BridgeRadius.plate),
+            border: Border.all(color: BridgeInk.edge),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -340,10 +341,11 @@ class MenuHudModuleTools extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             color: BridgeInk.window,
-            border: Border(top: BorderSide(color: BridgeInk.blue)),
-            boxShadow: [
+            borderRadius: BorderRadius.circular(BridgeRadius.plate),
+            border: Border.all(color: BridgeInk.edge),
+            boxShadow: const [
               BoxShadow(color: BridgeInk.placementToolShadow, blurRadius: 30),
             ],
           ),
@@ -408,9 +410,10 @@ class MenuHudModuleTools extends StatelessWidget {
             width: 280,
             margin: const EdgeInsets.only(top: 4),
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: BridgeInk.window,
-              border: Border(top: BorderSide(color: BridgeInk.blue)),
+              borderRadius: BorderRadius.circular(BridgeRadius.plate),
+              border: Border.all(color: BridgeInk.edge),
             ),
             child: Column(
               children: [
@@ -471,13 +474,27 @@ class MenuHudPlacementToast extends StatelessWidget {
       child: Container(
         key: const ValueKey('menu-hud-place-toast'),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        // D1040 甲: the result is a coloured dot before the words.
         decoration: BoxDecoration(
           color: BridgeInk.window,
-          border: Border(
-            top: BorderSide(color: saved ? BridgeInk.green : BridgeInk.amber),
-          ),
+          borderRadius: BorderRadius.circular(BridgeRadius.plate),
+          border: Border.all(color: BridgeInk.edge),
         ),
-        child: Text(text, style: const TextStyle(fontSize: 15)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: saved ? BridgeInk.green : BridgeInk.amber,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Text(text, style: const TextStyle(fontSize: 15)),
+          ],
+        ),
       ),
     ),
   );
@@ -498,9 +515,9 @@ class MenuHudModuleTag extends StatelessWidget {
       height: 24,
       padding: const EdgeInsets.symmetric(horizontal: 9),
       alignment: Alignment.center,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: BridgeInk.placementLabel,
-        border: Border(top: BorderSide(color: BridgeInk.blue)),
+        borderRadius: BorderRadius.circular(BridgeRadius.control),
       ),
       child: Text(text, style: const TextStyle(fontSize: 13)),
     ),

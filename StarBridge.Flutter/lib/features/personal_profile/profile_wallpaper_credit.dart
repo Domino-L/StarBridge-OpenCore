@@ -192,10 +192,10 @@ class _ProfileWallpaperCreditThumbnailState
       children: [
         widget.child,
         if ((widget.selected || _hovered) && showsWallpaperCredit(widget.id))
-          const Positioned(
-            right: 3,
-            bottom: 3,
-            child: ProfileWallpaperCredit(small: true),
+          Positioned(
+            right: context.tokens.space.xxs,
+            top: context.tokens.space.xxs,
+            child: const ProfileWallpaperCredit(small: true),
           ),
       ],
     ),

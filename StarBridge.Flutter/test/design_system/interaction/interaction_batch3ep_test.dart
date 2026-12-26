@@ -7,16 +7,19 @@ import 'package:starbridge_flutter/features/achievements/achievement_detail.dart
 
 import '../../features/achievements/achievement_hall_test_helpers.dart';
 
-import 'package:starbridge_flutter/features/achievements/achievement_idea_form.dart';
 import 'package:starbridge_flutter/features/achievements/achievements_page.dart';
+import 'package:starbridge_flutter/features/communities/community_creation_dialog.dart';
+import 'package:starbridge_flutter/features/communities/community_creation_port.dart';
 import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../features/achievements/achievement_collection_controller_test.dart'
     show achievementTestAccount;
 import '../../features/friends/social_layout_test.dart' show loadFonts, size;
+import 'draft_dialog_test_support.dart';
+import 'interaction_batch3ae_test.dart' show action;
 import 'interaction_batch3i_test.dart' show scopedApp;
 import 'interaction_batch3eo_test.dart'
-    show IdeasProbe, CatalogProbe, activate, key, settleAchievementHall;
+    show CatalogProbe, activate, key, settleAchievementHall;
 
 const _catalog = [
   AchievementDefinition(
@@ -50,52 +53,45 @@ void main() {
       ) async {
         size(t, const Size(1100, 950));
         final semantics = t.ensureSemantics();
-        final account = ValueNotifier(achievementTestAccount(7));
-        final ideas = IdeasProbe();
+        final port = draftPort();
         try {
-          await t.pumpWidget(
-            scopedApp(AchievementsPage(account: account, ideas: ideas), suite),
-          );
+          await t.pumpWidget(scopedApp(draftPage(port), suite));
           await t.pumpAndSettle();
-          await settleAchievementHall(t);
-          await activate(t, key('achievement-contribute'), 'pointer');
-          await t.pumpAndSettle();
+          await action(t, draftOpen, 'pointer');
           final outer = ModalRoute.of(
-            t.element(find.byType(AchievementIdeaForm)),
+            t.element(find.byType(CommunityCreationDialog)),
           )!;
-          await t.enterText(key('achievement-idea-name'), 'Unsent voyage');
-          await activate(
+          await typeDraft(t, 'name', 'Unsent voyage');
+          await action(
             t,
-            key('achievement-idea-close'),
+            draftLeave,
             finalSource == 'pointer' ? 'keyboard' : 'pointer',
           );
-          await t.pumpAndSettle();
-          await activate(t, key('achievement-idea-discard'), finalSource);
+          await action(t, draftDiscard, finalSource, settle: false);
           if (finalSource == 'pointer') {
-            expect(find.byType(AchievementIdeaForm), findsOneWidget);
+            expect(find.byType(CommunityCreationDialog), findsOneWidget);
             expect(outer.animation!.status, AnimationStatus.reverse);
           } else {
-            expect(find.byType(AchievementIdeaForm), findsNothing);
+            expect(find.byType(CommunityCreationDialog), findsNothing);
           }
           await t.pumpAndSettle();
-          expect(find.byType(AchievementIdeaForm), findsNothing);
-          expect(ideas.receipts, isEmpty);
+          expect(find.byType(CommunityCreationDialog), findsNothing);
+          expect(port.writes, isEmpty);
           expect(t.takeException(), isNull);
         } finally {
           await t.pumpWidget(const SizedBox());
           semantics.dispose();
-          account.dispose();
         }
       });
     }
 
     for (final confirmation in [false, true]) {
       testWidgets(
-        '$suite idea route follows live settings confirmation=$confirmation',
+        '$suite draft route follows live settings confirmation=$confirmation',
         (t) async {
           size(t, const Size(1100, 950));
-          final account = ValueNotifier(achievementTestAccount(7));
-          final ideas = IdeasProbe();
+          final port = draftPort();
+          final page = draftPage(port);
           var reduce = false, light = false;
           late StateSetter update;
           try {
@@ -103,31 +99,22 @@ void main() {
               StatefulBuilder(
                 builder: (_, setState) {
                   update = setState;
-                  return scopedApp(
-                    AchievementsPage(account: account, ideas: ideas),
-                    suite,
-                    reduce: reduce,
-                    light: light,
-                  );
+                  return scopedApp(page, suite, reduce: reduce, light: light);
                 },
               ),
             );
             await t.pumpAndSettle();
-            await settleAchievementHall(t);
-            await activate(t, key('achievement-contribute'), 'pointer');
+            await action(t, draftOpen, 'pointer', settle: false);
             if (confirmation) {
               await t.pumpAndSettle();
-              await t.enterText(
-                key('achievement-idea-name'),
-                'Keep this draft',
-              );
-              await activate(t, key('achievement-idea-close'), 'pointer');
+              await typeDraft(t, 'name', 'Keep this draft');
+              await action(t, draftLeave, 'pointer', settle: false);
             }
             await t.pump(const Duration(milliseconds: 30));
             final context = t.element(
               confirmation
-                  ? key('achievement-idea-keep')
-                  : find.byType(AchievementIdeaForm),
+                  ? key('community-create-discard-cancel')
+                  : find.byType(CommunityCreationDialog),
             );
             final route = ModalRoute.of(context)!;
             expect(route, isA<StarBridgeDialogRoute>());
@@ -141,26 +128,17 @@ void main() {
             expect(InteractionScope.of(context).reduceMotion, isTrue);
             expect(InteractionScope.of(context).palette.isDark, isFalse);
             if (confirmation) {
-              await t.sendKeyEvent(LogicalKeyboardKey.escape);
-              await t.pumpAndSettle();
-              expect(key('achievement-idea-keep'), findsNothing);
-              expect(
-                t
-                    .widget<TextFormField>(key('achievement-idea-name'))
-                    .controller!
-                    .text,
-                'Keep this draft',
-              );
+              await action(t, draftKeep, 'keyboard');
+              expect(find.byKey(draftKeep), findsNothing);
+              expect(draftController(t, 'name').text, 'Keep this draft');
             } else {
-              await activate(t, key('achievement-idea-close'), 'keyboard');
-              await t.pumpAndSettle();
-              expect(find.byType(AchievementIdeaForm), findsNothing);
+              await action(t, draftLeave, 'keyboard');
+              expect(find.byType(CommunityCreationDialog), findsNothing);
             }
-            expect(ideas.receipts, isEmpty);
+            expect(port.writes, isEmpty);
             expect(t.takeException(), isNull);
           } finally {
             await t.pumpWidget(const SizedBox());
-            account.dispose();
           }
         },
       );
@@ -276,62 +254,44 @@ void main() {
       );
 
       testWidgets(
-        '$suite $source idea and discard use suite routes without losing draft',
+        '$suite $source draft and discard use suite routes without losing text',
         (t) async {
           size(t, const Size(1100, 950));
           final semantics = t.ensureSemantics();
-          final account = ValueNotifier(achievementTestAccount(7));
-          final ideas = IdeasProbe();
+          final port = draftPort();
           try {
-            await t.pumpWidget(
-              scopedApp(
-                AchievementsPage(account: account, ideas: ideas),
-                suite,
-              ),
-            );
+            await t.pumpWidget(scopedApp(draftPage(port), suite));
             await t.pumpAndSettle();
-            await settleAchievementHall(t);
-            await activate(t, key('achievement-contribute'), source);
+            await action(t, draftOpen, source, settle: false);
             final route =
-                ModalRoute.of(t.element(find.byType(AchievementIdeaForm)))!
-                    as StarBridgeDialogRoute<void>;
+                ModalRoute.of(
+                      t.element(find.byType(CommunityCreationDialog)),
+                    )!
+                    as StarBridgeDialogRoute<CommunityCreationOutcome>;
             expect(route.instant, source != 'pointer');
             expect(route.barrierDismissible, isFalse);
             expect(route.requestFocus, isTrue);
-            expect(
-              route.traversalEdgeBehavior,
-              TraversalEdgeBehavior.closedLoop,
-            );
             await t.pumpAndSettle();
-            await t.enterText(key('achievement-idea-name'), 'My voyage');
-            final editor = t
-                .widget<TextFormField>(key('achievement-idea-name'))
-                .controller!;
+            await typeDraft(t, 'name', 'My voyage');
+            final editor = draftController(t, 'name');
             final value = editor.value;
-            await activate(t, key('achievement-idea-close'), source);
+            await action(t, draftLeave, source, settle: false);
             final confirm =
-                ModalRoute.of(t.element(key('achievement-idea-keep')))!
+                ModalRoute.of(t.element(find.byKey(draftKeep)))!
                     as StarBridgeDialogRoute<bool>;
             expect(confirm.instant, source != 'pointer');
             await t.pumpAndSettle();
-            await activate(t, key('achievement-idea-keep'), source);
-            await t.pumpAndSettle();
-            expect(
-              t.widget<TextFormField>(key('achievement-idea-name')).controller,
-              same(editor),
-            );
+            await action(t, draftKeep, source);
+            expect(draftController(t, 'name'), same(editor));
             expect(editor.value, value);
-            await activate(t, key('achievement-idea-close'), source);
-            await t.pumpAndSettle();
-            await activate(t, key('achievement-idea-discard'), source);
-            await t.pumpAndSettle();
-            expect(find.byType(AchievementIdeaForm), findsNothing);
-            expect(ideas.receipts, isEmpty);
+            await action(t, draftLeave, source);
+            await action(t, draftDiscard, source);
+            expect(find.byType(CommunityCreationDialog), findsNothing);
+            expect(port.writes, isEmpty);
             expect(t.takeException(), isNull);
           } finally {
             await t.pumpWidget(const SizedBox());
             semantics.dispose();
-            account.dispose();
           }
         },
       );

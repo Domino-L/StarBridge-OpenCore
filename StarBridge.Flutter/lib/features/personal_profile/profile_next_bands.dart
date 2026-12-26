@@ -224,7 +224,9 @@ class ProfileAchievementProgressBand extends StatelessWidget {
   Widget _row(BuildContext context, ProfileGroupProgress group) {
     final t = context.tokens;
     final done = group.total == group.earned;
-    final accent = done ? AchievementHallPalette.gold.frame : t.colors.accent;
+    final accent = done
+        ? AchievementHallPalette.gold.frame
+        : t.colors.stateAccent;
     final text = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

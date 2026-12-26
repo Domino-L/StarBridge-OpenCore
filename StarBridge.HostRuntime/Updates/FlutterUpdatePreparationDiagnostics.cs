@@ -5,6 +5,7 @@ namespace StarBridge.HostRuntime.Updates;
 internal sealed class FlutterUpdatePreparationDiagnostics
 {
     private readonly string _correlationId = ScmAuthDiagnostics.NewCorrelationId();
+    private readonly System.Diagnostics.Stopwatch _elapsed = System.Diagnostics.Stopwatch.StartNew();
 
     internal string Step { get; set; } = "request";
     internal Exception? LastMirrorFailure { get; set; }
@@ -19,6 +20,8 @@ internal sealed class FlutterUpdatePreparationDiagnostics
         var detail = $"exceptionType={error.GetType().Name}";
         if (error is HttpRequestException { StatusCode: { } status })
             detail += $" status={(int)status}";
+        // Cancelled covers both the user and an expired limit: keep where it stopped, and when.
+        if (error is OperationCanceledException) detail += $" at={Step} elapsedMs={_elapsed.ElapsedMilliseconds}";
         Write(step, detail);
     }
 

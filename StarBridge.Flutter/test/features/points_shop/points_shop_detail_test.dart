@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:starbridge_flutter/design_system/interaction/starbridge_action_button.dart';
-import 'package:starbridge_flutter/features/personal_profile/profile_wallpaper_decoration.dart';
 import 'package:starbridge_flutter/features/points_shop/points_shop_art.dart';
 import 'package:starbridge_flutter/features/points_shop/points_shop_controller.dart';
 import 'package:starbridge_flutter/features/points_shop/points_shop_models.dart';
@@ -219,24 +219,20 @@ void main() {
   });
 
   testWidgets(
-    'narrow wallpaper gallery reaches images beyond the first two rows',
+    'narrow wallpaper gallery reaches the end of the thumbnail strip',
     (tester) async {
       await _open(tester, FakePointsShopPort(), _set(900), width: 900);
-      expect(tester.getSize(_panel), const Size(852, 720));
-      String big() => tester
-          .widgetList<WallpaperPickerThumbnail>(
-            _inside(find.byType(WallpaperPickerThumbnail)),
-          )
-          .first
-          .id;
-      expect(big(), 'w50');
+      expect(tester.getSize(_panel), const Size(852, 780));
+      Finder big(String id) =>
+          _inside(find.byKey(ValueKey('points-wallpaper-$id')));
+      expect(big('w50'), findsOneWidget);
       final thumb = find.byKey(const Key('points-thumb-10'));
       await tester.scrollUntilVisible(
         thumb,
         70,
         scrollable: find
             .descendant(
-              of: _inside(find.byType(GridView)),
+              of: _inside(find.byType(ListView)),
               matching: find.byType(Scrollable),
             )
             .first,
@@ -244,7 +240,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(thumb);
       await tester.pumpAndSettle();
-      expect(big(), 'w60');
+      expect(big('w60'), findsOneWidget);
+      expect(big('w50'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -267,24 +264,78 @@ void main() {
     },
   );
 
-  testWithPromoArt(
-    'visor starts with a contained game frame then opening and card',
+  testWidgets(
+    'visor starts with the in-game frame then its four close-ups (D1167)',
     (tester) async {
       await _open(tester, FakePointsShopPort(), verdict, present: true);
       Image big() => tester.widget<Image>(_inside(find.byType(Image)).first);
       expect(big().fit, BoxFit.contain);
-      for (final (i, key) in [
-        'visor.verdict-v2.ingame',
-        'visor.verdict-v2.hero',
-        'visor.verdict-v2',
+      expect(_inside(find.text('游戏内全景')), findsOneWidget);
+      for (final (i, (key, label)) in [
+        ('visor.verdict-v2.ingame', '全景'),
+        ('visor.verdict-v2.ingame.rally', '召集条'),
+        ('visor.verdict-v2.ingame.events', '事件'),
+        ('visor.verdict-v2.ingame.members', '成员'),
+        ('visor.verdict-v2.ingame.chat', '组织聊天'),
       ].indexed) {
         if (i != 0) {
           await tester.tap(find.byKey(ValueKey('points-thumb-$i')));
           await tester.pumpAndSettle();
+          expect(_inside(find.text('局部 · $label')), findsOneWidget);
         }
+        expect(_inside(find.text(label)), findsOneWidget);
         expect(big().image, PointsShopArt.resolve(key));
       }
+      expect(find.byKey(const ValueKey('points-thumb-5')), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('full screen shows the in-game frame and Esc closes it', (
+    tester,
+  ) async {
+    await _open(tester, FakePointsShopPort(), verdict, present: true);
+    await tester.tap(find.byKey(const ValueKey('points-thumb-3')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('points-visor-full-screen')));
+    await tester.pumpAndSettle();
+    final viewer = find.byKey(const ValueKey('points-visor-lightbox'));
+    expect(viewer, findsOneWidget);
+    expect(
+      tester
+          .widget<Image>(
+            find.descendant(of: viewer, matching: find.byType(Image)),
+          )
+          .image,
+      PointsShopArt.resolve('visor.verdict-v2.ingame'),
+    );
+    expect(find.text('滚轮放大 · 拖动查看 · Esc 关闭'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(viewer, findsNothing);
+    expect(_inside(find.text('局部 · 成员')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('points-visor-full-screen')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('points-visor-lightbox-close')));
+    await tester.pumpAndSettle();
+    expect(viewer, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('without private renders the visor keeps its stand-in', (
+    tester,
+  ) async {
+    await _open(tester, FakePointsShopPort(), verdict, present: false);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('points-visor-full-screen')),
+      findsNothing,
+    );
+    expect(_inside(find.text('游戏内全景')), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

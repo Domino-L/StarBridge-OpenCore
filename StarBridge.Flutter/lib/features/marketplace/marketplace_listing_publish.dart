@@ -27,6 +27,7 @@ import 'marketplace_trade_style.dart';
 import 'marketplace_listing_publish_widgets.dart';
 import 'marketplace_listing_components.dart';
 import 'marketplace_listing_item_picker.dart';
+import 'marketplace_listing_quality.dart';
 import 'marketplace_listing_quantity.dart';
 import 'marketplace_listing_barter.dart';
 import 'marketplace_quality_widgets.dart' show marketTierPriceDelta;
@@ -57,15 +58,40 @@ class _PublishState extends State<ListingPublishDialog> {
   late bool manifestForm = d.manifestId != null;
 
   late String? error = widget.initialError;
+  late Object? pickedId = d.item['id'];
   late final quantityInput = TextEditingController(text: d.quantity);
+  final qualityKey = GlobalKey();
+  Timer? reveal;
   @override
   void initState() {
     super.initState();
     unawaited(widget.c.loadCategories());
+    if (step == 1 && d.staleQuality.isNotEmpty) {
+      // The search box takes the first focus and scrolls to itself; go after it.
+      reveal = Timer(const Duration(milliseconds: 250), _showQuality);
+    }
+  }
+
+  /// In a small window the quality lies below the fold. Only for a quality the
+  /// member has to settle; otherwise the scrolling is theirs.
+  void _showQuality() {
+    // Next frame, once a new message below has taken its height.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final field = qualityKey.currentContext;
+      if (field == null || !field.mounted) return;
+      unawaited(Scrollable.ensureVisible(
+        field,
+        alignment: 1,
+        duration: MediaQuery.disableAnimationsOf(field) ? Duration.zero : const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+      ));
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   @override
   void dispose() {
+    reveal?.cancel();
     quantityInput.dispose();
     super.dispose();
   }
@@ -117,161 +143,177 @@ class _PublishState extends State<ListingPublishDialog> {
                 excluding: c.pending,
                 child: AbsorbPointer(
                   absorbing: c.pending,
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Text(
-                              listingText(context, '发布挂单'),
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            // The chosen side stays visible on every step.
-                            ListingSideTag(d.side),
-                            const Spacer(),
-                            StarBridgeNativeIconAction(
-                              controlKey: const Key('market-publish-close'),
-                              label: listingText(context, '关闭'),
-                              onActivate: c.pending
-                                  ? null
-                                  : (source) => dismissStarBridgeDialog<void>(
-                                      context,
-                                      source: source,
-                                    ),
-                              icon: const MarketplaceIcon(
-                                MarketplaceGlyph.close,
-                                size: 18,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        ListingWizardSteps(
-                          step,
-                          key: ValueKey('publish-step-$step'),
-                          color: sideColor,
-                        ),
-                        const SizedBox(height: 18),
-                        if (full)
-                          TradeNoticeBox(
-                            listingText(
-                              context,
-                              '挂单已满。先下架或删除一些挂单，或者提升信誉增加上限。',
-                            ),
-                            danger: true,
-                          )
-                        else if (step == 0)
-                          ..._typeStep(c)
-                        else if (step == 1)
-                          ..._itemStep(c)
-                        else if (step == 2)
-                          ..._priceStep(c)
-                        else
-                          ...listingPublishReview(context, c, d, itemName),
-                        if (marketplaceNeedsLogin(c.errorCode)) MarketplaceAuthNotice(c.errorCode, login: c.login),
-                        if (error != null || c.error != null && (!c.writeUncertain || checking != null))
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: TradeNoticeBox(
-                              (error == null
-                                      ? null
-                                      : listingText(context, error!)) ??
-                                  listingErrorText(
-                                    context,
-                                    c.errorCode,
-                                    c.error!,
+                  // What went wrong and the buttons stay in view however tall
+                  // the step is; only the step itself scrolls.
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          listingText(context, '发布挂单'),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      // The chosen side stays visible on every step.
+                                      ListingSideTag(d.side),
+                                    ],
                                   ),
-                              danger: true,
-                            ),
-                          ),
-                        if (checking != null)
-                          MarketplacePendingActions(
-                            onCheck: c.loading || c.pending || c.inspectingWrite ? null : () => _inspect(c, checking),
-                            onAbandon: c.pending ? null : () => c.abandonUncertainWrite(checking),
-                          ),
-                        const SizedBox(height: 20),
-                        Row(
-                          children: [
-                            if (step > 0 && !full)
-                              marketTextAction(
-                                key: const Key('market-publish-back'),
-                                onPressed: c.pending
-                                    ? null
-                                    : () => setState(() {
-                                        step -= step == 2 && manifestForm
-                                            ? 2
-                                            : 1;
-                                        error = null;
-                                      }),
-                                child: Text(listingText(context, '上一步')),
-                              ),
-                            const Spacer(),
-                            marketButtonAction(
-                              key: const Key('market-publish-cancel'),
-                              OutlinedButton(
-                                style: tradeCancelStyle(),
-                                onPressed: c.pending
-                                    ? null
-                                    : () => dismissStarBridgeDialog<void>(
-                                        context,
-                                        source:
-                                            StarBridgeActivationOrigin.sourceOf(
-                                              context,
-                                            ),
-                                      ),
-                                child: Text(listingText(context, '取消')),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            marketButtonAction(
-                              key: const Key('market-publish-next'),
-                              FilledButton(
-                                style: d.side == 'buy' && !full
-                                    ? tradePrimaryStyle(context).copyWith(
-                                        backgroundColor: WidgetStatePropertyAll(
-                                          sideColor,
-                                        ),
-                                      )
-                                    : tradePrimaryStyle(context),
-                                onPressed: c.pending || c.loading || c.inspectingWrite
-                                    ? null
-                                    : checking != null ? null : () => _next(c, full),
-                                child: c.pending
-                                    ? Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const SizedBox.square(
-                                            dimension: 13,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 1.6,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Text(listingText(context, '正在发布…')),
-                                        ],
-                                      )
-                                    : Text(
-                                        listingText(
+                                ),
+                                StarBridgeNativeIconAction(
+                                  controlKey: const Key('market-publish-close'),
+                                  label: listingText(context, '关闭'),
+                                  onActivate: c.pending
+                                      ? null
+                                      : (source) => dismissStarBridgeDialog<void>(
                                           context,
-                                          full
-                                            ? '管理挂单'
-                                            : step == 3
-                                            ? (c.error != null ? '重试' : '发布')
-                                            : '下一步',
+                                          source: source,
                                         ),
-                                      ),
-                              ),
+                                  icon: const MarketplaceIcon(
+                                    MarketplaceGlyph.close,
+                                    size: 18,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                            const SizedBox(height: 6),
+                            ListingWizardSteps(
+                              step,
+                              key: ValueKey('publish-step-$step'),
+                              color: sideColor,
+                            ),
+                            const SizedBox(height: 18),
+                            if (full)
+                              TradeNoticeBox(
+                                listingText(
+                                  context,
+                                  '挂单已满。先下架或删除一些挂单，或者提升信誉增加上限。',
+                                ),
+                                danger: true,
+                              )
+                            else if (step == 0)
+                              ..._typeStep(c)
+                            else if (step == 1)
+                              ..._itemStep(c)
+                            else if (step == 2)
+                              ..._priceStep(c)
+                            else
+                              ...listingPublishReview(context, c, d, itemName),
+                            ],
+                          ),
                         ),
-                      ],
-                    ),
+                      ),
+                      if (marketplaceNeedsLogin(c.errorCode)) MarketplaceAuthNotice(c.errorCode, login: c.login),
+                      if (error != null || c.error != null && (!c.writeUncertain || checking != null))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: TradeNoticeBox(
+                            (error == null
+                                    ? null
+                                    : listingText(context, error!)) ??
+                                listingErrorText(
+                                  context,
+                                  c.errorCode,
+                                  c.error!,
+                                ),
+                            danger: true,
+                          ),
+                        ),
+                      if (checking != null)
+                        MarketplacePendingActions(
+                          onCheck: c.loading || c.pending || c.inspectingWrite ? null : () => _inspect(c, checking),
+                          onAbandon: c.pending ? null : () => c.abandonUncertainWrite(checking),
+                        ),
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          if (step > 0 && !full)
+                            marketTextAction(
+                              key: const Key('market-publish-back'),
+                              onPressed: c.pending
+                                  ? null
+                                  : () => setState(() {
+                                      step -= step == 2 && manifestForm
+                                          ? 2
+                                          : 1;
+                                      error = null;
+                                    }),
+                              child: Text(listingText(context, '上一步')),
+                            ),
+                          const Spacer(),
+                          marketButtonAction(
+                            key: const Key('market-publish-cancel'),
+                            OutlinedButton(
+                              style: tradeCancelStyle(),
+                              onPressed: c.pending
+                                  ? null
+                                  : () => dismissStarBridgeDialog<void>(
+                                      context,
+                                      source:
+                                          StarBridgeActivationOrigin.sourceOf(
+                                            context,
+                                          ),
+                                    ),
+                              child: Text(listingText(context, '取消')),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          marketButtonAction(
+                            key: const Key('market-publish-next'),
+                            FilledButton(
+                              style: d.side == 'buy' && !full
+                                  ? tradePrimaryStyle(context).copyWith(
+                                      backgroundColor: WidgetStatePropertyAll(
+                                        sideColor,
+                                      ),
+                                    )
+                                  : tradePrimaryStyle(context),
+                              onPressed: c.pending || c.loading || c.inspectingWrite
+                                  ? null
+                                  : checking != null ? null : () => _next(c, full),
+                              child: c.pending
+                                  ? Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const SizedBox.square(
+                                          dimension: 13,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 1.6,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(listingText(context, '正在发布…')),
+                                      ],
+                                    )
+                                  : Text(
+                                      listingText(
+                                        context,
+                                        full
+                                          ? '管理挂单'
+                                          : step == 3
+                                          ? (c.error != null ? '重试' : '发布')
+                                          : '下一步',
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -291,6 +333,7 @@ class _PublishState extends State<ListingPublishDialog> {
   }
 
   Future<void> _next(MarketplaceListingsController c, bool full) async {
+    reveal?.cancel();
     if (full) {
       dismissStarBridgeDialog<void>(
         context,
@@ -303,8 +346,9 @@ class _PublishState extends State<ListingPublishDialog> {
       setState(() => error = '请选择一个清单');
       return;
     }
-    if (step == 1 && d.item['id'] == null && d.manifestId == null) {
-      setState(() => error = '请选择物品');
+    if (step == 1 && d.itemProblem != null) {
+      setState(() => error = d.itemProblem);
+      if (d.item['hasQuality'] == true && d.item['tradable'] != false) _showQuality();
       return;
     }
     if (c.manifestPriceError(d) case final message?) {
@@ -414,6 +458,7 @@ class _PublishState extends State<ListingPublishDialog> {
               d.manifestId = r['id'];
               d.item = {'name': r['name']};
               d.quality = '';
+              d.staleQuality = '';
             }),
           ),
         ),
@@ -422,33 +467,19 @@ class _PublishState extends State<ListingPublishDialog> {
 
   List<Widget> _itemStep(MarketplaceListingsController c) {
     return [
-      ListingItemPicker(c, d, onPicked: () => setState(() {})),
+      ListingItemPicker(c, d, onPicked: () => setState(() {
+        // Without the choices below, the last item's quality could not be
+        // removed; and another item starts with none stated.
+        if (d.item['hasQuality'] != true || d.item['id'] != pickedId) {
+          d.quality = '';
+          d.staleQuality = '';
+        }
+        pickedId = d.item['id'];
+        error = null;
+      })),
       if (d.item['hasQuality'] == true) ...[
         const SizedBox(height: 6),
-        // A buy order names the least quality it accepts (user 2026-11-07).
-        ListingLabel(d.side == 'buy' ? '最低品质（低于这个品质的不要）' : '品质（这件物品有制造品质）'),
-        Row(
-          children: [
-            SizedBox(
-              width: 140,
-              child: TextFormField(
-                initialValue: d.quality,
-                keyboardType: TextInputType.number,
-                decoration: listingInputDecoration(context),
-                onChanged: (v) => setState(() => d.quality = v),
-                contextMenuBuilder: starBridgeTextContextMenu,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Text(
-              listingText(context, '0～1000，按游戏内显示填写'),
-              style: TextStyle(
-                fontSize: 12,
-                color: context.tokens.colors.textSecondary,
-              ),
-            ),
-          ],
-        ),
+        ListingQualityField(d, key: qualityKey, onChanged: () => setState(() => error = null)),
       ],
     ];
   }

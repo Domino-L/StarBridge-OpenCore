@@ -9,6 +9,7 @@ import 'package:starbridge_flutter/design_system/theme/theme_builder.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_wallpaper_backdrop.dart';
 import 'package:starbridge_flutter/features/personal_profile/personal_profile_wallpaper_catalog.dart';
+
 import '../../support/synthetic_image.dart';
 
 void main() {
@@ -25,7 +26,7 @@ void main() {
           home: DefaultAssetBundle(
             bundle: bundle,
             child: const PersonalProfileWallpaperBackdrop(
-              wallpaperId: 'formation-flight',
+              wallpaperId: 'sc-4k-exterior-3',
             ),
           ),
         ),
@@ -73,7 +74,7 @@ void main() {
           home: DefaultAssetBundle(
             bundle: bundle,
             child: const PersonalProfileWallpaperBackdrop(
-              wallpaperId: 'formation-flight',
+              wallpaperId: 'sc-4k-exterior-3',
             ),
           ),
         ),
@@ -100,7 +101,7 @@ void main() {
     testWidgets('image keeps a faint scrim in ${mode.name} mode', (
       tester,
     ) async {
-      await _pumpBackdrop(tester, mode, 'formation-flight');
+      await _pumpBackdrop(tester, mode, 'sc-4k-exterior-3');
 
       final scrim = tester.widget<ColoredBox>(
         find.byKey(const Key('profile-wallpaper-scrim')),
@@ -120,7 +121,7 @@ void main() {
       expect(image.fit, BoxFit.cover);
       expect(
         image.alignment,
-        PersonalProfileWallpaperCatalog.resolve('formation-flight')
+        PersonalProfileWallpaperCatalog.resolve('sc-4k-exterior-3')
             .focalAlignment,
       );
       for (final size in const [
@@ -153,7 +154,7 @@ class _FailOnceBundle extends CachingAssetBundle {
   int imageReads = 0;
   @override
   Future<ByteData> load(String key) {
-    if (key == 'assets/profile-wallpapers/formation-flight.jpg') {
+    if (key == 'assets/profile-wallpapers/sc-4k-exterior-3.jpg') {
       if (++imageReads == 1 || alwaysFail) {
         throw StateError('Synthetic transient asset read failure');
       }

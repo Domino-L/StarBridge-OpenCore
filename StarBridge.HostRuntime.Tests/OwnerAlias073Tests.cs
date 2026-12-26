@@ -1,3 +1,4 @@
+using StarBridge.HostRuntime;
 using System.Net;
 using System.Reflection;
 using System.Text;
@@ -342,7 +343,7 @@ internal static class OwnerAlias073Tests
         })
         {
             var handler = new Recording(status, body);
-            using var client = new LegacyRelayAccountClient(new HttpClient(handler), new Uri("https://relay.example.invalid/"));
+            using var client = new LegacyRelayAccountClient(RelayClientVersion.NewClient(TimeSpan.FromSeconds(8), handler), new Uri("https://relay.example.invalid/"));
             var state = await client.EstablishAsync(session, LegacyId, default);
             Check(state == expected, $"{(int)status} {body} -> {state}, expected {expected}");
             Check(handler.Versions.Single() == RelayClientVersion.Value, "session request carries the client version");
@@ -356,7 +357,7 @@ internal static class OwnerAlias073Tests
             using var legacy = Legacy();
             var lower = new Recording(HttpStatusCode.Conflict,
                 $$"""{"code":"legacy_account_migrated","legacyAccountId":"{{LegacyId.ToLowerInvariant()}}"}""");
-            using (var relay = new LegacyRelayAccountClient(new HttpClient(lower), new Uri("https://relay.example.invalid/")))
+            using (var relay = new LegacyRelayAccountClient(RelayClientVersion.NewClient(TimeSpan.FromSeconds(8), lower), new Uri("https://relay.example.invalid/")))
             using (var reader = new S2CompatibilityReader(new Coordinator(), relay))
             using (var host = Host(session, reader, legacy, new LocalOwnerAliasStore(root)))
             {
@@ -502,12 +503,12 @@ internal static class OwnerAlias073Tests
         static HttpMessageHandler Handler(HttpClient client) => (HttpMessageHandler)typeof(HttpMessageInvoker)
             .GetField("_handler", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client)!;
         using var made = RelayClientVersion.NewClient(TimeSpan.FromSeconds(8));
-        Check(Handler(made) is HttpClientHandler { AllowAutoRedirect: false } &&
+        Check(Handler(made) is RelayServicePolicy.Guard { InnerHandler: HttpClientHandler { AllowAutoRedirect: false } } &&
             made.DefaultRequestHeaders.GetValues(RelayClientVersion.HeaderName).Single() == RelayClientVersion.Value &&
             made.Timeout == TimeSpan.FromSeconds(8), "shared relay client: no redirects, version header");
         using var account = new LegacyRelayAccountClient(new Uri("https://relay.example.invalid/"));
         var inner = (HttpClient)typeof(LegacyRelayAccountClient).GetField("_httpClient", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(account)!;
-        Check(Handler(inner) is HttpClientHandler { AllowAutoRedirect: false }, "legacy relay account client does not follow redirects");
+        Check(Handler(inner) is RelayServicePolicy.Guard { InnerHandler: HttpClientHandler { AllowAutoRedirect: false } }, "legacy relay account client does not follow redirects");
         // Same fallback as the other source checks: official gates run from the repository root.
         var workspace = Environment.GetEnvironmentVariable("STARBRIDGE_TEST_WORKSPACE_ROOT") ?? Environment.CurrentDirectory;
         var source = File.ReadAllText(Path.Combine(workspace, "StarBridge.HostRuntime", "Account", "S2CompatibilityReader.cs"));
@@ -531,6 +532,59 @@ internal static class OwnerAlias073Tests
         return Task.CompletedTask;
     }
 
+    internal static async Task RetiredTransports()
+    {
+        var origin = new Uri("https://relay.invalid/");
+        var recording = new Recording();
+        using var safety = new AccountSafetyClient(origin, recording);
+        using var daily = new DailySupportClient(origin, recording);
+        using var migration = new LegacyMigrationClient(origin, recording);
+        using var login = new LegacyPasswordLoginClient(origin, new NoCredentials(), recording);
+        using var recovery = new LegacyPasswordRecoveryClient(origin, recording);
+        using var http = RelayClientVersion.NewClient(TimeSpan.FromSeconds(8), recording);
+        using var account = new LegacyRelayAccountClient(http, origin);
+        using var rooms = new StarBridge.HostRuntime.PartyRooms.PartyRoomReader(origin, recording);
+        using var realtime = new StarBridge.HostRuntime.Realtime.RelayRealtimeClient(origin, recording);
+        using var device = new StarBridge.HostRuntime.Sessions.RelayDeviceSession(origin, "fixture", recording);
+        using var deviceHttp = new HttpClient(device.CreateHandler(recording));
+
+        // Exercise each actual transport, independent of payload and account validation.
+        async Task Denied(object owner, string path, string code = "service.retired")
+        {
+            var client = owner as HttpClient ?? (HttpClient)owner.GetType()
+                .GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
+                .Single(f => f.FieldType == typeof(HttpClient)).GetValue(owner)!;
+            try { using var response = await client.GetAsync(new Uri(origin, path)); }
+            catch (HttpRequestException e) when (e.Message == "service.retired") { return; }
+            catch (AccountBridgeHostException e) when (e.Code == code) { return; }
+            throw new Exception("unexpected relay send: " + path);
+        }
+        try
+        {
+            RelayServicePolicy.Current.Apply(FlutterServiceStatusTests.Modes("retired"));
+            await Denied(safety, "/api/trust-safety/status", "accountSafety.read_unavailable");
+            await Denied(safety, "/api/appeals/mine", "accountSafety.read_unavailable");
+            await Denied(daily, "/api/support/daily", "support.unavailable");
+            await Denied(migration, "/api/auth/legacy-migration/status", "account.migration_unavailable");
+            await Denied(login, "/api/auth/login");
+            await Denied(recovery, "/api/auth/password-reset/send-code");
+            await Denied(account, "/api/auth/session");
+            await Denied(account, "/api/profile/me");
+            await Denied(http, "/api/auth/identity-link/proof");
+            await Denied(rooms, "/api/party-rooms");
+            await Denied(rooms, "/api/party-rooms/chat");
+            await Denied(rooms, "/api/party-rooms/keepalive");
+            await Denied(realtime, "/api/realtime/v1/ticket");
+            await Denied(device, "/api/session/v1/claim");
+            await Denied(deviceHttp, "/api/future");
+            Check(await account.EstablishAsync(Session("fixture"), LegacyId, default) == LegacyRelayAccessState.Unavailable,
+                "blocked session maps to unavailable");
+            await DiagnosticConnectionProbe.CheckAsync(origin, default, recording);
+            Check(recording.Versions.Count == 0, "retired transports never reached the handler");
+        }
+        finally { RelayServicePolicy.Current.Apply(FlutterServiceStatusTests.Modes("normal")); }
+    }
+
     private static async Task EveryRelayClientSendsVersion()
     {
         var origin = new Uri("https://relay.example.invalid/");
@@ -538,11 +592,10 @@ internal static class OwnerAlias073Tests
         try
         {
             using var accountSafety = new AccountSafetyClient(origin, new Recording());
-            using var ideas = new AchievementIdeaClient(origin, new Recording());
             using var daily = new DailySupportClient(origin, new Recording());
             using var login = Legacy();
             using var recovery = new LegacyPasswordRecoveryClient(origin, new Recording());
-            using var account = new LegacyRelayAccountClient(new HttpClient(new Recording()), origin);
+            using var account = new LegacyRelayAccountClient(RelayClientVersion.NewClient(TimeSpan.FromSeconds(8), new Recording()), origin);
             using var communities = new StarBridge.HostRuntime.Communities.CommunityClient(origin, new Recording());
             using var friends = new StarBridge.HostRuntime.Friends.FriendsReader(origin, new Recording(), realtime: true);
             using var media = new StarBridge.HostRuntime.Hangar.HangarMediaClient(origin, new Recording());
@@ -552,7 +605,7 @@ internal static class OwnerAlias073Tests
             using var stats = new AppStatsHeartbeatRuntime(origin, null, StarBridge.HostRuntime.Lifecycle.DeviceNetworkAdmission.Unavailable,
                 "0.7.3.0", TimeProvider.System, root, new Recording());
             using var help = new HelpSupportBridgeDispatcher(origin, () => 1, new Recording());
-            var owners = new object?[] { accountSafety, ideas, daily, login, recovery, account, communities, friends,
+            var owners = new object?[] { accountSafety, daily, login, recovery, account, communities, friends,
                 friends.RealtimeClient, media, rooms, privacy, device, stats, help };
             foreach (var owner in owners)
             {

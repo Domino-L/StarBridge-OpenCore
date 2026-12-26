@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:starbridge_interaction/starbridge_interaction.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
@@ -15,26 +16,31 @@ import '../settings/settings_capability_row.dart';
 import '../settings/settings_entry_dialog.dart';
 import '../settings/v2/settings_layout.dart';
 import 'account_authorization_upgrade.dart';
+import 'account_login_dialog.dart';
 import 'account_migration_controller.dart';
 import 'account_models.dart';
 import 'account_module.dart';
 import 'account_operation_motion.dart';
+import 'account_restart.dart';
 import 'account_session_views.dart';
 import 'account_signed_in_view.dart';
 import 'account_view_components.dart';
 import 'account_visible_reads.dart';
 import 'game_identity_verification.dart';
+import 'sign_in_verification.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage({
     required this.module,
     this.footer,
+    this.legacyHint,
     this.localStatus,
     this.localRecognition,
     this.gameIdentity,
     this.migration,
     this.headerCells = const [],
     this.connectionMode,
+    this.restart,
     super.key,
   });
 
@@ -42,11 +48,15 @@ class AccountPage extends StatefulWidget {
   /// (STUCK-PATHS-0742 #5). Grants no traffic or sign-in permission.
   final ConnectionModeControl? connectionMode;
 
+  /// Offers the restart on that notice when the Host supports it.
+  final AccountRestartPort? restart;
+
   /// Game log and current game cells shown in the header strip.
   final List<Widget> headerCells;
 
   final AccountModule module;
   final Widget? footer;
+  final Widget? legacyHint;
   final Widget? localStatus;
   final Widget? localRecognition;
   final GameIdentityVerificationPort? gameIdentity;
@@ -170,6 +180,32 @@ class _AccountPageState extends State<AccountPage> {
     );
   }
 
+  bool _canVerify(BuildContext context, AccountFailure failure) =>
+      signInNeedsVerification(failure.code) &&
+      SignInVerificationScope.maybeOf(context) != null;
+
+  Future<void> _verifySignIn(
+    AccountModule owner,
+    AccountFailure failure,
+    InteractionSource source,
+  ) async {
+    bool current() =>
+        mounted &&
+        identical(widget.module, owner) &&
+        identical(owner.projection.value.failure, failure);
+    if (!current()) return;
+    var verified = false;
+    final opened = await openSignInVerification(
+      context,
+      source: source,
+      onVerified: () => verified = true,
+    );
+    // Without a held sign-in only a new attempt can say what is needed.
+    if (mounted && current() && (verified || !opened)) {
+      await showAccountLoginDialog(context, owner, source: source);
+    }
+  }
+
   Widget? _message(BuildContext context, AccountProjection projection) {
     final owner = widget.module;
     // On the First Use lane the authorization card says it.
@@ -182,8 +218,14 @@ class _AccountPageState extends State<AccountPage> {
             ? OnboardingCopy(Localizations.localeOf(context))
                   .failure(failure.code)
             : null,
-        actionKey: failure.retryable ? 'account.action.retry' : null,
-        onActionSource: failure.retryable
+        actionKey: _canVerify(context, failure)
+            ? 'account.gameIdentity.action'
+            : failure.retryable
+            ? 'account.action.retry'
+            : null,
+        onActionSource: _canVerify(context, failure)
+            ? (source) => unawaited(_verifySignIn(owner, failure, source))
+            : failure.retryable
             ? (source) {
                 if (!mounted ||
                     !identical(widget.module, owner) ||
@@ -232,6 +274,7 @@ class _AccountPageState extends State<AccountPage> {
                   true);
     return AccountChangedRestartGate(
       mode: widget.connectionMode,
+      restart: widget.restart,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -248,10 +291,17 @@ class _AccountPageState extends State<AccountPage> {
             ),
             SizedBox(height: tokens.space.xl),
           ],
-          if (!byPreferences && message != null) ...[
-            message,
-            SizedBox(height: tokens.space.md),
-          ],
+          if (!byPreferences && message != null)
+            ValueListenableBuilder(
+              valueListenable: accountLoginDialogOpen(owner),
+              builder: (_, loginOpen, _) =>
+                  loginOpen && projection.failure != null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: EdgeInsets.only(bottom: tokens.space.md),
+                      child: message,
+                    ),
+            ),
           if (projection.needsAuthorizationUpgrade) ...[
             SettingsGroup(
               key: const Key('account-authorization-upgrade-card'),
@@ -329,6 +379,7 @@ class _AccountPageState extends State<AccountPage> {
             ),
             AccountSessionState.legacySignedIn ||
             AccountSessionState.legacyUnavailable => AccountLegacySessionView(
+              legacyHint: widget.legacyHint,
               projection: projection,
               module: widget.module,
             ),
@@ -368,52 +419,6 @@ class _AccountPageState extends State<AccountPage> {
           ],
         ],
       ),
-    );
-  }
-}
-
-/// STUCK-PATHS-0742 #5 (D811 丙): the signed-in account's identity changed
-/// while the app ran; only a restart recovers it. The notice says so on top and
-/// the rest of the page is greyed and inert, so it does not read as a second
-/// problem. Shown for this reason only.
-class AccountChangedRestartGate extends StatelessWidget {
-  const AccountChangedRestartGate({
-    required this.mode,
-    required this.child,
-    super.key,
-  });
-
-  final ConnectionModeControl? mode;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final mode = this.mode;
-    if (mode == null) return child;
-    return ListenableBuilder(
-      listenable: mode,
-      child: child,
-      builder: (context, child) {
-        if (!mode.snapshot.accountChangedNeedsRestart) return child!;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const AccountMessagePanel(
-              key: Key('account-changed-restart'),
-              kind: AccountNoticeKind.warning,
-              messageKey: 'account.accountChanged.restart',
-            ),
-            SizedBox(height: context.tokens.space.md),
-            ExcludeFocus(
-              child: ExcludeSemantics(
-                child: AbsorbPointer(
-                  child: Opacity(opacity: 0.45, child: child),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
     );
   }
 }

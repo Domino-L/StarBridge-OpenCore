@@ -132,6 +132,7 @@ Map<String, Object?> organizationRefreshingView(
       ...chat,
       'availability': 'checking',
       'receipts': <String, String>{},
+      'focusRead': null,
     },
 };
 

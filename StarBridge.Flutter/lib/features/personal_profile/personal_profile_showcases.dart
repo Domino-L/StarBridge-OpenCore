@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'profile_showcase_extensions.dart';
+import 'profile_achievement_uniqueness.dart';
 import 'personal_profile_layout.dart';
 import 'personal_profile_models.dart';
 import 'personal_profile_public_header.dart';
@@ -90,11 +91,9 @@ abstract final class PersonalProfileShowcases {
   /// Parses `content.achievementShowcase`. Null when never saved.
   static List<String>? parseAchievements(Object? raw) {
     if (raw is! List) return null;
-    final seen = <String>{};
-    return [
-      for (final id in raw)
-        if (id is String && _achievementId.hasMatch(id) && seen.add(id)) id,
-    ].take(maximumAchievements).toList(growable: false);
+    return uniqueAchievementGroups<String>([
+      raw.whereType<String>().where(_achievementId.hasMatch),
+    ], (id) => id).first.take(maximumAchievements).toList(growable: false);
   }
 
   /// Folds the stored list into the module layout: showcase-only entries
@@ -673,7 +672,11 @@ final class PersonalProfileShowcaseData {
       }
       result.add(PersonalProfilePublicAchievement(id, at));
     }
-    return List.unmodifiable(result);
+    return List.unmodifiable(
+      uniqueAchievementGroups<PersonalProfilePublicAchievement>([
+        result,
+      ], (item) => item.id).first,
+    );
   }
 }
 
@@ -693,6 +696,14 @@ readPersonalProfileShowcases({
     modules,
     PersonalProfileShowcases.parse(content['showcases']),
   );
+  final main = editable
+      ? PersonalProfileShowcases.parseAchievements(
+          content['achievementShowcase'],
+        )
+      : null;
+  final public = editable
+      ? null
+      : PersonalProfileShowcaseData.parsePublic(profile['publicAchievements']);
   return (
     // Visitors get the extra exactly as the module favourites: same ship lookup.
     // A server with the per-module map gives every favourite module a 4th.
@@ -715,6 +726,7 @@ readPersonalProfileShowcases({
                       : null),
             ),
       content['achievementShowcaseExtras'],
+      main: main ?? public?.map((item) => item.id).toList(),
       editable: editable,
     ),
     data: PersonalProfileShowcaseData(
@@ -733,16 +745,8 @@ readPersonalProfileShowcases({
       achievementProgress: editable
           ? const []
           : readProfileProgress(profile['achievementProgress']),
-      achievementShowcase: editable
-          ? PersonalProfileShowcases.parseAchievements(
-              content['achievementShowcase'],
-            )
-          : null,
-      publicAchievements: editable
-          ? null
-          : PersonalProfileShowcaseData.parsePublic(
-              profile['publicAchievements'],
-            ),
+      achievementShowcase: main,
+      publicAchievements: public,
       mainRoleEditable: editable && content['mainRole'] is String,
       achievementCount: parseAchievementCount(profile),
       favoriteExtrasEach:

@@ -65,27 +65,61 @@ internal sealed partial class ScmAccountBridgeHost
             if (_freshSignInPending || session is null) return new("signInRequired");
             if (!installedReview && session.ExpiresAt <= _oauth.SessionNow) return new("sessionExpired");
             var context = ToContext(session); var generation = Generation;
-            if (installedReview && !_oauth.IsInstalledFirstUseSessionCurrent(session))
-                return new("contextChanged");
-            var current = installedReview
-                ? await _oauth.RefreshInstalledIdentityAsync(session, token).ConfigureAwait(false)
-                : await _oauth.RefreshFirstUseIdentityAsync(session, token).ConfigureAwait(false);
+            if (installedReview)
+                return await ReadInstalledReviewAsync(session, context, generation, token).ConfigureAwait(false);
+
+            var current = await _oauth.RefreshFirstUseIdentityAsync(session, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            if ((!IsFirstUseAuthenticationCandidate && !coldReview) || Generation != generation || CurrentContext != context ||
+            if (!IsFirstUseAuthenticationCandidate || Generation != generation || CurrentContext != context ||
                 !ReferenceEquals(Volatile.Read(ref _session), session)) return new("contextChanged");
             RequireSameSession(session, current);
             if (current.ExpiresAt <= _oauth.SessionNow) return new("sessionExpired");
-            if (installedReview && (_disposed || _localModeSessionLoopsStopped ||
-                _reauthorizationRequired || _credentialTemporarilyUnavailable)) return new("contextChanged");
-            // Keep the same actual authenticated owner; don't manufacture a new
-            // generation or start its deferred business/participation consumers.
             Volatile.Write(ref _session, current);
             var facts = new FirstUseScmIdentityFacts(context, generation, current);
-            return (installedReview ? InstalledFirstUseIdentityCurrent(facts) : IsFirstUseIdentityCurrent(facts))
-                ? new("observed", facts) : new("contextChanged");
+            return IsFirstUseIdentityCurrent(facts) ? new("observed", facts) : new("contextChanged");
         }
-        catch (ScmRefreshTemporarilyUnavailableException) { return new("unavailable"); }
+        catch (Exception error) when (error is ScmRefreshTemporarilyUnavailableException or ScmUpstreamBlockedException)
+        { return new("unavailable"); }
         catch (ScmApiAuthenticationException) { return new("reauthorizationRequired"); }
         finally { _mutationGate.Release(); }
+    }
+
+    // The mutation lease does not exclude concurrent resource readers. Retry once
+    // only after a committed refresh of the reviewed credential reached Host.
+    private async Task<FirstUseScmIdentityRead> ReadInstalledReviewAsync(ScmOAuthSession session,
+        BridgeAccountContext context, long generation, CancellationToken token)
+    {
+        bool OwnerCurrent() => !_disposed && !_localModeSessionLoopsStopped && !_reauthorizationRequired &&
+            !_credentialTemporarilyUnavailable && !_freshSignInPending && _legacySession is null &&
+            Volatile.Read(ref _loginCancellation) is null && Generation == generation && CurrentContext == context &&
+            (_firstUseBusinessAdmission is { IsActive: true } ||
+                !IsFirstUseAuthenticationCandidate && _firstUseGameIdentityReady is not null);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            if (!OwnerCurrent() || !ReferenceEquals(Volatile.Read(ref _session), session) ||
+                !_oauth.IsInstalledFirstUseSessionCurrent(session)) return new("contextChanged");
+            var current = await _oauth.RefreshInstalledIdentityAsync(session, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (!OwnerCurrent()) return new("contextChanged");
+            if (current is not null)
+            {
+                RequireSameSession(session, current);
+                if (current.ExpiresAt <= _oauth.SessionNow) return new("sessionExpired");
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _session, current, session), session))
+                {
+                    var facts = new FirstUseScmIdentityFacts(context, generation, current);
+                    return InstalledFirstUseIdentityCurrent(facts) ? new("observed", facts) : new("contextChanged");
+                }
+            }
+
+            if (attempt != 0 || Volatile.Read(ref _session) is not { } replacement ||
+                ReferenceEquals(session, replacement) || replacement.AuthorityId != session.AuthorityId ||
+                replacement.Subject != session.Subject || replacement.AuthoritativeGameIdentity != session.AuthoritativeGameIdentity ||
+                _oauth.ReadInstalledFirstUseRefreshSuccessor(session) is not { } successor ||
+                replacement.CredentialVersion != successor.CredentialVersion) return new("contextChanged");
+            session = replacement;
+        }
+        return new("contextChanged");
     }
 }

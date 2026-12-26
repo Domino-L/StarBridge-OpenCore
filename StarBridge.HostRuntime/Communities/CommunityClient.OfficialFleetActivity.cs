@@ -7,6 +7,7 @@ namespace StarBridge.HostRuntime.Communities;
 
 internal sealed partial class CommunityClient
 {
+    internal Action<string, string>? ActivityDiagnostic { get; init; }
     internal sealed class OfficialActivityWaitSession
     {
         internal int Seconds = 25;
@@ -39,6 +40,12 @@ internal sealed partial class CommunityClient
         // One limit for the whole wait: a late 400 must not restart the clock past the client's own.
         var limit = deadline ?? OfficialActivityWaitDeadline;
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var retry = new Realtime.LongPollRetry(reason =>
+        {
+            current();
+            token.ThrowIfCancellationRequested();
+            ActivityDiagnostic?.Invoke("retry", reason);
+        });
         async Task<JsonElement> Read(int seconds)
         {
             var left = limit - elapsed.Elapsed;
@@ -50,7 +57,7 @@ internal sealed partial class CommunityClient
                 HttpStatusCode.Unauthorized => new("communities.identityUnavailable"),
                 HttpStatusCode.Forbidden => new("communities.notAllowed"),
                 HttpStatusCode.BadRequest when seconds == 25 => new("communities.waitDurationRejected"),
-                _ => new("communities.unavailable", true) }, Invalid, token, left);
+                _ => new("communities.unavailable", true) }, Invalid, token, retry, left, () => limit - elapsed.Elapsed);
         }
         JsonElement json;
         var seconds = Volatile.Read(ref session.Seconds);

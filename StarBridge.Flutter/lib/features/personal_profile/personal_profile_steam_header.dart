@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../app/presence/manual_presence_widgets.dart';
+import '../../app/presence/own_presence_builder.dart';
 import '../../app/shell/chrome/presence_color.dart';
 import '../../app/shell/chrome/presence_label.dart';
 import '../../app/shell/chrome/shell_chrome_projection.dart';
@@ -137,22 +139,23 @@ class PersonalProfileSteamHeader extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (presence != null)
-              ValueListenableBuilder<ShellChromeProjection>(
-                valueListenable: presence!,
-                builder: (context, current, _) => Wrap(
+              OwnPresenceBuilder(
+                presence: presence!,
+                builder: (context, current, presenceKey, showsGame) => Wrap(
                   spacing: 12,
                   children: [
                     _Status(
-                      label: strings.text(current.presenceKey),
-                      color: presenceColor(tokens.colors, current.presenceKey),
+                      label: manualPresenceText(context, presenceKey),
+                      color: manualPresenceColor(tokens.colors, presenceKey),
                     ),
-                    _Status(
-                      label: gamePresenceLabel(strings, current),
-                      color: presenceColor(
-                        tokens.colors,
-                        current.gamePresenceKey,
+                    if (showsGame)
+                      _Status(
+                        label: gamePresenceLabel(strings, current),
+                        color: presenceColor(
+                          tokens.colors,
+                          current.gamePresenceKey,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),

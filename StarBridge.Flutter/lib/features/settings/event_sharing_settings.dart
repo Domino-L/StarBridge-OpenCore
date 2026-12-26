@@ -1,6 +1,20 @@
+import '../../platform/bridge/bridge_client_session.dart';
 import 'community_sharing.dart';
 import 'event_scope_editor.dart';
 import 'event_save_settlement.dart';
+
+/// Organizations that moved to the new version leave none to choose here, but
+/// sharing with rooms must stay open to be turned off.
+Future<CommunitySharingTargets> readEventTargets(
+  Future<Map<String, Object?>> directory,
+) async {
+  try {
+    return CommunitySharingTargets.fromJson(await directory);
+  } on BridgeClientException catch (error) {
+    if (error.code != 'service.retired') rethrow;
+    return CommunitySharingTargets(communities: const []);
+  }
+}
 
 /// Normalize only after the final set of scopes is known (including Host pruning).
 bool finalEventPublication(Map settings, bool requested) =>

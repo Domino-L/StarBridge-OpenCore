@@ -113,7 +113,7 @@ class OrganizationEventShelf extends StatelessWidget {
     final remaining = (first.started.difference(now).inSeconds / 60).ceil();
     final titleStyle = TextStyle(
       fontSize: s(ActivityPx.shelfLabel),
-      color: soon ? colors.accent : colors.textSecondary,
+      color: soon ? colors.stateAccent : colors.textSecondary,
     );
     final title = switch (phase) {
       EventPhase.soon => TextSpan(

@@ -71,6 +71,13 @@ internal static class CommunityCreationClientTests
         await client.CreateAsync("test-bearer", command, "B:1", Current, default);
         Check(paths.Count(path => path == "POST /api/fleets") == 0, "no downgrade to legacy upsert");
 
+        var unicode = JsonSerializer.SerializeToNode(Command("3", string.Concat(Enumerable.Repeat("𠀀", 32))))!;
+        unicode["draft"]!["code"] = "　星海ａｂｃ１２３　";
+        CommunityClient.ParseCreation(JsonSerializer.SerializeToElement(unicode));
+        unicode["draft"]!["code"] = "星海ABC1234";
+        try { CommunityClient.ParseCreation(JsonSerializer.SerializeToElement(unicode)); throw new Exception("11 units accepted"); }
+        catch (AccountBridgeHostException e) when (e.Code == "communities.dataInvalid") { }
+
         var invalid = JsonSerializer.SerializeToNode(Command("2"))!;
         invalid["draft"]!["ownerAccount"] = "other";
         try { CommunityClient.ParseCreation(JsonSerializer.SerializeToElement(invalid)); throw new Exception("owner injected"); }

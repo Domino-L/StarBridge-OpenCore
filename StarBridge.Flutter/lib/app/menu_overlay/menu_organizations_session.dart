@@ -35,6 +35,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     super.locale,
     super.accountAvailable,
     this.chatOnly = false,
+    this.mayPublishReceipt,
     this.archive,
     CommunityOverviewReader? overview,
   }) : super(publish, port.invalidations) {
@@ -42,6 +43,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     if (organizationSections(port).containsKey('chat')) _tab = 'chat';
   }
   final bool chatOnly;
+  final bool Function()? mayPublishReceipt;
   late final _announcementDetails = MenuAnnouncementDetailsSession(
     grant: (run) => button(
       MenuOverlayText('menu.overlay.organizations.details'),
@@ -86,6 +88,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     port,
     this,
     archive: archive,
+    mayPublishReceipt: mayPublishReceipt,
     selected: () => _selected,
     nextProfileKey: () => 'om${++_profileSerial}',
     observed: (target, messages, unread) =>
@@ -386,6 +389,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
     final presentation = <Map<String, Object?>>[];
     Map<String, Object?>? fleetStatistics;
     final receipts = <String, String>{};
+    String? focusRead;
     final messageProfiles = <String, String>{};
     final messagePresentation = <Map<String, Object?>>[];
     if (_selected == null) {
@@ -638,7 +642,14 @@ final class MenuOrganizationsSession extends MenuFeatureSession
         final key = registerProfile(member.memberRef, member.gameName, avatar);
         final display = organizationMemberPresentation(member, avatar, key);
         rows.add(display.row);
-        presentation.add(_avatars.bind(display.presentation, target, member));
+        presentation.add(
+          _avatars.bind(
+            display.presentation,
+            port as CommunityWorkspacePort,
+            target,
+            member,
+          ),
+        );
       }
       actions.addAll(_pageButtons(workspace.next));
     } else if (_tab == 'announcements' && port is CommunityAnnouncementsPort) {
@@ -677,6 +688,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
       messagePresentation.addAll(chat.messages);
       messageProfiles.addAll(chat.profiles);
       receipts.addAll(chat.receipts);
+      focusRead = chat.focusRead;
       notice = chat.notice;
     } else if (_tab == 'ships' && port is CommunityShipsPort) {
       final fleet = await _ships.read(
@@ -755,6 +767,7 @@ final class MenuOrganizationsSession extends MenuFeatureSession
           'messages': messagePresentation,
           'profiles': messageProfiles,
           'receipts': receipts,
+          'focusRead': ?focusRead,
         },
       'organization': {
         'tab': _tab,

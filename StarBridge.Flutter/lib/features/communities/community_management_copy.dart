@@ -27,6 +27,11 @@ const communityManagementCopy = <String, (String, String, String)>{
   'approve': ('批准加入', '批准加入', 'Approve'),
   'decline': ('拒绝申请', '拒絕申請', 'Decline'),
   'generateInvite': ('生成邀请码', '產生邀請碼', 'Generate invite'),
+  'inviteCodeInvalid': (
+    '这个邀请码已失效（已过期、已撤销或次数已用完），请重新生成。',
+    '這個邀請碼已失效（已過期、已撤銷或次數已用完），請重新產生。',
+    'This invite code is no longer valid (expired, revoked or used up). Generate a new one.',
+  ),
   'revokeInvite': ('撤销邀请', '撤銷邀請', 'Revoke invite'),
   'approveConfirm': (
     '批准后，申请人将加入此组织。',
@@ -114,7 +119,9 @@ const communityManagementCopy = <String, (String, String, String)>{
 };
 
 String managementText(BuildContext context, String key) {
-  final value = communityManagementCopy[key];
+  final value = communityManagementCopy[key == 'inviteInvalid'
+      ? 'inviteCodeInvalid'
+      : key];
   if (value == null) return workspaceText(context, key);
   final locale = AppStrings.of(context).locale;
   return locale.languageCode == 'en'

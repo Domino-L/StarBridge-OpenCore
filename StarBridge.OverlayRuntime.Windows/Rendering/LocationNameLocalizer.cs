@@ -39,6 +39,10 @@ public static partial class LocationNameLocalizer
         {
             return normalized;
         }
+        if (StarBridge.Core.Locations.QuantumPointNumber.Is(normalized))
+            return language.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                ? StarBridge.Core.Locations.QuantumPointNumber.UnknownChinese
+                : StarBridge.Core.Locations.QuantumPointNumber.UnknownEnglish;
 
         if ((StarBridge.Core.Locations.NavigationStationDisplay.TryGetStationCode(normalized, out var station) ||
              StarBridge.Core.Locations.NavigationStationDisplay.TryGetStationCodeFromDisplayName(normalized, out station)) &&

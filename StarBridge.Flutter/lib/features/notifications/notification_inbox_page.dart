@@ -1,3 +1,4 @@
+import '../../shared/relay_service_banner.dart';
 import '../../app/routing/chat_window_entry.dart';
 import '../../shared/guide/guide_empty_state.dart';
 import '../../app/localization/app_strings.dart';
@@ -70,7 +71,11 @@ class _NotificationInboxPageState extends State<NotificationInboxPage> {
       return;
     }
     final c = widget.controller;
-    if (!c.ready || c.busy || c.error != null) return;
+    if (!c.ready ||
+        c.busy ||
+        c.error != null) {
+      return;
+    }
     if (_attemptOwner != c.accountSession) {
       if (_attemptOwner != null) _expanded.clear(); // account changed
       _attemptOwner = c.accountSession;
@@ -399,7 +404,9 @@ class _NotificationInboxPageState extends State<NotificationInboxPage> {
   /// Signed out / could not read / reading: one state each, never mixed with
   /// "no notifications" (feedback 9). A failed mark-read keeps the list.
   Widget? _state(NotificationInboxController c) {
-    const size = StarBridgePageStateSize.inline;
+    final size = c.items.isEmpty
+        ? StarBridgePageStateSize.page
+        : StarBridgePageStateSize.inline;
     if (c.error == 'signedOut') {
       return _local(context) ??
           StarBridgePageState.signedOut(
@@ -442,7 +449,9 @@ class _NotificationInboxPageState extends State<NotificationInboxPage> {
         child: GuideEmptyState('notifications'),
       );
     }
-    const size = StarBridgePageStateSize.inline;
+    final size = c.items.isEmpty
+        ? StarBridgePageStateSize.page
+        : StarBridgePageStateSize.inline;
     final filtered = filter != 'all' || category != 'all';
     return StarBridgePageState.empty(
       title: filter == 'unread' && category == 'all'
@@ -485,7 +494,9 @@ class _NotificationInboxPageState extends State<NotificationInboxPage> {
         child: Center(
           child: HelpSupportAction(
             controlKey: const Key('notification-load-more'),
-            onActivate: c.busy ? null : (_) => c.loadMore(),
+            onActivate: c.busy
+                ? null
+                : (_) => c.loadMore(),
             child: Text(_strings.text('notification.inbox.loadMore')),
           ),
         ),
@@ -521,7 +532,7 @@ class _NotificationInboxPageState extends State<NotificationInboxPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.controller,
+    listenable: Listenable.merge([widget.controller, relayServices]),
     builder: (context, _) {
       final c = widget.controller;
       // A category whose items are gone (or hidden activities) falls back to
@@ -537,18 +548,21 @@ class _NotificationInboxPageState extends State<NotificationInboxPage> {
       return _probe(
         c,
         visible,
-        NotificationPopupView(
-          controller: c,
-          items: visible,
-          filter: _popupFilter(c),
-          notice: widget.windowsNotice,
-          text: t,
-          viewport: _viewport,
-          row: (item) => _row(item, now),
-          notes: _notes(c),
-          state: _state(c),
-          empty: _empty(c),
-          pager: _pager(c),
+        ServicePage(
+          const [RelayService.notifications],
+          child: NotificationPopupView(
+            controller: c,
+            items: visible,
+            filter: _popupFilter(c),
+            notice: widget.windowsNotice,
+            text: t,
+            viewport: _viewport,
+            row: (item) => _row(item, now),
+            notes: _notes(c),
+            state: _state(c),
+            empty: _empty(c),
+            pager: _pager(c),
+          ),
         ),
       );
     },

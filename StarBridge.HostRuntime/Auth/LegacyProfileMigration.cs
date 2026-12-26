@@ -131,7 +131,7 @@ public sealed partial class OAuthPkceClient
                 // Legacy presentation never invents the new showcase selections.
                 if (result.Presentation?.Content is { } legacyContent)
                     result = result with { Presentation = result.Presentation with
-                    { Content = legacyContent with { Showcases = null, AchievementShowcase = null, FavoriteShowcaseExtra = null, MainRole = null, FavoriteShowcaseExtras = null } } };
+                    { Content = legacyContent with { Showcases = null, AchievementShowcase = null, FavoriteShowcaseExtra = null, MainRole = null, FavoriteShowcaseExtras = null, AchievementShowcaseExtras = null } } };
                 return result;
             }
         // The short-lived write grant has no refresh token. Do not refresh it with the ordinary

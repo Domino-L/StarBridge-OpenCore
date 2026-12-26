@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../platform/bridge/bridge_client_session.dart';
 import '../../platform/bridge/bridge_envelope.dart';
 import 'achievement_collection_port.dart';
@@ -12,7 +14,8 @@ final class BridgeAchievementCollection
     implements
         AchievementCollectionPort,
         AchievementCollectionInvalidations,
-        AchievementCollectionChanges {
+        AchievementCollectionChanges,
+        AchievementRecoveryPort {
   const BridgeAchievementCollection(
     this.session, {
     this.mode,
@@ -20,8 +23,10 @@ final class BridgeAchievementCollection
     this.retainedReadId,
     this.displayHandoff,
     this.onScmRead,
+    this.expectedRoute,
   });
   final bool scm;
+  final AccountRoute? Function()? expectedRoute;
   final void Function(BridgeAccountContext owner, int generation)? onScmRead;
   String get _command => scm ? 'scmAchievements.read' : 'achievements.read';
   final BridgeClientSession session;
@@ -40,13 +45,52 @@ final class BridgeAchievementCollection
 
   @override
   Future<AchievementCollection> read({required int generation}) async {
+    return (await _guarded(generation, null))!;
+  }
+
+  @override
+  Stream<int> get recoveries => Stream.multi((sink) {
+    bool ready() => session.hostCapabilities.contains(_command);
+    var available = ready();
+    void capabilities() {
+      final next = ready();
+      if (!available && next) sink.add(session.activeGeneration);
+      available = next;
+    }
+
+    session.hostCapabilityChanges.addListener(capabilities);
+    final events = session.events.listen((e) {
+      if (e.name == 'achievements.recovered' &&
+          e.accountContext == null &&
+          e.payload['schemaVersion'] == 1 &&
+          ready()) {
+        sink.add(e.sessionGeneration);
+      }
+    });
+    sink.onCancel = () {
+      session.hostCapabilityChanges.removeListener(capabilities);
+      return events.cancel();
+    };
+  });
+
+  @override
+  Future<AchievementCollection?> readLocal({
+    required int generation,
+    required int revision,
+  }) => _guarded(generation, revision);
+
+  Future<AchievementCollection?> _guarded(int generation, int? revision) async {
     try {
-      return await _read(generation: generation);
+      return await _read(generation: generation, revision: revision);
     } on BridgeClientException catch (error) {
       final transient =
           error is BridgeDisconnectedException ||
           error.code == 'bridge.timeout' ||
           const [
+                'account.unavailable',
+                'account.credential_temporarily_unavailable',
+                'account.scm_unreachable',
+                'bridge.disconnected',
                 'achievements.unavailable',
                 'scmAchievements.unavailable',
                 'scmAchievements.snapshot_changed',
@@ -71,7 +115,10 @@ final class BridgeAchievementCollection
       )
       .map((_) {});
 
-  Future<AchievementCollection> _read({required int generation}) async {
+  Future<AchievementCollection?> _read({
+    required int generation,
+    int? revision,
+  }) async {
     AchievementCollection unavailable() => AchievementCollection(
       generation: generation,
       status: AchievementCollectionStatus.unavailable,
@@ -215,6 +262,7 @@ final class BridgeAchievementCollection
       return unavailable();
     }
     final expected = displayHandoff?.call();
+    final route = expectedRoute?.call();
     final account = await session.request(
       'account.getCurrent',
       payload: const {'schemaVersion': 1},
@@ -227,6 +275,11 @@ final class BridgeAchievementCollection
       return unavailable();
     }
     final context = account.accountContext!;
+    if (route != null &&
+        (route.environment, route.authority, route.subject) !=
+            (context.environment, context.authority, context.subject)) {
+      return unavailable();
+    }
     if (displayHandoff?.call() != expected ||
         expected != null &&
             (expected.generation != generation ||
@@ -242,7 +295,10 @@ final class BridgeAchievementCollection
     final response = await session.request(
       _command,
       accountContext: account.accountContext,
-      payload: const {'schemaVersion': 1},
+      payload: {
+        'schemaVersion': 1,
+        if (!scm && revision != null) 'localRevision': revision,
+      },
     );
     final owner = account.accountContext!, returned = response.accountContext;
     if (response.sessionGeneration != generation ||
@@ -292,6 +348,14 @@ final class BridgeAchievementCollection
       }
       return collection;
     }
+    if (response.payload['unchanged'] == true) {
+      if (revision != null &&
+          revision > 0 &&
+          response.payload['revision'] == revision) {
+        return null;
+      }
+      return unavailable();
+    }
     return parseCollection(response.payload, generation);
   }
 
@@ -330,7 +394,10 @@ final class BridgeAchievementCollection
     final rawProgress = payload['progress'];
     Map<String, int>? progress;
     if (rawProgress != null) {
-      if (rawProgress is! Map || rawProgress.length > 4 + contractVeteranIds.length) return unavailable();
+      if (rawProgress is! Map ||
+          rawProgress.length > 5 + contractVeteranIds.length) {
+        return unavailable();
+      }
       progress = <String, int>{};
       for (final entry in rawProgress.entries) {
         if (!const [
@@ -339,6 +406,7 @@ final class BridgeAchievementCollection
               'hangar-paths',
               ...contractVeteranIds,
               'journey-stanton',
+              'collection-weapon-master',
             ].contains(entry.key) ||
             entry.value is! int ||
             entry.value < 0 ||
@@ -346,6 +414,7 @@ final class BridgeAchievementCollection
                 switch (entry.key) {
                   'hangar-paths' => 6,
                   'journey-stanton' => 4,
+                  'collection-weapon-master' => 48,
                   _ => 10000,
                 }) {
           return unavailable();
@@ -381,6 +450,10 @@ final class BridgeAchievementCollection
       contractRecords: parseContractRecords(payload['contractRecords']),
       cachedAtUtc: cachedAtUtc,
       synchronizedAtUtc: _syncTime(payload['synchronizedAtUtc']),
+      revision: switch (payload['revision']) {
+        int n when n > 0 => n,
+        _ => null,
+      },
       refreshFailed: payload['refreshFailed'] == true,
     );
   }

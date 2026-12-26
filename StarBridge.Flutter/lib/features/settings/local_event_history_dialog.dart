@@ -601,12 +601,10 @@ class _HistoryRow extends StatelessWidget {
     final color = localEventCategoryColor(tokens, entry.category);
     final locale = Localizations.localeOf(context);
     final time = eventTimeText(locale, entry.at, DateTime.now());
-    final title = eventDisplayText(entry.title, locale);
-    final extra = contractEventDetail(entry, records, AppStrings.of(context));
-    final detail = eventDisplayText(
-      [entry.detail, extra].where((s) => s.isNotEmpty).join(' · '),
-      locale,
-    );
+    final strings = AppStrings.of(context);
+    final title = eventTitleText(entry, strings);
+    final extra = contractEventDetail(entry, records, strings);
+    final detail = eventDetailText(entry, strings, extra: extra);
     final tooltip = [
       entry.title,
       entry.detail,

@@ -4,13 +4,15 @@
     "state": "unconfirmed",
     "revision": "missing",
     "mode": "online",
-    "realtimeStatus": null
+    "realtimeStatus": null,
+    "networkTakeover": false
   },
   "filled": {
     "schemaVersion": 1,
     "state": "unconfirmed",
     "revision": "missing",
     "mode": "online",
-    "realtimeStatus": 1
+    "realtimeStatus": 1,
+    "networkTakeover": false
   }
 }

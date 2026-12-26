@@ -17,7 +17,7 @@ public readonly record struct OverlayMusicBeat(double AgeSeconds, float Strength
 
 public sealed record OverlayMusicSnapshot
 {
-    private static readonly ImmutableArray<float> SilentBands = ImmutableArray.CreateRange(new float[24]);
+    internal static readonly ImmutableArray<float> SilentBands = ImmutableArray.CreateRange(new float[24]);
     private static readonly ImmutableArray<float> SilentWaveform = ImmutableArray.CreateRange(new float[96]);
 
     public bool HasMedia { get; init; }
@@ -28,6 +28,7 @@ public sealed record OverlayMusicSnapshot
     public TimeSpan Duration { get; init; }
     public bool IsPaused { get; init; } = true;
     public ImmutableArray<float> Bands { get; init; } = SilentBands;
+    internal ImmutableArray<float> MeterBands { get; init; } = SilentBands;
     public ImmutableArray<float> BandPeaks { get; init; } = SilentBands;
     public float LeftLevel { get; init; }
     public float RightLevel { get; init; }
@@ -37,6 +38,9 @@ public sealed record OverlayMusicSnapshot
     // Oldest first. Ages therefore descend.
     public ImmutableArray<OverlayMusicBeat> RecentBeats { get; init; } = ImmutableArray<OverlayMusicBeat>.Empty;
     public long BeatCount { get; init; }
+    // Nightfall only. Age is relative to the sample clock, negative for a scheduled pulse.
+    internal (double Age, float Strength, long Count, bool Predicted) NightfallPulse { get; init; }
+    internal bool AnalysisStopped { get; init; }
     public int? Tempo { get; init; }
     public OverlayTempoState TempoState { get; init; }
     public OverlayMusicAudioSource AudioSource { get; init; }

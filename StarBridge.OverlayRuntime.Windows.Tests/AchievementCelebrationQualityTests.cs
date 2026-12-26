@@ -1,4 +1,5 @@
 using System.Globalization;
+using StarBridge.Core.Achievements;
 using System.Windows.Media;
 using StarBridge.OverlayRuntime.Windows;
 
@@ -37,6 +38,15 @@ internal static class AchievementCelebrationQualityTests
             CheckCard("scm-2", null, 760, light ? "#FF5E7888" : "#FFB9CCD8", null, "春节欢庆!", scmType: "HOLIDAY");
             CheckCard("scm-summary", "EPIC", 760, light ? "#FF5E7888" : "#FFB9CCD8", null, count: 3);
             CheckCard("unknown", "veryRare", 760, light ? "#FF5E7888" : "#FFB9CCD8", null);
+
+            var synthetic = new CelebrationCardContent(light, false, true, false,
+                "synthetic-red", "", "", null, null, 0, _ => "", AchievementQuality.Red,
+                AchievementQualityPolicy.PointsFor(AchievementQuality.Red));
+            var red = new G1CelebrationCardAppearance(synthetic);
+            Require(red.EntryMilliseconds == 1100 && red.CitizenPointsLabel == "+3000 Citizen Points" &&
+                red.Palette.Main.ToString() == (light ? "#FFA3124A" : "#FFC2185B"), "Red unlock card");
+            Require(new G1CelebrationCardAppearance(synthetic with { Reduced = true }).EntryMilliseconds == 0,
+                "Reduced motion skips the red entry");
 
             void CheckCard(string id, string? rarity, double entry, string mainColor, string? points,
                 string? name = null, int count = 0, string? scmType = null)

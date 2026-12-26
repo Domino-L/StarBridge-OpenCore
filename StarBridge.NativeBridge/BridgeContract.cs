@@ -247,7 +247,6 @@ public static class BridgeRequestPolicy
         // The visor drawn off screen for the layout editor from the draft; nothing is saved.
         "overlay.editorPreview.content",
         // Device-local one-time line after the 0.7.3 visor switch; no account owns it.
-        "overlay.visorNotice.dismiss",
         // Device-local one-time line after the 0.7.4 switch to the new 夜影; no account owns it.
         "overlay.nightShadowNotice.dismiss",
         // Authenticated collection owner is derived inside Host, not supplied

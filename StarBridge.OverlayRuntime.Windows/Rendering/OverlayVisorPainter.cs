@@ -9,7 +9,8 @@ namespace StarBridge.Desktop;
 /// <summary>Which part of a group a drawing pass puts into its layer: the frame (lines, boxes, marks) or the text.</summary>
 internal enum OverlayVisorPass { All, Shapes, Text }
 
-internal readonly record struct OverlayVisorRun(string Text, bool Numeric, FontWeight Weight, float Size, Color4 Color, float Dy = 0, float Gap = 0, bool Boxed = false);
+internal readonly record struct OverlayVisorRun(string Text, bool Numeric, FontWeight Weight, float Size, Color4 Color, float Dy = 0, float Gap = 0, bool Boxed = false,
+    IReadOnlyList<(string Text, int? Emphasis)>? Parts = null);
 
 /// <summary>
 /// Direct2D / DirectWrite painter for the visor appearance with cached text formats and widths.
@@ -29,6 +30,8 @@ internal sealed class OverlayVisorPainter : IDisposable
 
     public readonly string Han, Num;
     public float Alpha = 1;
+    /// <summary>A dark outline under text (0 = none): text with no plate behind it stays readable (D1506 rank notice).</summary>
+    public float Halo;
     // Scrolling text is composed at the text opacity; a look's shapes drawn inside it (夜影 keycaps) scale by this so they
     // follow the decoration opacity instead (parity R1 P2).
     public float ShapeAlpha = 1;
@@ -154,8 +157,43 @@ internal sealed class OverlayVisorPainter : IDisposable
     public void Text(string text, float x, float y, bool numeric, FontWeight weight, float size, Color4 color, float alpha = 1)
     {
         if (text.Length == 0 || Pass == OverlayVisorPass.Shapes) return;
+        var format = Format(numeric, weight, size);
+        var box = DrawnSize(size) * 1.7f;
+        if (Halo > 0)
+        {
+            using var dark = Brush(new Color4(0.02f, 0.03f, 0.04f, 1), alpha * Halo);
+            var r = MathF.Max(1.2f, size * 0.05f);
+            for (var i = 0; i < 8; i++)
+            {
+                var (dx, dy) = MathF.SinCos(i * MathF.PI / 4);
+                _dc.DrawText(text, format, new Rect(x + dx * r, y + dy * r, 4000, box), dark, DrawTextOptions.None);
+            }
+        }
         using var brush = Brush(color, alpha);
-        _dc.DrawText(text, Format(numeric, weight, size), new Rect(x, y, 4000, DrawnSize(size) * 1.7f), brush, DrawTextOptions.None);
+        _dc.DrawText(text, format, new Rect(x, y, 4000, box), brush, DrawTextOptions.None);
+    }
+
+    private static readonly Color4 BlueprintRed = new(232f / 255, 67f / 255, 58f / 255, 1);
+
+    private void DrawEmphasis(OverlayVisorRun run, float x, float y)
+    {
+        if (Pass == OverlayVisorPass.Shapes || run.Text.Length == 0) return;
+        using var ink = Brush(run.Color);
+        using var red = Brush(BlueprintRed, run.Color.A);
+        using var layout = _dw.CreateTextLayout(run.Text, Format(run.Numeric, run.Weight, run.Size),
+            4000, DrawnSize(run.Size) * 1.7f);
+        // An ellipsized field retains the original UTF-16 offsets up to the cut.
+        var end = run.Text.EndsWith('…') ? run.Text.Length - 1 : run.Text.Length;
+        var offset = 0;
+        foreach (var part in run.Parts!)
+        {
+            if (offset >= end) break;
+            var length = Math.Min(end - offset, part.Text.Length);
+            if (part.Emphasis == 4 && length > 0)
+                layout.SetDrawingEffect(red, new TextRange((uint)offset, (uint)length));
+            offset += part.Text.Length;
+        }
+        _dc.DrawTextLayout(new Vector2(x, y), layout, ink, DrawTextOptions.None);
     }
 
     public void Draw(OverlayVisorRun run, float x, float y)
@@ -168,6 +206,7 @@ internal sealed class OverlayVisorPainter : IDisposable
             if (Pass != OverlayVisorPass.Text) _dc.DrawRectangle(new Rect(x + 0.5f, y + run.Dy + 2.5f, w + 9, DrawnSize(run.Size) * 1.42f), brush, 1f);
             Text(run.Text, x + 5, y + run.Dy + 1, run.Numeric, run.Weight, run.Size, run.Color);
         }
+        else if (run.Parts?.Any(part => part.Emphasis == 4) == true) DrawEmphasis(run, x, y + run.Dy);
         else Text(run.Text, x, y + run.Dy, run.Numeric, run.Weight, run.Size, run.Color);
     }
 

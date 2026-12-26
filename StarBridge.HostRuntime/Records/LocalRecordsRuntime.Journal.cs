@@ -42,10 +42,6 @@ internal sealed partial class LocalRecordsRuntime
             lock (_gate)
             {
                 if (!CanUse(owner, current)) return new { state = "unavailable" };
-                if (!history && result is Dictionary<string, object?> reply &&
-                    _entries.GetValueOrDefault(owner)?.Import is
-                        { Running: true, WaitingForGame: true, Stop.IsCancellationRequested: false })
-                    reply["backfill"] = "waitingForGame";
                 return result;
             }
         }

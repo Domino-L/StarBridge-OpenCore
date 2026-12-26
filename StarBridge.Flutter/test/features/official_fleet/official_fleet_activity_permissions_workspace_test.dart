@@ -13,7 +13,7 @@ import '../../_support/organization_activity_wire.dart';
 import 'official_fleet_governance_test_support.dart' show pump, sample, source;
 
 const _rankRead = 'officialFleet.readRankPolicy';
-const _title = '活动权限设置';
+const _title = '活动权限';
 const _saveKey = Key('community-activity-permissions-save');
 
 class _Authority
@@ -156,6 +156,14 @@ Future<ActivityWire> _open(
       ),
     ),
   );
+  final entry = find.byKey(
+    const Key('official-fleet-settings-nav-memberManagement'),
+  );
+  if (delegate) {
+    expect(entry, findsOneWidget);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+  }
   return wire;
 }
 
@@ -171,6 +179,8 @@ void main() {
   ) async {
     final wire = await _open(tester, cold: true);
     await _selectPermissions(tester);
+    expect(find.text('活动权限'), findsOneWidget);
+    expect(find.text('活动权限设置'), findsNothing);
     final read = wire.reads.single;
     expect(read.payload['scopeRef'], wire.scope);
     expect(find.byType(CheckboxListTile), findsNWidgets(6));

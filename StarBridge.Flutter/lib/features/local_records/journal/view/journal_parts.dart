@@ -319,9 +319,34 @@ class JournalHeading extends StatelessWidget {
   }
 }
 
-/// The banner follows the page width, within the window's height.
-double journalBannerHeight(double width, double windowHeight) =>
-    (width / 4.5).clamp(200.0, (windowHeight * .36).clamp(200.0, 400.0));
+/// The banner follows the page width: a low strip, 17% of the width (D1194).
+double journalBannerHeight(double width) => width * .17;
+
+/// The default picture is 3840 × 2160. The sun sits about row 1260 and the
+/// figure on the slope about rows 1170–1250. The strip is centred a little
+/// lower, so both land in its upper half, clear of the title shade below.
+const journalBannerPictureRows = 2160;
+const journalBannerFocusRow = 1330;
+const journalBannerSunRow = 1260;
+const journalBannerFigureRows = (first: 1170, last: 1250);
+
+/// First and last picture row shown by a banner [width] wide (width-fit crop).
+({double first, double last}) journalBannerRows(double width) {
+  final scale = width / 3840;
+  final shown = journalBannerHeight(width) / scale;
+  final first = (journalBannerFocusRow - shown / 2).clamp(
+    0.0,
+    journalBannerPictureRows - shown,
+  );
+  return (first: first, last: first + shown);
+}
+
+/// Vertical alignment that places [journalBannerRows] in the strip.
+Alignment journalBannerAlignment(double width) {
+  final rows = journalBannerRows(width);
+  final spare = journalBannerPictureRows - (rows.last - rows.first);
+  return Alignment(0, spare <= 0 ? 0 : 2 * rows.first / spare - 1);
+}
 
 /// Edge-to-edge picture across the top; the title lines up with the content.
 class JournalBanner extends StatelessWidget {
@@ -339,71 +364,70 @@ class JournalBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final style = JournalStyle(context);
-    return ClipRect(
-      child: SizedBox(
-        height: journalBannerHeight(
-          MediaQuery.sizeOf(context).width,
-          MediaQuery.sizeOf(context).height,
-        ),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            const JournalPicture(
-              'assets/profile-wallpapers/sc-11.jpg',
-              alignment: Alignment(0, .05),
-              fallback: journalShipIcon,
-            ),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    JournalPalette.faintShade,
-                    JournalPalette.bannerShade,
+    return LayoutBuilder(
+      builder: (context, box) => ClipRect(
+        child: SizedBox(
+          height: journalBannerHeight(box.maxWidth),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              JournalPicture(
+                'assets/profile-wallpapers/sc-11.jpg',
+                alignment: journalBannerAlignment(box.maxWidth),
+                fallback: journalShipIcon,
+              ),
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      JournalPalette.faintShade,
+                      JournalPalette.bannerShade,
+                    ],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: inset,
+                right: inset,
+                bottom: 16,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      copy.t('title'),
+                      style: style.size(30, FontWeight.w700, Colors.white),
+                    ),
+                    if (playtime case final source?)
+                      ValueListenableBuilder(
+                        valueListenable: source,
+                        builder: (_, value, _) {
+                          if (value == null) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              copy.playtime(
+                                hours: value.hours,
+                                account: value.account,
+                              ),
+                              key: const Key('journal-playtime'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: style.size(
+                                14,
+                                null,
+                                JournalPalette.bannerNote,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                   ],
                 ),
               ),
-            ),
-            Positioned(
-              left: inset,
-              right: inset,
-              bottom: 16,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    copy.t('title'),
-                    style: style.size(30, FontWeight.w700, Colors.white),
-                  ),
-                  if (playtime case final source?)
-                    ValueListenableBuilder(
-                      valueListenable: source,
-                      builder: (_, value, _) {
-                        if (value == null) return const SizedBox.shrink();
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            copy.playtime(
-                              hours: value.hours,
-                              account: value.account,
-                            ),
-                            key: const Key('journal-playtime'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: style.size(
-                              14,
-                              null,
-                              JournalPalette.bannerNote,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

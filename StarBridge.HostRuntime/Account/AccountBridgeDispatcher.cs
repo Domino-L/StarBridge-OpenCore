@@ -231,6 +231,18 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
                 var accepts = request.Payload.TryGetProperty("acceptsRestoring", out var flag) && flag.GetBoolean();
                 response = ToSessionResponse(request, await scm.GetCurrentAsync(cancellationToken, WaitOutsideDispatch, BeginEvents, accepts));
             }
+            else if (request.Name == AccountBridgeRequestNames.GetCompatibilityState && _host is ScmAccountBridgeHost)
+            {
+                ValidateDispatchRequest(request);
+                var context = RequireCurrentContext(request);
+                var read = _host.GetCompatibilityStateAsync(context, cancellationToken);
+                // The generation-fenced single flight is already shared with the background loop.
+                // Never leave the account dispatch barrier held across relay IO.
+                if (!read.IsCompleted) await WaitOutsideDispatch(read);
+                ValidateDispatchRequest(request);
+                _ = RequireCurrentContext(request);
+                response = ToCompatibilityResponse(request, await read);
+            }
             else
             {
                 BeginEvents();
@@ -252,7 +264,7 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             return Finish(
                 BridgeEnvelope.ErrorResponse(
                     request,
-                    new BridgeError(exception.Code, "Account operation failed.", exception.Retryable)) with
+                    HostFailure(request, exception)) with
                 {
                     Payload = exception.Code == "membershipEvidenceStale" && exception.MembershipUpdatedAt is { } updated
                         ? JsonSerializer.SerializeToElement(new { schemaVersion = 1, reason = exception.Code, membershipUpdatedAt = updated })
@@ -285,10 +297,9 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             Friends.FriendsReadProbeDiagnostics.DispatchFailure(request.Name, exception);
             return Finish(BridgeEnvelope.CancelledResponse(request));
         }
-        catch (Auth.ScmRefreshTemporarilyUnavailableException)
+        catch (Exception exception) when (TemporaryFailure(exception) is not null)
         {
-            return Finish(BridgeEnvelope.ErrorResponse(request, new BridgeError(
-                AccountBridgeStableErrors.CredentialTemporarilyUnavailable, "Session is temporarily unavailable.", true)));
+            return Finish(BridgeEnvelope.ErrorResponse(request, TemporaryFailure(exception)!));
         }
         catch (Exception exception)
         {
@@ -303,6 +314,20 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             if (lease is not null) await lease.DisposeAsync();
         }
     }
+
+    // Business guards only know that recovery is waiting; name the server when that is
+    // the cause. A failed sign-in reports its own cause and keeps its code.
+    private BridgeError HostFailure(BridgeEnvelope request, AccountBridgeHostException error) => new(
+        error.Code == AccountBridgeStableErrors.CredentialTemporarilyUnavailable &&
+        request.Name != AccountBridgeRequestNames.Login && _host is ScmAccountBridgeHost { RestoreBlockedByScm: true }
+            ? AccountBridgeStableErrors.ScmUnreachable : error.Code, "Account operation failed.", error.Retryable);
+
+    private static BridgeError? TemporaryFailure(Exception error) =>
+        Auth.ScmUpstreamBlockedException.Find(error) is not null
+            ? new(AccountBridgeStableErrors.ScmUnreachable, "SCM is temporarily unreachable.", true)
+        : error is Auth.ScmRefreshTemporarilyUnavailableException
+            ? new(AccountBridgeStableErrors.CredentialTemporarilyUnavailable, "Session is temporarily unavailable.", true)
+        : null;
 
     // This one bounded, non-mutating wait must never hold up account writes.
     private async Task<AccountBridgeDispatchResult> DispatchActivityWaitAsync(BridgeEnvelope request, CancellationToken token)
@@ -363,7 +388,8 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         AccountBridgeRequestNames.ReadFriends or
         AccountBridgeRequestNames.ReadCommunities or
         AccountBridgeRequestNames.ReadCommunityWorkspace or
-        AccountBridgeRequestNames.ReadCommunityMedia;
+        AccountBridgeRequestNames.ReadCommunityMedia or
+        AccountBridgeRequestNames.ReadCommunityMemberAvatars;
 
     // DL-129 option 3: the subset an SCM session may overlap. Current and the
     // identity policy project shared session state and stay exclusive there.
@@ -375,7 +401,8 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         AccountBridgeRequestNames.ReadFriends or
         AccountBridgeRequestNames.ReadCommunities or
         AccountBridgeRequestNames.ReadCommunityWorkspace or
-        AccountBridgeRequestNames.ReadCommunityMedia;
+        AccountBridgeRequestNames.ReadCommunityMedia or
+        AccountBridgeRequestNames.ReadCommunityMemberAvatars;
 
     // DL-129: a repeated current read beside queued or running reads, never
     // beside or ahead of an account mutation. Null takes the ordinary queue.
@@ -434,7 +461,8 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         AccountBridgeRequestNames.ReadFriendRequestPrivacy or
         AccountBridgeRequestNames.ReadRecentlyPlayedPrivacy => AccountDispatchPriority.Normal,
         // Optional logos and avatars: text is already shown without them (DL-117).
-        AccountBridgeRequestNames.ReadCommunityMedia or AccountBridgeRuntime.ProfileUnlocksCapability => AccountDispatchPriority.Background,
+        AccountBridgeRequestNames.ReadCommunityMedia or AccountBridgeRequestNames.ReadCommunityMemberAvatars or
+        AccountBridgeRuntime.ProfileUnlocksCapability => AccountDispatchPriority.Background,
         _ => null
     };
 
@@ -451,13 +479,13 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             return new(response, []);
         }
         catch (AccountBridgeHostException error) {
-            return new(BridgeEnvelope.ErrorResponse(request, new(error.Code, "Account operation failed.", error.Retryable)), []);
+            return new(BridgeEnvelope.ErrorResponse(request, HostFailure(request, error)), []);
         }
         catch (BridgeProtocolException error) {
             return new(BridgeEnvelope.ErrorResponse(request, new(error.Code, "Bridge request was rejected.")), []);
         }
         catch (OperationCanceledException) { return new(BridgeEnvelope.CancelledResponse(request), []); }
-        catch (Auth.ScmRefreshTemporarilyUnavailableException) { return new(BridgeEnvelope.ErrorResponse(request, new(AccountBridgeStableErrors.CredentialTemporarilyUnavailable, "Session is temporarily unavailable.", true)), []); }
+        catch (Exception error) when (TemporaryFailure(error) is not null) { return new(BridgeEnvelope.ErrorResponse(request, TemporaryFailure(error)!), []); }
         catch (Exception) { return new(BridgeEnvelope.ErrorResponse(request, new(BridgeErrorCodes.HostError, "Account operation failed.")), []); }
     }
 
@@ -560,8 +588,6 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
                 await DispatchMigrationAsync(request, cancellationToken),
             AccountBridgeRequestNames.GetCurrent =>
                 ToSessionResponse(request, await _host.GetCurrentAsync(cancellationToken)),
-            "account.achievementIdeaSubmit" =>
-                BridgeEnvelope.Response(request, await _host.SubmitAchievementIdeaAsync(RequireCurrentContext(request), request.Payload, cancellationToken)),
             "account.supportRead" or "account.supportClaim" =>
                 BridgeEnvelope.Response(request, await _host.DailySupportAsync(RequireCurrentContext(request),
                     request.Payload, request.Name == "account.supportClaim", cancellationToken)),
@@ -840,6 +866,9 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
             AccountBridgeRequestNames.ReadCommunityMedia =>
                 BridgeEnvelope.Response(request, await _host.ReadCommunityMediaAsync(
                     RequireCurrentContext(request), request.Payload, cancellationToken)),
+            AccountBridgeRequestNames.ReadCommunityMemberAvatars =>
+                BridgeEnvelope.Response(request, await _host.ReadCommunityMemberAvatarsAsync(
+                    RequireCurrentContext(request), request.Payload, cancellationToken)),
             AccountBridgeRequestNames.ReadCommunityProfile =>
                 BridgeEnvelope.Response(request, await _host.ReadCommunityProfileAsync(
                     RequireCurrentContext(request), request.Payload, cancellationToken)),
@@ -1064,25 +1093,12 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
                 }
             });
 
-    // DEPLOY-QUEUE §4: outside the visibility a visitor gets the always-public header, not an error.
-    private static async Task<BridgeEnvelope> ToVisitorProfileResponseAsync(
-        BridgeEnvelope request, Func<Task<VisitorPersonalProfileResult>> read)
-    {
-        try
-        {
-            var result = await read();
-            return ToPersonalProfileResponse(request, result.Profile, editable: false, accountFacts: result.AccountFacts,
-                tradeWindow: result.TradeWindow);
-        }
-        catch (PersonalProfileRestrictedException restricted)
-        { return BridgeEnvelope.Response(request, restricted.Header.ToBridge()); }
-    }
-
     internal static BridgeEnvelope ToPersonalProfileResponse(
         BridgeEnvelope request,
         StarBridge.Core.Profiles.PersonalProfileDocumentContract profile, bool editable = true,
         PersonalProfilePublicFacts? accountFacts = null,
-        PersonalProfileTradeWindow? tradeWindow = null)
+        PersonalProfileTradeWindow? tradeWindow = null, int? availabilityUtcOffsetMinutes = null,
+        string? saluteTarget = null)
     {
         var page = new Dictionary<string, object?>
         {
@@ -1117,18 +1133,22 @@ internal sealed partial class AccountBridgeDispatcher : IDisposable
         };
         if (editable && request.Name == AccountBridgeRequestNames.GetPersonalProfile &&
             profile.WallpaperId == "none" && profile.BackgroundReset is { } reset)
-            page["backgroundReset"] = new { previousWallpaperId = reset.PreviousWallpaperId, setId = reset.SetId };
+            page["backgroundReset"] = reset;
         if (!editable && profile.PublicAchievements is not null)
             page["publicAchievements"] = profile.PublicAchievements;
         // HK swap 5 (user 11-11): the header's achievement count, the same number for the owner and a
         // visitor, and a full visitor page's always-public trade window. Absent from older servers.
         if (profile.AchievementCount is int count and >= 0)
             page["achievementCount"] = count;
+        ProfilePageSections.AddTo(page, profile, editable);
         if (!editable && tradeWindow is not null)
             page["tradeWindow"] = tradeWindow.ToPayload();
         var payload = new Dictionary<string, object?>
         { ["schemaVersion"] = AccountBridgeSchema.Version, ["editable"] = editable, ["profile"] = page };
         if (!editable && accountFacts is not null) payload["accountFacts"] = accountFacts.ToPayload();
+        if (!editable && availabilityUtcOffsetMinutes is { } minutes) payload["availabilityUtcOffsetMinutes"] = minutes;
+        // An opaque reference, never the account's own id. Without it the salute button stays off.
+        if (!editable && saluteTarget is not null) payload["businessSubjectId"] = saluteTarget;
         return BridgeEnvelope.Response(request, payload);
     }
 

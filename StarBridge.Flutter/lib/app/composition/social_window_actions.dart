@@ -1,3 +1,4 @@
+import '../../features/common/chat_receipt_scope.dart';
 import '../routing/chat_window_entry.dart';
 export '../../features/direct_messages/direct_messages_contract.dart'
     show Conversation;
@@ -15,7 +16,6 @@ import '../../features/settings/organization_notification_leave_guard.dart';
 import '../../features/communities/community_invite_port.dart';
 import '../../features/communities/community_invitation_send_dialog.dart';
 import '../../features/communities/community_invitation_send_port.dart';
-import '../../features/settings/bridge_local_privacy.dart';
 import '../../features/direct_messages/direct_messages_module.dart';
 import '../../features/common/user_profile_page.dart';
 import '../../features/common/user_interaction.dart' show UserTarget;
@@ -42,6 +42,13 @@ SocialWindowBinding composeSocialWindow({
   required Future<void> Function(WidgetBuilder) openProfile,
 }) => SocialWindowBinding(
   kind: kind,
+  receiptsAllowed: () => ChatReceiptScope.canPublish(composition.manualPresence),
+  receiptChanges: kind == 'messages'
+      ? Listenable.merge([
+          composition.manualPresence?.source,
+          composition.manualPresence?.connectionMode,
+        ])
+      : null,
   drafts: composition.conversationDrafts,
   preferences: composition.preferences,
   messages: composition.createWindowMessagesPort(),
@@ -128,14 +135,10 @@ SocialWindowBinding composeSocialWindow({
       kind == 'messages' && composition.communities.port is CommunityInvitePort
       ? (code) async {
           if (!context.mounted) return;
-          final session = composition.notificationInbox.session;
           await openCommunityInvitation(
             context,
             composition.communities,
             code,
-            createPrivacy: session == null
-                ? null
-                : () => BridgeLocalPrivacy(session),
           );
         }
       : null,

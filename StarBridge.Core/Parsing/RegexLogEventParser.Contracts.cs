@@ -111,21 +111,24 @@ public sealed partial class RegexLogEventParser
         var hud = ContractHud.Match(line);
         if (!hud.Success) return null;
         var kind = hud.Groups["kind"].Value;
+        var text = hud.Groups["text"].Value.Trim().TrimEnd(':', '：', ' ');
+        // Match arrival evidence against the original HUD text, before removing display markup.
+        var displayText = GameTextMarkup.Strip(text);
+        data = data with { TextMarkup = GameTextMarkup.Normalize(text) };
         if (kind is "已接受合约" || kind.Equals("Contract Accepted", StringComparison.OrdinalIgnoreCase))
             // Presentation only: retain the acceptance HUD name; it never identifies a template.
-            return objectiveId is null ? Event(FleetEventType.ContractAccepted, data with { Text = hud.Groups["text"].Value.Trim().TrimEnd(':', '：', ' ') }) : null;
+            return objectiveId is null ? Event(FleetEventType.ContractAccepted, data with { Text = displayText }) : null;
         var completed = kind is "任务完成" || kind.StartsWith("Objective Complete", StringComparison.OrdinalIgnoreCase);
-        var text = hud.Groups["text"].Value.Trim().TrimEnd(':', '：', ' ');
         // The joined siege HUD title can include a second, English name. Only
         // the verified simplified Chinese objective is a start, even with an empty ObjectiveId.
         const string platform = "抵达索兰奇平台";
         if (kind == "新的任务" && text.StartsWith(platform, StringComparison.Ordinal) &&
             (text.Length == platform.Length || char.IsWhiteSpace(text[platform.Length]) || text[platform.Length] is '(' or '（'))
             return Event(FleetEventType.ContractObjective, data with {
-                Created = true, State = "INPROGRESS", Text = text, OrisonStart = true });
+                Created = true, State = "INPROGRESS", Text = displayText, OrisonStart = true });
         // Onyx arrivals can carry a MissionId without an objective ID.
         if (objectiveId is null && !(completed && ContractAchievementPolicy.IsHyperionArrival(text))) return null;
         return Event(FleetEventType.ContractObjective, data with { Created = !completed,
-            State = completed ? "COMPLETED" : "INPROGRESS", Text = text });
+            State = completed ? "COMPLETED" : "INPROGRESS", Text = displayText });
     }
 }

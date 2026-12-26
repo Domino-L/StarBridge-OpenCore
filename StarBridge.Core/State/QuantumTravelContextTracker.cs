@@ -6,9 +6,25 @@ public sealed class QuantumTravelContextTracker
 {
     private static readonly TimeSpan MaximumContextAge = TimeSpan.FromHours(1);
     private QuantumTravelContext? _activeContext;
+    private readonly CancelledQuantumJourneys _cancelled = new();
+
+    public bool IsCancelledArrival(FleetEvent arrival) =>
+        arrival.Type == FleetEventType.PlayerLocationChanged && IsQuantumArrivalPlaceholder(arrival.Location) &&
+        _cancelled.Rejects(arrival, _activeContext?.ShipInstanceId, _activeContext?.SelectedAt);
 
     public FleetEvent Resolve(FleetEvent fleetEvent)
     {
+        if (fleetEvent.Type == FleetEventType.PlayerNavigationCancelled)
+        {
+            if (fleetEvent.ShipInstanceId is null || _activeContext is null ||
+                fleetEvent.ShipInstanceId == _activeContext.ShipInstanceId)
+            {
+                _cancelled.Stop(fleetEvent, _activeContext?.ShipInstanceId);
+                _activeContext = null;
+            }
+            return fleetEvent;
+        }
+
         if (fleetEvent.Type == FleetEventType.PlayerNavigationTargetChanged)
         {
             var observedContext = ObserveNavigationTarget(fleetEvent);
@@ -27,6 +43,7 @@ public sealed class QuantumTravelContextTracker
             return fleetEvent;
         }
 
+        if (IsCancelledArrival(fleetEvent)) return fleetEvent;
         var context = _activeContext;
         _activeContext = null;
         if (context is null ||
@@ -36,6 +53,7 @@ public sealed class QuantumTravelContextTracker
             return fleetEvent;
         }
 
+        _cancelled.Complete(fleetEvent);
         return fleetEvent with
         {
             NavigationTarget = context.Target,
@@ -44,9 +62,13 @@ public sealed class QuantumTravelContextTracker
         };
     }
 
+    // Leaving a seat revokes navigation proof, not the session's abort history.
+    public void ClearActiveRoute() => _activeContext = null;
+
     public void Reset()
     {
-        _activeContext = null;
+        _cancelled.Clear();
+        ClearActiveRoute();
     }
 
     private QuantumTravelContext? ObserveNavigationTarget(FleetEvent fleetEvent)
@@ -116,4 +138,37 @@ public sealed class QuantumTravelContextTracker
         string? Ship,
         string? ShipInstanceId,
         string? OriginLocation);
+}
+
+// Arrival has an instance and event time, but no journey ID. After an abort
+// require a new selection on that instance without the usual 5s clock skew.
+internal sealed class CancelledQuantumJourneys
+{
+    private readonly Dictionary<string, DateTimeOffset> _stops = new(StringComparer.OrdinalIgnoreCase);
+
+    internal void Stop(FleetEvent stop, string? selectedShip)
+    {
+        if ((stop.ShipInstanceId ?? selectedShip) is not { } id) return;
+        var at = stop.Timestamp ?? DateTimeOffset.Now;
+        if (_stops.TryGetValue(id, out var previous) && previous >= at) return;
+        if (_stops.Count >= 256 && !_stops.ContainsKey(id))
+            _stops.Remove(_stops.MinBy(pair => pair.Value).Key);
+        _stops[id] = at;
+    }
+
+    internal bool Rejects(FleetEvent arrival, string? selectedShip, DateTimeOffset? selectedAt)
+    {
+        if (arrival.ShipInstanceId is not { } id || !_stops.TryGetValue(id, out var stoppedAt)) return false;
+        return !id.Equals(selectedShip, StringComparison.OrdinalIgnoreCase) ||
+               selectedAt is not { } start || start < stoppedAt ||
+               arrival.Timestamp is not { } at || at < start || at <= stoppedAt;
+    }
+
+    // Only a confirmed replacement journey releases this instance's abort guard.
+    internal void Complete(FleetEvent arrival)
+    {
+        if (arrival.ShipInstanceId is { } id) _stops.Remove(id);
+    }
+
+    internal void Clear() => _stops.Clear();
 }

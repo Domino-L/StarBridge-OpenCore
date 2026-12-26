@@ -30,7 +30,7 @@ internal sealed record FlutterServiceNotice(int SchemaVersion, string IssuedAt,
         return root.Deserialize<FlutterServiceNotice>(Json) ?? throw new InvalidDataException("notice-invalid");
     }
 
-    private static void RequireProperties(JsonElement element, params string[] expected)
+    internal static void RequireProperties(JsonElement element, params string[] expected)
     {
         if (element.ValueKind != JsonValueKind.Object) throw new InvalidDataException("notice-invalid");
         var names = element.EnumerateObject().Select(p => p.Name).ToArray();
@@ -71,7 +71,16 @@ internal sealed record FlutterServiceNotice(int SchemaVersion, string IssuedAt,
 
     internal static async Task<FlutterServiceNotice?> FetchAsync(HttpClient http, FlutterUpdateMirror[] mirrors,
         bool? domestic, IReadOnlyDictionary<string, string> keys, Func<FlutterServiceNotice, bool> accept,
-        CancellationToken cancellation)
+        CancellationToken cancellation) =>
+        await FetchSignedAsync(http, mirrors, domestic, FileName, bytes =>
+        {
+            var notice = Read(bytes);
+            notice.Verify(keys);
+            return accept(notice) ? notice : null;
+        }, cancellation);
+
+    internal static async Task<T?> FetchSignedAsync<T>(HttpClient http, FlutterUpdateMirror[] mirrors,
+        bool? domestic, string fileName, Func<byte[], T?> verify, CancellationToken cancellation) where T : class
     {
         foreach (var mirror in FlutterUpdateMirror.Order(mirrors, domestic))
         {
@@ -81,7 +90,7 @@ internal sealed record FlutterServiceNotice(int SchemaVersion, string IssuedAt,
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
                 timeout.CancelAfter(TimeSpan.FromSeconds(10));
                 // Do not carry installer-manifest query parameters to a different resource.
-                var uri = new Uri(new Uri(mirror.Url), FileName);
+                var uri = new Uri(new Uri(mirror.Url), fileName);
                 using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (!response.IsSuccessStatusCode) continue;
                 if (response.Content.Headers.ContentLength is > FlutterInstallerManifestV3.MaximumManifestBytes) continue;
@@ -95,9 +104,7 @@ internal sealed record FlutterServiceNotice(int SchemaVersion, string IssuedAt,
                         throw new InvalidDataException("notice-invalid");
                     output.Write(buffer, 0, read);
                 }
-                var notice = Read(output.ToArray());
-                notice.Verify(keys);
-                if (accept(notice)) return notice;
+                if (verify(output.ToArray()) is { } accepted) return accepted;
             }
             catch (Exception error) when (!cancellation.IsCancellationRequested && error is
                 HttpRequestException or OperationCanceledException or IOException or InvalidDataException or JsonException or

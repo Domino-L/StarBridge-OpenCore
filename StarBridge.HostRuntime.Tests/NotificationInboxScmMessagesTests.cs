@@ -464,6 +464,33 @@ internal static class NotificationInboxScmMessagesTests
         Console.WriteLine("PASS CX04 read failure fallback, scope and caller cancellation");
     }
 
+    internal static async Task PausedInboxKeepsScmReads()
+    {
+        using var f = new Fixture();
+        var previous = (await f.Read()).GetProperty("items").EnumerateArray().ToArray();
+        var policy = StarBridge.HostRuntime.RelayServicePolicy.Current;
+        try
+        {
+            policy.Apply(FlutterServiceStatusTests.Modes("paused"));
+            var receipt = BridgePayload.From(await f.Host.MarkNotificationInboxReadAsync(f.Host.CurrentContext!,
+                BridgePayload.From(new { schemaVersion = 1, references = previous.Select(Reference).ToArray(),
+                    includeResults = true }), default));
+            var results = receipt.GetProperty("results").EnumerateArray().ToArray();
+            Check(results.Count(row => row.TryGetProperty("localOnly", out var local) &&
+                    local.ValueKind == JsonValueKind.True && !row.GetProperty("confirmed").GetBoolean()) == 1 &&
+                results.Count(row => row.GetProperty("confirmed").GetBoolean()) == 4 &&
+                f.Relay.Writes == 0 && f.Scm.Writes == 4, "old mixed lease distinguishes local and remote reads");
+            var page = await f.ReadPayload(new { schemaVersion = 1, includeSources = true });
+            var sources = page.GetProperty("sources");
+            var rows = page.GetProperty("items").EnumerateArray().ToArray();
+            Check(sources.GetProperty("relay").GetProperty("mode").GetString() == "paused" &&
+                sources.GetProperty("scm").GetProperty("ok").GetBoolean() && rows.Length == 4 &&
+                (await f.Mark(rows)).GetProperty("confirmed").GetBoolean() &&
+                f.Relay.Reads == 1 && f.Relay.Writes == 0, "only the pre-pause read reached relay");
+        }
+        finally { policy.Apply(FlutterServiceStatusTests.Modes("normal")); }
+    }
+
     private static async Task Marks()
     {
         using var f = new Fixture();

@@ -268,7 +268,13 @@ class _ShipSpecificationsPanelState extends State<ShipSpecificationsPanel> {
                 ],
               ),
               const SizedBox(height: 8),
-              Text(c.specsBasis, style: Theme.of(context).textTheme.bodySmall),
+              if (value.groups.isEmpty && value.components.isEmpty)
+                Text(c.specsEmpty)
+              else
+                Text(
+                  c.specsBasis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               if (value.paintBaseModel case final base?)
                 Text(
                   c.specsPaintBase(base),

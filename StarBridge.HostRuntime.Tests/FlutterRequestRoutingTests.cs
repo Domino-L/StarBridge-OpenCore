@@ -9,12 +9,12 @@ internal static class FlutterRequestRoutingTests
         "_firstUse", "_firstUseStartup", "_firstUseOnlineInstallation", "_firstUseMode",
         "_firstUseOnlineReview", "_firstUseOverlayObservation", "_guideState", "_pointsShopTab",
         "_firstUseStatistics", "_firstUseDeviceReview", "_menuScreenshotDirectory", "_menuBrowserResume",
-        "_menuHotkeys", "_helpSupport", "_storageMigration", "_wallpapers", "_updates", "_playerActivity",
-        "_clientLicense", "_overlayRuntimeStatus", "_runtimeFacts", "_localEventClear", "_localEventExport",
+        "_menuHotkeys", "_helpSupport", "_storageMigration", "_clientRestart", "_wallpapers", "_updates", "_playerActivity",
+        "_clientLicense", "_overlayRuntimeStatus", "_telemetry", "_runtimeFacts", "_localEventClear", "_localEventExport",
         "_localHistory", "_playReminder", "_execHangar", "_keyBindings", "_support", "_notificationPolicies",
         "_notifications", "_audio", "_notificationDnd", "_hangarSandbox", "_catalog", "_shipSpecifications",
         "_marketplacePublic", "_publicImages", "_account", "_host",
-        "_applicationPreferences", "_overlay", "_appearanceLivePreview", "_contractRecords", "_officialStatus"];
+        "_applicationPreferences", "_overlay", "_appearanceLivePreview", "_contractRecords", "_officialStatus", "_homeNews"];
 
     internal static string? Owner(string name) => Owners.FirstOrDefault(owner => CompositeBridgeDispatcher.MatchesRoute(name, owner));
 
@@ -140,7 +140,7 @@ internal static class FlutterRequestRoutingTests
 
     private static string InventoryPath(string root) => Path.Combine(root, "StarBridge.HostRuntime.Tests", "FlutterRequestInventory.tsv");
 
-    private static string RepositoryRoot()
+    internal static string RepositoryRoot()
     {
         foreach (var start in new[] { Environment.CurrentDirectory, AppContext.BaseDirectory })
             for (var directory = new DirectoryInfo(start); directory is not null; directory = directory.Parent)

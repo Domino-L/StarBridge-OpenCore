@@ -251,10 +251,11 @@ void main() {
         find.text('团队管理'),
         nav('announcements'),
         nav('rally'),
-        nav('roles'),
-        nav('ranks'),
-        nav('audit'),
+        nav('memberManagement'),
       ];
+      for (final id in ['roles', 'ranks', 'audit', 'activityPermissions']) {
+        expect(nav(id), findsNothing);
+      }
       for (final item in order) {
         expect(item, findsOneWidget);
       }

@@ -19,6 +19,14 @@ internal sealed record FlutterAutoUpdateDecision(FlutterAutoUpdateStatus Status,
     internal static FlutterUpdateChannelRelease SelectRelease(FlutterInstallerManifestV3 manifest, bool preferTest) =>
         SelectChannel(manifest, preferTest) == FlutterUpdateChannel.Test ? manifest.Channels.Test! : manifest.Channels.Stable;
 
+    /// <summary>A paused or blocked release cannot be installed at all, by hand either. Rollout and the
+    /// oldest automatic version only hold back the automatic install.</summary>
+    internal static bool InstallableByHand(FlutterInstallerManifestV3 manifest, FlutterUpdateChannelRelease release)
+    {
+        var version = ApplicationUpdateVersion.Parse(release.Version);
+        return !release.Paused && !manifest.BlockedVersions.Any(value => FlutterInstallerManifestV3.ParseVersion(value) == version);
+    }
+
     internal static int InstallBucket(string installId, string version)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(installId + "|" + version));

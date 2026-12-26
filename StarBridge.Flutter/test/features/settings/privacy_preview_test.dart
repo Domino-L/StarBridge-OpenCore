@@ -117,6 +117,7 @@ class _Privacy
     required int fields,
     required bool cancelSavedScope,
     OfficialFleetAudience? audience,
+    bool ownChoice = false,
   }) async => throw StateError('Preview must not save');
   @override
   Future<void> close() async {}
@@ -191,6 +192,7 @@ class _PublishedPrivacy extends _Privacy implements PrivacyPublicationPort {
     required int fields,
     required bool cancelSavedScope,
     OfficialFleetAudience? audience,
+    bool ownChoice = false,
   }) async {
     expect(expectedRevision, revision);
     expect(cancelSavedScope, isFalse);

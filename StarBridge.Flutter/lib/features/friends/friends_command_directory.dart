@@ -1,3 +1,4 @@
+import '../common/sanction.dart';
 import 'dart:async';
 
 import '../../platform/bridge/bridge_client_session.dart';
@@ -63,6 +64,7 @@ final class FriendsCommandDirectory {
         final error = body['error'];
         return FriendCommandResult(
           status! as String,
+          sanction: Sanction.fromResult(body),
           error:
               const {
                 'busy',

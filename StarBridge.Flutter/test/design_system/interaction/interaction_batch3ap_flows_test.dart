@@ -35,7 +35,7 @@ import 'package:starbridge_flutter/platform/window/native_viewport_visibility.da
 
 import 'snack_bar_test_support.dart' show expectTimedReadout;
 import '../../features/communities/community_admission_test.dart'
-    show AdmissionInvites, AdmissionPrivacy;
+    show AdmissionInvites;
 import '../../features/communities/community_invitation_send_dialog_test.dart'
     show SendPort;
 import '../../features/friends/user_interaction_test.dart' show MenuPort;
@@ -355,7 +355,6 @@ void main() {
           addTearDown(organizations.dispose);
           addTearDown(port.events.close);
           addTearDown(port.invites.events.close);
-          final privacy = AdmissionPrivacy(port.invites.calls);
           try {
             await mount(
               t,
@@ -373,7 +372,6 @@ void main() {
                       context,
                       organizations,
                       'ABCDEF12',
-                      createPrivacy: () => privacy,
                     ),
                   ),
                 ),
@@ -398,7 +396,6 @@ void main() {
               const Key('community-admission-close-icon'),
               source,
             );
-            expect(privacy.closed, true);
             expect(port.invites.calls, isEmpty);
             expect(t.takeException(), isNull);
             await t.pumpWidget(const SizedBox());
@@ -629,7 +626,6 @@ void main() {
         addTearDown(organizations.dispose);
         addTearDown(port.events.close);
         addTearDown(port.invites.events.close);
-        final privacy = AdmissionPrivacy(port.invites.calls);
         final live = await mount(
           t,
           Builder(
@@ -646,7 +642,6 @@ void main() {
                   context,
                   organizations,
                   'ABCDEF12',
-                  createPrivacy: () => privacy,
                 ),
               ),
             ),
@@ -661,7 +656,6 @@ void main() {
         live.change(() => live.visible = false);
         await settleCommunityImages(t);
         expect(find.byType(CommunityInviteDialog), findsNothing);
-        expect(privacy.closed, true);
         expect(port.invites.calls, isEmpty);
         await t.pumpWidget(const SizedBox());
       },

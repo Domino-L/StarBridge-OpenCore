@@ -202,9 +202,7 @@ void main() {
     );
     await tester.tap(find.text('读取'));
     await tester.pumpAndSettle();
-    expect(find.text('roles'), findsNothing);
-    expect(find.text('ranks'), findsNothing);
-    expect(find.text('audit'), findsNothing);
+    expect(find.text('memberManagement'), findsNothing);
     expect(port.reads.map((r) => r.$1), ['readRankPolicy']);
   });
   // D4: a rank read that may succeed later keeps the section for a leader,
@@ -233,7 +231,8 @@ void main() {
               ),
               for (final pane in panes) ...[
                 Text(pane.id),
-                if (pane.id == 'ranks') pane.builder((_) async {}),
+                if (pane.id == 'memberManagement')
+                  SizedBox(height: 950, child: pane.builder((_) async {})),
               ],
             ],
           ),
@@ -241,7 +240,12 @@ void main() {
       );
       await tester.tap(find.text('读取'));
       await tester.pumpAndSettle();
-      expect(find.text('ranks'), kept ? findsOneWidget : findsNothing);
+      final tab = find.byKey(const Key('member-mgmt-tab-ranks'));
+      if (kept) {
+        await tester.tap(tab);
+        await tester.pumpAndSettle();
+      }
+      expect(tab, kept ? findsOneWidget : findsNothing);
       expect(
         find.byKey(const Key('rank-read-failed')),
         kept ? findsOneWidget : findsNothing,
@@ -250,7 +254,7 @@ void main() {
       port.readError = null;
       await tester.tap(find.byKey(const Key('rank-reload')));
       await tester.pumpAndSettle();
-      expect(port.reads.map((r) => r.$1), ['readRankPolicy', 'readRankPolicy']);
+      expect(port.reads.where((r) => r.$1 == 'readRankPolicy'), hasLength(2));
       expect(find.byKey(const Key('rank-read-failed')), findsNothing);
       expect(find.byKey(const Key('rank-save')), findsOneWidget);
     });
@@ -437,6 +441,10 @@ void main() {
     final port = ManagementFake()
       ..outcomes.addAll(['operationOutcomeUnknown', 'duplicate']);
     addTearDown(port.changes.close);
+    port.pages['readMemberRoles'] = {
+      ...port.pages['readMemberRoles']!,
+      'grants': [],
+    };
     await pumpDialog(
       tester,
       OfficialFleetMemberRoleDialog(
@@ -448,9 +456,7 @@ void main() {
         onAuthorityRead: () async {},
       ),
     );
-    await tester.tap(find.byKey(const Key('member-role-choice')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('召集员').last);
+    await tester.tap(find.byKey(const ValueKey('assign-option-rally-lead')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('member-role-assign')));
     await tester.pumpAndSettle();

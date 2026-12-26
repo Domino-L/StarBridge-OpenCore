@@ -165,6 +165,7 @@ public sealed class OverlayMusicService : IAsyncDisposable
                             detector.ResetTempo();
                             lastTempoPacket = null;
                         }
+                        if (tempoActive && media?.IsPlaying != true) detector.ResetPulse();
                         tempoTrack = track;
                         tempoActive = media?.IsPlaying == true;
                         pausedAt = tempoActive ? null : pausedAt ?? timestamp;
@@ -228,6 +229,7 @@ public sealed class OverlayMusicService : IAsyncDisposable
                         else if (mediaUpdated)
                         {
                             fallbackSource.Stop();
+                            lock (analysisGate) detector.ResetPulse();
                             candidate.Promoted = true;
                             candidate = null;
                             fallback = false;
@@ -315,6 +317,7 @@ public sealed class OverlayMusicService : IAsyncDisposable
         bool TryStart(IOverlayAudioSource source, OverlayAudioRequest request, int? pid = null)
         {
             ThrowIfCanceled();
+            lock (analysisGate) detector.ResetPulse();
             bool started = source is OverlayAudioLoopback loopback
                 ? loopback.TryStart(request, ReceiveAudio, pid, waitForFirstPacket: false, startCapture, sessionToken)
                 : source.TryStart(request, ReceiveAudio, pid);
@@ -466,7 +469,7 @@ public sealed class OverlayMusicService : IAsyncDisposable
             Different(before.LeftLevel, after.LeftLevel) || Different(before.RightLevel, after.RightLevel) ||
             Different(before.LeftPeak, after.LeftPeak) || Different(before.RightPeak, after.RightPeak) ||
             Different(before.Bands, after.Bands) || Different(before.BandPeaks, after.BandPeaks) ||
-            Different(before.Waveform, after.Waveform))
+            Different(before.MeterBands, after.MeterBands) || Different(before.Waveform, after.Waveform))
             return true;
         for (int i = 0; i < before.RecentBeats.Length; i++)
         {

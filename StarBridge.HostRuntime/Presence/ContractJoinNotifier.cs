@@ -31,6 +31,7 @@ internal sealed partial class ContractJoinNotifier(TimeProvider time)
         internal DateTimeOffset? LiveAcceptance, SharedAt;
         internal MissionEvidence? TimingEvidence;
         internal string? Title;
+        internal string? TitleMarkup;
         internal readonly HashSet<DateTimeOffset> Endings = [];
         internal readonly HashSet<string> Joined = new(StringComparer.Ordinal);
         internal readonly HashSet<string> Left = new(StringComparer.Ordinal);
@@ -102,7 +103,11 @@ internal sealed partial class ContractJoinNotifier(TimeProvider time)
         {
             case FleetEventType.ContractAccepted:
                 mission.Accepted = true;
-                mission.Title ??= ContractCollaborationNotices.Clean(data.Text);
+                if (mission.Title is null)
+                {
+                    mission.Title = ContractCollaborationNotices.Clean(data.Text);
+                    if (mission.Title == data.Text) mission.TitleMarkup = data.TextMarkup;
+                }
                 return;
             case FleetEventType.ContractShared:
                 mission.Shared = true;
@@ -174,7 +179,7 @@ internal sealed partial class ContractJoinNotifier(TimeProvider time)
                     mission.Title, eligible, ContractCollaborationNotices.Anonymous);
                 if (eligible == 0) continue;
                 deliveries.Add(Task.Run(() => DeliverAsync(notices, owner, copy, group.Saved,
-                    queryMission, () => Current() && !mission.Quiet, accountCurrent)));
+                    queryMission, mission.TitleMarkup, () => Current() && !mission.Quiet, accountCurrent)));
             }
         }
         FlushOutcomes(notices, owner, accountCurrent, Current, now, deliveries, records);
@@ -200,7 +205,7 @@ internal sealed partial class ContractJoinNotifier(TimeProvider time)
     }
 
     private async Task DeliverAsync(ContractCollaborationNotices notices, BridgeAccountContext owner,
-        ContractCollaborationNotice row, Task<ContractCollaborationNotice?> saving, string? queryMission,
+        ContractCollaborationNotice row, Task<ContractCollaborationNotice?> saving, string? queryMission, string? markup,
         Func<bool> current, Func<bool> accountCurrent)
     {
         var saved = await saving.ConfigureAwait(false);
@@ -222,7 +227,7 @@ internal sealed partial class ContractJoinNotifier(TimeProvider time)
             {
                 await overlay.TryPresentLocalGameEventAsync(new(Guid.NewGuid().ToString("N"), row.Kind,
                     LifeEventContext.Unknown, current, Copy: language => ContractCollaborationNotices.Copy(
-                        row.Kind, row.ContractTitle, row.Count, row.DisplayName, language)),
+                        row.Kind, row.ContractTitle, row.Count, row.DisplayName, language), ContractMarkup: markup),
                     CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception) { }

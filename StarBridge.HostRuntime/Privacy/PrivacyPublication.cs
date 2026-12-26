@@ -381,6 +381,8 @@ internal sealed partial class PrivacyPublication : IDisposable
         catch (OperationCanceledException) when (work.Token.IsCancellationRequested) { }
     }
 
+    private static bool PresenceBlocked => RelayServicePolicy.Current.Blocked(Updates.RelayFeature.Presence);
+
     private async Task TickCoreAsync((BridgeAccountContext Owner, long Generation)? grantOwner = null)
     {
         if (_disposed) return;
@@ -416,6 +418,7 @@ internal sealed partial class PrivacyPublication : IDisposable
                     else if (_active is null) Set(Status with { State = "withdrawn", ErrorCode = null });
                 }
             }
+            if (PresenceBlocked || LaneMoved()) return;
             var active = _active;
             // A startup/disconnection clear is not a manual stop. Resume only
             // this account's remembered consent after current server evidence.
@@ -489,6 +492,7 @@ internal sealed partial class PrivacyPublication : IDisposable
         try
         {
             var settings = saved.Settings ?? throw new LocalPrivacyException("privacy_publication.refresh_required");
+            if (LaneMoved()) return;
             if (!LaneConfigured(input, settings)) { await DeactivateLaneAsync(cancellation).ConfigureAwait(false); return; }
             _wireContractOwner = input;
             _scopedWireContract = settings.Communities is not null;
@@ -512,6 +516,13 @@ internal sealed partial class PrivacyPublication : IDisposable
             if (_manualPause) _publicationFailure = null;
             var clear = !consent || !settings.PublicationEnabled ||
                 !HasPublicationEvidence(input, settings) || invisible;
+            if (PresenceBlocked)
+            {
+                _active = input;
+                _refreshIdentityClear = true;
+                Set(new(clear ? "withdrawalPending" : "inactive"));
+                return;
+            }
             sendingClear = clear;
             if (clear && ClearRetryDeferred(input)) return;
             if (!clear && OfficialReplayBlocked(input.Owner, settings)) { BlockOfficialReplay(); return; }
@@ -567,7 +578,8 @@ internal sealed partial class PrivacyPublication : IDisposable
             { Set(new("pending")); return; }
             _publicationFailure = null;
             _unauthorizedFailures = 0;
-            if (clear) { _pendingClear = null; ResetClearRetry(); }
+            // Online again before the withdrawal of the main fleet went out: this publication replaces it.
+            if (clear || _lane == PrivacyPublicationLane.Official && Same(input, _pendingClear)) { _pendingClear = null; ResetClearRetry(); }
             ResetRetry();
             _refreshIdentityClear = false;
             var state = !clear ? "applied" : _manualPause ? "withdrawn" : visibilityError switch {
@@ -616,6 +628,7 @@ internal sealed partial class PrivacyPublication : IDisposable
         catch (Exception error)
         {
             if (_disposed) return;
+            if (sendingClear ? KeepClearWhileMoved(input) : LaneMoved()) return;
             if (error is Account.AccountBridgeHostException { Code: "official_fleet.choice_changed" })
                 RememberRefusedOfficial(input.Owner);
             var identityRequired = RequiresIdentity(error);
@@ -803,6 +816,20 @@ internal sealed partial class PrivacyPublication : IDisposable
             await PersistObservedPauseAsync(input, cancellation).ConfigureAwait(false);
             if (!_store.HasPublicationConsent(owner) && resume is null && _active is null)
             { Set(new("inactive")); return true; }
+            // The authority and durable preference are complete. Keep the owner
+            // for reconciliation on resume, without fabricating a relay receipt.
+            var moved = LaneMoved();
+            if (PresenceBlocked || moved)
+            {
+                _active = input;
+                _refreshIdentityClear = true;
+                _withdrawOnly = visibility == PlayerPresenceVisibilityMode.Invisible;
+                _manualPause = _restoreBlocked = _withdrawOnly;
+                // Online again before the service answered: the earlier withdrawal is no longer owed.
+                if (moved) _pendingClear = _withdrawOnly ? input : null;
+                Set(new(_withdrawOnly && !moved ? "withdrawalPending" : "inactive"));
+                return snapshot.SuspensionError is null;
+            }
             if (visibility is not (PlayerPresenceVisibilityMode.Online or PlayerPresenceVisibilityMode.InGame))
             {
                 if (snapshot.SuspensionError is not null)
@@ -893,6 +920,13 @@ internal sealed partial class PrivacyPublication : IDisposable
 
     private async Task<bool> WithdrawAsync(PrivacyPublicationInput active, CancellationToken cancellation)
     {
+        if (KeepClearWhileMoved(active)) return true;
+        if (PresenceBlocked)
+        {
+            _pendingClear = active;
+            Set(new("withdrawalPending"));
+            return false;
+        }
         if (ClearRetryDeferred(active)) return false;
         try
         {
@@ -924,6 +958,7 @@ internal sealed partial class PrivacyPublication : IDisposable
         }
         catch (Exception error)
         {
+            if (KeepClearWhileMoved(active)) return true;
             ScheduleClearRetry(active);
             if (error is Account.AccountBridgeHostException { Code: "official_fleet.choice_changed" })
             {

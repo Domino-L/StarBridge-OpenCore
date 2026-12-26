@@ -10,7 +10,7 @@ import 'package:starbridge_flutter/features/communities/community_invite_port.da
 import 'package:starbridge_flutter/features/direct_messages/direct_messages_module.dart';
 
 import '../../features/communities/community_admission_test.dart'
-    show AdmissionInvites, AdmissionPrivacy;
+    show AdmissionInvites;
 
 class InvitePort extends AdmissionInvites
     implements CommunitiesPort, CommunityInvitationSendPort {
@@ -91,42 +91,22 @@ void main() {
     session.dispose();
   });
   testWidgets(
-    'invitation preview requires reviewed sharing and explicit admission',
+    'invitation preview asks nothing about sharing and joins once confirmed',
     (tester) async {
       final port = InvitePort(), views = <Map<String, Object?>>[];
-      final privacy = AdmissionPrivacy(port.calls);
-      final session = MenuCommsInvitations(
-        port,
-        views.add,
-        createPrivacy: () => privacy,
-      );
+      final session = MenuCommsInvitations(port, views.add);
       session.openAttachment('secret-invitation-code');
       await tester.pump();
       MenuFeatureView view() => MenuFeatureView.parse(views.last);
-      void act(String label) => session.act(
-        view().buttons.singleWhere((b) => b.label == label).key,
-        '',
-      );
       expect(view().state, 'ready');
       expect(port.calls, isEmpty);
       expect(jsonEncode(views.last), isNot(contains('secret-invitation-code')));
       expect(jsonEncode(views.last), isNot(contains(port.value.previewRef)));
       expect(
-        view().buttons.where((b) => b.role == 'joinOrganization'),
-        isEmpty,
+        view().rows.first.detail,
+        endsWith('不会退出其它组织。\n加入后，请回客户端选要共享哪些。'),
       );
-      act('确认共享设置');
-      await tester.pump();
-      expect(port.calls, ['read']);
-      final toggle = view().rows
-          .singleWhere((r) => r.title == '实时状态共享')
-          .buttons
-          .single;
-      session.act(toggle.key, '');
-      await tester.pump();
-      expect(port.calls, ['read']);
-      act('我已确认共享选择');
-      await tester.pump();
+      expect(view().rows.expand((r) => r.buttons), isEmpty);
       final join = view().buttons.singleWhere(
         (b) => b.role == 'joinOrganization',
       );
@@ -134,17 +114,12 @@ void main() {
       session.act(join.key, '');
       session.act(join.key, '');
       await tester.pump();
-      expect(port.calls, [
-        'read',
-        'save',
-        'accept',
-      ], reason: jsonEncode(views.last));
+      expect(port.calls, ['accept'], reason: jsonEncode(views.last));
       expect(port.acceptedRequest, matches(RegExp(r'^[a-f0-9]{32}$')));
       expect(port.acceptedPreview, port.value.previewRef);
       expect(view().notice, contains('已加入组织'));
       session.dispose();
       await tester.pump();
-      await privacy.events.close();
     },
   );
   testWidgets('only explicit fresh invitation command sends once', (

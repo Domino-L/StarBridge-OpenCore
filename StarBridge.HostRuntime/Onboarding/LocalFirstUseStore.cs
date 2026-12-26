@@ -151,6 +151,10 @@ internal sealed partial class LocalFirstUseStore(string root, TimeProvider? time
                 ? s with { ListeningEnabled = enabled } : s).ToArray() };
         });
 
+    // Ends a pending setup without touching the listening choice.
+    internal LocalFirstUseSnapshot CompleteLogSetup(long revision, string operationId, Func<bool> current) =>
+        Write(revision, operationId, current, old => old with { LogSetupPending = old.DeferredStatisticsAllowed is not null });
+
     internal LocalFirstUseSnapshot SaveProgress(long revision, string operationId,
         LocalFirstUseProgress progress, Func<bool> current) =>
         Write(revision, operationId, current, old => old with { Progress = progress });
@@ -178,6 +182,8 @@ internal sealed partial class LocalFirstUseStore(string root, TimeProvider? time
             if (!old.Profiles.Any(p => p.Id == profileId)) throw new LocalFirstUseException("firstUse.profile_changed");
             return old with {
                 Profiles = old.Profiles.Where(p => p.Id != profileId).ToArray(),
+                // The choice may have been this person's: the next one is asked again.
+                DeferredStatisticsAllowed = null,
                 Sources = old.Sources.Select(s => s.ConfirmedProfileId == profileId
                     ? s with { ConfirmedProfileId = null, ConfirmedObservedAt = null, ConfirmedOrigin = null } : s).ToArray(),
                 ActiveProfileId = old.ActiveProfileId == profileId ? null : old.ActiveProfileId,

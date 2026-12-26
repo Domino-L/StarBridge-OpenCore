@@ -1,3 +1,4 @@
+import '../common/sanction.dart';
 import 'community_chat_marks.dart';
 import 'community_chat_port.dart';
 
@@ -85,7 +86,7 @@ final class CommunityChatSendIntent {
 }
 
 final class CommunityChatSendOutcome {
-  const CommunityChatSendOutcome(this.status, {this.error, this.sequence});
+  const CommunityChatSendOutcome(this.status, {this.error, this.sequence, this.sanction});
   factory CommunityChatSendOutcome.parse(
     Map<String, Object?> row,
     CommunityChatSendIntent intent,
@@ -112,9 +113,14 @@ final class CommunityChatSendOutcome {
       return CommunityChatSendOutcome(status, sequence: sequence);
     }
     if (sequence != null) throw const FormatException();
-    return CommunityChatSendOutcome(status, error: error as String?);
+    return CommunityChatSendOutcome(
+      status,
+      error: error as String?,
+      sanction: Sanction.fromResult(row),
+    );
   }
   final String status;
   final String? error;
   final int? sequence;
+  final Sanction? sanction;
 }

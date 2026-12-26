@@ -43,6 +43,7 @@ final class MenuDirectoryFailurePolicy {
     'account.local_mode',
     'account.reauthorization_required',
     credentialTemporarilyUnavailableCode,
+    scmUnreachableCode,
     'communities.upgradeRequired',
     'communities.hangarSharingUnavailable',
     _refreshCode,
@@ -58,7 +59,7 @@ final class MenuDirectoryFailurePolicy {
   static bool classifies(String code) =>
       _relayTransientCodes.contains(code) ||
       code == 'bridge.stale_generation' ||
-      code == credentialTemporarilyUnavailableCode;
+      isTemporaryAccountCode(code);
 
   /// Shared menu-only classification; callers retain their own display errors.
   /// An account read failed before the domain command could be dispatched.
@@ -92,7 +93,7 @@ final class MenuDirectoryFailurePolicy {
         return false;
       }
       return _relayTransientCodes.contains(error.code) ||
-          error.code == credentialTemporarilyUnavailableCode ||
+          isTemporaryAccountCode(error.code) ||
           accountRead &&
               (error is BridgeRemoteException
                   ? error.retryable
@@ -168,7 +169,7 @@ final class MenuDirectoryFailurePolicy {
         error.code == 'communities.unavailable' && error.retryable;
     if (!_relayTransientCodes.contains(error.code) &&
         !retryableUnavailable &&
-        error.code != credentialTemporarilyUnavailableCode &&
+        !isTemporaryAccountCode(error.code) &&
         error.code != 'communities.readTransient') {
       return null;
     }

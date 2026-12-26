@@ -4,6 +4,7 @@ import '../../design_system/icons/icon_semantic.dart';
 const visibleSettingsSections = <SettingsSection>[
   SettingsSection.accountIdentity,
   SettingsSection.generalData,
+  SettingsSection.gameTelemetry,
   SettingsSection.personalization,
   SettingsSection.syncPrivacy,
   SettingsSection.notifications,
@@ -23,6 +24,12 @@ enum SettingsSection {
     labelKey: 'settings.generalData',
     descriptionKey: 'settings.generalData.description',
     icon: StarBridgeIconSemantic.generalData,
+  ),
+  // D1484: game telemetry has its own entry near the top (recommended, read only, this PC only).
+  gameTelemetry(
+    labelKey: 'settings.gameTelemetry',
+    descriptionKey: 'settings.gameTelemetry.description',
+    icon: StarBridgeIconSemantic.connected,
   ),
   personalization(
     labelKey: 'settings.personalization',

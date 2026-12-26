@@ -151,21 +151,6 @@ void main() {
     );
   });
 
-  test('retired legacy login keeps SCM generation unchanged', () async {
-    final host = _AccountHostHarness(
-      legacyLoginAvailable: true,
-      legacyLoginOutcome: 'retired',
-    );
-    addTearDown(host.close);
-    expect(
-      (await host.adapter.loginLegacy('old@example.invalid', 'short')).outcome,
-      'retired',
-    );
-    expect(host.requestNames, ['account.loginLegacy']);
-    expect(host.requests.single.accountContext, isNull);
-    expect(host._session.activeGeneration, 7);
-  });
-
   testWidgets('optional avatar timeout preserves SCM login without a write', (
     tester,
   ) async {
@@ -268,7 +253,7 @@ void main() {
       );
       expect(request.accountContext?.subject, 'synthetic-subject');
       expect(request.sessionGeneration, 7);
-      expect(harness.requestNames, isNot(contains('account.legacyLogin')));
+      expect(harness.requestNames, isNot(contains('account.loginLegacy')));
       await harness.close();
     },
   );
@@ -326,36 +311,7 @@ void main() {
       isFalse,
     );
   });
-  test(
-    'legacy login waits for delayed account.changed before returning',
-    () async {
-      final host = _LifecycleAccountHostHarness(legacy: true);
-      addTearDown(host.close);
-      expect(
-        (await host.adapter.read()).snapshot?.sessionState,
-        AccountSessionState.signedOut,
-      );
-      expect(
-        (await host.adapter.loginLegacy(
-          'old@example.invalid',
-          'short',
-        )).outcome,
-        'verified',
-      );
-      expect(host._session.activeGeneration, 1);
-      final result = await host.adapter.read();
-      expect(result.snapshot?.sessionState, AccountSessionState.legacySignedIn);
-      expect(result.snapshot?.route?.authority, 'starbridge-relay-synthetic');
-      expect(host.requestNames, isNot(contains('profile.getSelf')));
-      expect(
-        (await host.adapter.execute(const LogoutAccount()))
-            .snapshot
-            ?.sessionState,
-        AccountSessionState.signedOut,
-      );
-      expect(host._session.activeGeneration, 2);
-    },
-  );
+
   for (final state in ['legacySignedIn', 'legacyUnavailable']) {
     test(
       '$state reads a Relay identity without querying SCM profile',
@@ -415,91 +371,29 @@ void main() {
       ]);
     },
   );
+  // D1782: nobody signs in to an old account here any more, but one that is
+  // already signed in keeps working until it signs out.
+  test('a kept legacy session still reads and signs out', () async {
+    final host = _LifecycleAccountHostHarness(legacy: true);
+    addTearDown(host.close);
+    final result = await host.adapter.read();
+    expect(result.snapshot?.sessionState, AccountSessionState.legacySignedIn);
+    expect(result.snapshot?.route?.authority, 'starbridge-relay-synthetic');
+    expect(host.requestNames, isNot(contains('profile.getSelf')));
+    expect(
+      (await host.adapter.execute(const LogoutAccount()))
+          .snapshot
+          ?.sessionState,
+      AccountSessionState.signedOut,
+    );
+    expect(host._session.activeGeneration, 2);
+  });
   test('legacy state rejects an SCM authority', () async {
     final host = _AccountHostHarness(accountState: 'legacySignedIn');
     addTearDown(host.close);
     expect((await host.adapter.read()).outcome, AccountActionOutcome.failed);
     expect(host.requestNames, ['account.getCurrent']);
   });
-  test(
-    'legacy login requires capability and cannot project a SCM session',
-    () async {
-      final old = _AccountHostHarness();
-      addTearDown(old.close);
-      expect(
-        (await old.adapter.loginLegacy('old@example.invalid', 'short')).outcome,
-        'unavailable',
-      );
-      expect(old.requests, isEmpty);
-      final host = _AccountHostHarness(legacyLoginAvailable: true);
-      addTearDown(host.close);
-      expect(
-        (await host.adapter.loginLegacy(
-          ' old@example.invalid ',
-          ' short ',
-        )).outcome,
-        'verified',
-      );
-      expect(host.requestNames, ['account.loginLegacy']);
-      expect(host.requests.single.accountContext, isNull);
-      expect(host.requests.single.payload, {
-        'schemaVersion': 1,
-        'email': 'old@example.invalid',
-        'password': ' short ',
-      });
-      expect(host._session.activeGeneration, 7);
-    },
-  );
-  test('legacy login rejects a fabricated signedIn outcome', () async {
-    final host = _AccountHostHarness(
-      legacyLoginAvailable: true,
-      legacyLoginOutcome: 'signedIn',
-    );
-    addTearDown(host.close);
-    expect(
-      (await host.adapter.loginLegacy('old@example.invalid', 'short')).outcome,
-      'unavailable',
-    );
-  });
-  test('bound legacy login preserves actionable SCM requirement', () async {
-    final host = _AccountHostHarness(
-      legacyLoginAvailable: true,
-      legacyLoginOutcome: 'scmRequired',
-    );
-    addTearDown(host.close);
-    expect(
-      (await host.adapter.loginLegacy('old@example.invalid', 'short')).outcome,
-      'scmRequired',
-    );
-    expect(host.requestNames, ['account.loginLegacy']);
-    expect(host._session.activeGeneration, 7);
-  });
-  test(
-    'legacy login cancels pending requests without duplicate sends',
-    () async {
-      final host = _AccountHostHarness(
-        legacyLoginAvailable: true,
-        delayedRequest: 'account.loginLegacy',
-        responseDelay: const Duration(milliseconds: 120),
-      );
-      addTearDown(host.close);
-      final pending = host.adapter.loginLegacy('old@example.invalid', 'short');
-      while (!host.requestNames.contains('account.loginLegacy')) {
-        await Future<void>.delayed(Duration.zero);
-      }
-      expect(
-        (await host.adapter.loginLegacy(
-          'other@example.invalid',
-          'short',
-        )).outcome,
-        'busy',
-      );
-      await host.adapter.cancelLegacyPasswordLogin();
-      expect((await pending).outcome, 'cancelled');
-      expect(host.requestNames, contains('bridge.cancel'));
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-    },
-  );
   test(
     'password recovery requires optional Host capability and never logs in',
     () async {
@@ -1383,11 +1277,9 @@ final class _AccountHostHarness {
     this.oldHost = false,
     bool compatibilityAvailable = false,
     bool recoveryAvailable = false,
-    bool legacyLoginAvailable = false,
     bool avatarAvailable = false,
     this.presentationCallSign,
     this.avatarError,
-    this.legacyLoginOutcome,
     this.recoveryOutcome,
     bool linkAvailable = false,
     this.linkError,
@@ -1414,18 +1306,15 @@ final class _AccountHostHarness {
     if (avatarAvailable ||
         compatibilityAvailable ||
         linkAvailable ||
-        recoveryAvailable ||
-        legacyLoginAvailable) {
+        recoveryAvailable) {
       _session.acceptHostCapabilities([
         if (compatibilityAvailable ||
             linkAvailable ||
-            recoveryAvailable ||
-            legacyLoginAvailable)
+            recoveryAvailable)
           'account.compatibility.read',
         if (avatarAvailable) 'account.avatar.read',
         if (linkAvailable) 'account.compatibility.linkExisting',
         if (recoveryAvailable) 'account.passwordRecovery',
-        if (legacyLoginAvailable) 'account.legacyLogin',
       ]);
     }
     _subscription = _host.incoming.listen(_respond);
@@ -1441,7 +1330,6 @@ final class _AccountHostHarness {
   final String? relayState;
   final String? compatibilityError;
   final String? recoveryOutcome;
-  final String? legacyLoginOutcome;
   final String? linkError;
   final String? profileError;
   String? avatarError;
@@ -1577,11 +1465,6 @@ final class _AccountHostHarness {
         'authoritativeHandle': 'Aster-Lin',
         'sensitiveWritesAllowed': true,
       },
-      'account.loginLegacy' => {
-        'schemaVersion': 1,
-        'outcome': legacyLoginOutcome ?? 'verified',
-        'retryAfterSeconds': 0,
-      },
       'account.sendPasswordResetCode' ||
       'account.confirmPasswordReset' => <String, Object?>{
         'schemaVersion': 1,
@@ -1683,10 +1566,7 @@ final class _LifecycleAccountHostHarness {
       requestTimeout: const Duration(seconds: 1),
     );
     if (legacy) {
-      _session.acceptHostCapabilities([
-        'account.legacyLogin',
-        'account.legacySession',
-      ]);
+      _session.acceptHostCapabilities(['account.legacySession']);
     }
     adapter = BridgeAccountAdapter(_session);
     _subscription = _host.incoming.listen(_respond);
@@ -1700,7 +1580,7 @@ final class _LifecycleAccountHostHarness {
   final String? loginErrorCode;
   final bool legacy;
   final bool logoutReadbackOffline;
-  bool _signedIn = false;
+  late bool _signedIn = legacy;
 
   List<String> get requestNames => requests.map((item) => item.name).toList();
 
@@ -1713,7 +1593,6 @@ final class _LifecycleAccountHostHarness {
     );
     switch (request.name) {
       case 'account.login':
-      case 'account.loginLegacy':
         if (loginErrorCode case final code?) {
           await _host.send(
             BridgeEnvelope(

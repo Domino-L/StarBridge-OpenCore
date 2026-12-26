@@ -230,6 +230,9 @@ void main() {
           expect(holiday.danger, base.danger);
           expect(holiday.info, base.info);
           expect(holiday.offline, base.offline);
+          // 键盘焦点框和固定语义底上的文字也不跟节日走（D1163）。
+          expect(holiday.focusRing, base.focusRing);
+          expect(holiday.onSemantic, base.onSemantic);
           for (final key in const [
             'presence.online',
             'presence.inGame',

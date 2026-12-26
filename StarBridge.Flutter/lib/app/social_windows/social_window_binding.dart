@@ -1,4 +1,5 @@
 // dart format width=100
+import '../../shared/relay_services.dart';
 import 'window_generation.dart';
 import 'window_notification.dart';
 import 'social_window_transport.dart';
@@ -73,6 +74,8 @@ class SocialWindowBinding {
     this.bubble,
     this.partnerBubble,
     this.groups,
+    this.receiptsAllowed,
+    this.receiptChanges,
     WindowDraftAuthority? drafts,
     GuideHub? guide,
     MethodChannel? channel,
@@ -108,6 +111,7 @@ class SocialWindowBinding {
       _activity = (messages as DirectMessageActivityPort).changes.listen((_) => pulse());
     }
     inbox.addListener(pulse);
+    if(kind=='notifications') relayServices.addListener(pulse);
     if (kind == 'messages' && messages is DirectMessageReceptionPort) {
       _reception = (messages as DirectMessageReceptionPort).observeVisibleReception(
         () => !_disposed && _visible && _active,
@@ -121,6 +125,7 @@ class SocialWindowBinding {
     account?.addListener(pulse);
     sendInviteChanges?.addListener(pulse);
     pointsShopChanges?.addListener(pulse);
+    receiptChanges?.addListener(pulse);
     _unregisterTour = LoadingDiagnostics.registerTourWindow(
       kind,
       LoadingTourWindow(open: open, close: () => _notify('detach')),
@@ -128,6 +133,9 @@ class SocialWindowBinding {
   }
   final String kind;
   late final _loading = WindowOpeningMetrics(kind);
+  final bool Function()? receiptsAllowed;
+  final Listenable? receiptChanges;
+  bool get _allowReceipts => receiptsAllowed?.call() ?? true;
   final BridgeSocialSpaces? groups;
   WindowGroupHints? _groupHints;
   String? _groupTarget, _section;
@@ -159,7 +167,9 @@ class SocialWindowBinding {
   final Future<({String? itemId, Object? version})?> Function(String ref)? partnerBubble;
   late final _partner = WindowPartnerBubble(_generation, partnerBubble, pulse);
   void _followPartner() => _partner.follow(
-    kind == 'messages' && !_disposed ? _visibleRef ?? _target?.ref : null,
+    kind == 'messages' && !_disposed
+        ? _visibleTradeRef ?? _visibleRef ?? _target?.ref
+        : null,
     _epoch,
   );
   Map<String, Object?>? get _partnerBubble {
@@ -235,12 +245,14 @@ class SocialWindowBinding {
     'view': jsonEncode({
       'scope': scope,
       'drafts': kind == 'messages' && _drafts.owner(account?.value) != null,
+      if(kind=='notifications') ...relayServices.packet,
       if (kind == 'notifications') 'windowsNotice': _guideRelay.snapshot,
       if (kind == 'notifications') 'pointsShopAvailable': pointsShopAvailable?.call() ?? false,
       if (kind == 'notifications') 'activitiesVisible': inbox.activitiesVisible,
       if (kind == 'notifications') 'scheduleNoticesVisible': inbox.scheduleNoticesVisible,
       'targetVersion': _targetVersion,
       'groups': groups?.available == true && !_accountBlocked,
+      if (kind == 'messages') 'allowReceipts': _allowReceipts,
       'groupRevision': _groupHints?.revision,
       'groupGeneration': groups?.session.activeGeneration,
       'groupTarget': _groupTarget,
@@ -381,6 +393,7 @@ class SocialWindowBinding {
     _guideRelay.invalidate();
     _known.clear();
     _visibleRef = null;
+    _visibleTradeRef = null;
     _target = null;
     _groupTarget = null;
     _groupRequested = false;
@@ -417,6 +430,7 @@ class SocialWindowBinding {
     _identityLosses++;
     _known.clear();
     _visibleRef = null;
+    _visibleTradeRef = null;
     _target = null;
     _groupTarget = null;
     _groupRequested = false;
@@ -524,6 +538,7 @@ class SocialWindowBinding {
     }
     final epoch = _epoch;
     Object? result;
+    if(op=='serviceUpdate' && kind=='notifications'){relayServices.requested?.call();return true;}
     if (op == 'windowsNotice') {
       final result = await _generation.guarded(() => _guideRelay.act(a['args']));
       if (_disposed ||
@@ -686,6 +701,9 @@ class SocialWindowBinding {
         applyUnread?.call(count.toInt());
       }
     } else if (kind == 'messages' && op == 'groups' && groups != null && !_accountBlocked) {
+      if (a['operation'] == 'markRead' && !_allowReceipts) {
+        throw PlatformException(code: 'window.stale');
+      }
       result = await relayWindowGroup(
         groups!,
         a,
@@ -726,6 +744,7 @@ class SocialWindowBinding {
           messages is DirectReadReceiptPort &&
           a['through'] is int &&
           (a['through'] as int) > 0) {
+        if (!_allowReceipts) throw PlatformException(code: 'window.stale');
         final read = await _generation.guarded(
           () => (messages as DirectReadReceiptPort).markRead(ref, a['through'] as int),
         );
@@ -761,6 +780,7 @@ class SocialWindowBinding {
       _syncGeneration();
       channel.setMethodCallHandler(null);
       inbox.removeListener(pulse);
+    relayServices.removeListener(pulse);
       tradeChat?.requests.removeListener(pulse);
       unawaited(_tradePushSub?.cancel());
       _tradePulse?.cancel();
@@ -769,6 +789,7 @@ class SocialWindowBinding {
       account?.removeListener(_followAccount);
       sendInviteChanges?.removeListener(pulse);
       pointsShopChanges?.removeListener(pulse);
+      receiptChanges?.removeListener(pulse);
       unawaited(_activity?.cancel());
       unawaited(_invalidations?.cancel());
       unawaited(messages.close());

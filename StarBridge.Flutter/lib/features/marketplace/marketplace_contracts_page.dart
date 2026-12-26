@@ -6,6 +6,7 @@ import 'marketplace_motion_collection.dart';
 import 'marketplace_change_text.dart';
 import 'marketplace_copy.dart' show marketTextN;
 
+import '../../design_system/components/starbridge_page_state.dart';
 import '../../design_system/interaction/starbridge_action_row.dart';
 import '../../design_system/styles/marketplace_palette.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
@@ -20,7 +21,7 @@ import 'marketplace_port.dart';
 import 'marketplace_records_controller.dart';
 import 'marketplace_recovery.dart';
 import 'marketplace_surfaces.dart';
-import 'marketplace_trade_style.dart';
+import 'marketplace_contract_heading.dart';
 import 'marketplace_unified.dart';
 import 'marketplace_widgets.dart';
 
@@ -159,55 +160,14 @@ class _ContractsState extends State<MarketplaceContractsPage> {
         final list = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            MarketHeading(
-              contractText(context, '公开合约'),
-              trailing: Row(
-                children: [
-                  // Takes all the free width, so the buttons reach the right edge.
-                  Expanded(
-                    child: Text(
-                      contractText(context, '本页 {n} 个（共 {total} 个）· {sort}', {
-                        'n': '${sorted.length}',
-                        'total': '${contracts.public.total}',
-                        'sort': contractText(
-                          context,
-                          const {'reward': '报酬最高（本页）', 'deadline': '即将截止（本页）'}[sort] ??
-                              '最新发布',
-                        ),
-                      }),
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: context.tokens.colors.textSecondary,
-                      ),
-                    ),
-                  ),
-                  // OT6: the summary line says "本页…（本页）"; buttons stay short
-                  // so the English row fits beside the publish button.
-                  for (final (key, label) in [
-                    ('new', '最新发布'),
-                    ('reward', '报酬最高'),
-                    ('deadline', '即将截止'),
-                  ]) ...[
-                    MarketToggle(
-                      key: ValueKey(('market-contracts-sort', key)),
-                      label: Text(contractText(context, label)),
-                      selected: sort == key,
-                      onSelected: (_) => setState(() => sort = key),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  const SizedBox(width: 8),
-                  marketButtonAction(
-                    key: const Key('market-contracts-publish'),
-                    FilledButton(
-                      style: tradePrimaryStyle(context),
-                      onPressed: () => showContractPublish(context, contracts),
-                      child: Text('+ ${contractText(context, '发布合约')}'),
-                    ),
-                  ),
-                ],
-              ),
+            contractHeading(
+              context,
+              narrow: box.maxWidth < 560,
+              count: sorted.length,
+              total: contracts.public.total,
+              sort: sort,
+              onSort: (key) => setState(() => sort = key),
+              onPublish: () => showContractPublish(context, contracts),
             ),
             const SizedBox(height: 12),
             Expanded(
@@ -215,40 +175,65 @@ class _ContractsState extends State<MarketplaceContractsPage> {
                 rows: sorted,
                 identity: (row) => row['id']!,
                 replaces: (row) => row['replaces'],
-      pending: (row) => row['pending'] == true,
+                pending: (row) => row['pending'] == true,
                 builder: (context, shown, motion) => _states(
-                context,
-                contracts.public,
-                visible: shown.isNotEmpty,
-                retry: contracts.loadPublic,
-                child: shown.isEmpty ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(contractText(context, '这一页没有符合条件的合约')),
-                    TextButton(
-                      key: const Key('market-contracts-clear'),
-                      onPressed: () => setState(() { reward = 'all'; eligibleOnly = false; sort = 'new'; }),
-                      child: Text(contractText(context, '清除筛选'))),
-                    TextButton(
-                      key: const Key('market-contracts-more'),
-                      onPressed: contracts.public.more && !contracts.public.loading
-                          ? () => contracts.loadPublic(more: true) : null,
-                      child: MarketControlLabel(contractText(context, contracts.public.loading ? 'processing' : contracts.public.more ? '加载更多' : 'lastPage'), reserve: [contractText(context, 'processing'), contractText(context, '加载更多'), contractText(context, 'lastPage')])),
-                  ],
-                ) : GridView(
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 380,
-                    mainAxisExtent: 210,
-                    crossAxisSpacing: 14,
-                    mainAxisSpacing: 14,
-                  ),
-                  children: [
-                    for (final row in shown)
-                      motion.wrap(row, ContractCard(row, onOpen: () => _open(row))),
-                  ],
+                  context,
+                  contracts.public,
+                  visible: shown.isNotEmpty,
+                  retry: contracts.loadPublic,
+                  publish: () => showContractPublish(context, contracts),
+                  child: shown.isEmpty
+                      ? StarBridgePageState.empty(
+                          title: contractText(context, '这一页没有符合条件的合约'),
+                          secondaryLabel: contractText(context, '清除筛选'),
+                          onSecondary: (_) => setState(() {
+                            reward = 'all';
+                            eligibleOnly = false;
+                            sort = 'new';
+                          }),
+                          extra: TextButton(
+                            key: const Key('market-contracts-more'),
+                            onPressed:
+                                contracts.public.more &&
+                                    !contracts.public.loading
+                                ? () => contracts.loadPublic(more: true)
+                                : null,
+                            child: MarketControlLabel(
+                              contractText(
+                                context,
+                                contracts.public.loading
+                                    ? 'processing'
+                                    : contracts.public.more
+                                    ? '加载更多'
+                                    : 'lastPage',
+                              ),
+                              reserve: [
+                                contractText(context, 'processing'),
+                                contractText(context, '加载更多'),
+                                contractText(context, 'lastPage'),
+                              ],
+                            ),
+                          ),
+                        )
+                      : GridView(
+                          gridDelegate:
+                              const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 380,
+                                mainAxisExtent: 210,
+                                crossAxisSpacing: 14,
+                                mainAxisSpacing: 14,
+                              ),
+                          children: [
+                            for (final row in shown)
+                              motion.wrap(
+                                row,
+                                ContractCard(row, onOpen: () => _open(row)),
+                              ),
+                          ],
+                        ),
+                  more: () => contracts.loadPublic(more: true),
                 ),
-                more: () => contracts.loadPublic(more: true),
-              )),
+              ),
             ),
           ],
         );
@@ -423,37 +408,47 @@ class _ContractsState extends State<MarketplaceContractsPage> {
     required VoidCallback retry,
     required VoidCallback more,
     required Widget child,
+    VoidCallback? publish,
     bool visible = false,
   }) {
-    if (list.failed && marketplaceNeedsLogin(list.error)) {
+    final firstPage = list.rows.isEmpty && !visible;
+    final reauthorize = list.error == 'marketplace.reauthorize_required';
+    if (list.failed &&
+        marketplaceNeedsLogin(list.error) &&
+        !(firstPage && reauthorize)) {
       return MarketplaceAuthNotice(list.error, login: widget.market.login);
     }
-    if (list.rows.isEmpty && !visible) {
+    if (firstPage) {
       if (list.loading) {
         return const Align(
           alignment: Alignment.topCenter,
           child: LinearProgressIndicator(minHeight: 2),
         );
       }
-      return Padding(
-        padding: const EdgeInsets.all(24),
-        child: list.failed
-            ? marketTextAction(
-                key: const Key('market-contracts-retry'),
-                onPressed: retry,
-                child: Text(
-                  contractText(
-                    context,
-                    list.error == 'marketplace.reauthorize_required'
-                        ? '合约需要 SCM 授权更新后才能使用。'
-                        : '暂时读不到合约，点此重试。',
-                  ),
-                ),
-              )
-            : Text(
-                contractText(context, '还没有合约。'),
-                style: TextStyle(color: context.tokens.colors.textSecondary),
-              ),
+      final login = widget.market.login;
+      if (list.failed && reauthorize && login != null) {
+        return StarBridgePageState.signedOut(
+          title: contractText(context, '读不到合约'),
+          body: contractText(context, '合约需要 SCM 授权更新后才能使用。'),
+          actionLabel: recoveryText(context, '重新授权'),
+          onAction: (_) => login(context),
+        );
+      }
+      if (list.failed) {
+        return StarBridgePageState.failed(
+          title: contractText(context, '读不到合约'),
+          body: contractText(
+            context,
+            reauthorize ? '合约需要 SCM 授权更新后才能使用。' : '交易服务暂时没有回应，稍后可以重新读取。',
+          ),
+          onAction: (_) => retry(),
+        );
+      }
+      return StarBridgePageState.empty(
+        title: contractText(context, '还没有合约'),
+        body: publish == null ? null : contractText(context, '别人发布的公开合约会列在这里。'),
+        actionLabel: publish == null ? null : contractText(context, '发布合约'),
+        onAction: publish == null ? null : (_) => publish(),
       );
     }
     return NotificationListener<ScrollNotification>(

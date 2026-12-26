@@ -4,6 +4,20 @@ using StarBridge.NativeBridge;
 
 internal sealed partial class ScmAccountBridgeHost
 {
+    internal Uri SupportResourceBaseUri => _oauth.SupportResourceBaseUri;
+    internal string? SupportFeedbackBearer
+    {
+        get
+        {
+            lock (_heartbeatGate)
+            {
+                var session = _session;
+                return !_disposed && !_heartbeatSigningOut && session is not null && session.ExpiresAt > _oauth.SessionNow
+                    ? session.AccessToken : null;
+            }
+        }
+    }
+
     private readonly object _heartbeatGate = new();
     private CancellationTokenSource _heartbeatAccount = new();
     private long _heartbeatGeneration;
@@ -49,6 +63,20 @@ internal sealed partial class ScmAccountBridgeHost
         retired.Cancel();
         // Old sources remain safe for concurrent token capture/registration;
         // they own no timer or unmanaged wait handle and are collected normally.
+    }
+
+    // Sharing was switched off. The same session continues with a new token, so
+    // the heartbeat also notices when sharing is on again before its next tick.
+    internal void WithdrawHeartbeatSharing()
+    {
+        CancellationTokenSource retired;
+        lock (_heartbeatGate)
+        {
+            if (_disposed || _heartbeatSigningOut) return;
+            retired = _heartbeatAccount;
+            _heartbeatAccount = new();
+        }
+        retired.Cancel();
     }
 
     private void StopHeartbeatAccount()

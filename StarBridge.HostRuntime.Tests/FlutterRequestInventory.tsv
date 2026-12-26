@@ -1,5 +1,4 @@
 # request	Flutter file	line	resolution
-account.achievementIdeaSubmit	StarBridge.Flutter/lib/features/achievements/bridge_achievement_ideas.dart	94	_request
 account.cancelLogin	StarBridge.Flutter/lib/features/account/bridge_account_adapter.dart	401	_session.request
 account.clearAvatarDraft	StarBridge.Flutter/lib/features/account/account_avatar.dart	97	_request
 account.confirmPasswordReset	StarBridge.Flutter/lib/features/account/bridge_account_adapter.dart	233	_recoverPassword
@@ -11,12 +10,11 @@ account.getCompatibilityState	StarBridge.Flutter/lib/features/account/bridge_acc
 account.getCurrent	StarBridge.Flutter/lib/app/composition/catalog_recent_session.dart	34	session.request
 account.linkLegacyAccount	StarBridge.Flutter/lib/features/account/bridge_account_adapter.dart	488	_session.beginRequest
 account.login	StarBridge.Flutter/lib/features/account/bridge_account_adapter.dart	387	_session.beginRequest
-account.loginLegacy	StarBridge.Flutter/lib/features/account/bridge_account_adapter.dart	168	_session.beginRequest
 account.logout	StarBridge.Flutter/lib/features/account/bridge_account_logout.dart	11	session.request
 account.migration.acknowledge	StarBridge.Flutter/lib/features/account/bridge_account_migration.dart	101	_send
 account.migration.retry	StarBridge.Flutter/lib/features/account/bridge_account_migration.dart	96	_reading
 account.migration.status	StarBridge.Flutter/lib/features/account/bridge_account_migration.dart	92	_reading
-account.offlineData.read	StarBridge.Flutter/lib/features/achievements/bridge_achievement_collection.dart	83	session.request
+account.offlineData.read	StarBridge.Flutter/lib/features/achievements/bridge_achievement_collection.dart	131	session.request
 account.pickAvatar	StarBridge.Flutter/lib/features/account/account_avatar.dart	60	_request
 account.readAvatar	StarBridge.Flutter/lib/features/account/account_avatar_read_preparation.dart	108	session.beginRequest
 account.redeemLegacyEntitlements	StarBridge.Flutter/lib/features/settings/entitlement_redemption_dialog.dart	54	session.beginRequest
@@ -32,14 +30,15 @@ account.updateAvatar	StarBridge.Flutter/lib/features/account/account_avatar.dart
 account.updateCallSign	StarBridge.Flutter/lib/features/onboarding/bridge_onboarding_profile_adapter.dart	94	session.request
 accountSafety.appeal	StarBridge.Flutter/lib/features/account/bridge_account_safety.dart	57	session.beginRequest
 accountSafety.read	StarBridge.Flutter/lib/features/account/bridge_account_safety.dart	125	session.beginRequest
-achievementIdeas.pickImage	StarBridge.Flutter/lib/features/achievements/bridge_achievement_ideas.dart	70	_request
-achievements.leaderboard.consent.read	StarBridge.Flutter/lib/features/achievements/swift_leaderboard.dart	295	dynamic achievements.leaderboard.
-achievements.leaderboard.consent.write	StarBridge.Flutter/lib/features/achievements/swift_leaderboard.dart	350	dynamic achievements.leaderboard.
-achievements.leaderboard.read	StarBridge.Flutter/lib/features/achievements/swift_leaderboard.dart	306	dynamic achievements.leaderboard.
-achievements.read	StarBridge.Flutter/lib/features/achievements/bridge_achievement_collection.dart	25	conditional
+achievements.leaderboard.consent.read	StarBridge.Flutter/lib/features/achievements/swift_leaderboard.dart	382	dynamic achievements.leaderboard.
+achievements.leaderboard.consent.write	StarBridge.Flutter/lib/features/achievements/swift_leaderboard.dart	438	dynamic achievements.leaderboard.
+achievements.leaderboard.read	StarBridge.Flutter/lib/features/achievements/swift_leaderboard.dart	394	dynamic achievements.leaderboard.
+achievements.leaderboard.squad.read	StarBridge.Flutter/lib/features/achievements/squad_leaderboard.dart	168	dynamic achievements.leaderboard.
+achievements.read	StarBridge.Flutter/lib/features/achievements/bridge_achievement_collection.dart	31	conditional
 appearance.equip	StarBridge.Flutter/lib/features/chat_bubble_appearance/bridge_chat_bubble_appearance.dart	20	constant equipCapability
 appearance.readChatBubbles	StarBridge.Flutter/lib/features/chat_bubble_appearance/bridge_others_chat_bubbles.dart	15	constant capability
 appearance.readEquipped	StarBridge.Flutter/lib/features/chat_bubble_appearance/bridge_chat_bubble_appearance.dart	19	constant readCapability
+application.restart	StarBridge.Flutter/lib/features/account/account_restart.dart	32	_session.request
 applicationPreferences.get	StarBridge.Flutter/lib/app/preferences/bridge_app_preferences.dart	17	_session.request
 applicationPreferences.menu.begin	StarBridge.Flutter/lib/platform/window/menu_recovery.dart	19	session.request
 applicationPreferences.menu.externalBrowser.get	StarBridge.Flutter/lib/platform/window/menu_external_browser_preferences.dart	161	constant _read
@@ -87,6 +86,7 @@ communities.manageAdmissions	StarBridge.Flutter/lib/features/communities/communi
 communities.manageAnnouncements	StarBridge.Flutter/lib/features/communities/community_bridge_communication.dart	214	sendRequest
 communities.markChatRead	StarBridge.Flutter/lib/features/communities/community_bridge_communication.dart	380	sendRequest
 communities.media	StarBridge.Flutter/lib/features/communities/bridge_communities.dart	491	sendRequest
+communities.memberAvatars	StarBridge.Flutter/lib/features/communities/community_bridge_member_avatars.dart	29	sendRequest
 communities.memberPersonalProfile	StarBridge.Flutter/lib/features/communities/bridge_communities.dart	181	sendRequest
 communities.memberRemoval	StarBridge.Flutter/lib/features/communities/community_bridge_management.dart	330	sendRequest
 communities.memberRole	StarBridge.Flutter/lib/features/communities/community_bridge_management.dart	396	sendRequest
@@ -224,9 +224,12 @@ helpSupport.feedback	StarBridge.Flutter/lib/features/settings/help_support_port.
 helpSupport.openRsiCitizen	StarBridge.Flutter/lib/features/common/bridge_user_interaction.dart	162	constant command
 helpSupport.openRsiOrganization	StarBridge.Flutter/lib/features/official_fleet/bridge_official_fleet_adapter.dart	52	reviewed nested/conditional request
 helpSupport.openRsiProfileSettings	StarBridge.Flutter/lib/features/account/account_avatar_editor.dart	181	port.session.request
-helpSupport.openRsiStatus	StarBridge.Flutter/lib/features/home/home_official_status.dart	101	BridgeHelpSupport.read
+helpSupport.openRsiStatus	StarBridge.Flutter/lib/features/home/home_official_status.dart	102	BridgeHelpSupport.read
 helpSupport.openScm	StarBridge.Flutter/lib/app/menu_overlay/menu_marketplace_page.dart	169	scm.request
-home.officialStatus	StarBridge.Flutter/lib/features/home/home_official_status.dart	89	_session.request
+home.news	StarBridge.Flutter/lib/features/home/home_news.dart	97	_session.request
+home.officialStatus	StarBridge.Flutter/lib/features/home/home_official_status.dart	90	_session.request
+home.openNews	StarBridge.Flutter/lib/features/home/home_news.dart	110	_session.request
+home.openNewsSource	StarBridge.Flutter/lib/features/home/home_news.dart	123	_session.request
 host.getGamePresence	StarBridge.Flutter/lib/app/composition/bridge_game_presence.dart	29	_session.request
 host.getLocalTimeZone	StarBridge.Flutter/lib/features/personal_profile/bridge_profile_auto_zone.dart	13	session.request
 host.hello	StarBridge.Flutter/lib/platform/host/native_host_session_connector.dart	33	session.request
@@ -273,10 +276,14 @@ menuScreenshotDirectory.commitDraft	StarBridge.Flutter/lib/platform/window/menu_
 menuScreenshotDirectory.open	StarBridge.Flutter/lib/platform/window/menu_screenshot_directory.dart	170	dynamic menuScreenshotDirectory.
 menuScreenshotDirectory.read	StarBridge.Flutter/lib/platform/window/menu_screenshot_directory.dart	161	dynamic menuScreenshotDirectory.
 menuScreenshotDirectory.reset	StarBridge.Flutter/lib/platform/window/menu_screenshot_directory.dart	167	dynamic menuScreenshotDirectory.
-missionRecords.importCancel	StarBridge.Flutter/lib/features/tools/mission_records_port.dart	137	dynamic missionRecords.
-missionRecords.importRead	StarBridge.Flutter/lib/features/tools/mission_records_port.dart	136	dynamic missionRecords.
-missionRecords.importStart	StarBridge.Flutter/lib/features/tools/mission_records_port.dart	135	dynamic missionRecords.
-missionRecords.summary	StarBridge.Flutter/lib/features/tools/mission_records_port.dart	132	dynamic missionRecords.
+blueprintRecords.read	StarBridge.Flutter/lib/features/tools/blueprint_records_port.dart	129	dynamic blueprintRecords.
+blueprintRecords.importStart	StarBridge.Flutter/lib/features/tools/blueprint_records_port.dart	130	dynamic blueprintRecords.
+blueprintRecords.importRead	StarBridge.Flutter/lib/features/tools/blueprint_records_port.dart	131	dynamic blueprintRecords.
+blueprintRecords.importCancel	StarBridge.Flutter/lib/features/tools/blueprint_records_port.dart	132	dynamic blueprintRecords.
+missionRecords.importCancel	StarBridge.Flutter/lib/features/tools/mission_records_port.dart	155	dynamic missionRecords.
+missionRecords.importRead	StarBridge.Flutter/lib/features/tools/mission_records_port.dart	154	dynamic missionRecords.
+missionRecords.importStart	StarBridge.Flutter/lib/features/tools/mission_records_port.dart	153	dynamic missionRecords.
+missionRecords.summary	StarBridge.Flutter/lib/features/tools/mission_records_port.dart	150	dynamic missionRecords.
 notificationAudio.preview	StarBridge.Flutter/lib/features/settings/notification_audio_controller.dart	117	dynamic notificationAudio.
 notificationAudio.read	StarBridge.Flutter/lib/features/settings/notification_audio_controller.dart	100	dynamic notificationAudio.
 notificationAudio.save	StarBridge.Flutter/lib/features/settings/notification_audio_controller.dart	108	dynamic notificationAudio.
@@ -340,7 +347,7 @@ onboarding.mode.hangar	StarBridge.Flutter/lib/platform/bridge/bridge_account_agn
 onboarding.mode.offline	StarBridge.Flutter/lib/features/onboarding/bridge_connection_mode_adapter.dart	81	retired: canEnterOffline=false
 onboarding.mode.profile	StarBridge.Flutter/lib/platform/bridge/bridge_account_agnostic_requests.dart	232	request-name constant
 onboarding.mode.read	StarBridge.Flutter/lib/features/onboarding/bridge_online_review_adapter.dart	122	_receive
-onboarding.mode.scmAchievements	StarBridge.Flutter/lib/features/achievements/bridge_achievement_collection.dart	172	session.request
+onboarding.mode.scmAchievements	StarBridge.Flutter/lib/features/achievements/bridge_achievement_collection.dart	220	session.request
 onboarding.nativeOverlayObservation.read	StarBridge.Flutter/lib/features/onboarding/bridge_native_overlay_observation.dart	25	constant readRequest
 onboarding.onlineInstallation.install	StarBridge.Flutter/lib/features/onboarding/bridge_online_installation_adapter.dart	20	dynamic onboarding.onlineInstallation.
 onboarding.onlineInstallation.read	StarBridge.Flutter/lib/features/onboarding/bridge_online_review_adapter.dart	153	_receive
@@ -389,7 +396,6 @@ overlay.nightfallSettings.save	StarBridge.Flutter/lib/features/overlay_settings/
 overlay.update	StarBridge.Flutter/lib/features/overlay_settings/bridge_overlay_settings_adapter.dart	37	_session.request
 overlay.updateWorkspace	StarBridge.Flutter/lib/features/communities/community_bridge_communication.dart	67	sendRequest
 overlay.verdictNotice.dismiss	StarBridge.Flutter/lib/features/overlay_settings/bridge_overlay_workspace_adapter.dart	425	_session.request
-overlay.visorNotice.dismiss	StarBridge.Flutter/lib/features/overlay_settings/bridge_overlay_workspace_adapter.dart	437	_session.request
 overlayRoster.read	StarBridge.Flutter/lib/features/overlay_settings/overlay_roster_editor.dart	69	reviewed nested/conditional request
 overlayRoster.update	StarBridge.Flutter/lib/features/overlay_settings/overlay_roster_editor.dart	69	reviewed nested/conditional request
 overlayScenes.focusCommunity	StarBridge.Flutter/lib/features/overlay_settings/bridge_overlay_scenes.dart	39	_request
@@ -424,8 +430,8 @@ points.shopTab.read	StarBridge.Flutter/lib/features/points_shop/points_shop_tab_
 points.shopTab.write	StarBridge.Flutter/lib/features/points_shop/points_shop_tab_store.dart	58	session.request
 points.syncScm	StarBridge.Flutter/lib/features/points_shop/bridge_points_client.dart	79	_request
 presence.activity	StarBridge.Flutter/lib/app/presence/connected_manual_presence.dart	112	session.request
-presence.read	StarBridge.Flutter/lib/app/presence/bridge_manual_presence.dart	119	_request
-presence.set	StarBridge.Flutter/lib/app/presence/bridge_manual_presence.dart	178	_request
+presence.read	StarBridge.Flutter/lib/app/presence/bridge_manual_presence.dart	120	_request
+presence.set	StarBridge.Flutter/lib/app/presence/bridge_manual_presence.dart	181	_request
 privacy.applyPublication	StarBridge.Flutter/lib/features/settings/bridge_local_privacy.dart	336	reviewed variable/conditional/wrapper
 privacy.communityMembers	StarBridge.Flutter/lib/features/settings/bridge_local_privacy.dart	263	_session.request
 privacy.communityTargets	StarBridge.Flutter/lib/features/settings/bridge_local_privacy.dart	295	_session.request
@@ -451,7 +457,7 @@ roomLobby.discover	StarBridge.Flutter/lib/features/social_spaces/lobby/bridge_ro
 roomLobby.join	StarBridge.Flutter/lib/features/social_spaces/lobby/bridge_room_lobby.dart	165	_request
 roomLobby.listing	StarBridge.Flutter/lib/features/social_spaces/lobby/bridge_room_lobby.dart	190	_request
 roomLobby.listingRead	StarBridge.Flutter/lib/features/social_spaces/lobby/bridge_room_lobby.dart	175	_request
-scmAchievements.read	StarBridge.Flutter/lib/features/achievements/bridge_achievement_collection.dart	25	conditional
+scmAchievements.read	StarBridge.Flutter/lib/features/achievements/bridge_achievement_collection.dart	31	conditional
 ships.specifications	StarBridge.Flutter/lib/features/hangar/bridge_local_hangar.dart	107	_session.request
 social.wait	StarBridge.Flutter/lib/app/composition/social_activity.dart	83	session.beginRequest
 socialSpaces.read	StarBridge.Flutter/lib/features/social_spaces/bridge_social_spaces.dart	442	conditional
@@ -470,3 +476,8 @@ wallpapers.prepareUse	StarBridge.Flutter/lib/features/personal_profile/bridge_pr
 wallpapers.readSettings	StarBridge.Flutter/lib/features/personal_profile/bridge_profile_wallpaper_packs.dart	194	dynamic wallpapers.
 wallpapers.retry	StarBridge.Flutter/lib/features/personal_profile/bridge_profile_wallpaper_packs.dart	180	dynamic wallpapers.
 wallpapers.saveSettings	StarBridge.Flutter/lib/features/personal_profile/bridge_profile_wallpaper_packs.dart	198	dynamic wallpapers.
+gameTelemetry.setReadingsVisible	StarBridge.Flutter/lib/features/game_log/bridge_game_telemetry.dart	88	_request
+gameTelemetry.getStatus	StarBridge.Flutter/lib/features/game_log/bridge_game_telemetry.dart	97	_request
+gameTelemetry.setHomeTelemetryNoticeDismissed	StarBridge.Flutter/lib/features/game_log/bridge_game_telemetry.dart	115	_request
+gameTelemetry.setAchievementsByTelemetry	StarBridge.Flutter/lib/features/game_log/bridge_game_telemetry.dart	119	_request
+gameTelemetry.setInGameHint	StarBridge.Flutter/lib/features/game_log/bridge_game_telemetry.dart	123	_request

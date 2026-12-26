@@ -92,6 +92,8 @@ void main() {
         },
       ],
     });
+    // The page keeps what is saved, so compare with what it held before.
+    final before = {...c.pageFields};
     f.controller.accountChanged(7);
     await f.controller.initialize();
     expect(f.controller.enabled, isTrue);
@@ -100,7 +102,7 @@ void main() {
     ]);
     expect(c.writes.single.payload['expectedRevision'], 7);
     final fields = c.writes.single.payload['content'] as Map;
-    for (final entry in c.pageFields.entries) {
+    for (final entry in before.entries) {
       expect(
         fields[entry.key],
         entry.key == 'availabilityTimeZoneId' ? c.zone : entry.value,
@@ -109,10 +111,28 @@ void main() {
     expect(c.localSaveCount, 0);
     await f.controller.refresh();
     expect(c.pageReads, 1);
-    c.zone = 'Asia/Tokyo';
+    // Another device already saved the new zone: nothing is left to send.
+    c
+      ..zone = 'Asia/Tokyo'
+      ..pageFields['availabilityTimeZoneId'] = 'Asia/Tokyo'
+      ..pageRevision += 1;
     await f.controller.refresh();
     expect(c.pageReads, 2);
     expect(c.writes, hasLength(1));
+    // Otherwise the new zone is saved, again with nothing but the schedule.
+    c.zone = 'Europe/Berlin';
+    await f.controller.refresh();
+    expect(c.writtenGroups, [
+      ['schedule'],
+      ['schedule'],
+    ]);
+    final next = c.writes.last.payload['content'] as Map;
+    for (final entry in before.entries) {
+      expect(
+        next[entry.key],
+        entry.key == 'availabilityTimeZoneId' ? c.zone : entry.value,
+      );
+    }
   });
 
   test(

@@ -216,13 +216,11 @@ class _MenuAllToolsPanelState extends State<MenuAllToolsPanel> {
         decoration: BoxDecoration(
           // A reading surface like the windows, so the chrome behind it does
           // not show through.
-          color: ink.window.withValues(alpha: 1),
-          border: Border(
-            top: BorderSide(color: ink.blue, width: 2),
-            left: BorderSide(color: ink.divider),
-            right: BorderSide(color: ink.divider),
-            bottom: BorderSide(color: ink.divider),
-          ),
+          color: (ink.light ? ink.window : ink.surface).withValues(alpha: 1),
+          // D1052 通透: a plate with round corners; no rule on top, no
+          // shadow. It stays opaque because it lies over the menu's own text.
+          borderRadius: BorderRadius.circular(BridgeRadius.window),
+          border: Border.all(color: ink.edge),
         ),
         padding: const EdgeInsets.fromLTRB(22, 18, 22, 16),
         child: FocusTraversalGroup(
@@ -293,8 +291,9 @@ class _MenuAllToolsPanelState extends State<MenuAllToolsPanel> {
 
   Widget _searchField(MenuBridgeColors ink, int? total) => DecoratedBox(
     decoration: BoxDecoration(
-      color: ink.ground,
-      border: Border(bottom: BorderSide(color: ink.line)),
+      color: ink.field,
+      borderRadius: BorderRadius.circular(BridgeRadius.plate),
+      border: Border.all(color: ink.edge),
     ),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -353,9 +352,8 @@ class _MenuAllToolsPanelState extends State<MenuAllToolsPanel> {
     padding: const EdgeInsets.only(top: 16, bottom: 8),
     child: Row(
       children: [
+        // D1040 甲: the heading stands on spacing, no trailing rule.
         BridgeCaption(title),
-        const SizedBox(width: 10),
-        Expanded(child: Divider(height: 1, color: ink.divider)),
       ],
     ),
   );
@@ -444,7 +442,14 @@ class _MenuAllToolsTileState extends State<_MenuAllToolsTile> {
       onExit: (_) => setState(() => _hover = false),
       child: Stack(
         children: [
-          Positioned.fill(child: ColoredBox(color: ink.tile)),
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: ink.raised,
+                borderRadius: BorderRadius.circular(BridgeRadius.plate),
+              ),
+            ),
+          ),
           BridgeMenuAction(
             label: widget.status.isEmpty
                 ? widget.title

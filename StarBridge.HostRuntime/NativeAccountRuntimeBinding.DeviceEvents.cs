@@ -30,6 +30,8 @@ public sealed partial class NativeAccountRuntimeBinding
         DeviceEvent(generation, payload, "notificationSettings.activated");
     public BridgeEnvelope DeviceUpdateProgress(long generation, object payload) =>
         DeviceEvent(generation, payload, Updates.FlutterUpdateBridgeDispatcher.ProgressEventName);
+    public BridgeEnvelope DeviceTelemetryChanged(long generation, object payload) =>
+        DeviceEvent(generation, payload, Telemetry.TelemetryBridgeDispatcher.Changed);
     public BridgeEnvelope DeviceAutoUpdateChanged(long generation, object payload) =>
         DeviceEvent(generation, payload, Updates.FlutterUpdateBridgeDispatcher.AutoChangedEventName);
     public BridgeEnvelope DeviceMenuHotkeyIntent(long generation, object payload) =>

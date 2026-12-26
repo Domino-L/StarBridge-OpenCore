@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/services.dart';
 
 import '../../features/account/account_models.dart';
+import '../../features/chat_bubble_appearance/bridge_others_chat_bubbles.dart';
 import '../../features/onboarding/connection_mode_port.dart';
 import '../../features/social_spaces/bridge_social_spaces.dart';
 import '../../features/social_spaces/core_party_view_leases.dart';
@@ -242,7 +243,36 @@ final class MenuBridgeRelay {
     );
   }
 
+  late final _tradeLooks = BridgeOthersChatBubbles(session);
+  (String, String?, DateTime)? _lastLook;
+  int _lookEpoch = 0;
+
+  // Only enrich an admitted history reply. The menu already knows which
+  // thread requested it, so no identity or appearance capability crosses.
+  Future<String?> _tradeItem(String ref) async {
+    final cached = _lastLook;
+    if (cached != null && cached.$1 == ref && DateTime.now().isBefore(cached.$3)) {
+      return cached.$2;
+    }
+    final epoch = _lookEpoch;
+    try {
+      final selection = (await _tradeLooks.read([ref]).timeout(
+        const Duration(seconds: 2),
+      ))[ref];
+      if (epoch != _lookEpoch || selection == null) return null;
+      final item = selection.itemId;
+      if (item != null && item.length > 64) return null;
+      _lastLook = (ref, item, DateTime.now().add(const Duration(minutes: 5)));
+      return item;
+    } on Object {
+      return null;
+    }
+  }
+
   void _forgetOwners() {
+    _lookEpoch++;
+    _tradeLooks.reset();
+    _lastLook = null;
     // R1 P1-2: a forgotten owner must not keep the menu's lease forever.
     _releaseMenuParty();
     _people.clear();
@@ -594,6 +624,17 @@ final class MenuBridgeRelay {
         menuRelayError(request, id, 'activities.staleScope').toJson(),
       );
     }
+    final receipt = request.name == 'communities.markChatRead' ||
+        request.name == 'socialSpaces.write' &&
+            payload['operation'] == 'markRead';
+    if (receipt &&
+        (session.connectionModeChanging ||
+            mode()?.allowsOnlineTraffic == false ||
+            countedOnline?.call() == false)) {
+      return jsonEncode(
+        menuRelayAnswer(request, id, status: 'cancelled').toJson(),
+      );
+    }
     final operation = session.beginRequest(
       request.name,
       payload: payload,
@@ -604,23 +645,52 @@ final class MenuBridgeRelay {
     try {
       final response = await operation.future;
       onResponse?.call(response);
-      return jsonEncode(
+      final visible = request.name.startsWith('socialSpaces.')
+          ? menuSpacePayload(response.payload, _opaquePerson)
+                as Map<String, Object?>
+          : menuVisiblePayload(
+              request.name,
+              members?.response(request.name, response.payload) ?? response.payload,
+            );
+      final owner = _toMenu(response.accountContext);
+      String encode(Map<String, Object?> body) => jsonEncode(
         menuRelayAnswer(
           request,
           id,
           status: response.status ?? 'ok',
           generation: response.sessionGeneration,
-          payload: request.name.startsWith('socialSpaces.')
-              ? menuSpacePayload(response.payload, _opaquePerson)
-                    as Map<String, Object?>
-              : menuVisiblePayload(
-                  request.name,
-                  members?.response(request.name, response.payload) ??
-                      response.payload,
-                ),
-          owner: _toMenu(response.accountContext),
+          payload: body,
+          owner: owner,
         ).toJson(),
       );
+      final ref = payload['ref'], data = visible['data'];
+      if (request.name == 'marketplace.chat' &&
+          payload['operation'] == 'history' &&
+          payload['before'] == null &&
+          response.status == 'ok' &&
+          ref is String &&
+          data is Map &&
+          realOwner != null &&
+          _open[id]?.$2 == operation &&
+          sameActivityAccount(_owners[request.accountContext?.subject], realOwner)) {
+        final item = await _tradeItem(ref);
+        if (!sameActivityAccount(_owners[request.accountContext?.subject], realOwner) ||
+            _open[id]?.$2 != operation) {
+          return jsonEncode(menuRelayAnswer(request, id, status: 'cancelled').toJson());
+        }
+        if (item != null) {
+          final wire = encode({
+            ...visible,
+            'data': {...data, 'partnerBubbleItem': item},
+          });
+          // MenuRelayForward::kReplyBytes. Preserve history at the limit.
+          const limit = 10 * 1024 * 1024;
+          if (wire.length * 3 <= limit || utf8.encode(wire).length <= limit) {
+            return wire;
+          }
+        }
+      }
+      return encode(visible);
     } on BridgeRemoteException catch (error) {
       return jsonEncode(
         menuRelayError(

@@ -1,5 +1,7 @@
 using System.Text.Json;
 using StarBridge.HostRuntime.Account;
+using StarBridge.HostRuntime.Auth;
+using StarBridge.HostRuntime.Support;
 using StarBridge.NativeBridge;
 
 namespace StarBridge.HostRuntime.Onboarding;
@@ -81,6 +83,37 @@ public sealed partial class FirstUseBridgeDispatcher
         catch { return Failure(request.Name == AccountBridgeRequestNames.Logout ? "account.logout_incomplete" : "firstUse.installation_failed"); }
     }
 
+    // True when this call confirmed the identity, false when it already was.
+    internal static bool ConfirmSignInEvidence(LocalLogEvidenceOwner owner, string source, CancellationToken token)
+    {
+        var evidence = owner.Refresh(source, token);
+        if (evidence.State is "changed" or "incomplete")
+            evidence = owner.Refresh(source, token);
+        if (evidence.IdentityConfirmed) return false;
+        if (evidence.State != "candidate" || evidence.EvidenceKey is not { } key)
+            throw new LocalFirstUseException(owner.BlockReason(source, evidence.State));
+        owner.Confirm(source, key);
+        return true;
+    }
+
+    // Confirming the log identity alone leaves the statistics setting pending, so the
+    // sign-in finishes it like the log step does, also for one an earlier attempt left
+    // behind. Listening the user stopped stays stopped, also when the identity was
+    // confirmed again just now. A failure keeps the notice and its explicit retry,
+    // and never fails the sign-in.
+    private async Task FinishPendingLogSetupAsync(bool identityConfirmedNow, CancellationToken token)
+    {
+        try
+        {
+            var local = _local.Read();
+            if (local.SelectedSourceKey is null ||
+                !identityConfirmedNow && !local.LogSetupPending && local.DeferredStatisticsAllowed is null) return;
+            FinishLogSetup(local, await Capture(token).ConfigureAwait(false), token, keepStopped: true);
+        }
+        catch (Exception error) when (error is LocalFirstUseException or IOException or
+            UnauthorizedAccessException or InvalidOperationException) { }
+    }
+
     private async Task SignInAndInstallAsync(CancellationToken token)
     {
         if (_mode.HasColdOnlinePending)
@@ -115,27 +148,25 @@ public sealed partial class FirstUseBridgeDispatcher
                 throw new LocalFirstUseException("firstUse.sign_in_not_confirmed");
         }
         _mode.BindDirectSignInIdentity(pending.Revision);
+        var identityConfirmedNow = false;
         if (!_mode.HasLocalIdentityForOnlineSelection && _local.Read().SelectedSourceKey is { } source)
-        {
-            var evidence = _evidence.Refresh(source, token);
-            if (!evidence.IdentityConfirmed)
-            {
-                if (evidence.State != "candidate" || evidence.EvidenceKey is not { } key)
-                    throw new LocalFirstUseException("firstUse.evidence_required");
-                _evidence.Confirm(source, key);
-            }
-        }
+            identityConfirmedNow = ConfirmSignInEvidence(_evidence, source, token);
+        await FinishPendingLogSetupAsync(identityConfirmedNow, token).ConfigureAwait(false);
         var identity = await _mode.ReadOnlineIdentityAsync(pending.Revision, token).ConfigureAwait(false);
         if (identity.ConfirmationKey is { } confirmation)
             identity = await _mode.ConfirmOnlineIdentityAsync(pending.Revision, confirmation, token).ConfigureAwait(false);
-        if (identity.State is not ("confirmedForHandoff" or "accountConfirmedForHandoff"))
+        var confirmed = identity.State is "confirmedForHandoff" or "accountConfirmedForHandoff";
+        ScmAuthDiagnostics.Write(ScmAuthDiagnostics.NewCorrelationId(), LoginDiagnosticsReport.IdentityStep,
+            confirmed ? "completed" : "blocked", "reason=" + identity.State);
+        if (!confirmed)
             throw new LocalFirstUseException(identity.State switch
             {
                 "mismatch" => "firstUse.identity_mismatch",
                 "needsLocalIdentity" => "firstUse.evidence_required",
                 "reauthorizationRequired" => "firstUse.reauthorization_required",
-                "verificationRequired" or "verificationPending" or "reverifyRequired" or "revoked" =>
-                    "firstUse.verification_required",
+                "verificationRequired" => "firstUse.verification_required",
+                "reverifyRequired" or "revoked" => "firstUse.reverification_required",
+                "verificationPending" => "firstUse.verification_pending",
                 "contextChanged" or "reviewExpired" => "firstUse.context_changed",
                 _ => "firstUse.identity_unavailable"
             });

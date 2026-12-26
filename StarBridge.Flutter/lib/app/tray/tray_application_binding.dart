@@ -343,14 +343,8 @@ String? trayDotForPresence(ManualPresenceController? manual) {
     return null;
   }
   final snapshot = manual.snapshot;
-  switch (snapshot.confirmedMode) {
-    case null:
-      return null;
-    case PresenceVisibility.invisible:
-      return 'offline';
-    case PresenceVisibility.online || PresenceVisibility.inGame:
-      break;
-  }
+  if (snapshot.confirmedMode == null) return null;
+  if (snapshot.confirmedInvisible) return 'offline';
   if (!snapshot.hasRealtimeAuthority) return null;
   return trayDotFor(manual.selfKey);
 }

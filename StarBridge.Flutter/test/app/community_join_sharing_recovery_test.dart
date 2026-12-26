@@ -65,11 +65,15 @@ void main() {
       _setTargets(before);
       await before.controller.refresh();
       await before.settle(tester);
-      await tester.ensureVisible(
-        find.byKey(const Key('community-sharing-events')),
+      // Not ticked to begin with, and confirmed so.
+      expect(
+        tester
+            .widget<StarBridgeCheckboxTile>(
+              find.byKey(const Key('community-sharing-events')),
+            )
+            .value,
+        isFalse,
       );
-      await tester.tap(find.byKey(const Key('community-sharing-events')));
-      await tester.pump();
       await tester.tap(find.byKey(const Key('community-sharing-confirm')));
       await before.settle(tester);
       expect(store.file.existsSync(), isTrue);
@@ -96,6 +100,173 @@ void main() {
       await tester.runAsync(events.close);
     },
   );
+
+  for (final scopeSaved in [false, true]) {
+    testWidgets(
+      'an automatic default left by the last version is asked about, not written: scope saved $scopeSaved',
+      (tester) async {
+        final events = event_fixture.Harness()..joinedAt = membershipTime;
+        final hangar = JoinHangarFixture();
+        addTearDown(hangar.events.close);
+        final settings = EventSharingController(events.session);
+        await settings.refresh();
+        final key = settings.accountKey!;
+        settings.dispose();
+        final store = _pendingStore();
+        store.replace(key.substring(key.indexOf(':') + 1), {
+          ('b', membershipTime): PendingJoinChoice(
+            scopeFields: scopeSaved ? null : 15,
+            events: const EventSharingChoice(
+              enabled: true,
+              selectedTypes: EventSharingChoice.allTypes,
+            ),
+            hangar: true,
+            automatic: true,
+          ),
+        });
+        final h = await Harness.create(
+          tester,
+          eventSession: events.session,
+          hangar: hangar,
+          pendingStore: store,
+        );
+        _setTargets(h);
+        if (scopeSaved) {
+          h.port.settings = h.port.settings.copyWith(
+            communities: [
+              ...h.port.settings.communities!,
+              target('B').choice(fields: 15),
+            ],
+          );
+        }
+        final before = h.port.settings.toJson();
+        await h.controller.refresh();
+        await h.settle(tester);
+        for (var i = 0; i < 3; i++) {
+          await tester.pump(const Duration(seconds: 6));
+          await h.settle(tester);
+        }
+        await tester.pump(const Duration(minutes: 5));
+        await h.settle(tester);
+        expect(h.port.settings.toJson(), before);
+        expect(events.writes, isEmpty);
+        expect(hangar.writes, 0);
+        expect(h.controller.communitySharingUnsaved.value, isFalse);
+        final asked = find.byKey(const Key('community-sharing-dialog'));
+        expect(asked, scopeSaved ? findsNothing : findsOneWidget);
+        if (!scopeSaved) {
+          for (final (item, ticked) in [
+            ('1', true),
+            ('hangar', true),
+            ('events', false),
+          ]) {
+            expect(
+              tester
+                  .widget<StarBridgeCheckboxTile>(
+                    find.byKey(Key('community-sharing-$item')),
+                  )
+                  .value,
+              ticked,
+              reason: item,
+            );
+          }
+          await tester.tap(find.byKey(const Key('community-sharing-confirm')));
+          await h.settle(tester);
+          expect(asked, findsNothing);
+          expect(h.port.settings.communities!.last.fields, 15);
+          expect(hangar.selected, contains('B'));
+        }
+        await h.dispose(tester);
+        await tester.runAsync(events.close);
+      },
+    );
+  }
+
+  for (final share in [true, false]) {
+    testWidgets(
+      'his own answer over a leftover default survives a restart: share $share',
+      (tester) async {
+        final events = event_fixture.Harness()..joinedAt = membershipTime;
+        final hangar = JoinHangarFixture();
+        addTearDown(hangar.events.close);
+        final reader = EventSharingController(events.session);
+        await reader.refresh();
+        final key = reader.accountKey!;
+        reader.dispose();
+        final store = _pendingStore();
+        final owner = key.substring(key.indexOf(':') + 1);
+        store.replace(owner, {
+          ('b', membershipTime): const PendingJoinChoice(
+            scopeFields: 15,
+            events: EventSharingChoice(
+              enabled: true,
+              selectedTypes: EventSharingChoice.allTypes,
+            ),
+            hangar: true,
+            automatic: true,
+          ),
+        });
+        var h = await Harness.create(
+          tester,
+          eventSession: events.session,
+          hangar: hangar,
+          pendingStore: store,
+        );
+        _setTargets(h);
+        await h.controller.refresh();
+        await h.settle(tester);
+        h.port.failSave = true;
+        if (share) {
+          await tester.tap(find.byKey(const Key('community-sharing-2')));
+          await tester.pump();
+        }
+        await tester.tap(
+          find.byKey(Key('community-sharing-${share ? 'confirm' : 'none'}')),
+        );
+        await h.settle(tester);
+        final kept = store.read(owner)[('b', membershipTime)]!;
+        expect(kept.scopeFields, share ? 13 : 0);
+        // Switching off went ahead without the four items.
+        expect(kept.hangar, share ? isTrue : isNull);
+        expect(kept.events, isNull);
+        final settings = h.port.settings;
+        await h.dispose(tester);
+        h = await Harness.create(
+          tester,
+          eventSession: events.session,
+          hangar: hangar,
+          pendingStore: store,
+        );
+        _setTargets(h);
+        h.port.settings = settings;
+        await h.controller.refresh();
+        await h.settle(tester);
+        final asked = find.byKey(const Key('community-sharing-dialog'));
+        if (share) {
+          // Nothing goes on by itself: he sees his own ticks again.
+          expect(h.port.settings.toJson(), settings.toJson());
+          h.controller.requestCommunityConfirmation!();
+          await h.settle(tester);
+          expect(asked, findsOneWidget);
+          expect(
+            [
+              for (final item in ['1', '2', '4', '8'])
+                _checked(tester, 'community-sharing-$item'),
+            ],
+            [true, false, true, true],
+          );
+          expect(_checked(tester, 'community-sharing-hangar'), isTrue);
+          await tester.tap(find.byKey(const Key('community-sharing-confirm')));
+          await h.settle(tester);
+        }
+        expect(asked, findsNothing);
+        expect(h.port.settings.communities!.last.fields, share ? 13 : 0);
+        expect(hangar.selected.contains('B'), share);
+        await h.dispose(tester);
+        await tester.runAsync(events.close);
+      },
+    );
+  }
 
   for (final organizationPage in [false, true]) {
     testWidgets(
@@ -353,7 +524,7 @@ void main() {
   );
 
   for (final state in ['applied', 'withdrawn', 'withdrawalPending']) {
-    testWidgets('membership defaults require active consent: $state', (
+    testWidgets('a new membership shares nothing before he answers: $state', (
       tester,
     ) async {
       final joined = _recentMembership();
@@ -380,9 +551,9 @@ void main() {
       h.memberships.value++;
       await tester.pump(const Duration(milliseconds: 100));
       await h.settle(tester);
-      expect(h.port.writes, state == 'applied' ? 1 : 0);
-      expect(hangar.writes, state == 'applied' ? 1 : 0);
-      expect(events.writes, hasLength(state == 'applied' ? 1 : 0));
+      expect(h.port.writes, 0);
+      expect(hangar.writes, 0);
+      expect(events.writes, isEmpty);
       await h.dispose(tester);
       await tester.runAsync(events.close);
     });

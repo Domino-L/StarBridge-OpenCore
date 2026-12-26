@@ -361,10 +361,10 @@ internal static class DesktopNotificationCardTests
         // call completes before returning and needs no dispatcher.
         var show = typeof(NativeDesktopNotificationRuntime).GetMethod("ShowAsync",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
-            [typeof(DesktopNotification), typeof(CancellationToken), typeof(Action)])
-            ?? throw new Exception("NativeDesktopNotificationRuntime.ShowAsync(notice, token, deferIfSuppressed) was renamed; update this check");
+            [typeof(DesktopNotification), typeof(CancellationToken), typeof(Action), typeof(Action<string>)])
+            ?? throw new Exception("NativeDesktopNotificationRuntime.ShowAsync(notice, token, deferIfSuppressed, hintRefused) was renamed; update this check");
         using (var runtime = new NativeDesktopNotificationRuntime(Environment.ProcessId)) {
-            var shown = (Task<bool>)show.Invoke(runtime, [expired, CancellationToken.None, null])!;
+            var shown = (Task<bool>)show.Invoke(runtime, [expired, CancellationToken.None, null, null])!;
             if (!shown.IsCompleted || shown.Result || !notices.Contains("expired") || notices.Contains("windowShown"))
                 throw new Exception("A queued hangar card past its presentation deadline must expire before allocating a native window");
         }

@@ -1,5 +1,7 @@
 using System.IO;
 using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -197,21 +199,41 @@ internal sealed record ScmRegionRoute(
     Uri? WebSocketBaseUri = null,
     bool? IsCN = null)
 {
+    internal NetworkPath NetworkPath { get; init; }
     internal Uri EffectiveWebSocketBaseUri => ScmEnvironmentSettings.NormalizeWebSocketBase(WebSocketBaseUri ?? ResourceBaseUri);
 }
 
 internal sealed class ScmRegionRouter(HttpClient httpClient, Action<string>? diagnostic = null,
-    Func<DateTimeOffset>? utcNow = null)
+    Func<DateTimeOffset>? utcNow = null, Func<string>? timeZoneId = null, NetworkPathProbe? pathProbe = null,
+    Func<string?>? homeLocation = null)
 {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetUserDefaultGeoName(StringBuilder geoName, int geoNameCount);
+
+    internal static string? ReadHomeLocation()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299)) return null;
+        var name = new StringBuilder(16);
+        try
+        {
+            return GetUserDefaultGeoName(name, name.Capacity) > 0 ? name.ToString() : null;
+        }
+        catch (EntryPointNotFoundException) { return null; }
+    }
+
     private DateTimeOffset UtcNow => utcNow?.Invoke() ?? DateTimeOffset.UtcNow;
+
+    internal Task<ScmRegionRoute> ResolveAsync(ScmEnvironmentSettings settings, CancellationToken cancellationToken) =>
+        ResolveAsync(settings, cancellationToken, automatic: true);
 
     internal async Task<ScmRegionRoute> ResolveAsync(
         ScmEnvironmentSettings settings,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool automatic)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ScmRegionRoute route;
         string? failure = null;
+        string? rule = null;
         if (!settings.AccountAccessEnabled || !settings.RegionDiscoveryEnabled || settings.IsDevelopment ||
             settings.HasExplicitRouteOverride || settings.RegionApiUri is null)
         {
@@ -249,10 +271,95 @@ internal sealed class ScmRegionRouter(HttpClient httpClient, Action<string>? dia
                 };
                 route = Domestic("fallback-domestic", UtcNow);
             }
+
+            if (!automatic)
+                rule = "manual-report";
+            else if (failure is not null || route.IsCN == false)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (timeZoneId?.Invoke() != "China Standard Time" && homeLocation?.Invoke() != "CN")
+                    rule = "not-mainland";
+                else if (!IsTrustedUri(ScmWebsiteRouting.DomesticRoot, settings))
+                    rule = "untrusted-domestic";
+                else
+                {
+                    var domestic = ProbeAsync(ScmWebsiteRouting.DomesticRoot, cancellationToken);
+                    var overseas = ProbeAsync(settings.ApiBaseUri, cancellationToken);
+                    await Task.WhenAll(domestic, overseas).ConfigureAwait(false);
+                    (route, rule) = PreferDomestic(await domestic, await overseas) switch
+                    {
+                        true => (Domestic("probe-domestic", UtcNow), "cn-domestic-reachable"),
+                        false => (EnvironmentRoute(settings) with { Source = "probe-overseas", IsCN = false },
+                            "cn-domestic-unreachable"),
+                        // Mainland with neither root answering: stay domestic (overseas only when it answers).
+                        null => (Domestic("probe-domestic", UtcNow), "cn-both-unreachable")
+                    };
+                }
+            }
         }
         cancellationToken.ThrowIfCancellationRequested();
-        ScmRegionDiagnostics.WriteRoute(route, diagnostic, failure);
-        return route;
+        return await ScmRegionDiagnostics.CompleteAsync(route, pathProbe, cancellationToken, diagnostic, failure, rule)
+            .ConfigureAwait(false);
+    }
+
+    internal static bool? PreferDomestic(TimeSpan? domestic, TimeSpan? overseas) =>
+        domestic.HasValue ? true : overseas.HasValue ? false : null;
+
+    // 国内入口的 /app-api/region 会返回“账号未登录”。匿名请求取票接口，
+    // 用预期的 401 JSON 验证实时连接所需的路径。启动延迟比较仍只探测根地址。
+    internal async Task<bool> StrictProbeAsync(Uri root, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+        var endpoint = new Uri(root, "/app-api/starbridge/v1/ws-ticket");
+        if (endpoint.Scheme != Uri.UriSchemeHttps) return false;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
+            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+                timeout.Token).ConfigureAwait(false);
+            const int limit = 16384;
+            var media = response.Content.Headers.ContentType?.MediaType;
+            if (response.StatusCode != System.Net.HttpStatusCode.Unauthorized ||
+                response.RequestMessage?.RequestUri != endpoint ||
+                response.Content.Headers.ContentLength > limit ||
+                (!string.Equals(media, "application/json", StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(media, "application/problem+json", StringComparison.OrdinalIgnoreCase))) return false;
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+            var bytes = new byte[limit + 1];
+            var size = await stream.ReadAtLeastAsync(bytes, bytes.Length, false, timeout.Token).ConfigureAwait(false);
+            if (size > limit) return false;
+            using var json = JsonDocument.Parse(bytes.AsMemory(0, size));
+            var body = json.RootElement;
+            return body.ValueKind == JsonValueKind.Object &&
+                (!body.TryGetProperty("status", out var status) ||
+                 (status.ValueKind == JsonValueKind.Number && status.TryGetInt32(out var code) && code == 401)) &&
+                !timeout.IsCancellationRequested;
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested &&
+            ex is HttpRequestException or IOException or OperationCanceledException or TimeoutException
+                or System.Security.Authentication.AuthenticationException or JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    internal async Task<TimeSpan?> ProbeAsync(Uri root, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            using var response = await httpClient.GetAsync(root, HttpCompletionOption.ResponseHeadersRead,
+                timeout.Token).ConfigureAwait(false);
+            return timeout.IsCancellationRequested ? null : elapsed.Elapsed;
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested &&
+            ex is HttpRequestException or IOException or OperationCanceledException or TimeoutException)
+        {
+            return null;
+        }
     }
 
     internal static ScmRegionRoute ForcedDomestic() => Domestic("user-domestic", DateTimeOffset.UtcNow);
@@ -281,7 +388,7 @@ internal sealed class ScmRegionRouter(HttpClient httpClient, Action<string>? dia
             ?? throw new JsonException("地域识别 API 返回了空响应。");
     }
 
-    private static bool IsTrustedUri(Uri uri, ScmEnvironmentSettings settings) =>
+    internal static bool IsTrustedUri(Uri uri, ScmEnvironmentSettings settings) =>
         uri.IsAbsoluteUri && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo) &&
         uri.AbsolutePath == "/" && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment) &&
         uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&

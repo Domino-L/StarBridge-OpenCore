@@ -35,8 +35,19 @@ internal static class RelayClientVersion
     /// another host must not carry this header, a bearer or a password body there.
     /// Every other relay client already builds its handler this way.
     /// </summary>
-    internal static HttpClient NewClient(TimeSpan timeout) =>
-        Apply(new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = timeout });
+    internal static RelayHttpClient NewClient(TimeSpan timeout, HttpMessageHandler? handler = null) =>
+        new(timeout, handler);
+
+    internal sealed class RelayHttpClient : HttpClient
+    {
+        internal RelayHttpClient(TimeSpan timeout, HttpMessageHandler? handler)
+            : base(new RelayServicePolicy.Guard(handler ?? new HttpClientHandler { AllowAutoRedirect = false },
+                unavailableAsNetworkError: true))
+        {
+            Timeout = timeout;
+            Apply(this);
+        }
+    }
 
     internal static ClientWebSocket Apply(ClientWebSocket socket)
     {

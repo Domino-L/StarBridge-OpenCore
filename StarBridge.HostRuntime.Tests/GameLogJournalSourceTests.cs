@@ -3,10 +3,23 @@ using StarBridge.HostRuntime.Presence;
 using StarBridge.HostRuntime.Support;
 using StarBridge.NativeBridge;
 
+// Crash merge contract: add FleetEventType.DriverCrash and present it through
+// LocalGameEventPresentation. The journal tests observe title/detail, not the enum.
+// Reuse GameLogRuntime's TimeProvider for the pending deadline. A read with no
+// new bytes must drain expired candidates. The log timestamps define the
+// separate, inclusive +/-10 second evidence window around Vehicle Destroyed.
+// On journal clear, drain accepted candidates on the next read, after the clear.
+// On identity/source change, drain accepted candidates in original order with
+// their original presentation before accepting events from the new session.
 internal static class GameLogJournalSourceTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.Parse("2026-09-10T12:05:00Z");
-    private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow() => Now; }
+    private static readonly DateTimeOffset CrashLogTime = Now.AddSeconds(-30);
+    private sealed class Clock : TimeProvider
+    {
+        internal DateTimeOffset UtcNow = Now;
+        public override DateTimeOffset GetUtcNow() => UtcNow;
+    }
     private sealed class Fixture : IDisposable
     {
         internal readonly string Root = Path.Combine(Path.GetTempPath(), "starbridge-journal-source-" + Guid.NewGuid().ToString("N"));
@@ -17,22 +30,29 @@ internal static class GameLogJournalSourceTests
         internal GameProcessSession Process;
         internal readonly LocalGameEventJournal Journal;
         internal readonly GameLogRuntime Runtime;
-        internal Fixture()
+        internal readonly Clock Time = new();
+        internal readonly List<LocalEventEntry> Published = [];
+        private readonly IDisposable _subscription;
+        internal Fixture(string geid = "12345")
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Log)!);
-            File.WriteAllText(Log, Line("nickname=\"Pilot_A\" playerGEID=12345"));
-            Journal = new(Path.Combine(Root, "local-event-log.json"), () => Now);
+            File.WriteAllText(Log, Line($"nickname=\"Pilot_A\" playerGEID={geid}"));
+            Journal = new(Path.Combine(Root, "local-event-log.json"), Time.GetUtcNow);
             Journal.Load();
+            _subscription = Journal.SubscribeNewEntries(Published.Add);
             Process = new("running", Log, Now.AddMinutes(-5), "synthetic-source-session");
             Runtime = new(new GameLogSettingsStore(Root), () => Owner, () => Expected,
-                () => Process, new Clock(), false, new GameLogLocator(() => [Path.Combine(Root, "StarCitizen")]), Journal);
+                () => Process, Time, false, new GameLogLocator(() => [Path.Combine(Root, "StarCitizen")]), Journal);
         }
         internal BridgeEnvelope Call(string operation = "read") => Runtime.Dispatch(BridgeEnvelope.Request(
             "gameLog." + operation, Guid.NewGuid().ToString("N"), Owner.Generation,
             new { schemaVersion = 1 }, Owner.Context)).Response;
         internal void Add(string body) => File.AppendAllText(Log, Line(body));
+        internal void Add(string body, int seconds) =>
+            File.AppendAllText(Log, $"<{CrashLogTime.AddSeconds(seconds):O}> {body}\n");
         public void Dispose()
         {
+            _subscription.Dispose();
             Runtime.Dispose(); Journal.FlushAsync().GetAwaiter().GetResult(); Journal.Dispose();
             // Only this fixture's freshly created temp directory is removed.
             if (!Root.StartsWith(Path.Combine(Path.GetTempPath(), "starbridge-journal-source-"), StringComparison.Ordinal))
@@ -42,6 +62,282 @@ internal static class GameLogJournalSourceTests
     }
     private static string Line(string body) => $"<2026-09-10T12:04:00Z> {body}\n";
     private static void Check(bool yes, string message) { if (!yes) throw new Exception(message); }
+
+    private const string CrashGeid = "100200";
+    private const string OtherGeid = "100300";
+    private const string CrashModel = "ANVL_Lightning_F8C";
+    private const string CrashInstance = CrashModel + "_10101";
+    private const string CrashShipChannel = "Anvil F8C Lightning : Pilot_A";
+    private const string CrashLocation =
+        "<RequestLocationInventory> Player[Pilot_A] requested inventory for Location[Stanton1_Lorville]";
+    private const string CrashDowned = "<SHUDEvent_OnNotification> Added notification \"incapacitated\"";
+    private const string CrashDeath = "<UpdateNotificationItem> Notification \"incapacitated\", Action: RemoveIgnore";
+    private const string CrashHudExit =
+        "<SHUDEvent_OnNotification> Added notification \"You left channel '" + CrashShipChannel + "'\"";
+
+    private static string CrashCollision(string instance = CrashInstance, int playerPilot = 1) =>
+        $"[Notice] <FatalCollision> Fatal Collision occured for vehicle {instance} " +
+        $"[Part: body, Pos: x: 0, y: 0, z: 0, Zone: Fixture, PlayerPilot: {playerPilot}] " +
+        "after hitting entity: Fixture [Zone: Fixture]";
+
+    private static string CrashRelease(string instance = CrashInstance) =>
+        $"<Vehicle Control Flow> ClearDriver: Local client node releasing control token for '{instance}'";
+
+    private static string CrashDestroyed(string instance = CrashInstance, string owner = CrashGeid) =>
+        $"[Notice] <Vehicle Destroyed> Vehicle '{instance}' [10101] class '{CrashModel}' " +
+        $"(owner player [{owner}], driver [0]) destroyed: reason [Collision] level [0] -> [2] flags [4066] " +
+        $"killer 'Pilot_A' [{CrashGeid}] authority [0] [Team_CGP4][Vehicle]";
+
+    private static void ReadCrashLog(Fixture f)
+    {
+        var read = f.Call();
+        Check(read.Status == "ok", "Crash fixture read failed: " + read.Error?.Code);
+    }
+
+    private static void AddCrashTrip(Fixture f, bool driving = true)
+    {
+        f.Add("<Join PU> connected shard[pub_sc_alpha_apse1_123]", -5);
+        f.Add(CrashLocation, -4);
+        f.Add($"<SHUDEvent_OnNotification> Added notification \"You joined channel '{CrashShipChannel}'\"", -3);
+        if (driving)
+            f.Add($"<Vehicle Control Flow> SetDriver: Local client node accepted '{CrashInstance}'", -2);
+        f.Add(CrashDowned, -1);
+    }
+
+    private static void StartCrashTrip(Fixture f, bool driving = true)
+    {
+        ReadCrashLog(f);
+        AddCrashTrip(f, driving);
+        ReadCrashLog(f);
+        Check(f.Published.Any(e => e.EventType == "PlayerEnteredShip") &&
+            (!driving || f.Published.Any(e => e.EventType == "PlayerControllingShip")),
+            "Fixture must establish ship occupancy and driver context (generic incapacitation stays internal evidence, not a published row)");
+        f.Published.Clear();
+    }
+
+    private static void AddCrashEnd(Fixture f)
+    {
+        f.Add(CrashRelease(), 1);
+        f.Add(CrashHudExit, 2);
+        f.Add(CrashDeath, 3);
+    }
+
+    private static void CheckMergedCrash(Fixture f)
+    {
+        Check(f.Published.Count == 1,
+            "Crash and its bound HUD exit must publish one row, got: " +
+            string.Join(", ", f.Published.Select(e => e.EventType)));
+        var entry = f.Published.Single();
+        Check(entry.Title == "本地玩家 驾驶撞毁", "Crash title must come from local event presentation");
+        Check(entry.Detail.Contains("F8C 闪电", StringComparison.Ordinal), "Crash detail must include the ship name");
+    }
+
+    internal static Task CrashMergeSameRead()
+    {
+        using var f = new Fixture(CrashGeid);
+        StartCrashTrip(f);
+        f.Add(CrashCollision(), 0);
+        f.Add(CrashDestroyed(), 0);
+        AddCrashEnd(f);
+        ReadCrashLog(f);
+        CheckMergedCrash(f);
+        f.Time.UtcNow = Now.AddSeconds(10);
+        ReadCrashLog(f);
+        CheckMergedCrash(f);
+        return Task.CompletedTask;
+    }
+
+    internal static Task CrashMergeAcrossReads()
+    {
+        using var f = new Fixture(CrashGeid);
+        StartCrashTrip(f);
+        f.Add(CrashCollision(), 0);
+        f.Add(CrashRelease(), 1);
+        f.Add(CrashHudExit, 2);
+        ReadCrashLog(f);
+        Check(f.Published.Count == 0, "First read must hold the release and bound HUD exit");
+        f.Time.UtcNow = Now.AddSeconds(2);
+        f.Add(CrashDestroyed(), 2);
+        f.Add(CrashDeath, 3);
+        ReadCrashLog(f);
+        CheckMergedCrash(f);
+        return Task.CompletedTask;
+    }
+
+    internal static Task CrashMergeInclusiveWindow()
+    {
+        using var f = new Fixture(CrashGeid);
+        StartCrashTrip(f);
+        f.Add(CrashCollision(), 0);
+        f.Add(CrashRelease(), 1);
+        f.Add(CrashHudExit, 2);
+        f.Add(CrashDestroyed(), 10);
+        f.Add(CrashDeath, 20);
+        ReadCrashLog(f);
+        CheckMergedCrash(f);
+        return Task.CompletedTask;
+    }
+
+    private static (string EventType, string Title, string Detail) CrashRow(LocalEventEntry entry) =>
+        (entry.EventType, entry.Title, entry.Detail);
+
+    private static void CheckUnmergedCrash(Fixture f, Fixture baseline, params string[] expectedTypes)
+    {
+        Check(baseline.Published.Select(e => e.EventType).SequenceEqual(expectedTypes),
+            "Non-collision control must produce the intended original rows in log order, got: " +
+            string.Join(", ", baseline.Published.Select(e => e.EventType)));
+        Check(f.Published.Select(CrashRow).SequenceEqual(baseline.Published.Select(CrashRow)),
+            "Fallback must preserve event type, title, detail and publication order, got: " +
+            string.Join(", ", f.Published.Select(CrashRow)));
+    }
+
+    internal static Task CrashMergeFallback(string scenario)
+    {
+        using var f = new Fixture(CrashGeid);
+        using var baseline = new Fixture(CrashGeid);
+        var passenger = scenario == "passenger";
+        StartCrashTrip(f, driving: !passenger);
+        StartCrashTrip(baseline, driving: !passenger);
+        if (scenario is not ("missing collision" or "passenger"))
+            f.Add(CrashCollision(playerPilot: scenario == "non-pilot collision" ? 0 : 1), 0);
+
+        var hasRelease = scenario != "missing release" && !passenger;
+        var hasLocalDeath = scenario is not ("missing death" or "other player death");
+        foreach (var fixture in new[] { f, baseline })
+        {
+            if (scenario != "missing destroyed")
+                fixture.Add(CrashDestroyed(
+                    instance: scenario == "other instance" ? CrashModel + "_20202" : CrashInstance,
+                    owner: scenario == "other owner" ? OtherGeid : CrashGeid), 0);
+            var outsideWindow = scenario == "outside window";
+            if (outsideWindow) fixture.Add(CrashDeath, 3);
+            var releaseAt = outsideWindow ? 11 : 1;
+            if (hasRelease) fixture.Add(CrashRelease(), releaseAt);
+            fixture.Add(CrashHudExit, releaseAt + 1);
+            if (hasLocalDeath && !outsideWindow) fixture.Add(CrashDeath, 3);
+            if (scenario == "other player death")
+                fixture.Add($"[Notice] <Recv Unbind Batch Add Player> Unbind Batch Add sent for player in batch 12 " +
+                    $"playerGEID={OtherGeid} sessionId=\"fixture\" entityId={OtherGeid}, className=\"Player\", " +
+                    "classCrc=2961494058, parentEntityId=30101", 3);
+            ReadCrashLog(fixture);
+        }
+
+        var expected = new List<string>();
+        if (scenario == "outside window") expected.Add("PlayerDied");
+        if (hasRelease) expected.Add("PlayerStoppedDrivingShip");
+        expected.Add("PlayerExitedShip");
+        if (hasLocalDeath && scenario != "outside window") expected.Add("PlayerDied");
+
+        if (scenario is not ("missing collision" or "passenger" or "non-pilot collision"))
+        {
+            f.Time.UtcNow = Now.AddSeconds(10);
+            ReadCrashLog(f);
+        }
+        CheckUnmergedCrash(f, baseline, expected.ToArray());
+        return Task.CompletedTask;
+    }
+
+    internal static Task CrashMergeUnrelatedEntryIsImmediate()
+    {
+        using var f = new Fixture(CrashGeid);
+        StartCrashTrip(f);
+        f.Add(CrashCollision(), 0);
+        f.Add(CrashRelease(), 1);
+        f.Add(CrashHudExit, 2);
+        f.Add("<RequestLocationInventory> Player[Pilot_A] requested inventory for Location[FixturePlaza]", 2);
+        ReadCrashLog(f);
+        Check(f.Published.Select(e => e.EventType).SequenceEqual(new[] { "PlayerLocationChanged" }),
+            "Unrelated location entry must publish immediately while the release is held");
+        f.Published.Clear();
+        f.Add(CrashDestroyed(), 2);
+        f.Add(CrashDeath, 3);
+        ReadCrashLog(f);
+        CheckMergedCrash(f);
+        return Task.CompletedTask;
+    }
+
+    internal static Task CrashMergeLegacyTimeout()
+    {
+        using var f = new Fixture(CrashGeid);
+        using var baseline = new Fixture(CrashGeid);
+        StartCrashTrip(f);
+        StartCrashTrip(baseline);
+        baseline.Add(CrashRelease(), 1);
+        baseline.Add(CrashDeath, 3);
+        ReadCrashLog(baseline);
+
+        f.Add(CrashCollision(), 0);
+        f.Add(CrashRelease(), 1);
+        f.Add(CrashDeath, 3);
+        ReadCrashLog(f);
+        var initiallyHeld = f.Published.Count == 0;
+        f.Time.UtcNow = Now.AddSeconds(10).AddTicks(-1);
+        ReadCrashLog(f);
+        var heldBeforeDeadline = f.Published.Count == 0;
+        f.Time.UtcNow = Now.AddSeconds(10);
+        ReadCrashLog(f); // No new bytes are needed for timeout.
+        CheckUnmergedCrash(f, baseline, "PlayerStoppedDrivingShip", "PlayerDied");
+        Check(initiallyHeld && heldBeforeDeadline, "Unresolved legacy collision waits only until the 10-second deadline");
+        f.Time.UtcNow = Now.AddSeconds(11);
+        ReadCrashLog(f);
+        CheckUnmergedCrash(f, baseline, "PlayerStoppedDrivingShip", "PlayerDied");
+        return Task.CompletedTask;
+    }
+
+    internal static async Task CrashMergeFlushOnBoundary(string boundary)
+    {
+        using var f = new Fixture(CrashGeid);
+        using var baseline = new Fixture(CrashGeid);
+        StartCrashTrip(f);
+        StartCrashTrip(baseline);
+        AddCrashEnd(baseline);
+        ReadCrashLog(baseline);
+        f.Add(CrashCollision(), 0);
+        AddCrashEnd(f);
+        ReadCrashLog(f);
+        var heldBeforeBoundary = f.Published.Count == 0;
+        f.Published.Clear();
+
+        switch (boundary)
+        {
+            case "clear":
+                Check(await f.Journal.ClearAsync() == LocalJournalClearResult.Cleared, "Journal clear failed");
+                break;
+            case "identity":
+                f.Owner = (new BridgeAccountContext("test", "legacy", "synthetic-crash-next-owner"), 2);
+                f.Expected = "Pilot_B";
+                File.WriteAllText(f.Log, Line($"nickname=\"Pilot_B\" playerGEID={OtherGeid}"));
+                break;
+            case "source":
+                File.WriteAllText(f.Log, Line($"nickname=\"Pilot_A\" playerGEID={CrashGeid}"));
+                f.Process = new("running", f.Log, Now.AddMinutes(-2), "synthetic-crash-next-session");
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(boundary));
+        }
+
+        ReadCrashLog(f);
+        CheckUnmergedCrash(f, baseline, "PlayerStoppedDrivingShip", "PlayerExitedShip", "PlayerDied");
+        Check(heldBeforeBoundary, "Candidates must be pending until the read observes the boundary");
+        f.Time.UtcNow = Now.AddSeconds(10);
+        ReadCrashLog(f);
+        CheckUnmergedCrash(f, baseline, "PlayerStoppedDrivingShip", "PlayerExitedShip", "PlayerDied");
+    }
+
+    internal static Task CrashMergeWarmupIsSilent()
+    {
+        using var f = new Fixture(CrashGeid);
+        AddCrashTrip(f);
+        f.Add(CrashCollision(), 0);
+        f.Add(CrashDestroyed(), 0);
+        AddCrashEnd(f);
+        ReadCrashLog(f);
+        Check(f.Published.Count == 0 && f.Journal.Entries.Length == 0, "Startup replay must stay silent");
+        f.Time.UtcNow = Now.AddSeconds(10);
+        ReadCrashLog(f);
+        Check(f.Published.Count == 0 && f.Journal.Entries.Length == 0, "Replay cannot leak rows after the deadline");
+        return Task.CompletedTask;
+    }
 
     internal static Task WarmupThenRealEvents()
     {

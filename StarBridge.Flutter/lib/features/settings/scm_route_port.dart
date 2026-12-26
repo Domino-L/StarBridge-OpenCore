@@ -12,8 +12,10 @@ enum ScmRouteMode { auto, domestic, overseas }
 
 enum ScmRouteActive { domestic, overseas }
 
-/// Why this run fell back to (or was pinned to) the overseas route.
+/// Why the Host selected the current route.
 enum ScmRouteReason {
+  runtimeDomestic,
+  runtimeOverseas,
   domesticUnavailable,
   domesticLoginFailed,
   userOverseas,
@@ -123,6 +125,10 @@ final class BridgeScmRoute
     }
     return null;
   }
+
+  Stream<void> get presenceChanges => _session.events
+      .where((event) => event.name == 'presence.changed')
+      .map((_) {});
 
   @override
   Stream<void> get invalidations => _session.events

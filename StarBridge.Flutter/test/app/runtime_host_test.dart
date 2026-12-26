@@ -494,10 +494,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       final prepared = Completer<bool>();
-      var attempts = 0;
+      var attempts = 0, stayed = 0;
       Actions.invoke(
         tester.element(find.byKey(const Key('application-window-frame'))),
         ExitApplicationIntent(
+          onStayed: () => stayed++,
           beforeExit: () {
             attempts++;
             return prepared.future;
@@ -510,6 +511,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(attempts, 1);
       expect(lifecycle.exitCount, ready ? 1 : 0);
+      // This lifecycle never closes the client, so both ends report it stayed.
+      expect(stayed, 1);
       expect(lifecycle.hideCount, 0);
     });
   }
@@ -1487,6 +1490,28 @@ _TestNativeHostLease _createSignedOutLease({
                 'motionPreference': 'followSystem',
                 'applicationBehavior': preferenceState.applicationBehavior,
               },
+            },
+            status: 'ok',
+          ),
+        );
+        return;
+      }
+      if (request.name == 'gameTelemetry.getStatus') {
+        await pair.host.send(
+          BridgeEnvelope(
+            protocolVersion: 1,
+            messageType: 'response',
+            name: request.name,
+            correlationId: request.correlationId,
+            sessionGeneration: request.sessionGeneration,
+            payload: const {
+              'schemaVersion': 1,
+              'status': 'gameNotRunning',
+              'unreadableSince': null,
+              'achievementsByTelemetry': true,
+              'inGameHint': true,
+              'showHomeNotice': false,
+              'gameTelemetryKnownOn': false,
             },
             status: 'ok',
           ),

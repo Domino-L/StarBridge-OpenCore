@@ -440,3 +440,26 @@ final class CommunitySharingExplicitSave {
     return explicitSave;
   }
 }
+
+EventSaveBasis basisEditing(
+  EventSaveBasis basis,
+  Map<String?, EventSharingChoice> edits,
+) => EventSaveBasis(
+  revision: basis.revision,
+  memberships: basis.memberships,
+  choices: basis.choices,
+  edits: edits,
+  revisions: basis.revisions,
+);
+
+/// Null while the activity settings do not know this membership.
+EventSharingChoice? activityChoice(
+  EventSharingController? events,
+  CommunitySharingTarget target,
+) {
+  if (events?.canEdit != true) return null;
+  final known = events!.targets!.communities.any(
+    (row) => row.code == target.code && row.joinedAt == target.joinedAt,
+  );
+  return known ? events.choice(target.code) : null;
+}

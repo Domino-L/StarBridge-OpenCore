@@ -59,10 +59,16 @@ const _copy = <String, (String, String, String)>{
   'trayStart': ('按默认时长开启', '按預設時長開啟', 'Turn on for the default duration'),
   'off': ('关', '關', 'Off'),
   'close': ('关闭', '關閉', 'Turn off'),
-  'invalid': (
-    '请选择未来的时间，或输入 1 分钟到 24 小时。',
-    '請選擇未來的時間，或輸入 1 分鐘到 24 小時。',
-    'Choose a future time or enter 1 minute to 24 hours.',
+  'invalid': ('请选择未来的时间。', '請選擇未來的時間。', 'Choose a future time.'),
+  'durationRange': (
+    '请选择 1 分钟到 24 小时的时长。',
+    '請選擇 1 分鐘到 24 小時的時長。',
+    'Choose a duration from 1 minute to 24 hours.',
+  ),
+  'durationLimit': (
+    '时长不能超过 24 小时。请选择 00 分钟或减少小时数。',
+    '時長不能超過 24 小時。請選擇 00 分鐘或減少小時數。',
+    'The limit is 24 hours. Select 00 minutes or fewer hours.',
   ),
   'failed': (
     '未能更新免打扰，请重试。',

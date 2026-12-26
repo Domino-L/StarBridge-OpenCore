@@ -6,6 +6,7 @@ import '../../shared/diagnostics/loading_metrics.dart';
 import '../../design_system/icons/icon_semantic.dart';
 import '../../design_system/icons/starbridge_icon.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
+import '../../design_system/styles/menu_bridge_theme.dart';
 import '../../design_system/interaction/starbridge_action_button.dart';
 import 'menu_chrome_hint.dart';
 import 'menu_overlay_frame.dart';
@@ -14,6 +15,7 @@ import 'menu_workspace_viewport.dart';
 import 'menu_panel_idle.dart';
 import 'menu_panel_geometry.dart';
 import 'menu_bridge_style.dart';
+import 'menu_backdrop_text.dart';
 
 @immutable
 class MenuPanelContent {
@@ -173,6 +175,12 @@ class MenuOverlayWorkspace extends StatelessWidget {
                         moveLabel: moveLabel,
                         resizeLabel: resizeLabel,
                         bridgeStyle: bridgeStyle,
+                        below: [
+                          for (final (_, _, under) in placed.take(index))
+                            if (under.overlaps(rect))
+                              under.intersect(rect).shift(-rect.topLeft),
+                        ],
+                        origin: rect.topLeft,
                       ),
                     ),
                   ),
@@ -198,8 +206,13 @@ class _PanelWindow extends StatefulWidget {
     required this.moveLabel,
     required this.resizeLabel,
     required this.bridgeStyle,
+    this.below = const [],
+    this.origin = Offset.zero,
   });
   final MenuWorkspaceController controller;
+  // D1046: the parts of this window over open windows below it (local).
+  final List<Rect> below;
+  final Offset origin;
   final MenuPanelLease lease;
   final MenuPanelContent panel;
   final Size viewport;
@@ -216,6 +229,18 @@ class _PanelWindowState extends State<_PanelWindow> {
   Rect? _startBounds;
   Offset _drag = Offset.zero;
   late Widget _content = _buildContent();
+
+  /// D1046: under a see-through window, patches over menu text and over
+  /// open windows below keep their text from showing through.
+  Widget _backdrop(BuildContext context, bool chromeHidden, Widget window) =>
+      !widget.bridgeStyle || chromeHidden
+      ? window
+      : MenuBackdropGuard(
+          text: [...?MenuBackdropTextScope.watch(context)?.rects],
+          below: widget.below,
+          origin: widget.origin,
+          child: window,
+        );
 
   Widget _buildContent() => Builder(
     builder: (context) => widget.panel.builder(context, widget.lease),
@@ -371,152 +396,159 @@ class _PanelWindowState extends State<_PanelWindow> {
             child: Listener(
               onPointerDown: (_) => widget.controller.activate(widget.lease.id),
               child: RepaintBoundary(
-                child: Material(
-                  key: ValueKey('menu-panel-${widget.lease.id}'),
-                  type: chromeHidden
-                      ? MaterialType.transparency
-                      : MaterialType.canvas,
-                  color: chromeHidden
-                      ? null
-                      : widget.bridgeStyle
-                      ? BridgeInk.window
-                      : tokens!.surfaces.panel.fill,
-                  shape: chromeHidden
-                      ? null
-                      : RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(
-                            widget.bridgeStyle ? 0 : tokens!.shape.radiusMedium,
+                child: _backdrop(
+                  context,
+                  chromeHidden,
+                  Material(
+                    key: ValueKey('menu-panel-${widget.lease.id}'),
+                    type: chromeHidden
+                        ? MaterialType.transparency
+                        : MaterialType.canvas,
+                    color: chromeHidden
+                        ? null
+                        : widget.bridgeStyle
+                        ? MenuBridgeTheme.of(context).surface
+                        : tokens!.surfaces.panel.fill,
+                    shape: chromeHidden
+                        ? null
+                        : RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              widget.bridgeStyle
+                                  ? MenuBridgeTheme.of(context).radiusWindow
+                                  : tokens!.shape.radiusMedium,
+                            ),
+                            // D1040 甲: a soft edge; the active window's edge
+                            // is a step brighter, the shadow sets it apart.
+                            side: BorderSide(
+                              color: widget.bridgeStyle
+                                  ? (MediaQuery.highContrastOf(context)
+                                        ? MenuBridgeTheme.of(context).text
+                                        : (widget.active
+                                              ? MenuBridgeTheme.of(context)
+                                                    .edgeActive
+                                              : MenuBridgeTheme.of(context)
+                                                    .edge))
+                                  : widget.active
+                                  ? tokens!.colors.accent
+                                  : tokens!.surfaces.panel.border,
+                            ),
                           ),
-                          side: BorderSide(
-                            color: widget.bridgeStyle
-                                ? (MediaQuery.highContrastOf(context)
-                                      ? BridgeInk.text
-                                      : (widget.active
-                                            ? BridgeInk.muted
-                                            : BridgeInk.line))
-                                : widget.active
-                                ? tokens!.colors.accent
-                                : tokens!.surfaces.panel.border,
-                          ),
-                        ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Column(
-                    children: [
-                      Visibility(
-                        visible: !chromeHidden,
-                        maintainState: true,
-                        maintainAnimation: true,
-                        maintainSize: true,
-                        // Feedback 14 (12-03): the bridge drag strip is
-                        // its own dark band and holds the window button.
-                        child: Container(
-                          key: widget.bridgeStyle
-                              ? ValueKey('menu-title-band-${widget.lease.id}')
-                              : null,
-                          height: MenuPanelGeometry.titleBarHeight,
-                          color: widget.bridgeStyle ? BridgeInk.ground : null,
-                          foregroundDecoration: widget.bridgeStyle
-                              ? const BoxDecoration(
-                                  border: Border(
-                                    bottom: BorderSide(
-                                      color: BridgeInk.divider,
-                                    ),
-                                  ),
-                                )
-                              : null,
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: MenuChromeHint(
-                                  visible: widget.shown && !chromeHidden,
-                                  message: widget.compact
-                                      ? widget.panel.title
-                                      : '${widget.moveLabel}: ${widget.panel.title}',
-                                  child: widget.compact
-                                      ? Padding(
-                                          padding: EdgeInsets.symmetric(
-                                            horizontal: widget.bridgeStyle
-                                                ? 14
-                                                : tokens!.space.sm,
-                                          ),
-                                          child: Text(
-                                            widget.panel.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        )
-                                      : _handle(
-                                          resize: false,
-                                          child: Align(
-                                            alignment: AlignmentDirectional
-                                                .centerStart,
-                                            child: Text(
-                                              widget.panel.title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                        ),
-                                ),
-                              ),
-                              if (widget.bridgeStyle)
-                                BridgeMenuAction(
-                                  key: ValueKey(
-                                    'menu-close-${widget.lease.id}',
-                                  ),
-                                  label:
-                                      '${widget.closeLabel}: ${widget.panel.title}',
-                                  padding: const EdgeInsets.all(14),
-                                  onPressed: () =>
-                                      widget.controller.close(widget.lease.id),
-                                  child: const MenuGlyphView(
-                                    MenuGlyph.close,
-                                    size: 16,
-                                  ),
-                                )
-                              else
-                                MenuChromeIconAction(
-                                  visible: widget.shown && !chromeHidden,
-                                  controlKey: ValueKey(
-                                    'menu-close-${widget.lease.id}',
-                                  ),
-                                  label: widget.closeLabel,
-                                  onActivate: (_) =>
-                                      widget.controller.close(widget.lease.id),
-                                  icon: const StarBridgeIcon(
-                                    StarBridgeIconSemantic.windowClose,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      Expanded(child: ClipRect(child: _content)),
-                      if (!widget.compact)
+                    // D1052 通透: see-through windows cast no shadow.
+                    elevation: 0,
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
                         Visibility(
                           visible: !chromeHidden,
                           maintainState: true,
                           maintainAnimation: true,
                           maintainSize: true,
-                          child: SizedBox(
-                            height: widget.bridgeStyle ? 24 : 32,
-                            child: Align(
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: MenuChromeHint(
-                                visible: widget.shown && !chromeHidden,
-                                message: widget.resizeLabel,
-                                child: _handle(
-                                  resize: true,
-                                  child: const StarBridgeIcon(
-                                    StarBridgeIconSemantic.resize,
-                                    size: 16,
+                          // Feedback 14 (12-03): the bridge drag strip is
+                          // its own dark band and holds the window button.
+                          child: Container(
+                            key: widget.bridgeStyle
+                                ? ValueKey('menu-title-band-${widget.lease.id}')
+                                : null,
+                            height: MenuPanelGeometry.titleBarHeight,
+                            color: widget.bridgeStyle
+                                ? MenuBridgeTheme.of(context).titleFill
+                                : null,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: MenuChromeHint(
+                                    visible: widget.shown && !chromeHidden,
+                                    message: widget.compact
+                                        ? widget.panel.title
+                                        : '${widget.moveLabel}: ${widget.panel.title}',
+                                    child: widget.compact
+                                        ? Padding(
+                                            padding: EdgeInsets.symmetric(
+                                              horizontal: widget.bridgeStyle
+                                                  ? 14
+                                                  : tokens!.space.sm,
+                                            ),
+                                            child: Text(
+                                              widget.panel.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          )
+                                        : _handle(
+                                            resize: false,
+                                            child: Align(
+                                              alignment: AlignmentDirectional
+                                                  .centerStart,
+                                              child: Text(
+                                                widget.panel.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                                if (widget.bridgeStyle)
+                                  BridgeMenuAction(
+                                    key: ValueKey(
+                                      'menu-close-${widget.lease.id}',
+                                    ),
+                                    label:
+                                        '${widget.closeLabel}: ${widget.panel.title}',
+                                    padding: const EdgeInsets.all(14),
+                                    onPressed: () => widget.controller.close(
+                                      widget.lease.id,
+                                    ),
+                                    child: const MenuGlyphView(
+                                      MenuGlyph.close,
+                                      size: 16,
+                                    ),
+                                  )
+                                else
+                                  MenuChromeIconAction(
+                                    visible: widget.shown && !chromeHidden,
+                                    controlKey: ValueKey(
+                                      'menu-close-${widget.lease.id}',
+                                    ),
+                                    label: widget.closeLabel,
+                                    onActivate: (_) => widget.controller.close(
+                                      widget.lease.id,
+                                    ),
+                                    icon: const StarBridgeIcon(
+                                      StarBridgeIconSemantic.windowClose,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        Expanded(child: ClipRect(child: _content)),
+                        if (!widget.compact)
+                          Visibility(
+                            visible: !chromeHidden,
+                            maintainState: true,
+                            maintainAnimation: true,
+                            maintainSize: true,
+                            child: SizedBox(
+                              height: widget.bridgeStyle ? 24 : 32,
+                              child: Align(
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: MenuChromeHint(
+                                  visible: widget.shown && !chromeHidden,
+                                  message: widget.resizeLabel,
+                                  child: _handle(
+                                    resize: true,
+                                    child: const StarBridgeIcon(
+                                      StarBridgeIconSemantic.resize,
+                                      size: 16,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

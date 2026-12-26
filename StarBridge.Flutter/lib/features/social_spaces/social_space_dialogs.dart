@@ -3,12 +3,36 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_text_context_menu.dart';
-import '../../app/localization/app_strings.dart';
 import '../../design_system/interaction/starbridge_dialog.dart';
-import '../direct_messages/communication_time_formatter.dart';
 import 'bridge_social_spaces.dart';
 import 'social_space_controls.dart';
+import 'social_space_decisions.dart';
 import 'social_spaces_controller.dart';
+
+Future<void> showSpaceInvitations(
+  BuildContext context,
+  SocialSpacesController model,
+) => _show(
+  context,
+  model,
+  'invitations',
+  builder: (dialog) => buildSpaceInvitations(model, dialog),
+);
+
+Future<void> showSpaceApplications(
+  BuildContext context,
+  SocialSpacesController model,
+) {
+  final room = model.selected;
+  if (room == null || !model.isOwner) return Future.value();
+  return _show(
+    context,
+    model,
+    'applications',
+    inRoom: true,
+    builder: (dialog) => buildSpaceApplications(model, room, dialog),
+  );
+}
 
 Future<void> showSpaceSettings(
   BuildContext context,
@@ -32,57 +56,6 @@ Future<void> showSpaceApplication(
   builder: (dialog) => _ApplyForm(dialog: dialog),
 );
 
-Future<void> showSpaceInvitations(
-  BuildContext context,
-  SocialSpacesController model,
-) => _show(
-  context,
-  model,
-  'invitations',
-  builder: (dialog) => _RecordList<SocialSpaceInvitation>(
-    key: ValueKey(dialog.revision),
-    read: model.bridge.invitationsOf(model.kind),
-    item: (context, invite) => ListTile(
-      title: Text(invite.name),
-      subtitle: Text(spaceText(context, invite.ref.kind.label)),
-      trailing: _DecisionButtons(
-        enabled: !dialog.busy,
-        decide: (accept) => dialog.run(
-          (current) async {
-            await model.bridge.write(
-              'decideInvitation',
-              (body) => _acceptedRequest(body, accept),
-              ref: invite.ref,
-              fields: {
-                'requestId': invite.request.id,
-                'decision': accept ? 'ACCEPT' : 'REJECT',
-              },
-            );
-            if (!accept || !current()) return;
-            if (model.kind != invite.ref.kind) {
-              model.switchKind(invite.ref.kind);
-            }
-            unawaited(model.refreshList());
-            try {
-              final room = await model.bridge.read(
-                'get',
-                (body) => SocialSpace.fromJson(body as Map),
-                ref: invite.ref,
-              );
-              if (current()) model.showSpace(room);
-            } on Object {
-              // Admission is already confirmed. The membership list can be
-              // refreshed later even if the newly joined room cannot open yet.
-            }
-          },
-          close: accept,
-          success: accept ? 'joined' : 'declined',
-        ),
-      ),
-    ),
-  ),
-);
-
 Future<void> showSpaceCandidates(
   BuildContext context,
   SocialSpacesController model,
@@ -94,7 +67,7 @@ Future<void> showSpaceCandidates(
     model,
     'invite',
     inRoom: true,
-    builder: (dialog) => _RecordList<SocialSpaceCandidate>(
+    builder: (dialog) => SpaceRecordList<SocialSpaceCandidate>(
       key: ValueKey(dialog.revision),
       read: (after) async {
         final page = await model.bridge.candidates(room.ref, after);
@@ -139,63 +112,6 @@ Future<void> showSpaceCandidates(
   );
 }
 
-Future<void> showSpaceApplications(
-  BuildContext context,
-  SocialSpacesController model,
-) {
-  final room = model.selected;
-  if (room == null || !model.isOwner) return Future.value();
-  return _show(
-    context,
-    model,
-    'applications',
-    inRoom: true,
-    builder: (dialog) => _RecordList<SocialSpaceRequest>(
-      key: ValueKey(dialog.revision),
-      read: (after) => model.bridge.applications(room.ref, after),
-      item: (context, request) => ListTile(
-        title: Text(spaceText(context, 'applicant')),
-        subtitle: request.createdAt == null
-            ? null
-            : Text(
-                communicationTime(
-                  request.createdAt,
-                  AppStrings.of(context).locale,
-                ),
-              ),
-        trailing: _DecisionButtons(
-          enabled: !dialog.busy,
-          decide: (accept) => dialog.run(
-            (current) async {
-              await model.bridge.write(
-                'decideApplication',
-                (body) => _acceptedRequest(body, accept),
-                ref: room.ref,
-                fields: {
-                  'requestId': request.id,
-                  'decision': accept ? 'ACCEPT' : 'REJECT',
-                },
-              );
-              if (current()) unawaited(model.refreshMembers());
-            },
-            close: false,
-            success: accept ? 'approved' : 'declined',
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-SocialSpaceRequest _acceptedRequest(Object? body, bool accept) {
-  final request = SocialSpaceRequest.fromJson(body as Map);
-  // Core may return an authoritative non-pending decision (e.g. expired).
-  if (request.state != (accept ? 'ACCEPTED' : 'REJECTED')) {
-    throw const FormatException();
-  }
-  return request;
-}
-
 Future<void> showSpaceMembers(
   BuildContext context,
   SocialSpacesController model,
@@ -207,7 +123,7 @@ Future<void> showSpaceMembers(
     model,
     'members',
     inRoom: true,
-    builder: (dialog) => _RecordList<SocialSpaceMember>(
+    builder: (dialog) => SpaceRecordList<SocialSpaceMember>(
       key: ValueKey(dialog.revision),
       read: (_) async =>
           (items: await model.bridge.members(room.ref), next: null),
@@ -377,10 +293,13 @@ class _SpaceDialog extends StatefulWidget {
   State<_SpaceDialog> createState() => _SpaceDialogState();
 }
 
-class _SpaceDialogState extends State<_SpaceDialog> {
+class _SpaceDialogState extends State<_SpaceDialog>
+    implements SpaceDecisionDialog {
   late final _scope = widget.model.scope;
   late final _selection = widget.inRoom ? widget.model.selectionScope : null;
+  @override
   bool busy = false;
+  @override
   int revision = 0;
   String? error;
   String? feedback;
@@ -388,9 +307,11 @@ class _SpaceDialogState extends State<_SpaceDialog> {
   bool _current() =>
       mounted && widget.model.knowsScope(_scope, selection: _selection);
 
+  @override
   Future<void> run(
     Future<void> Function(bool Function()) perform, {
     bool close = true,
+    RoomAdmission? admission,
     String? success,
   }) async {
     if (busy || !_current()) return;
@@ -416,7 +337,9 @@ class _SpaceDialogState extends State<_SpaceDialog> {
       }
     } on Object catch (failure) {
       if (_current()) {
-        setState(() => error = socialSpaceError(failure, write: true));
+        setState(() {
+          error = socialSpaceError(failure, write: true, admission: admission);
+        });
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -449,115 +372,6 @@ class _SpaceDialogState extends State<_SpaceDialog> {
           id: 'done',
           action: busy && _current() ? null : () => Navigator.pop(context),
         ),
-      ],
-    ),
-  );
-}
-
-class _DecisionButtons extends StatelessWidget {
-  const _DecisionButtons({required this.enabled, required this.decide});
-
-  final bool enabled;
-  final ValueChanged<bool> decide;
-
-  @override
-  Widget build(BuildContext context) => Wrap(
-    children: [
-      SpaceAction(id: 'reject', action: enabled ? () => decide(false) : null),
-      SpaceAction(
-        id: 'accept',
-        primary: true,
-        action: enabled ? () => decide(true) : null,
-      ),
-    ],
-  );
-}
-
-class _RecordList<T> extends StatefulWidget {
-  const _RecordList({
-    required this.read,
-    required this.item,
-    this.failure,
-    super.key,
-  });
-
-  final Future<SocialPage<T>> Function(int?) read;
-  final Widget Function(BuildContext, T) item;
-  final String Function(Object)? failure;
-
-  @override
-  State<_RecordList<T>> createState() => _RecordListState<T>();
-}
-
-class _RecordListState<T> extends State<_RecordList<T>> {
-  final List<T> _items = [];
-  bool _busy = true;
-  int? _next;
-  String? _failure;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_read());
-  }
-
-  Future<void> _read([int? after]) async {
-    try {
-      final result = await widget.read(after);
-      if (!mounted) return;
-      setState(() {
-        if (after == null) _items.clear();
-        _items.addAll(result.items);
-        _next = result.next;
-        _failure = null;
-      });
-    } on Object catch (error) {
-      if (mounted) {
-        setState(
-          () =>
-              _failure = widget.failure?.call(error) ?? socialSpaceError(error),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  void _request([int? after]) {
-    setState(() => _busy = true);
-    unawaited(_read(after));
-  }
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 320,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_busy) const LinearProgressIndicator(),
-        if (_failure case final error?) SpaceNotice(error),
-        Expanded(
-          child: _items.isEmpty
-              ? Center(
-                  child: Text(
-                    spaceText(
-                      context,
-                      _busy
-                          ? 'loading'
-                          : (_failure == null ? 'nothing' : 'noList'),
-                    ),
-                  ),
-                )
-              : ListView.builder(
-                  itemCount: _items.length,
-                  itemBuilder: (context, index) =>
-                      widget.item(context, _items[index]),
-                ),
-        ),
-        if (_failure != null)
-          SpaceAction(id: 'refresh', action: _busy ? null : () => _request())
-        else if (_next case final after?)
-          SpaceAction(id: 'more', action: _busy ? null : () => _request(after)),
       ],
     ),
   );

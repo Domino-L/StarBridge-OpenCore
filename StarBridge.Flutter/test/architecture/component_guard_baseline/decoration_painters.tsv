@@ -23,6 +23,7 @@ lib/design_system/brand/scm_success_motion.dart	_ScmPainter	pending	现有 _ScmP
 lib/design_system/icons/avionics_icon.dart	AvionicsIconPainter	content	绘制功能入口的航空语义图标。
 lib/design_system/icons/image_tool_icon.dart	_ImageToolPainter	content	绘制图片工具的操作图标。
 lib/design_system/icons/points_coin_mark.dart	_CoinPainter	content	绘制积分币种图标。
+lib/design_system/icons/points_sparkle_mark.dart	_SparklePainter	content	绘制动态气泡的双星标识，是「动态」标签本身。
 lib/design_system/icons/starbridge_icon_painter.dart	StarBridgeIconPainter	content	绘制应用通用语义图标。
 lib/design_system/icons/starbridge_muted_mark.dart	_SlashPainter	content	绘制静音状态的斜线标记，是状态图标本身。
 lib/design_system/interaction/starbridge_drag_surface.dart	_DragPainter	pending	现有 _DragPainter 外观或动效装饰，尚未接入公共几何检查。
@@ -31,7 +32,9 @@ lib/design_system/interaction/starbridge_radio_group.dart	_RingPainter	content	�
 lib/design_system/interaction/starbridge_snack_bar_readout.dart	_StatusGlyphPainter	content	绘制提示条的状态图标。
 lib/design_system/styles/approved_appearance_thumbnail.dart	ApprovedAppearancePainter	content	绘制外观选择器中的外观预览缩略图。
 lib/features/achievements/achievement_hall_object.dart	_DashedFrame	pending	现有 _DashedFrame 外观或动效装饰，尚未接入公共几何检查。
+lib/features/achievements/achievement_hall_object.dart	_GradientFrame	decoration	test/features/achievements/quantum_frame_clearance_test.dart
 lib/features/achievements/achievement_hall_scene.dart	AchievementHallScenePainter	pending	现有 AchievementHallScenePainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/achievements/leaderboard_place_notice.dart	_PlaceLines	decoration	test/features/achievements/leaderboard_place_notice_test.dart
 lib/features/achievements/scm_flat_svg.dart	_ScmFlatPainter	content	绘制成就图案内容本身。
 lib/features/common/chat_bubble_flow.dart	ChatBubbleFlowPainter	pending	现有 ChatBubbleFlowPainter 外观或动效装饰，尚未接入公共几何检查。
 lib/features/common/chat_bubble_motion.dart	_BubbleSweep	pending	现有 _BubbleSweep 外观或动效装饰，尚未接入公共几何检查。
@@ -40,6 +43,8 @@ lib/features/common/organization_activity_layout.dart	_Glass	pending	现有 _Gla
 lib/features/common/organization_holo_choice.dart	_HoloChoicePainter	pending	现有 _HoloChoicePainter 外观或动效装饰，尚未接入公共几何检查。
 lib/features/common/organization_poll_tile_details.dart	PollVoteMark	content	绘制投票的已选状态图标。
 lib/features/common/organization_presence_flash.dart	_FlashPainter	pending	现有 _FlashPainter 外观或动效装饰，尚未接入公共几何检查。
+lib/features/common/chat_bubble_nightshade.dart	_Layer	decoration	test/features/common/chat_bubble_nightshade_test.dart
+lib/features/common/chat_bubble_nightshade.dart	_Incision	decoration	test/features/common/chat_bubble_nightshade_test.dart
 lib/features/communities/community_chat_holo_effects.dart	_ArrivalPainter	pending	现有 _ArrivalPainter 外观或动效装饰，尚未接入公共几何检查。
 lib/features/communities/community_chat_holo_effects.dart	_SweepPainter	pending	现有 _SweepPainter 外观或动效装饰，尚未接入公共几何检查。
 lib/features/communities/community_chat_holo_effects.dart	_TexturePainter	pending	现有 _TexturePainter 外观或动效装饰，尚未接入公共几何检查。
@@ -88,3 +93,9 @@ lib/features/tools/key_bindings_devices.dart	_DevicePainter	content	绘制键位
 lib/shared/guide/guide_tour_layer.dart	_SpotPainter	pending	现有 _SpotPainter 外观或动效装饰，尚未接入公共几何检查。
 lib/shared/ships/catalog_vehicle_icon.dart	_CatalogVehiclePainter	content	绘制船舶目录的载具图标。
 lib/shared/ships/ship_vehicle_icon.dart	_ShipSilhouettePainter	content	绘制船舶条目的轮廓图标。
+lib/features/common/chat_bubble_verdict.dart	_VerdictPainter	decoration	test/features/common/chat_bubble_verdict_test.dart
+lib/features/game_log/telemetry_panel/telemetry_dense_parts.dart	_SparkPainter	content	Telemetry 60 s trend line is the reading itself, not decoration (D1622)
+lib/features/game_log/telemetry_panel/telemetry_holo_deck.dart	_DeckPainter	content	Ship hologram with shield faces: the readings themselves (D1622)
+lib/features/game_log/telemetry_panel/telemetry_holo_tape.dart	_TapePainter	content	Speed and altitude instrument tapes (D1622)
+lib/features/game_log/telemetry_panel/telemetry_core_view.dart	_Leaders	content	Leader lines tie each readout box to the ship core ring (D1632)
+lib/features/game_log/telemetry_panel/telemetry_console.dart	_SlotPainter	content	Telemetry tick slot: the gauge value itself, recessed track with tenth ticks (D1666 console look)

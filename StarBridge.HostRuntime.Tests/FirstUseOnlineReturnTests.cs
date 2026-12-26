@@ -127,6 +127,7 @@ internal static class FirstUseOnlineReturnTests
         internal bool AllowProfileRead;
         internal bool AllowPresenceWrite;
         internal Func<CancellationToken, Task>? BeforeResourceReply;
+        internal Func<Task>? BeforeIdentityReply;
         internal bool RotateAccessToken;
         internal bool RejectRefresh;
         internal string ReturnedRefreshToken = "synthetic-refresh";
@@ -139,6 +140,7 @@ internal static class FirstUseOnlineReturnTests
         // the daily trigger. Cases that exercise the background trigger serve an
         // empty catalog; others keep the unavailable business boundary.
         internal bool AllowScmCatalogRead;
+        internal Func<HttpRequestMessage, HttpResponseMessage?>? Intercept;
         internal readonly TaskCompletionSource AchievementEntered = Signal(), ReleaseAchievement = Signal();
         internal readonly TaskCompletionSource IdentityEntered = Signal(), ReleaseIdentity = Signal();
         internal CancellationToken IdentityToken;
@@ -153,6 +155,7 @@ internal static class FirstUseOnlineReturnTests
                 return PointsRequest?.Invoke(request) ?? new(HttpStatusCode.NotFound);
             }
             Requests++;
+            if (Intercept?.Invoke(request) is { } intercepted) return intercepted;
             if (path.EndsWith("/token", StringComparison.Ordinal))
             {
                 TokenRequests++;
@@ -168,6 +171,7 @@ internal static class FirstUseOnlineReturnTests
             if (path.EndsWith("/me", StringComparison.Ordinal))
             {
                 IdentityRequests++; IdentityToken = token;
+                if (BeforeIdentityReply is { } beforeIdentity) await beforeIdentity();
                 if (HoldIdentity) { IdentityEntered.TrySetResult(); await ReleaseIdentity.Task; }
                 return new(IdentityResponseStatus) { Content = JsonContent.Create(new
                 { subject = Subject, displayName = DisplayName, capabilities = Capabilities,
@@ -271,6 +275,7 @@ internal static class FirstUseOnlineReturnTests
         // Drives OAuth session expiry; null keeps the system clock.
         internal TimeProvider? SessionTime;
         internal TimeProvider? RestoreFlightTime;
+        internal ScmBlockGate? BlockGate;
         internal Action<Task>? RestoreIoDetached;
         internal Task? Callback;
         internal readonly TaskCompletionSource BuildEntered = Signal(), ReleaseBuild = Signal();
@@ -315,7 +320,7 @@ internal static class FirstUseOnlineReturnTests
             if (HoldBuild) await ReleaseBuild.Task; // No dispatcher delivered until actual construction exits.
             if (FailBuild) throw new InvalidOperationException("Synthetic configuration failure before authentication.");
             var uri = new Uri("https://synthetic.example.invalid/");
-            var oauth = new OAuthPkceClient(new ScmHttpClient(Transport), Vault,
+            var oauth = new OAuthPkceClient(BlockGate is { } gate ? new ScmHttpClient(Transport, gate) : new ScmHttpClient(Transport), Vault,
                 new("synthetic-scm", uri, uri, uri, "synthetic-client", "synthetic-resource",
                     "openid profile.read offline_access", "/callback"), authorizationBrowser: OpenBrowser)
                 {

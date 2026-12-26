@@ -1,11 +1,8 @@
 import '../routing/chat_window_entry.dart';
 import '../../features/marketplace/marketplace_chat_controller.dart';
 import '../../features/marketplace/marketplace_port.dart';
-
 import 'dart:async';
-
 import '../../features/official_fleet/bridge_official_fleet_overview_adapter.dart';
-
 import 'conversation_draft_composition.dart';
 import '../social_windows/window_draft_authority.dart';
 import '../../features/settings/sharing_consent_view.dart';
@@ -21,6 +18,7 @@ import 'taskbar_attention_composition.dart';
 import 'friend_request_refresh.dart';
 import 'menu_sources_composition.dart';
 import 'app_feature_registry.dart';
+import 'game_telemetry_composition.dart';
 import '../menu_overlay/menu_friends_session.dart';
 import 'user_interaction_composition.dart';
 import '../presence/connected_manual_presence.dart';
@@ -127,6 +125,7 @@ final class AppComposition {
   AppComposition._(
     this._accountShellChrome, {
     required this.features,
+    required this.gameTelemetry,
     required this.windowChrome,
     required this.shellChrome,
     required this.preferences,
@@ -168,6 +167,7 @@ final class AppComposition {
     required this.imageMaintenance,
   });
   final FeatureRegistry features;
+  final GameTelemetryComposition gameTelemetry;
   final WindowChromePort windowChrome;
   final ShellChromePort shellChrome;
   final AppPreferencesPort preferences;
@@ -222,12 +222,14 @@ final class AppComposition {
   final RemoteImageOwner remoteImageOwner;
   final ImageCacheMaintenanceController imageMaintenance;
   BridgeClientSession? get firstUseSession => _nativeHost?.session;
+  void Function()? openSanctionAppeal;
   MenuFriendsSession createFriendsWindowSession(
     void Function(Map<String, Object?>) publish,
   ) => composeMenuFriendsSession(
     session: _nativeHost?.session,
     account: account,
     publish: publish,
+    openSafety: () => openSanctionAppeal?.call(),
     presence: manualPresence?.source.controller,
   );
   late final userInteractions = _nativeHost == null
@@ -507,7 +509,7 @@ final class AppComposition {
               countedOnline: () => !const {
                 'presence.invisible',
                 'presence.offline',
-              }.contains(manualPresence?.source.value.selfKey),
+              }.contains(manualPresence?.source.value.observedKey),
               hotkeys: officialFleetRallyHotkeys(session),
             ),
     );
@@ -536,8 +538,10 @@ final class AppComposition {
     late final CommunitiesModule communities;
     late final FriendsModule friends;
     late final DirectMessageRefresh? directMessageRefresh;
+    late AppComposition composition;
     final overlaySettings = composeOverlaySettings(
       overlaySettingsPort,
+      openSafety: () => composition.openSanctionAppeal?.call(),
       menuLifetime: menuLifetime ?? MenuWindowLifetime(),
       workspacePort: overlayWorkspacePort,
       session: nativeHost?.session,
@@ -611,7 +615,6 @@ final class AppComposition {
       manualPresence,
       localPrivacy,
     );
-    late AppComposition composition;
     final (:tradeChatPort, :tradeChat) = composeTradeChat(
       nativeHost?.session,
       manualPresence?.connectionMode,
@@ -681,12 +684,11 @@ final class AppComposition {
     unawaited(overlaySettings.initialize());
     directMessageRefresh = nativeHost == null
         ? null
-        : DirectMessageRefresh(
-            BridgeDirectMessages(nativeHost.session),
-            account.projection,
-          );
+        : DirectMessageRefresh(BridgeDirectMessages(nativeHost.session), account.projection);
+    final telemetry = GameTelemetryComposition(nativeHost?.session);
     return composition = AppComposition._(
       accountShellChrome,
+      gameTelemetry: telemetry,
       features: createAppFeatureRegistry(
         account,
         personalProfile,
@@ -705,6 +707,7 @@ final class AppComposition {
         accountShellChrome,
         gameplayTime,
         gameLog,
+        telemetry,
         friends,
         communities,
         () {

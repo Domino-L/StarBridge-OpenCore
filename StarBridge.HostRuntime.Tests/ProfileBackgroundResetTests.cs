@@ -6,6 +6,7 @@ using StarBridge.NativeBridge;
 internal static class ProfileBackgroundResetTests
 {
     private const string Reset = """{"previousWallpaperId":"w50","setId":"wallpapers.orison","extra":1}""";
+    private const string ReasonOnly = """{"previousWallpaperId":"w50","reason":"D918"}""";
 
     private static JsonElement Page(string? reset, bool editable = true, string name = "personalProfile.getSelf")
     {
@@ -28,13 +29,20 @@ internal static class ProfileBackgroundResetTests
             reset.GetProperty("previousWallpaperId").GetString() != "w50" ||
             reset.GetProperty("setId").GetString() != "wallpapers.orison")
             throw new InvalidOperationException("Missing or unbounded profile reset projection.");
+        if (Page(ReasonOnly).GetProperty("backgroundReset").GetRawText() != ReasonOnly)
+            throw new InvalidOperationException("Reason-only reset changed in the bridge.");
+        var both = Page(Reset.Replace("\"extra\":1", "\"reason\":\"D918\"")).GetProperty("backgroundReset");
+        if (both.GetProperty("setId").GetString() != "wallpapers.orison" ||
+            both.GetProperty("reason").GetString() != "D918")
+            throw new InvalidOperationException("Incomplete profile reset projection.");
         return Task.CompletedTask;
     }
 
     public static Task Private()
     {
-        foreach (var page in new[] { Page(Reset, false), Page(Reset, false, "users.profile"),
-                     Page(Reset, false, "communities.memberPersonalProfile"), Page(Reset, true, "personalProfile.updatePresentation") })
+        foreach (var reset in new[] { Reset, ReasonOnly })
+        foreach (var page in new[] { Page(reset, false), Page(reset, false, "users.profile"),
+                     Page(reset, false, "communities.memberPersonalProfile"), Page(reset, true, "personalProfile.updatePresentation") })
             if (page.TryGetProperty("backgroundReset", out _))
                 throw new InvalidOperationException("Reset escaped the owner read.");
         return Task.CompletedTask;

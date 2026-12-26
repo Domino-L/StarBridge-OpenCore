@@ -11,6 +11,115 @@ import 'package:starbridge_flutter/design_system/appearance/user_backdrop.dart';
 import 'package:starbridge_flutter/design_system/icons/starbridge_icon.dart';
 import 'package:starbridge_flutter/design_system/tokens/color_tokens.dart';
 
+/// Both edges of the foreground stroke must coincide with the reserved band.
+void expectGradientFrameDecorationClearance(
+  WidgetTester tester, {
+  required Finder frame,
+  required Finder art,
+  required double borderWidth,
+}) {
+  final box = tester.getRect(frame);
+  expect(tester.getRect(art), box.deflate(borderWidth));
+  final render = tester.renderObject<RenderCustomPaint>(frame);
+  expect(render.painter, isNull);
+  final canvas = TestRecordingCanvas();
+  render.foregroundPainter!.paint(canvas, box.size);
+  final call = canvas.invocations.single.invocation;
+  expect(call.memberName, #drawRect);
+  final rect = call.positionalArguments.first as Rect;
+  final paint = call.positionalArguments.last as Paint;
+  expect(paint.style, PaintingStyle.stroke);
+  expect(paint.shader, isNotNull);
+  expect(paint.maskFilter, isNull);
+  final bounds = Offset.zero & box.size;
+  expect(rect.inflate(paint.strokeWidth / 2), bounds);
+  expect(rect.deflate(paint.strokeWidth / 2), bounds.deflate(borderWidth));
+}
+
+/// A bubble plate must paint before both labels. The only foreground effect
+/// allowed during entry is confined to the body and must leave at rest.
+void expectBubbleDecorationClearance(
+  WidgetTester tester, {
+  required Finder body,
+  required Finder timestamp,
+  required bool entering,
+}) {
+  final plate = find.ancestor(of: body, matching: find.byType(CustomPaint));
+  expect(plate, findsNWidgets(3));
+  for (final element in plate.evaluate()) {
+    final paint = element.findRenderObject()! as RenderCustomPaint;
+    expect(paint.painter, isNotNull);
+    expect(paint.foregroundPainter, isNull);
+    expect(
+      find.descendant(of: find.byWidget(element.widget), matching: timestamp),
+      findsOneWidget,
+    );
+  }
+  final overlay = find.descendant(
+    of: body,
+    matching: find.byWidgetPredicate(
+      (w) => w is CustomPaint && w.foregroundPainter != null,
+    ),
+  );
+  expect(overlay, entering ? findsOneWidget : findsNothing);
+  if (entering) {
+    expect(tester.getRect(overlay), tester.getRect(body));
+    expect(
+      tester.getRect(overlay).bottom,
+      lessThan(tester.getRect(timestamp).top),
+    );
+  }
+}
+
+/// Lines drawn over a card must stay inside it, clear of all its [content],
+/// and never take a click.
+void expectLineDecorationClearance(
+  WidgetTester tester, {
+  required Finder card,
+  required Finder content,
+}) {
+  final render = tester.renderObject<RenderCustomPaint>(card);
+  expect(render.painter, isNull);
+  final painter = render.foregroundPainter!;
+  final canvas = TestRecordingCanvas();
+  painter.paint(canvas, render.size);
+  expect(canvas.invocations, isNotEmpty);
+  final origin = tester.getTopLeft(card);
+  final kept = [
+    for (final element in content.evaluate())
+      tester.getRect(find.byElementPredicate((e) => identical(e, element))),
+  ];
+  expect(kept, isNotEmpty);
+  for (final recorded in canvas.invocations) {
+    final call = recorded.invocation;
+    expect(call.memberName, #drawLine);
+    final [from as Offset, to as Offset, pen as Paint] =
+        call.positionalArguments;
+    final line = Rect.fromPoints(from, to).inflate(pen.strokeWidth / 2);
+    final bounds = Offset.zero & render.size;
+    expect(bounds.expandToInclude(line), bounds);
+    for (final rect in kept) {
+      expect(line.shift(origin).overlaps(rect), isFalse, reason: '$line $rect');
+    }
+  }
+  expect(painter.hitTest(render.size.center(Offset.zero)), isNot(isTrue));
+}
+
+/// Inline marks occupy their own slot beside the label and above the preview.
+void expectInlineDecorationClearance({
+  required Rect container,
+  required Rect label,
+  required Rect mark,
+  required Rect preview,
+}) {
+  expect(mark.isEmpty, isFalse);
+  expect(mark.left, greaterThan(label.right));
+  expect(mark.contains(Offset(mark.center.dx, label.center.dy)), isTrue);
+  final row = label.expandToInclude(mark);
+  expect(container.intersect(row), row);
+  expect(row.bottom, lessThanOrEqualTo(preview.top));
+}
+
 /// G7: inspect a pumped, settled real shell. Render child visitation follows
 /// the shell's Stack/Flex paint order, including repaint-boundary subtrees.
 /// Foreground painters are included in the decoration subtree's last index.
@@ -187,3 +296,15 @@ void expectDecorationClearance(
   }
   expect(hitChecks, greaterThan(0));
 }
+
+// Verdict has no foreground cuts, including during its entrance.
+void expectVerdictDecorationClearance(
+  WidgetTester tester, {
+  required Finder body,
+  required Finder timestamp,
+}) => expectBubbleDecorationClearance(
+  tester,
+  body: body,
+  timestamp: timestamp,
+  entering: false,
+);

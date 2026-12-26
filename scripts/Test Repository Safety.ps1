@@ -11,6 +11,9 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
 $Root = [IO.Path]::GetFullPath($Root)
 # Run before the general content scan; this also scans untracked product source.
 & (Join-Path $PSScriptRoot 'Test Product Input Safety.ps1') -Root $Root
+# New data names must be registered for uninstall. Absent in the public export.
+$dataLedger = Join-Path $Root 'scripts/Test StarBridge Flutter Installer Data Ledger.ps1'
+if (Test-Path -LiteralPath $dataLedger -PathType Leaf) { & $dataLedger | Out-Null }
 $gitDirectory = Join-Path $Root ".git"
 if (-not (Test-Path -LiteralPath $gitDirectory)) {
     throw "Repository safety check requires a Git working tree."

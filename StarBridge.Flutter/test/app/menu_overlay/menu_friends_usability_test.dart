@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:starbridge_flutter/app/menu_overlay/menu_backdrop_text.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_bridge_preview.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_bridge_style.dart';
 import 'package:starbridge_flutter/app/menu_overlay/menu_friends_session.dart';
@@ -369,8 +370,13 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('menu-tool-friends')));
       await tester.pumpAndSettle();
       final panel = find.byKey(const ValueKey('menu-panel-friends'));
-      expect(tester.widget<Material>(panel).color, BridgeInk.window);
-      expect(BridgeInk.window.a, greaterThan(.95));
+      // D1052 通透: the window lets the game through and backs the menu
+      // chrome beneath it instead of being opaque.
+      expect(tester.widget<Material>(panel).color, BridgeInk.surface);
+      expect(
+        find.ancestor(of: panel, matching: find.byType(MenuBackdropGuard)),
+        findsOneWidget,
+      );
       final returnPoint = tester.getCenter(
         find.byKey(const ValueKey('menu-return')),
       );

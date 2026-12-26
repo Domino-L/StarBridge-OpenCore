@@ -239,7 +239,7 @@ internal sealed class OverlayVisorMusicSource : IOverlayVisorMusicSource, IAsync
     internal static OverlayVisorMusic Convert(OverlayMusicSnapshot reading, long version)
     {
         var game = reading.AudioSource == OverlayMusicAudioSource.Game;
-        var gameSignal = game && (reading.LeftLevel > 0 || reading.RightLevel > 0 || !reading.RecentBeats.IsDefaultOrEmpty);
+        var gameSignal = game && !reading.AnalysisStopped && (reading.LeftLevel > 0 || reading.RightLevel > 0 || !reading.RecentBeats.IsDefaultOrEmpty);
         var tempoState = (game ? gameSignal : reading.HasMedia && !reading.IsPaused)
             ? reading.TempoState : OverlayTempoState.Estimating;
         return new OverlayVisorMusic
@@ -256,6 +256,7 @@ internal sealed class OverlayVisorMusicSource : IOverlayVisorMusicSource, IAsync
             Duration = game ? TimeSpan.Zero : reading.Duration,
             AnalysisFormat = (OverlayBeatDetector.SampleRate, 2, sizeof(float) * 8),
             Bands = reading.Bands,
+            MeterBands = reading.MeterBands,
             BandPeaks = reading.BandPeaks,
             LeftLevel = reading.LeftLevel,
             RightLevel = reading.RightLevel,
@@ -264,6 +265,7 @@ internal sealed class OverlayVisorMusicSource : IOverlayVisorMusicSource, IAsync
             Waveform = reading.Waveform,
             RecentBeats = reading.RecentBeats.Select(b => (b.AgeSeconds, b.Strength)).ToImmutableArray(),
             BeatCount = reading.BeatCount,
+            NightfallPulse = reading.NightfallPulse,
             // D560: an unlocked estimate is shown too (dimmed by the appearance)
             Tempo = (game ? gameSignal : reading.HasMedia && !reading.IsPaused) ? reading.Tempo : null,
             TempoState = tempoState,

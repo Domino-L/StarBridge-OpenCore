@@ -35,6 +35,8 @@ const simplifiedPrivacyScopeSettingsStrings = <String, String>{
   'privacy.notice.local.body': '本机共享设置读取或保存失败，无法确认共享状态。请在设置中重新读取；已有共享范围不会被覆盖。',
   'privacy.notice.statusRead.title': '暂时无法读取共享状态',
   'privacy.notice.statusRead.body': '暂时无法确认共享状态，正在自动重试。',
+  'privacy.notice.notStopped.title': '还在共享，这次没停成',
+  'privacy.notice.maybeShared.title': '暂时读不到现在的共享范围，请稍后再看',
   'privacy.notice.withdrawal.title': '正在确认停止共享',
   'privacy.notice.withdrawal.body':
       '停止请求尚未获得服务确认，正在自动重试撤回。服务仍可能短暂显示之前的状态；不会重新开启共享。',
@@ -211,6 +213,8 @@ const traditionalPrivacyScopeSettingsStrings = <String, String>{
   'privacy.notice.local.body': '本機分享設定讀取或儲存失敗，無法確認分享狀態。請在設定中重新讀取；已有範圍不會被覆寫。',
   'privacy.notice.statusRead.title': '暫時無法讀取分享狀態',
   'privacy.notice.statusRead.body': '暫時無法確認分享狀態，正在自動重試。',
+  'privacy.notice.notStopped.title': '還在共享，這次沒停成',
+  'privacy.notice.maybeShared.title': '暫時讀不到現在的共享範圍，請稍後再看',
   'privacy.notice.withdrawal.title': '正在確認停止分享',
   'privacy.notice.withdrawal.body':
       '停止請求尚未獲得服務確認，正在自動重試撤回。服務可能短暫顯示之前的狀態；不會重新開啟分享。',
@@ -387,6 +391,8 @@ const englishPrivacyScopeSettingsStrings = <String, String>{
   'privacy.notice.statusRead.title': 'Sharing status is unavailable',
   'privacy.notice.statusRead.body':
       'Sharing status is temporarily unavailable. Retrying automatically.',
+  'privacy.notice.notStopped.title': 'Still shared. It could not be stopped this time',
+  'privacy.notice.maybeShared.title': 'Can\'t read what is shared right now. Check again later',
   'privacy.notice.withdrawal.title': 'Confirming sharing has stopped',
   'privacy.notice.withdrawal.body': 'The service has not confirmed the stop request. Retrying withdrawal automatically. Previous state may remain visible briefly; sharing will not be re-enabled.',
   'privacy.notice.reconnecting.title': 'Network problem',

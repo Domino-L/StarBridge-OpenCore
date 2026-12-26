@@ -54,15 +54,17 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
         if (_disposed || dispatcher == null || dispatcher.HasShutdownStarted) return new(false, "unavailable");
         return await dispatcher.InvokeAsync(async () => {
             token.ThrowIfCancellationRequested();
-            if (_disposed || !notice.IsCurrent()) return new DesktopNotificationResult(false, "expired");
+            if (_disposed || !notice.IsCurrent()) return new DesktopNotificationResult(false,
+                notice.GameStartupHint != null ? "not-current" : "expired");
             notice = PrepareSocial(PrepareTrade(PrepareHangar(notice)));
-            if (!Allowed(notice)) return new DesktopNotificationResult(false, DesktopNotificationEnvironment.UserReason(_lastSuppression));
+            if (!Allowed(notice, out var hintReason)) return new DesktopNotificationResult(false,
+                hintReason ?? DesktopNotificationEnvironment.UserReason(_lastSuppression));
             if (_visible.Any(e => e.Notice.Id == notice.Id) || _pending.Any(e => e.Id == notice.Id)) return new(true, "submitted");
             if (_celebration.IsActive || _serialAfterCelebration) return QueueDuringCelebration(notice);
             if (notice.GameStartupHint != null) {
                 if (_visible.Count >= 3) return new(false, "queueFull");
-                var shown = await ShowAsync(notice, token);
-                return new(shown, shown ? "submitted" : "unavailable");
+                var shown = await ShowAsync(notice, token, hintRefused: reason => hintReason = reason);
+                return new(shown, shown ? "submitted" : hintReason ?? "show-failed");
             }
             if (notice.ExecHangar is { Compact: true }) {
                 // Only one ephemeral hangar card; do not accumulate stale timers
@@ -119,17 +121,35 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
         foreach (var entry in _visible) entry.Window.Hide();
     }
 
-    private bool Allowed(DesktopNotification notice)
+    private static string ForegroundName(uint pid)
     {
+        if (pid == 0) return "unknown";
+        try {
+            using var process = Process.GetProcessById((int)pid);
+            return process.ProcessName;
+        } catch { return "unknown"; }
+    }
+
+    private bool Allowed(DesktopNotification notice) => Allowed(notice, out _);
+
+    private bool Allowed(DesktopNotification notice, out string? hintReason)
+    {
+        hintReason = null;
         if (!notice.AllowsGlobalQuiet(_quiet))
         {
             _lastSuppression = "do-not-disturb";
+            if (notice.GameStartupHint != null) hintReason = _lastSuppression;
             return false;
         }
         if (notice.GameStartupHint is {} hint) {
             var game = GetForegroundWindow();
-            return notice.IsCurrent() && DesktopNotificationEnvironment.CanPresentAchievement() && game != IntPtr.Zero &&
-                GetWindowThreadProcessId(game, out var pid) != 0 && pid == hint.ProcessId;
+            if (!notice.IsCurrent()) { hintReason = "not-current"; return false; }
+            var suppression = DesktopNotificationEnvironment.StartupHintSuppressionReason();
+            if (suppression.Length != 0) { hintReason = suppression; return false; }
+            uint pid = 0;
+            if (game != IntPtr.Zero && GetWindowThreadProcessId(game, out pid) != 0 && pid == hint.ProcessId) return true;
+            hintReason = "game-not-foreground fg=" + ForegroundName(pid);
+            return false;
         }
         var reason = notice.ContinuousPlay is not null
             ? ContinuousPlayCardEnvironment.SuppressionReason(DesktopNotificationEnvironment.TradeSuppressionReason())
@@ -183,7 +203,7 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
         : notice;
 
     private async Task<bool> ShowAsync(DesktopNotification notice, CancellationToken token = default,
-        Action? deferIfSuppressed = null)
+        Action? deferIfSuppressed = null, Action<string>? hintRefused = null)
     {
         void DeferForCelebration()
         {
@@ -194,16 +214,17 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
         if (_celebration.IsActive) { DeferForCelebration(); return false; }
         using var authorization = CancellationTokenSource.CreateLinkedTokenSource(token);
         authorization.CancelAfter(TimeSpan.FromSeconds(3));
-        if (!await notice.CanPresentAsync(authorization.Token)) { notice.ReportDiagnostic("expired"); return false; }
-        if (_disposed || !notice.IsCurrent()) return false;
+        if (!await notice.CanPresentAsync(authorization.Token)) { hintRefused?.Invoke("not-current"); notice.ReportDiagnostic("expired"); return false; }
+        if (_disposed || !notice.IsCurrent()) { hintRefused?.Invoke("not-current"); return false; }
         if (_celebration.IsActive) { DeferForCelebration(); return false; }
         if (_visible.Count >= 3) {
+            hintRefused?.Invoke("queueFull");
             if (notice.DeferWhileSuppressed) deferIfSuppressed?.Invoke();
             else if (_pending.Count < 12) { _pending.Enqueue(notice); notice.ReportDiagnostic("queued"); }
             return false;
         }
         if (notice.PresentUntil is {} until && DateTimeOffset.UtcNow > until) { notice.ReportDiagnostic("expired"); return false; }
-        if (!notice.IsCurrent()) { notice.ReportDiagnostic("expired"); return false; }
+        if (!notice.IsCurrent()) { hintRefused?.Invoke("not-current"); notice.ReportDiagnostic("expired"); return false; }
         notice = PrepareSocial(PrepareTrade(PrepareHangar(notice)));
         var passive = IsPassive(notice);
         var clickThrough = passive || notice.InGameClickThrough;
@@ -247,12 +268,14 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
             _visible.Add(entry);
             var foreground = GetForegroundWindow();
             var screen = System.Windows.Forms.Screen.FromHandle(foreground);
-            entry.Area = notice.GameStartupHint != null ? GameArea(foreground, screen.Bounds) : screen.WorkingArea;
+            // D1394: the startup hint uses the game's whole monitor, windowed or not.
+            entry.Area = notice.GameStartupHint != null ? screen.Bounds : screen.WorkingArea;
             new WindowInteropHelper(window).EnsureHandle();
             Place(entry, entry.Area, _visible.Count - 1);
-            if (!notice.IsCurrent()) { notice.ReportDiagnostic("expired"); Remove(entry); return false; }
-            if (!Allowed(notice)) {
-                notice.ReportDiagnostic(DesktopNotificationEnvironment.UserReason(_lastSuppression));
+            if (!notice.IsCurrent()) { hintRefused?.Invoke("not-current"); notice.ReportDiagnostic("expired"); Remove(entry); return false; }
+            if (!Allowed(notice, out var hintReason)) {
+                if (hintReason != null) hintRefused?.Invoke(hintReason);
+                notice.ReportDiagnostic(hintReason ?? DesktopNotificationEnvironment.UserReason(_lastSuppression));
                 Remove(entry);
                 if (notice.GlobalQuietSummaryGeneration is not null || notice.AllowsGlobalQuiet(_quiet)) deferIfSuppressed?.Invoke();
                 return false;
@@ -291,7 +314,9 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
         var handle = new WindowInteropHelper(entry.Window).Handle;
         var scale = Math.Max(96, GetDpiForWindow(handle)) / 96d;
         if (entry.Window.Content is GameStartupHintCard startup) {
-            var placement = GameStartupHintCard.Placement(area, GetDpiForWindow(handle), startup.VisibleWidth);
+            var (placement, zoom) = GameStartupHintCard.Layout(area, GetDpiForWindow(handle), startup.VisibleWidth);
+            // The window stops at the monitor edge; the card's travel overhang beyond it is clipped (D1394).
+            startup.ApplyZoom(zoom); entry.Window.Width = startup.Width - GameStartupHintCard.OffscreenRight * zoom; entry.Window.Height = startup.Height;
             if (!SetWindowPos(handle, new IntPtr(-1), placement.X, placement.Y, placement.Width, placement.Height, 0x10))
                 entry.Notice.ReportDiagnostic("placementFailed");
             return;
@@ -434,7 +459,7 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
             else if (e.Remaining <= TimeSpan.Zero) { e.Notice.ReportDiagnostic("elapsed"); Dismiss(e); }
             else if (e.Notice.GameStartupHint != null) {
                 var foreground = GetForegroundWindow();
-                e.Area = GameArea(foreground, System.Windows.Forms.Screen.FromHandle(foreground).Bounds);
+                e.Area = System.Windows.Forms.Screen.FromHandle(foreground).Bounds;
                 Place(e, e.Area, 0);
             }
             else if (!e.Exiting && (e.Notice.ExecHangar is { Compact: false } && PrepareHangar(e.Notice).ExecHangar is { Compact: true } ||
@@ -447,10 +472,11 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
                     replacement.Remaining = trade || remaining < replacement.Remaining ? remaining : replacement.Remaining;
             }
         }
+        string? queuedHintReason = null;
         await DesktopNotificationQueue.DrainAsync(_pending,
             () => DesktopCelebrationDeferral.CanDrain(_celebration, _visible.Count, _serialAfterCelebration),
-            next => Allowed(PrepareTrade(next)),
-            () => DesktopNotificationEnvironment.UserReason(_lastSuppression),
+            next => Allowed(PrepareTrade(next), out queuedHintReason),
+            () => queuedHintReason ?? DesktopNotificationEnvironment.UserReason(_lastSuppression),
             (next, defer) => ShowAsync(PrepareTrade(next), deferIfSuppressed: defer));
         if (_visible.Count == 0 && _pending.Count == 0) _serialAfterCelebration = false;
     }
@@ -475,15 +501,6 @@ public sealed class NativeDesktopNotificationRuntime : IDesktopNotificationSink
         if (Thread.CurrentThread != _thread) _thread.Join(TimeSpan.FromSeconds(2));
     }
 
-    private static System.Drawing.Rectangle GameArea(IntPtr game, System.Drawing.Rectangle fallback) {
-        var origin = new PointI();
-        return game != IntPtr.Zero && GetClientRect(game, out var rect) && rect.Right > rect.Left && rect.Bottom > rect.Top && ClientToScreen(game, ref origin)
-            ? new(origin.X, origin.Y, rect.Right - rect.Left, rect.Bottom - rect.Top) : fallback;
-    }
-    [StructLayout(LayoutKind.Sequential)] private struct RectI { public int Left, Top, Right, Bottom; }
-    [StructLayout(LayoutKind.Sequential)] private struct PointI { public int X, Y; }
-    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out RectI rect);
-    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref PointI point);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint id);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);

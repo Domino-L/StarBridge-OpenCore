@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../design_system/interaction/starbridge_action_button.dart';
+import '../../design_system/interaction/starbridge_dialog_scope.dart';
 import '../../design_system/tokens/starbridge_tokens.dart';
 import '../../platform/bridge/activity_protocol.dart';
 import 'organization_activity_strings.dart';
@@ -120,7 +121,7 @@ class _PollViewState extends State<OrganizationPollView> {
   }
 
   Future<void> _confirm(String method, String labelKey) async {
-    final yes = await showDialog<bool>(
+    final yes = await showOwnedDialog<bool>(
       context: context,
       builder: (dialog) {
         final label = activityStringOf(dialog, labelKey);
@@ -370,7 +371,9 @@ class _PollViewState extends State<OrganizationPollView> {
                   TextSpan(
                     text: status,
                     style: TextStyle(
-                      color: poll.hasVoted ? colors.accent : colors.warning,
+                      color: poll.hasVoted
+                          ? colors.stateAccent
+                          : colors.warning,
                     ),
                   ),
                 ],

@@ -161,7 +161,7 @@ const overlayWorkspaceVisorFieldSpecs = <OverlayWorkspaceFieldSpec>[
     '聊天底框',
   ),
   // 0.7.4 夜影 (effects spec 9): its module atmosphere switch in the
-  // appearance center; dimmed with a reason while another look is in use.
+  // appearance center; only listed while 夜影 is the shown look.
   OverlayWorkspaceFieldSpec(
     'visorModuleAtmosphere',
     'appearance',

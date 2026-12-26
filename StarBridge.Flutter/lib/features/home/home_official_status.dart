@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../../platform/bridge/bridge_client_session.dart';
 import '../onboarding/connection_mode_port.dart';
 import '../settings/help_support_port.dart';
+import 'home_feed_read.dart';
 
 enum OfficialStatusState { loading, ok, stale, unavailable, offline }
 
@@ -85,12 +86,12 @@ class BridgeOfficialStatus implements OfficialStatusPort {
     if (!online || !_session.hostCapabilities.contains('home.officialStatus')) {
       return const OfficialStatus(OfficialStatusState.offline);
     }
-    try {
-      final reply = await _session.request('home.officialStatus');
-      return OfficialStatus.fromWire(reply.payload);
-    } on BridgeClientException {
-      return const OfficialStatus(OfficialStatusState.offline);
-    }
+    final payload = await readHomeFeed(
+      () => _session.request('home.officialStatus'),
+    );
+    return payload == null
+        ? const OfficialStatus(OfficialStatusState.unavailable)
+        : OfficialStatus.fromWire(payload);
   }
 
   @override
@@ -135,12 +136,13 @@ class HomeStatusController extends ValueNotifier<OfficialStatus> {
     }
   }
 
-  Future<void> refresh() async {
+  /// [quiet]: a timed read keeps what is shown until its answer arrives.
+  Future<void> refresh({bool quiet = false}) async {
     if (_disposed || !_active || !port.online || _running) return;
     _next?.cancel();
     _next = null;
     _running = true;
-    if (value.time == null) {
+    if (!quiet && value.time == null) {
       value = const OfficialStatus(OfficialStatusState.loading);
     }
     OfficialStatus result;
@@ -153,7 +155,13 @@ class HomeStatusController extends ValueNotifier<OfficialStatus> {
     if (_disposed || !port.online) return;
     value = result;
     if (_active) {
-      _next = Timer(const Duration(minutes: 2), refresh);
+      _next = Timer(
+        homeFeedInterval(
+          const Duration(minutes: 2),
+          offline: result.state == OfficialStatusState.offline,
+        ),
+        () => refresh(quiet: true),
+      );
     }
   }
 

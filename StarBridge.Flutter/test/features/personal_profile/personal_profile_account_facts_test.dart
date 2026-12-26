@@ -234,6 +234,53 @@ void main() {
       expect(snapshot.accountFacts, isNull);
     });
   }
+  Map<String, Object?> zonePayload(
+    Object? offset, {
+    String? zone = 'America/New_York',
+    bool editable = false,
+  }) => {
+    ..._visitorPayload(),
+    'editable': editable,
+    'availabilityUtcOffsetMinutes': offset,
+    'profile': {
+      ..._visitorPayload()['profile']! as Map<String, Object?>,
+      'identity': {'callSign': 'Visitor', 'gameHandle': 'Visitor'},
+      'content': {'modules': <Object?>[], 'availabilityTimeZoneId': zone},
+    },
+  };
+  for (final minutes in [-300, 0, 330, 840, -840]) {
+    test('visitor page keeps the Host zone offset: $minutes', () {
+      final snapshot = parsePersonalProfileSnapshot(zonePayload(minutes));
+      expect(snapshot.availabilityUtcOffsetMinutes, minutes);
+    });
+  }
+  for (final bad in <Object?>[null, 841, -841, '60', 60.5, true, []]) {
+    test('unusable Host zone offset leaves the page intact: $bad', () {
+      final snapshot = parsePersonalProfileSnapshot(zonePayload(bad));
+      expect(snapshot.availability, PersonalProfileAvailability.available);
+      expect(snapshot.timeZoneLabel, 'America/New_York');
+      expect(snapshot.availabilityUtcOffsetMinutes, isNull);
+    });
+  }
+  test('hidden, own and restricted pages have no Host zone offset', () {
+    for (final payload in [
+      zonePayload(-300, zone: null),
+      zonePayload(-300, zone: ''),
+      zonePayload(-300, editable: true),
+      {
+        'schemaVersion': 1,
+        'editable': false,
+        'restricted': true,
+        'visibility': 'private',
+        'availabilityUtcOffsetMinutes': -300,
+        'publicHeader': {'callSign': 'Visitor', 'defaulted': false},
+      },
+    ]) {
+      final snapshot = parsePersonalProfileSnapshot(payload);
+      expect(snapshot.availability, PersonalProfileAvailability.available);
+      expect(snapshot.availabilityUtcOffsetMinutes, isNull);
+    }
+  });
   testWidgets('full authorized visitor shows account and trade facts once', (
     tester,
   ) async {

@@ -3,6 +3,7 @@
 #include "menu_image_epoch.h"
 #include "menu_overlay_window.h"
 #include "menu_overlay_profile_replies.h"
+#include "menu_relay_args_shape.h"
 #include "menu_relay_forward.h"
 #include "menu_image_native.h"
 #include "menu_local_tools.h"
@@ -297,8 +298,6 @@ class MenuOverlayBridge::Impl {
     const auto* args = raw ? std::get_if<Map>(raw) : nullptr;
     const auto* action_raw = args ? Field(*args, "action") : nullptr;
     const auto* action = action_raw ? std::get_if<std::string>(action_raw) : nullptr;
-    const auto* payload_raw = args ? Field(*args, "payload") : nullptr;
-    const auto* payload = payload_raw ? std::get_if<std::string>(payload_raw) : nullptr;
     const auto* capability = Field(snapshot_, "pageRelay");
     const bool allowed = capability && std::get_if<bool>(capability) && std::get<bool>(*capability);
     // The menu may say the cancelled work of an opening that hid has exited:
@@ -313,9 +312,7 @@ class MenuOverlayBridge::Impl {
     }
     if (!args || !action || !allowed || !live_friends_ || !window_.session().wanted() ||
         Integer(*args, "opening") != static_cast<int64_t>(window_.session().generation()) ||
-        !(*action == "hello" ? args->size() == 2
-          : (*action == "request" || *action == "cancel" || *action == "paused") && args->size() == 3 && payload &&
-            payload->size() <= (*action == "request" ? kBridgeRelayRequestBytes : kBridgeRelayCancelBytes))) {
+        !ValidMenuRelayArgs(*action, *args)) {
       result->Error("menu.closed", "Menu is closed"); return;
     }
     ForwardBridgeRelay(*args, *action == "hello", std::move(result));
@@ -323,8 +320,6 @@ class MenuOverlayBridge::Impl {
   void ForwardBridgeRelay(const Map& args, bool hello, std::unique_ptr<flutter::MethodResult<Value>> result) {
     relay_forward_.Invoke(primary_, window_.handle(), args, hello, live_friends_, alive_, std::move(result));
   }
-  static constexpr size_t kBridgeRelayCancelBytes = 256;
-  static constexpr size_t kBridgeRelayRequestBytes = 2 * 1024 * 1024;
   int64_t request_ = 0;
   bool OwnsRequest(const Value* value) const {
     const auto* args = value ? std::get_if<Map>(value) : nullptr;
@@ -676,13 +671,19 @@ class MenuOverlayBridge::Impl {
         const auto* key = key_raw ? std::get_if<std::string>(key_raw) : nullptr;
         const auto* value = value_raw ? std::get_if<std::string>(value_raw) : nullptr;
         if (args && action && key && key->size() <= 64 && value && value->size() <= 512 &&
-            live_friends_ && window_.session().wanted() &&
+            (live_friends_ || *action == "serviceUpdate") && window_.session().wanted() &&
             Integer(*args, "opening") == static_cast<int64_t>(window_.session().generation()) &&
-            IsMenuFriendAction(*action)) {
+            IsMenuFriendAction(*action) &&
+            (*action != "accountSafety" || (key->empty() && value->empty()))) {
+          if (*action == "serviceUpdate" && client_ && IsWindow(client_)) {
+            ShowWindow(client_, IsIconic(client_) ? SW_RESTORE : SW_SHOW);
+            SetForegroundWindow(client_);
+          }
           primary_.InvokeMethod("friendsAction", std::make_unique<Value>(Map{
             {Value("opening"), Value(Integer(*args, "opening"))},
             {Value("action"), Value(*action)}, {Value("key"), Value(*key)}, {Value("value"), Value(*value)},
             {Value("motionSource"), Value(ReadMotionSource(*args))}}));
+          if (*action == "accountSafety") ShowClient();
           result->Success();
         } else { result->Error("menu.invalid_friend_action", "Friend action is no longer available"); }
       } else if (call.method_name() == "commsCompose") {
@@ -769,6 +770,11 @@ class MenuOverlayBridge::Impl {
     value[Value("resourceEpoch")] = Value(image_epoch_.value());
     return value;
   }
+  void ShowClient() {
+    if (!client_ || !IsWindow(client_)) return;
+    ShowWindow(client_, IsIconic(client_) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(client_);
+  }
   void Update() {
     if (dart_ready_ && secondary_) secondary_->InvokeMethod("snapshot", std::make_unique<Value>(Snapshot()));
   }
@@ -779,8 +785,7 @@ class MenuOverlayBridge::Impl {
   MenuOverlayProfileReplies profile_replies_;
   MenuRelayForward relay_forward_;
   Map snapshot_;
-  bool configured_ = false;
-  bool dart_ready_ = false;
+  bool configured_ = false, dart_ready_ = false;
   bool workspace_preview_ = false;
   bool live_friends_ = false;
   bool live_comms_ = false;

@@ -201,18 +201,9 @@ internal static class AnnouncementRevisionTests
     }
     private sealed class Audio : INotificationAudioOutput {
         internal int Count;
-        internal TaskCompletionSource Played = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public bool TryPlay(byte[] wave) { Count++; Played.TrySetResult(); return true; }
+        public bool TryPlay(byte[] wave) { Count++; return true; }
         public void Stop() { }
         public void Dispose() { }
-    }
-    private static readonly TimeSpan Hang = TimeSpan.FromSeconds(60);
-    private static async Task Until(Func<bool> done) {
-        var deadline = DateTime.UtcNow + Hang;
-        while (!done()) {
-            if (DateTime.UtcNow > deadline) throw new TimeoutException("Deferred audio state did not settle within the hang bound.");
-            await Task.Delay(10);
-        }
     }
     private static async Task DeferredAudio(string root) {
         Directory.CreateDirectory(root);
@@ -229,32 +220,15 @@ internal static class AnnouncementRevisionTests
             () => 1, () => true, clock, celebration: celebration);
         var source = new CommunityNotificationSource("audio", "Audio", Day.AddDays(-1), false, null, false, [], policy,
             Announcements: new(Day, []), AnnouncementIdentity: "community:AUDIO");
-        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var permission = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var revalidated = false;
         var notice = new CommunityNotificationNotice(Owner, source, NotificationEventKind.OrganizationAnnouncement, () => true, Day,
-            _ => { requested.TrySetResult(); return permission.Task; });
+            _ => { revalidated = true; return Task.FromResult(true); });
+        Check(!audio.TryPlayCommunity(notice) && output.Count == 0, "An announcement is silent.");
         celebration.Report(true);
-        Check(!audio.TryPlayCommunity(notice) && output.Count == 0, "Celebration holds announcement audio.");
+        Check(!audio.TryPlayCommunity(notice) && output.Count == 0, "Celebration does not queue an announcement sound.");
         celebration.Report(false); audio.DrainDeferred();
-        // Waits below are signals or monotone state; the long bound only stops a hang, it does not decide the result.
-        await requested.Task.WaitAsync(Hang);
-        Check(output.Count == 0, "Deferred audio waits for fresh reading permission before playback.");
-        permission.SetResult(false);
-        var authorizationPending = typeof(NotificationAudioBridgeDispatcher).GetField("_audioAuthorizationPending",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        await Until(() => !(bool)authorizationPending.GetValue(audio)!);
-        Check(output.Count == 0, "Revoked reading permission finishes and discards deferred announcement audio.");
-        // Permission is already granted when revalidation asks, so the dispatcher's own 3-second
-        // revalidation timeout cannot expire while a busy machine delays this test's continuation.
-        requested = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        permission = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        permission.SetResult(true);
-        celebration.Report(true); audio.TryPlayCommunity(notice);
-        Check(output.Count == 0, "Celebration holds the second announcement audio.");
-        celebration.Report(false); audio.DrainDeferred();
-        await output.Played.Task.WaitAsync(Hang);
-        Check(requested.Task.IsCompleted, "Playback happened only after fresh reading permission was requested.");
-        await Until(() => !(bool)authorizationPending.GetValue(audio)!);
-        Check(output.Count == 1, "A still-authorized deferred announcement plays once after revalidation.");
+        var chat = notice with { Kind = NotificationEventKind.OrganizationChat, Source = source with { ChatAvailable = true }, Revalidate = null };
+        Check(audio.TryPlayCommunity(chat) && output.Count == 1 && !revalidated,
+            "Nothing was left behind: the next chat message sounds at once.");
     }
 }
