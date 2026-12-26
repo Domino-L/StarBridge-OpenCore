@@ -17,6 +17,8 @@ internal static partial class OverlayVisorTests
                 var fixture = AppearanceFixture();
                 var band = AppearanceBandScene(fixture) with
                 {
+                    // The fixture takes the PC's own animation setting; a server has it off.
+                    ModuleMotion = true,
                     Style = fixture.Style with { Appearance = look },
                     NoticeIsRally = look != OverlayVisorAppearance.Default, RankPlace = place,
                     NoticeTitle = "进入排行榜前 100 · 打击群·闪击", NoticeBody = $"第 {place} 名", NoticeTimer = "", NoticeHint = "用时 18 分 42 秒",
@@ -61,7 +63,7 @@ internal static partial class OverlayVisorTests
             var fixture = AppearanceFixture();
             var rally = AppearanceBandScene(fixture) with
             {
-                Style = fixture.Style with { Appearance = look }, NoticeIsRally = true, RankPlace = 0,
+                Style = fixture.Style with { Appearance = look }, ModuleMotion = true, NoticeIsRally = true, RankPlace = 0,
                 NoticeTitle = "主舰队召集", NoticeBody = "今晚八点奥里森集合", NoticeTimer = "剩余 12 分钟", NoticeHint = "",
             };
             var rank = rally with
