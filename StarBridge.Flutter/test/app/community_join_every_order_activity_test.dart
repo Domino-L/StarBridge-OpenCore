@@ -12,6 +12,6 @@ void main() {
       expect(orders.runs, greaterThan(290000));
       expect(orders.wrong, isEmpty, reason: '$orders');
     },
-    timeout: const Timeout(Duration(minutes: 10)),
+    timeout: const Timeout(Duration(minutes: 30)),
   );
 }

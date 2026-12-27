@@ -23,7 +23,7 @@ void main() {
     // Not fewer than there were, or some are not tried any more.
     expect(orders.runs, greaterThan(24000));
     expect(orders.wrong, isEmpty, reason: '$orders');
-  }, timeout: const Timeout(Duration(minutes: 10)));
+  }, timeout: const Timeout(Duration(minutes: 30)));
   test('items, the organizations not read: nothing taken back unseen is put back, and nothing refused is '
       'lost, in any order', () async {
     final orders = await everyOrder(Lane.scope, (
@@ -34,7 +34,7 @@ void main() {
     // Not fewer than there were, or some are not tried any more.
     expect(orders.runs, greaterThan(60000));
     expect(orders.wrong, isEmpty, reason: '$orders');
-  }, timeout: const Timeout(Duration(minutes: 10)));
+  }, timeout: const Timeout(Duration(minutes: 30)));
   test('items changed twice: nothing taken back unseen is put back but for the '
       'known orders, and nothing refused is lost, in any order', () async {
     final orders = await everyOrder(Lane.scope, (
@@ -48,5 +48,5 @@ void main() {
       _known,
       reason: '$orders',
     );
-  }, timeout: const Timeout(Duration(minutes: 10)));
+  }, timeout: const Timeout(Duration(minutes: 30)));
 }

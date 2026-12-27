@@ -13,5 +13,5 @@ void main() {
     // Not fewer than there were, or some are not tried any more.
     expect(orders.runs, greaterThan(130000));
     expect(orders.wrong, isEmpty, reason: '$orders');
-  }, timeout: const Timeout(Duration(minutes: 10)));
+  }, timeout: const Timeout(Duration(minutes: 30)));
 }

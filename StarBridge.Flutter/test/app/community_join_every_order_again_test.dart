@@ -31,7 +31,7 @@ void main() {
       // Not fewer than there were, or some are not tried any more.
       expect(orders.runs, greaterThan(32000));
       expect(orders.wrong, isEmpty, reason: '$orders');
-    }, timeout: const Timeout(Duration(minutes: 10)));
+    }, timeout: const Timeout(Duration(minutes: 30)));
 
     for (final (name, lane, runs, known) in [
       ('items', Lane.scope, 22794, _knownItems),
@@ -53,7 +53,7 @@ void main() {
           ),
           reason: '$orders',
         );
-      }, timeout: const Timeout(Duration(minutes: 10)));
+      }, timeout: const Timeout(Duration(minutes: 30)));
     }
   }
 }

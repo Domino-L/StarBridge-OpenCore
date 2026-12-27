@@ -15,11 +15,20 @@ concurrency:
 
 jobs:
   build:
-    name: Build and test
+    name: Build and test (${{ matrix.name }})
     runs-on: windows-latest
-    # Clean hosted Windows runs include the full Flutter suite and native build.
-    # The complete suite alone can take over 40 minutes; keep every gate enabled.
-    timeout-minutes: 180
+    # One run of everything took three hours on a hosted machine, so the parts run side by side.
+    # Together they are the complete check: every interface test file belongs to exactly one shard.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: client, part: Client, shard: 1 }
+          - { name: interface 1 of 4, part: Interface, shard: 1 }
+          - { name: interface 2 of 4, part: Interface, shard: 2 }
+          - { name: interface 3 of 4, part: Interface, shard: 3 }
+          - { name: interface 4 of 4, part: Interface, shard: 4 }
 
     steps:
       - name: Check out source
@@ -63,7 +72,7 @@ jobs:
         run: |
           & "./scripts/Test Repository Safety.ps1"
 
-      - name: Build and validate the complete public client
+      - name: Build and validate this part of the public client
         shell: pwsh
         run: |
-          & "./scripts/Test StarBridge Public Client.ps1" -MenuOverlay
+          & "./scripts/Test StarBridge Public Client.ps1" -MenuOverlay -Part ${{ matrix.part }} -Shard ${{ matrix.shard }} -Shards 4

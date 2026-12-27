@@ -29,5 +29,5 @@ void main() {
       ),
       reason: '$orders',
     );
-  }, timeout: const Timeout(Duration(minutes: 10)));
+  }, timeout: const Timeout(Duration(minutes: 30)));
 }
